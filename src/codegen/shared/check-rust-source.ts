@@ -250,9 +250,22 @@ export function prepareCheckRustValueGroup(
   executionContext: CheckExecutionContext = {},
 ): {
   values: readonly (
-    { kind: 'supported'; entryName: string; type: string } | { kind: 'unsupported'; reason: string }
+    | {
+        kind: 'supported'
+        entryName: string
+        type: string
+        inputs: ReturnType<typeof emitCheckRustEvaluator>['inputs']
+      }
+    | { kind: 'unsupported'; reason: string }
   )[]
   source: CheckRustSource | null
+  // What the source is assembled from, for combining with other groups' entries.
+  parts: {
+    evaluatorSource: string
+    sharedDeclarations: readonly { name: string; source: string }[]
+    callables: readonly string[]
+    requiresRegex: boolean
+  } | null
 } {
   const prepared = values.map(({ expression, type, entryName }) => {
     try {
@@ -274,19 +287,33 @@ export function prepareCheckRustValueGroup(
   const declarations = new Map(
     supported.flatMap((item) => item.sharedDeclarations.map((d) => [d.name, d] as const)),
   )
+  const parts = supported.length
+    ? {
+        evaluatorSource: supported.map((item) => item.source).join('\n'),
+        sharedDeclarations: [...declarations.values()],
+        callables: [...new Set(supported.flatMap((item) => item.callables))],
+        requiresRegex: supported.some((item) => item.requiresRegex),
+      }
+    : null
   return {
     values: prepared.map((item) =>
       item.kind === 'supported'
-        ? { kind: 'supported', entryName: item.evaluator.entryName, type: item.type }
+        ? {
+            kind: 'supported',
+            entryName: item.evaluator.entryName,
+            type: item.type,
+            inputs: item.evaluator.inputs,
+          }
         : item,
     ),
-    source: supported.length
+    source: parts
       ? assembleCheckRust({
-          source: supported.map((item) => item.source).join('\n'),
-          sharedDeclarations: [...declarations.values()],
-          callables: [...new Set(supported.flatMap((item) => item.callables))],
-          requiresRegex: supported.some((item) => item.requiresRegex),
+          source: parts.evaluatorSource,
+          sharedDeclarations: parts.sharedDeclarations,
+          callables: parts.callables,
+          requiresRegex: parts.requiresRegex,
         })
       : null,
+    parts,
   }
 }

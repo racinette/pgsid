@@ -99,9 +99,11 @@ stopped it. `sql` carries the SQLSTATE and message, and the table or domain and
 constraint where the server names them, whether the server raised it or the
 generated code raised it first by evaluating a CHECK locally; `validation`
 names the query and column whose value a JSON Schema rejected; `driver` holds
-what the driver threw without a SQLSTATE, such as a lost connection. A thrown
-exception is a defect: an argument of the wrong shape, or server output the
-generated decoder cannot read.
+what the driver threw without a SQLSTATE, such as a lost connection. An
+expression function's error is `sql` or `undecided`, the latter when the value
+depends on the database or the session, or on behaviour the evaluator does not
+implement. A thrown exception is a defect: an argument of the wrong shape, or
+server output the generated decoder cannot read.
 
 ## CHECK inputs
 

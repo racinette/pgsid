@@ -218,7 +218,9 @@ export async function reconcileProjectBuild(
       let rendered = renderCache[renderKey] ?? previous.renderCache[renderKey]
       if (rendered) renderCacheHits++
       else {
-        rendered = target.renderQueries(fileAnalyses, route)
+        rendered = route.expressions
+          ? (target.renderExpressions?.(fileAnalyses, route) ?? { artifacts: [], diagnostics: [] })
+          : target.renderQueries(fileAnalyses, route)
         renderCacheMisses++
       }
       renderCache[renderKey] = rendered

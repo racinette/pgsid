@@ -1,0 +1,146 @@
+import type { Node } from 'libpg-query'
+import { parseSql } from '../ast.js'
+import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import {
+  callsAreImmutable,
+  namesReachBuiltins,
+  valueBinding,
+  type NameResolution,
+} from './expression-evaluation.js'
+
+// An expression function as the generated code evaluates it: the value's text as the server would
+// send it, computed from the parameters' texts as the server would receive them. Each input is a
+// parameter's text, named `$<number>`, so every target reaches the evaluator through the same
+// codecs its queries use.
+export interface ExpressionFunction {
+  expression: EvalBoolExpression
+  inputs: readonly string[]
+  // The type the expression binds to, before it is rendered as text.
+  type: string
+}
+
+export type ExpressionFunctionBinding =
+  { kind: 'bound'; function: ExpressionFunction } | { kind: 'refused'; reason: string }
+
+// A cast to text runs these types' own cast functions, whose text differs from what the server
+// sends for a value of the type: a boolean reads true rather than t, a blank-padded string loses
+// its padding and a network address gains its mask.
+const textCastDiffers = new Set(['pg_catalog.bpchar', 'pg_catalog.inet', 'pg_catalog.cidr'])
+
+export async function bindExpressionFunction(
+  stmt: Node,
+  parameterTypes: readonly string[] | undefined,
+  names: NameResolution,
+): Promise<ExpressionFunctionBinding> {
+  const root = (stmt as { SelectStmt?: { targetList?: { ResTarget?: { val?: unknown } }[] } })
+    .SelectStmt?.targetList?.[0]?.ResTarget?.val
+  if (root === undefined) return { kind: 'refused', reason: 'it is not a single expression' }
+  const numbers = new Set<number>()
+  collectParameters(root, numbers)
+  const typeNames = new Map<number, unknown>()
+  for (const number of numbers) {
+    const spelled = parameterTypes?.[number - 1]
+    if (spelled === undefined)
+      return { kind: 'refused', reason: `the type of parameter $${number} is unknown` }
+    typeNames.set(number, await typeNameNode(spelled))
+  }
+  const columns = [...numbers].map((number) => ({
+    name: `$${number}`,
+    typeName: 'pg_catalog.text',
+    // A parameter's text takes the database's collation, which is never nondeterministic.
+    collationIsC: false,
+    collationIsDefault: true,
+    collationDeterministic: true,
+    isRowType: false,
+  }))
+  const { bind, typeOf } = valueBinding(columns)
+  const typed = withParameterTexts(root, typeNames)
+  if (!namesReachBuiltins(typed, names, typeOf))
+    return {
+      kind: 'refused',
+      reason: 'it calls a routine or operator the search path resolves outside pg_catalog',
+    }
+  let value: ReturnType<typeof bind>
+  try {
+    value = bind(typed, names)
+  } catch (error) {
+    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
+  }
+  if (value.expression.kind === 'uncertain' || value.type === null)
+    return { kind: 'refused', reason: 'the evaluator does not support every part of it' }
+  if (!callsAreImmutable(value.expression))
+    return {
+      kind: 'refused',
+      reason:
+        'it calls a routine that is not immutable, so its value depends on the database or the session',
+    }
+  if (textCastDiffers.has(value.type))
+    return {
+      kind: 'refused',
+      reason: `a ${value.type} result cannot yet be rendered as the server renders it`,
+    }
+  const rendered = await renderedAsText(typed, value.type === 'pg_catalog.bool')
+  let text: ReturnType<typeof bind>
+  try {
+    text = bind(rendered, names)
+  } catch (error) {
+    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
+  }
+  if (text.expression.kind === 'uncertain' || text.type !== 'pg_catalog.text')
+    return { kind: 'refused', reason: `its ${value.type} value cannot be rendered as text` }
+  return {
+    kind: 'bound',
+    function: { expression: text.expression, inputs: text.inputs, type: value.type },
+  }
+}
+
+const collectParameters = (node: unknown, numbers: Set<number>): void => {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) return node.forEach((child) => collectParameters(child, numbers))
+  const parameter = (node as { ParamRef?: { number?: number } }).ParamRef
+  if (parameter?.number !== undefined) numbers.add(parameter.number)
+  for (const child of Object.values(node)) collectParameters(child, numbers)
+}
+
+// Each parameter becomes its text cast to the type PostgreSQL resolved for it, which is what the
+// server does with a parameter sent as text.
+const withParameterTexts = (node: unknown, typeNames: ReadonlyMap<number, unknown>): unknown => {
+  if (!node || typeof node !== 'object') return node
+  if (Array.isArray(node)) return node.map((child) => withParameterTexts(child, typeNames))
+  const parameter = (node as { ParamRef?: { number?: number } }).ParamRef
+  if (parameter?.number !== undefined)
+    return {
+      TypeCast: {
+        arg: { ColumnRef: { fields: [{ String: { sval: `$${parameter.number}` } }] } },
+        typeName: typeNames.get(parameter.number),
+      },
+    }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, child]) => [key, withParameterTexts(child, typeNames)]),
+  )
+}
+
+const typeNameNode = async (spelled: string): Promise<unknown> =>
+  ((await selectedExpression(`NULL::${spelled}`)) as { TypeCast: { typeName: unknown } }).TypeCast
+    .typeName
+
+// A boolean is rendered by its output function, t or f, rather than by its cast to text.
+const renderedAsText = async (node: unknown, boolean: boolean): Promise<unknown> => {
+  if (!boolean) {
+    const cast = (await selectedExpression('CAST(NULL AS pg_catalog.text)')) as {
+      TypeCast: Record<string, unknown>
+    }
+    return { TypeCast: { ...cast.TypeCast, arg: node } }
+  }
+  const choice = (await selectedExpression(
+    "CASE NULL::pg_catalog.bool WHEN true THEN 't' WHEN false THEN 'f' END",
+  )) as { CaseExpr: Record<string, unknown> }
+  return { CaseExpr: { ...choice.CaseExpr, arg: node } }
+}
+
+const selectedExpression = async (sql: string): Promise<unknown> => {
+  const parsed = (await parseSql(`SELECT ${sql}`)) as unknown as {
+    stmts: { stmt: { SelectStmt: { targetList: { ResTarget: { val: unknown } }[] } } }[]
+  }
+  return parsed.stmts[0]!.stmt.SelectStmt.targetList[0]!.ResTarget.val
+}

@@ -2,13 +2,16 @@ import { hasSqlDetails, type Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { parseSql, statementHash } from './ast.js'
 
-export type QueryCommand = 'one' | 'many' | 'exec' | 'execrows'
+// An expression file's entries are values the generated code computes rather than statements.
+export type QueryCommand = 'one' | 'many' | 'exec' | 'execrows' | 'value'
 
 export type QueryFileErrorCode =
   | 'duplicate-name'
   | 'reserved-name'
   | 'invalid-name'
   | 'empty-query'
+  | 'expression-command'
+  | 'expression-shape'
   | 'mixed-parameters'
   | 'multiple-statements'
   | 'parse-error'
@@ -80,6 +83,8 @@ interface Replacement {
 
 const annotationPattern =
   /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*)[\t ]+:(one|many|exec|execrows)[\t ]*$/u
+const expressionAnnotationPattern =
+  /^--[\t ]*name:[\t ]*([A-Za-z_][A-Za-z0-9_]*)(?:[\t ]+:([A-Za-z]+))?[\t ]*$/u
 
 export async function rewriteNamedParameters(sql: string): Promise<NamedParameterRewrite> {
   const source = Buffer.from(sql)
@@ -162,11 +167,19 @@ export function mapRewrittenOffset(
 export const normalizeQueryName = (name: string): string =>
   name.replace(/[^A-Za-z0-9]/gu, '').toLowerCase()
 
-export async function parseQueryFile(sourceText: string | Buffer): Promise<ParsedQueryFile> {
+export interface ParseQueryFileOptions {
+  // Entries of an expression file name a value and carry no command.
+  expressions?: boolean
+}
+
+export async function parseQueryFile(
+  sourceText: string | Buffer,
+  options: ParseQueryFileOptions = {},
+): Promise<ParsedQueryFile> {
   const source = typeof sourceText === 'string' ? Buffer.from(sourceText) : sourceText
   const text = source.toString('utf8')
   const tokens = await scanTokens(text)
-  const annotations = findAnnotations(source, tokens)
+  const annotations = findAnnotations(source, tokens, options.expressions === true)
   const firstAnnotation = annotations[0]
   const unnamed = tokens.find(
     (token) =>
@@ -270,6 +283,16 @@ export async function parseQueryFile(sourceText: string | Buffer): Promise<Parse
       )
     }
     const raw = parsed.stmts![0]!
+    if (options.expressions) {
+      const problem = expressionShapeProblem(raw.stmt!)
+      if (problem)
+        throw new QueryFileError(
+          'expression-shape',
+          `Expression ${JSON.stringify(annotation.name)} ${problem}`,
+          range.start,
+          range.end,
+        )
+    }
     queries.push({
       name: annotation.name,
       command: annotation.command,
@@ -287,20 +310,59 @@ export async function parseQueryFile(sourceText: string | Buffer): Promise<Parse
   return { queries }
 }
 
-const findAnnotations = (source: Buffer, tokens: readonly ScanToken[]): Annotation[] => {
+const findAnnotations = (
+  source: Buffer,
+  tokens: readonly ScanToken[],
+  expressions: boolean,
+): Annotation[] => {
   const annotations: Annotation[] = []
   for (const token of tokens) {
     if (token.tokenName !== 'SQL_COMMENT' || !isLineOwnComment(source, token.start)) continue
-    const match = annotationPattern.exec(token.text)
+    const match = (expressions ? expressionAnnotationPattern : annotationPattern).exec(token.text)
     if (!match) continue
+    if (expressions && match[2] !== undefined)
+      throw new QueryFileError(
+        'expression-command',
+        `Expression ${JSON.stringify(match[1])} takes no command: an expression file holds values, not statements`,
+        token.start,
+        token.end,
+      )
     annotations.push({
       name: match[1]!,
-      command: match[2] as QueryCommand,
+      command: expressions ? 'value' : (match[2] as QueryCommand),
       start: token.start,
       end: token.end,
     })
   }
   return annotations
+}
+
+// An expression is a single value over its parameters: one SELECT target and no clause that reads
+// rows, since nothing it names may come from the database.
+const expressionShapeProblem = (stmt: Node): string | null => {
+  const select = (stmt as { SelectStmt?: Record<string, unknown> }).SelectStmt
+  if (!select) return 'must be a SELECT of one expression'
+  if (select['op'] !== undefined && select['op'] !== 'SETOP_NONE')
+    return 'must be a single SELECT, not a set operation'
+  const targets = select['targetList']
+  if (!Array.isArray(targets) || targets.length !== 1) return 'must select exactly one expression'
+  for (const [clause, description] of [
+    ['withClause', 'a WITH clause'],
+    ['fromClause', 'a FROM clause'],
+    ['whereClause', 'a WHERE clause'],
+    ['groupClause', 'a GROUP BY clause'],
+    ['havingClause', 'a HAVING clause'],
+    ['windowClause', 'a WINDOW clause'],
+    ['sortClause', 'an ORDER BY clause'],
+    ['limitCount', 'a LIMIT clause'],
+    ['limitOffset', 'an OFFSET clause'],
+    ['distinctClause', 'DISTINCT'],
+    ['lockingClause', 'a locking clause'],
+    ['intoClause', 'an INTO clause'],
+    ['valuesLists', 'a VALUES list'],
+  ] as const)
+    if (select[clause] !== undefined) return `cannot have ${description}`
+  return null
 }
 
 const scanTokens = async (sql: string): Promise<ScanToken[]> =>

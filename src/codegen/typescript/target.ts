@@ -12,6 +12,7 @@ import type { CheckCaseCatalog } from '../../query/types.js'
 import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
 import type { JsonSchemaAlternative } from '../shared/json-schema-lineage.js'
 import { renderTypescriptQueryArtifacts, renderTypescriptQueryHelpers } from './query.js'
+import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
@@ -44,6 +45,7 @@ export function createTypescriptCodegenTarget(
   const baseDirectory = resolve(options.baseDirectory)
   const excluded = picomatch(target.queries.exclude, { dot: true })
   const routes = outputRoutes(config)
+  const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
   const jsonRuntime = target.jsonSchemas.runtime
     ? resolve(baseDirectory, target.jsonSchemas.runtime.outDir)
@@ -57,7 +59,7 @@ export function createTypescriptCodegenTarget(
         : undefined
   const sharedJsonOutput = !!(target.jsonSchemas.types || jsonRuntime)
   const roots = new Set<string>([
-    ...routes.flatMap((route) => [
+    ...[...routes, ...expressionRoutes].flatMap((route) => [
       resolve(baseDirectory, route.types),
       ...(route.runtime ? [resolve(baseDirectory, route.runtime)] : []),
     ]),
@@ -105,6 +107,105 @@ export function createTypescriptCodegenTarget(
       if (excluded(path)) return undefined
       const outputs = outputFor(path, routes, baseDirectory)
       return outputs ? { target: 'typescript', outputs } : undefined
+    },
+    routeExpression(path) {
+      const outputs = outputFor(path, expressionRoutes, baseDirectory)
+      return outputs ? { target: 'typescript', outputs, expressions: true } : undefined
+    },
+    renderExpressions(analyses, route) {
+      const typesDirectory = outputPath(route.outputs, 'types')
+      const runtimeDirectory = outputPath(route.outputs, 'runtime')
+      if (resolve(typesDirectory) === resolve(runtimeDirectory))
+        return failure('TypeScript types and runtime must use different module destinations')
+      const helper = join(runtimeDirectory, 'pgsid', 'queryable.ts')
+      try {
+        const results = analyses.map((analysis) => {
+          const types = join(typesDirectory, `${analysis.query.name}.d.ts`)
+          const runtime = join(runtimeDirectory, `${analysis.query.name}.ts`)
+          const rendered = renderTypescriptExpressionArtifacts(analysis, config, {
+            catalog: options.catalog,
+            nativeModuleSpecifier: schemaOutDir
+              ? (schema, kind) =>
+                  typescriptModuleSpecifier(
+                    types,
+                    join(
+                      schemaOutDir,
+                      typescriptSchemaDirectory(schema),
+                      `${kind === 'domain' ? 'domains' : 'enums'}.d.ts`,
+                    ),
+                  )
+              : undefined,
+            typesModuleSpecifier: typescriptModuleSpecifier(runtime, types),
+            queryableModuleSpecifier: typescriptModuleSpecifier(runtime, helper),
+            numericModuleSpecifier: typescriptModuleSpecifier(
+              runtime,
+              join(runtimeDirectory, 'pgsid', 'numeric.ts'),
+            ),
+            checkRustModuleSpecifier: './pgsid/check-rust/checks.js',
+          })
+          return {
+            artifacts: [
+              ...(rendered.types === null
+                ? []
+                : [{ kind: 'types', path: types, content: rendered.types }]),
+              ...(rendered.runtime === null
+                ? []
+                : [{ kind: 'runtime', path: runtime, content: rendered.runtime }]),
+            ],
+            checkRust: rendered.checkRustParts
+              ? { parts: rendered.checkRustParts, consumer: rendered.runtime ?? '' }
+              : null,
+            usesNumeric: rendered.usesNumeric,
+            diagnostics: rendered.diagnostics,
+          }
+        })
+        // One evaluator for the directory's expressions, pruned to what they and the numeric
+        // module call.
+        const checkRust = results.flatMap((result) => (result.checkRust ? [result.checkRust] : []))
+        const usesNumeric = results.some((result) => result.usesNumeric)
+        const sharedCheckRust = checkRust.length
+          ? checkTypescriptArtifacts(
+              transpileCheckRustTypescriptFiles(
+                combineCheckRustParts(checkRust.map((item) => item.parts)),
+              ),
+              [
+                ...checkRust.map((item) => ({
+                  source: item.consumer,
+                  prefix: './pgsid/check-rust/',
+                })),
+                ...(usesNumeric
+                  ? [{ source: typescriptNumericModule, prefix: './check-rust/' }]
+                  : []),
+              ],
+            ).map((artifact) => ({
+              kind: 'runtime' as const,
+              path: join(runtimeDirectory, 'pgsid', 'check-rust', artifact.path),
+              content: artifact.content,
+            }))
+          : []
+        return {
+          artifacts: [
+            ...results.flatMap((result) => result.artifacts),
+            ...sharedCheckRust,
+            ...(analyses.length
+              ? [{ kind: 'runtime', path: helper, content: renderTypescriptQueryHelpers() }]
+              : []),
+            ...(usesNumeric
+              ? (sharedCheckRust.length
+                  ? [{ path: 'numeric.ts', content: typescriptNumericModule }]
+                  : typescriptNumericArtifacts()
+                ).map((artifact) => ({
+                  kind: 'runtime',
+                  path: join(runtimeDirectory, 'pgsid', artifact.path),
+                  content: artifact.content,
+                }))
+              : []),
+          ],
+          diagnostics: results.flatMap((result) => result.diagnostics),
+        }
+      } catch (error) {
+        return failure(error instanceof Error ? error.message : String(error))
+      }
     },
     renderQueries(analyses, route) {
       if (
@@ -372,6 +473,14 @@ const outputRoutes = (config: Config): OutputRoute[] =>
       source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
       types: typeof output === 'string' ? output : output.types,
       runtime: typeof output === 'string' ? undefined : output.runtime,
+    }))
+    .sort((left, right) => right.source.length - left.source.length)
+const expressionOutputRoutes = (config: Config): OutputRoute[] =>
+  Object.entries(config.sql.codegen?.typescript?.expressions.out ?? {})
+    .map(([source, output]) => ({
+      source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
+      types: output.types,
+      runtime: output.runtime,
     }))
     .sort((left, right) => right.source.length - left.source.length)
 const outputFor = (

@@ -30,6 +30,7 @@ const loadSource = async (
       path: file.path,
       content: await read(file.absolutePath),
       routes: file.routes,
+      ...(file.expressions ? { expressions: true } : {}),
     }
   } catch (error) {
     if (isMissing(error)) return undefined

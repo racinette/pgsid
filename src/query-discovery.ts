@@ -13,6 +13,7 @@ export interface DiscoveredQueryFile {
   path: string
   absolutePath: string
   routes: readonly QueryCodegenRoute[]
+  expressions?: true
 }
 
 export class QueryDiscoveryError extends Error {
@@ -35,15 +36,39 @@ export async function discoverQueryFiles(
     dot: true,
     followSymbolicLinks: false,
   })
+  const expressionPaths = config.sql.expressions.length
+    ? await fg(config.sql.expressions, {
+        cwd: baseDirectory,
+        absolute: false,
+        onlyFiles: true,
+        unique: true,
+        dot: true,
+        followSymbolicLinks: false,
+      })
+    : []
   const targets = options.targets ?? createCodegenTargets(config, {}, { baseDirectory })
-  const files = paths
-    .map(normalizePath)
-    .sort()
-    .map((path) => ({
+  const queryFiles = paths.map(normalizePath)
+  // A file is either sent to the database or evaluated by the generated code, never both.
+  const queryFileSet = new Set(queryFiles)
+  const expressionFiles = expressionPaths.map(normalizePath)
+  for (const path of expressionFiles)
+    if (queryFileSet.has(path))
+      throw new QueryDiscoveryError(
+        `${JSON.stringify(path)} matches both sql.paths and sql.expressions`,
+      )
+  const files: DiscoveredQueryFile[] = [
+    ...queryFiles.map((path) => ({
       path,
       absolutePath: resolve(baseDirectory, path),
       routes: targets.flatMap((target) => target.routeQuery(path) ?? []),
-    }))
+    })),
+    ...expressionFiles.map((path) => ({
+      path,
+      absolutePath: resolve(baseDirectory, path),
+      routes: targets.flatMap((target) => target.routeExpression?.(path) ?? []),
+      expressions: true as const,
+    })),
+  ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
   assertNoOutputCollisions(files)
   return files
 }

@@ -1460,7 +1460,9 @@ class ValueLineageAnalyzer {
     if (fields) return fields.map(stringNode).filter(Boolean).at(-1) ?? ''
     const call = (node as { FuncCall?: { funcname?: Node[] } }).FuncCall
     if (call) return qualifiedName(call.funcname).name
-    return '?column?'
+    // PostgreSQL's naming of other expressions is not reimplemented; an empty name tells the
+    // shape gate there is no name to compare, as the walk's does.
+    return ''
   }
 }
 

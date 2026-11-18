@@ -1,0 +1,298 @@
+import ts from 'typescript'
+import type { CatalogSnapshot } from '../../catalog/types.js'
+import type { Config, TypeImport } from '../../config/schema.js'
+import type { QueryAnalysisItem } from '../../query-analysis.js'
+import { checkRustValueEntryName } from '../shared/check-rust-names.js'
+import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
+import type { CheckRustParts } from './sql/catalog-checks.js'
+import { typescriptCodec, withTypescriptJsonValue } from './sql/codecs.js'
+import { exportModifier, factory, importDeclarations, nullableType, printFile } from './ast.js'
+import {
+  camelCase,
+  codecStatements,
+  decodeExpression,
+  encodeExpression,
+  namedImport,
+  objectType,
+  pascalCase,
+  synthesizedStatements,
+  type TypescriptQueryDiagnostic,
+} from './query.js'
+import { resolveTypescriptPgType, type TypescriptTypeContext } from './type-mapping.js'
+
+export interface RenderTypescriptExpressionOptions {
+  catalog?: CatalogSnapshot
+  nativeModuleSpecifier?: TypescriptTypeContext['nativeModuleSpecifier']
+  typesModuleSpecifier: string
+  queryableModuleSpecifier: string
+  numericModuleSpecifier: string
+  checkRustModuleSpecifier: string
+}
+
+export interface TypescriptExpressionArtifacts {
+  types: string | null
+  runtime: string | null
+  checkRustParts: CheckRustParts | null
+  usesNumeric: boolean
+  diagnostics: readonly TypescriptQueryDiagnostic[]
+}
+
+// The evaluator reads each parameter as the text a query would send for it and answers with the
+// text the server would send back, so an expression converts through the codecs its queries use.
+const evaluatorTextSource = `function expressionInput(text: string | null): _checkRust.TextValue {
+  return text === null ? _checkRust.textNull() : _checkRust.makeTextValue(text)
+}
+function expressionText(value: _checkRust.TextValue): pgsid.Result<string | null, pgsid.ExpressionError> {
+  switch (value.kind) {
+    case 'Value': return { ok: true, value: value.value }
+    case 'Null': return { ok: true, value: null }
+    case 'Error': return { ok: false, error: new pgsid.SqlError(value.value.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(value.value).message) }
+    case 'Unimplemented': return { ok: false, error: new pgsid.UndecidedError('unsupported') }
+    default: return { ok: false, error: new pgsid.UndecidedError('database') }
+  }
+}`
+
+export function renderTypescriptExpressionArtifacts(
+  analysis: QueryAnalysisItem,
+  config: Config,
+  options: RenderTypescriptExpressionOptions,
+): TypescriptExpressionArtifacts {
+  const queryId = analysis.query.id
+  const failed = (message: string): TypescriptExpressionArtifacts => ({
+    types: null,
+    runtime: null,
+    checkRustParts: null,
+    usesNumeric: false,
+    diagnostics: [{ code: 'expression-unsupported', severity: 'error', queryId, message }],
+  })
+  const bound = analysis.expressionFunction
+  if (!bound) return failed(`Expression ${JSON.stringify(analysis.query.name)} did not bind`)
+  const name = pascalCase(analysis.query.name)
+  const functionName = camelCase(analysis.query.name)
+  const group = prepareCheckRustValueGroup(
+    [
+      {
+        expression: bound.expression,
+        type: 'pg_catalog.text',
+        entryName: checkRustValueEntryName('expression', analysis.query.name),
+      },
+    ],
+    config.sql.codegen?.checks,
+  )
+  const entry = group.values[0]
+  if (!entry || entry.kind !== 'supported' || !group.parts)
+    return failed(
+      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${entry?.kind === 'unsupported' ? entry.reason : 'the evaluator does not support it'}`,
+    )
+
+  const context: TypescriptTypeContext = {
+    inlineNative: !options.nativeModuleSpecifier,
+    nativeModuleSpecifier: options.nativeModuleSpecifier,
+  }
+  const imports: TypeImport[] = []
+  const parameterTypes = analysis.description?.parameterTypes ?? []
+  const named = new Map(
+    analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
+  )
+  const parameters = analysis.contract.params.map((parameter, index) => {
+    const type = parameterTypes[index] ?? 'unknown'
+    const resolved = resolveTypescriptPgType(
+      type,
+      config,
+      options.catalog,
+      undefined,
+      undefined,
+      context,
+    )
+    imports.push(...resolved.imports)
+    return {
+      number: index + 1,
+      key: named.get(index + 1),
+      type: nullableType(resolved.type, parameter.notNull),
+      codec: typescriptCodec(type, options.catalog),
+    }
+  })
+  const valueType = analysis.description?.columnTypes?.[0] ?? 'unknown'
+  const resolvedValue = resolveTypescriptPgType(
+    valueType,
+    config,
+    options.catalog,
+    undefined,
+    undefined,
+    context,
+  )
+  imports.push(...resolvedValue.imports)
+  const valueCodec = typescriptCodec(valueType, options.catalog)
+  const claim = analysis.contract.outputs[0]
+  const value = claim?.alwaysNull
+    ? factory.createLiteralTypeNode(factory.createNull())
+    : nullableType(resolvedValue.type, claim?.notNull ?? false)
+
+  const positional = named.size === 0
+  const paramsType = positional
+    ? factory.createTypeOperatorNode(
+        ts.SyntaxKind.ReadonlyKeyword,
+        factory.createTupleTypeNode(parameters.map((parameter) => parameter.type)),
+      )
+    : objectType(
+        parameters.map((parameter) => [parameter.key ?? `$${parameter.number}`, parameter.type]),
+      )
+  const typeNames = [`${name}Params`, `${name}Value`]
+  const types = withTypescriptJsonValue(
+    printFile([
+      ...importDeclarations(imports),
+      factory.createTypeAliasDeclaration([exportModifier], typeNames[0]!, undefined, paramsType),
+      factory.createTypeAliasDeclaration([exportModifier], typeNames[1]!, undefined, value),
+    ]),
+  )
+
+  // The entry takes the parameters it reads, in the order the evaluator declares them.
+  const argument = (input: string): ts.Expression => {
+    const number = Number(input.slice(1))
+    const parameter = parameters[number - 1]
+    if (!parameter) throw new Error(`Expression input ${input} names no parameter`)
+    const read = factory.createElementAccessExpression(
+      factory.createIdentifier('params'),
+      parameter.key === undefined
+        ? factory.createNumericLiteral(number - 1)
+        : factory.createStringLiteral(parameter.key),
+    )
+    return factory.createCallExpression(factory.createIdentifier('expressionInput'), undefined, [
+      encodeExpression(parameter.codec, read, factory.createStringLiteral(parameter.key ?? input)),
+    ])
+  }
+  let args: ts.Expression[]
+  try {
+    args = entry.inputs.map((input) => argument(input.name))
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error))
+  }
+  const text = factory.createIdentifier('text')
+  const resultType = factory.createTypeReferenceNode(
+    factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Result'),
+    [
+      factory.createTypeReferenceNode(typeNames[1]!),
+      factory.createTypeReferenceNode(
+        factory.createQualifiedName(factory.createIdentifier('pgsid'), 'ExpressionError'),
+      ),
+    ],
+  )
+  const decoded = decodeExpression(
+    valueCodec,
+    factory.createPropertyAccessExpression(text, 'value'),
+  )
+  const wrapper = factory.createFunctionDeclaration(
+    [exportModifier],
+    undefined,
+    functionName,
+    undefined,
+    [
+      factory.createParameterDeclaration(
+        undefined,
+        positional ? factory.createToken(ts.SyntaxKind.DotDotDotToken) : undefined,
+        'params',
+        undefined,
+        factory.createTypeReferenceNode(typeNames[0]!),
+      ),
+    ],
+    resultType,
+    factory.createBlock(
+      [
+        factory.createVariableStatement(
+          undefined,
+          factory.createVariableDeclarationList(
+            [
+              factory.createVariableDeclaration(
+                text,
+                undefined,
+                undefined,
+                factory.createCallExpression(
+                  factory.createIdentifier('expressionText'),
+                  undefined,
+                  [
+                    factory.createCallExpression(
+                      factory.createPropertyAccessExpression(
+                        factory.createIdentifier('_checkRust'),
+                        typescriptRuntimeName(entry.entryName),
+                      ),
+                      undefined,
+                      args,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            ts.NodeFlags.Const,
+          ),
+        ),
+        factory.createIfStatement(
+          factory.createPrefixUnaryExpression(
+            ts.SyntaxKind.ExclamationToken,
+            factory.createPropertyAccessExpression(text, 'ok'),
+          ),
+          factory.createReturnStatement(text),
+        ),
+        factory.createReturnStatement(
+          factory.createObjectLiteralExpression([
+            factory.createPropertyAssignment('ok', factory.createTrue()),
+            factory.createPropertyAssignment(
+              'value',
+              factory.createAsExpression(decoded, factory.createTypeReferenceNode(typeNames[1]!)),
+            ),
+          ]),
+        ),
+      ],
+      true,
+    ),
+  )
+
+  const codecNames = new Set<string>()
+  const collect = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) codecNames.add(node.text)
+    ts.forEachChild(node, collect)
+  }
+  collect(wrapper)
+  const codecs = codecStatements(codecNames)
+  const emits = (codec: string): boolean =>
+    codecs.some(
+      (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === codec,
+    )
+  const readsNumeric = emits('decodeNumeric')
+  const namespaceImport = (alias: string, specifier: string): ts.ImportDeclaration =>
+    factory.createImportDeclaration(
+      undefined,
+      factory.createImportClause(
+        false,
+        undefined,
+        factory.createNamespaceImport(factory.createIdentifier(alias)),
+      ),
+      factory.createStringLiteral(specifier),
+    )
+  const runtime = withTypescriptJsonValue(
+    printFile([
+      namedImport(typeNames, options.typesModuleSpecifier, true),
+      factory.createExportDeclaration(
+        undefined,
+        true,
+        factory.createNamedExports(
+          typeNames.map((type) => factory.createExportSpecifier(false, undefined, type)),
+        ),
+        factory.createStringLiteral(options.typesModuleSpecifier),
+      ),
+      namespaceImport('pgsid', options.queryableModuleSpecifier),
+      namespaceImport('_checkRust', options.checkRustModuleSpecifier),
+      ...(readsNumeric ? [namespaceImport('_numeric', options.numericModuleSpecifier)] : []),
+      ...synthesizedStatements(evaluatorTextSource),
+      ...codecs,
+      wrapper,
+    ]),
+  )
+  return {
+    types,
+    runtime,
+    checkRustParts: group.parts,
+    usesNumeric: readsNumeric || emits('encodeNumeric'),
+    diagnostics: [],
+  }
+}

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSql } from '../../../src/ast.js'
+import { compareShapes } from '../../../src/contract-gate.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import {
@@ -492,6 +493,22 @@ describe('value lineage', () => {
       expect(analyzeValueLineage(statement!, catalog)).toEqual(expected[name])
     })
   }
+
+  it('leaves an unaliased expression unnamed, as the shape gate expects', async () => {
+    // PostgreSQL names these columns by rules the engine does not reimplement, so the gate must
+    // find no name to compare rather than a wrong one.
+    const sql = "SELECT 'x'::text AS kept, ARRAY[1], 1 + 1, 'calm'::text"
+    const statement = (await parseSql(sql)).stmts![0]!.stmt!
+    const names = traceValueLineage(statement, catalog).map((output) => output.name)
+    expect(names).toEqual(['kept', '', '', ''])
+    const described = await pg.describeQuery(sql)
+    expect(
+      compareShapes(
+        { columns: names, params: 0 },
+        { columns: described.resultFields.map((field) => field.name), params: 0 },
+      ),
+    ).toEqual({ kind: 'agreed' })
+  })
 
   it('does not call a same-spelled user operator JSON access', async () => {
     const sql = readFileSync(join(fixtureDir, 'nested-json-access.sql'), 'utf8')

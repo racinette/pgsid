@@ -65,6 +65,7 @@ export type TypescriptQueryDiagnosticCode =
   | 'parameter-type-shape'
   | 'json-schema-input-unsupported'
   | 'check-before-trigger'
+  | 'expression-unsupported'
 
 export interface TypescriptQueryDiagnostic {
   code: TypescriptQueryDiagnosticCode
@@ -405,7 +406,7 @@ export function renderTypescriptQueryArtifacts(
   }
 }
 
-const synthesizedStatements = (source: string): ts.Statement[] => {
+export const synthesizedStatements = (source: string): ts.Statement[] => {
   if (!source) return []
   const parsed = ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
   const synthesize = (node: ts.Node): void => {
@@ -1518,7 +1519,7 @@ const codecArguments = (codec: TypescriptCodec, direction: 'decode' | 'encode') 
             : []),
         ]
 
-const decodeExpression = (codec: TypescriptCodec, value: ts.Expression): ts.Expression =>
+export const decodeExpression = (codec: TypescriptCodec, value: ts.Expression): ts.Expression =>
   factory.createCallExpression(factory.createIdentifier(codecName(codec, 'decode')), undefined, [
     value,
     ...codecArguments(codec, 'decode'),
@@ -1694,7 +1695,7 @@ export const renderTypescriptQueryHelpers = (validationModuleSpecifier?: string)
       : queryValidationErrorDeclarations()),
   ])
 
-const namedImport = (
+export const namedImport = (
   names: readonly string[],
   module: string,
   typeOnly = false,
@@ -1714,7 +1715,7 @@ const namedImport = (
     undefined,
   )
 
-const objectType = (fields: readonly (readonly [string, ts.TypeNode])[]): ts.TypeNode =>
+export const objectType = (fields: readonly (readonly [string, ts.TypeNode])[]): ts.TypeNode =>
   factory.createTypeLiteralNode(
     fields.map(([name, type]) =>
       factory.createPropertySignature(undefined, propertyName(name), undefined, type),
@@ -1733,11 +1734,11 @@ const withoutNull = (type: ts.TypeNode): ts.TypeNode => {
 }
 
 const words = (name: string): string[] => name.split(/[^A-Za-z0-9]+/u).filter(Boolean)
-const pascalCase = (name: string): string =>
+export const pascalCase = (name: string): string =>
   words(name)
     .map((word) => `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`)
     .join('')
-const camelCase = (name: string): string => {
+export const camelCase = (name: string): string => {
   const pascal = pascalCase(name)
   return `${pascal[0]?.toLowerCase() ?? ''}${pascal.slice(1)}`
 }

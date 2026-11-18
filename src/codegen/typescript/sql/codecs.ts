@@ -966,6 +966,17 @@ export class DriverError extends Error {
   }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError
+// An expression the generated code cannot decide: its value depends on the database or the
+// session, such as the collation's order of texts, or on behaviour the evaluator does not
+// implement. Only the database can then compute it.
+export class UndecidedError extends Error {
+  readonly kind = 'undecided'
+  constructor(readonly reason: 'database' | 'unsupported') {
+    super(reason === 'database' ? 'The value depends on the database or the session' : 'The evaluator does not implement this value')
+    this.name = 'UndecidedError'
+  }
+}
+export type ExpressionError = SqlError | UndecidedError
 export async function queryResult(db: Queryable, sql: string, values: readonly (string | null)[]): Promise<Result<QueryText, SqlError | DriverError>> {
   try {
     return { ok: true, value: await db.queryText(sql, values) }

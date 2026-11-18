@@ -12,6 +12,8 @@ export interface QuerySourceInput {
   path: string
   content: string | Buffer
   routes?: readonly QueryCodegenRoute[]
+  // The file holds expressions the generated code evaluates rather than queries.
+  expressions?: boolean
 }
 
 export interface QueryBatchDiagnostic {
@@ -101,12 +103,14 @@ export async function reconcileQueryBatch(
   for (const input of ordered) {
     const content =
       typeof input.content === 'string' ? input.content : input.content.toString('utf8')
-    const contentHash = hash(content)
+    const expressions = input.expressions === true
+    // The same text parses differently as queries and as expressions.
+    const contentHash = hash(expressions ? `expressions\0${content}` : content)
     let parsed = parseCache[contentHash] ?? previous.parseCache[contentHash]
     if (parsed) {
       stats.cacheHits++
     } else {
-      parsed = await parseSource(content)
+      parsed = await parseSource(content, expressions)
       stats.cacheMisses++
     }
     parseCache[contentHash] = parsed
@@ -117,9 +121,12 @@ export async function reconcileQueryBatch(
   return { state, events: diffQueryBatch(previous, state), stats }
 }
 
-const parseSource = async (content: string): Promise<QueryParseCacheEntry> => {
+const parseSource = async (
+  content: string,
+  expressions: boolean,
+): Promise<QueryParseCacheEntry> => {
   try {
-    return { status: 'success', parsed: await parseQueryFile(content) }
+    return { status: 'success', parsed: await parseQueryFile(content, { expressions }) }
   } catch (error) {
     return {
       status: 'failure',

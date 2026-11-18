@@ -161,6 +161,16 @@ export const queriesCodegenSchema = z
   .strict()
   .default({})
 
+// Expression functions run in the generated code, so a route always names its runtime module.
+export const typescriptExpressionsCodegenSchema = z
+  .object({
+    out: z
+      .record(z.string(), z.object({ types: z.string(), runtime: z.string() }).strict())
+      .default({}),
+  })
+  .strict()
+  .default({})
+
 export const typescriptCodegenSchema = z
   .object({
     driver: z.enum(['pg']).default('pg'),
@@ -170,6 +180,7 @@ export const typescriptCodegenSchema = z
     jsonSchemas: typescriptJsonSchemasSchema,
     schema: schemaCodegenSchema.optional(),
     queries: queriesCodegenSchema,
+    expressions: typescriptExpressionsCodegenSchema,
   })
   .strict()
   .default({})
@@ -210,18 +221,20 @@ export const goMappingsSchema = z
   .strict()
   .default({})
 
+const goOutRoutesSchema = z
+  .record(
+    z.string(),
+    z.union([
+      z.string(),
+      z.object({ outDir: z.string(), importPath: z.string().min(1).optional() }).strict(),
+    ]),
+  )
+  .default({})
+
 export const goQueriesCodegenSchema = z
   .object({
     exclude: z.array(z.string()).default([]),
-    out: z
-      .record(
-        z.string(),
-        z.union([
-          z.string(),
-          z.object({ outDir: z.string(), importPath: z.string().min(1).optional() }).strict(),
-        ]),
-      )
-      .default({}),
+    out: goOutRoutesSchema,
   })
   .strict()
   .default({})
@@ -434,6 +447,8 @@ export const codegenSchema = z
 export const sqlSchema = z
   .object({
     paths: z.array(z.string()).default([]),
+    // Files of expressions the generated code evaluates, never sent to the database.
+    expressions: z.array(z.string()).default([]),
     searchPath: z.array(z.string()).default(['public']),
     typecheck: typecheckSchema,
     analysis: analysisSchema,

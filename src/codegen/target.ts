@@ -16,6 +16,8 @@ export interface CodegenOutput {
 export interface QueryCodegenRoute {
   target: string
   outputs: readonly CodegenOutput[]
+  // Set on the route of an expression file, whose entries render as expression functions.
+  expressions?: true
 }
 
 export interface CodegenArtifact extends CodegenOutput {
@@ -40,6 +42,11 @@ export interface CodegenTarget {
   outputRoots: readonly string[]
   routeQuery(path: string): QueryCodegenRoute | undefined
   renderQueries(
+    analyses: readonly QueryAnalysisItem[],
+    route: QueryCodegenRoute,
+  ): CodegenRenderResult
+  routeExpression?(path: string): QueryCodegenRoute | undefined
+  renderExpressions?(
     analyses: readonly QueryAnalysisItem[],
     route: QueryCodegenRoute,
   ): CodegenRenderResult

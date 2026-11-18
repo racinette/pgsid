@@ -16,7 +16,8 @@ import {
   type WalkOptions,
 } from './query/nullability-walk.js'
 import { extractDeps } from './query/resolver.js'
-import type { DepCatalog, NullabilityCatalog } from './query/types.js'
+import type { DepCatalog, NullabilityCatalog, SubtreeEvaluationCatalog } from './query/types.js'
+import { bindExpressionFunction, type ExpressionFunction } from './query/expression-functions.js'
 import {
   traceStatementValueLineage,
   UnsupportedValueLineageError,
@@ -32,6 +33,7 @@ export type QueryAnalysisDiagnosticCode =
   | 'dependency-error'
   | 'describe-error'
   | 'evaluation-warning'
+  | 'expression-unsupported'
   | 'lineage-error'
   | 'lineage-shape'
   | 'lineage-unsupported'
@@ -53,6 +55,8 @@ export interface QueryAnalysisResult {
   writeLineage?: readonly WriteValueLineage[]
   lineageGate: GateOutcome | null
   dependencies: readonly EntityId[]
+  // The bound form of an expression file's entry, which its generated function evaluates.
+  expressionFunction?: ExpressionFunction
   diagnostics: readonly QueryAnalysisDiagnostic[]
 }
 
@@ -124,7 +128,15 @@ export async function reconcileQueryAnalysis(
       stats.cacheHits++
     } else {
       const result = await analyzeQuery(query, options)
-      entry = { result, resultHash: hash(JSON.stringify(semanticResult(result))) }
+      // Bound expressions hold bigint constants.
+      entry = {
+        result,
+        resultHash: hash(
+          JSON.stringify(semanticResult(result), (_, value: unknown) =>
+            typeof value === 'bigint' ? `${value}n` : value,
+          ),
+        ),
+      }
       stats.cacheMisses++
     }
     cache[cacheKey] = entry
@@ -228,6 +240,22 @@ const analyzeQuery = async (
     )
   }
 
+  let expressionFunction: ExpressionFunction | undefined
+  if (query.definition.command === 'value' && description) {
+    const binding = await bindExpressionFunction(
+      query.definition.stmt,
+      parameterTypes,
+      options.catalog as QueryAnalysisCatalog & SubtreeEvaluationCatalog,
+    )
+    if (binding.kind === 'bound') expressionFunction = binding.function
+    else
+      diagnostics.push({
+        code: 'expression-unsupported',
+        severity: 'error',
+        message: `Expression ${JSON.stringify(query.name)} cannot be evaluated outside the database: ${binding.reason}`,
+      })
+  }
+
   return {
     description,
     contract,
@@ -236,6 +264,7 @@ const analyzeQuery = async (
     ...(writeLineage.length ? { writeLineage } : {}),
     lineageGate,
     dependencies,
+    ...(expressionFunction ? { expressionFunction } : {}),
     diagnostics,
   }
 }
@@ -323,6 +352,7 @@ const semanticResult = (result: QueryAnalysisResult): unknown => ({
   writeLineage: result.writeLineage,
   lineageGate: result.lineageGate,
   dependencies: result.dependencies,
+  expressionFunction: result.expressionFunction,
 })
 
 const diffAnalysis = (

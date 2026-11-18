@@ -10,7 +10,7 @@ import {
   type CheckRustRuntimeTranslation,
 } from '../codegen/shared/check-rust-transpile.js'
 import { builtinMetadata } from '../postgres/builtins/inventory.js'
-import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
+import { bindCatalogValue, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
@@ -25,7 +25,7 @@ export interface ExpressionEvaluator {
   evaluateClosed(root: Node, catalog: NameResolution): Promise<Map<Node, EvalResult>>
 }
 
-type NameResolution = Pick<
+export type NameResolution = Pick<
   SubtreeEvaluationCatalog,
   'resolveTypeName' | 'selectsBuiltinRoutine' | 'valueBindingCatalog'
 >
@@ -65,7 +65,7 @@ const runtimeState = (): RuntimeState =>
 
 // A call PostgreSQL may compute differently at another moment, in another session or over a
 // set of rows has no value the query's text fixes.
-function callsAreImmutable(expression: EvalBoolExpression): boolean {
+export function callsAreImmutable(expression: EvalBoolExpression): boolean {
   let immutable = true
   const visit = (value: unknown): void => {
     if (!immutable || !value || typeof value !== 'object') return
@@ -169,7 +169,7 @@ const nameOf = (names: unknown): string[] | undefined =>
 // A bare type name is looked up along the search path, so it is spelled with the schema of the
 // user type it reaches before the binder, which finds a qualified name exactly, reads it. The
 // tree is copied only when a name changes.
-function qualifiedTypeNames(root: unknown, names: NameResolution): unknown {
+export function qualifiedTypeNames(root: unknown, names: NameResolution): unknown {
   let changed = false
   const visit = (node: unknown): unknown => {
     if (!node || typeof node !== 'object') return node
@@ -200,7 +200,7 @@ function qualifiedTypeNames(root: unknown, names: NameResolution): unknown {
 // the path makes visible, where a user one may win. Each call site is checked with the operand
 // types PostgreSQL selects by: an unknown literal stays unknown, anything else carries its bound
 // type.
-function namesReachBuiltins(
+export function namesReachBuiltins(
   root: unknown,
   names: NameResolution,
   typeOf: (node: unknown, names: NameResolution) => string | null | undefined,
@@ -283,9 +283,13 @@ function namesReachBuiltins(
 
 type Candidate = { node: Node; expression: EvalBoolExpression; type: string }
 
-export function createExpressionEvaluator(): ExpressionEvaluator {
+// Binding over the given columns, and the type PostgreSQL selects routines by for an operand.
+export function valueBinding(columns: readonly CheckColumn[] = []): {
+  bind(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
+  typeOf(node: unknown, names: NameResolution): string | null | undefined
+} {
   const bind = (node: unknown, names: NameResolution) =>
-    bindCatalogValue(qualifiedTypeNames(node, names), [], names.valueBindingCatalog())
+    bindCatalogValue(qualifiedTypeNames(node, names), columns, names.valueBindingCatalog())
   const typeOf = (node: unknown, names: NameResolution): string | null | undefined => {
     // A constant takes the type the parser gives it: a string or NULL stays unknown, an integer
     // is int4, a numeric literal is int8 when it is integral and fits, numeric otherwise.
@@ -310,6 +314,11 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
       return undefined
     }
   }
+  return { bind, typeOf }
+}
+
+export function createExpressionEvaluator(): ExpressionEvaluator {
+  const { bind, typeOf } = valueBinding()
   const bound = (node: Node, names: NameResolution): Candidate | undefined => {
     if (!namesReachBuiltins(node, names, typeOf)) return undefined
     let value: ReturnType<typeof bindCatalogValue>
