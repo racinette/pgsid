@@ -67,7 +67,7 @@ func(db *recordingJSONDB)Exec(ctx context.Context,sql string,arguments ...any)(p
 func TestRawJSONReachesDatabase(t *testing.T){
  db:=&recordingJSONDB{};queries:=New(db)
  document:=documentText(t,"{\\"a\\":9007199254740993,\\"a\\":2}");domainDocument:=schema.NestedDocument(document);kind:="object";source:=document.Text()
- params:=InsertDocumentParams{Document:&document,DomainDocument:&domainDocument,ExpectedKind:&kind,ExpectedSource:&source}
+ params:=InsertDocumentParams{Document:document,DomainDocument:&domainDocument,ExpectedKind:&kind,ExpectedSource:&source}
  if err:=queries.InsertDocument(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=4 || db.arguments[0]!=params.Document || db.arguments[1]!=params.DomainDocument || db.arguments[2]!=params.ExpectedKind || db.arguments[3]!=params.ExpectedSource{t.Fatal("raw JSON parameters changed")}
  document=documentText(t,"[1]");db.failure=errors.New("database JSON input rejection")

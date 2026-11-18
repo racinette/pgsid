@@ -651,6 +651,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     triggerRows,
     rewriteRuleRows,
     partitionBoundRows,
+    userTypeResolution,
   ] = await Promise.all([
     readConstantStorageTypes(pg),
     queryTables(pg),
@@ -719,6 +720,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     queryTriggers(pg),
     queryRewriteRules(pg),
     queryPartitionBounds(pg),
+    queryUserTypeResolution(pg),
   ])
 
   const rangeTypes = await readCatalogRangeTypes(
@@ -1512,6 +1514,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     builtinOperatorVolatilities,
     builtinBtreeStrategies,
     builtinEqualityNegators,
+    userTypeResolution,
   }
 }
 
@@ -2007,6 +2010,30 @@ async function queryBuiltinPolymorphicArraySignatures(pg: PGlite): Promise<Built
      ORDER BY p.proname, 2;`,
   )
   return res.rows.map((r) => ({ name: r.name, args: r.args ?? [], returns: r.returns }))
+}
+
+/**
+ * What PostgreSQL's routine selection reads about every type outside
+ * pg_catalog. See CatalogSnapshot.userTypeResolution.
+ */
+async function queryUserTypeResolution(
+  pg: PGlite,
+): Promise<NonNullable<CatalogSnapshot['userTypeResolution']>> {
+  const res = await pg.query<NonNullable<CatalogSnapshot['userTypeResolution']>[number]>(
+    `SELECT format_type(t.oid, null) AS identity,
+            CASE WHEN t.typtype = 'd' THEN format_type(t.typbasetype, null) END AS base,
+            NULL::text AS element,
+            t.typcategory AS category,
+            t.typispreferred AS preferred
+     FROM pg_type t
+     JOIN pg_namespace n ON n.oid = t.typnamespace
+     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+       AND n.nspname NOT LIKE 'pg\\_temp\\_%'
+       AND n.nspname NOT LIKE 'pg\\_toast\\_temp\\_%'
+       AND NOT (t.typcategory = 'A' AND t.typelem <> 0)
+     ORDER BY 1;`,
+  )
+  return res.rows
 }
 
 /**

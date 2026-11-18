@@ -14,6 +14,9 @@ import {
 } from '../../../src/query/nullability-walk.js'
 import { formatColumnTrace } from '../../../src/query/trace-printer.js'
 import { parseFixtureDirectives } from './fixture-args.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Test driver:
@@ -135,7 +138,7 @@ describe('nullability-walk', () => {
       return withSearchPath(pg, searchPath, async () => {
         if (TRACE) {
           const traced = await inferNullabilityTraced(stmt, catalog, undefined, {
-            evaluate,
+            evaluate: expressionEvaluator,
             resolveColumnTypes,
           })
           expect(traced.length).toBe(expectations.length)
@@ -162,7 +165,10 @@ describe('nullability-walk', () => {
           console.log(`${'═'.repeat(70)}`)
           for (const t of traces) console.log(t)
         } else {
-          const results = await inferNullability(stmt, catalog, { evaluate, resolveColumnTypes })
+          const results = await inferNullability(stmt, catalog, {
+            evaluate: expressionEvaluator,
+            resolveColumnTypes,
+          })
           expect(results.length).toBe(expectations.length)
           for (let i = 0; i < expectations.length; i++) {
             const expected = expectations[i]!

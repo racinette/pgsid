@@ -63,7 +63,7 @@ func (db *recordingSnapshotDB) Exec(ctx context.Context,sql string,arguments ...
 func TestRawParametersReachDatabase(t *testing.T){
  db:=&recordingSnapshotDB{};queries:=New(db)
  var position string="1:9:3,5";var domainPosition schema.NestedSnapshotEdge="1:9:3,5";wire:=[]byte{0}
- params:=InsertSnapshotParams{Position:&position,DomainPosition:&domainPosition,Expected:&wire}
+ params:=InsertSnapshotParams{Position:position,DomainPosition:&domainPosition,Expected:&wire}
  if err:=queries.InsertSnapshot(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=3 || db.arguments[0]!=params.Position || db.arguments[1]!=params.DomainPosition || db.arguments[2]!=params.Expected{t.Fatal("raw snapshot parameters changed")}
  position="invalid";db.failure=errors.New("database snapshot input rejection")

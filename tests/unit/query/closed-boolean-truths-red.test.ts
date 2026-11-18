@@ -3,9 +3,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for CLOSED BOOLEAN SUBEXPRESSIONS — a CHECK literal that is
@@ -101,12 +103,15 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 /** What the engine claims for the first output column of `sql`. */
 async function claim(sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   return cols[0]!.notNull
 }
 
@@ -145,11 +150,9 @@ beforeAll(async () => {
   await pg.exec(DDL)
   await pg.exec(`INSERT INTO plain_rows VALUES (1, 'a'), (2, NULL), (3, 'c')`)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   if (pg && !pg.closed) await pg.close()
 })
 
@@ -291,7 +294,7 @@ describe('closed boolean subexpressions in a statement predicate', () => {
 })
 
 describe('closed boolean subexpressions — the probe budget', () => {
-  it('no probe had to be killed', () => {
-    expect(evaluator.killedSql).toEqual([])
+  it('no evaluation failed', () => {
+    expect(evalWarnings).toEqual([])
   })
 })

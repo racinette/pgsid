@@ -9,7 +9,9 @@ import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { OutputNullability } from '../../../src/query/types.js'
 import { catalogCache, type CatalogFor } from './fixture-catalog.js'
 import { parseFixtureDirectives } from './fixture-args.js'
-import { createKillableEvaluator } from './killable-evaluator.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Wrap invariance — a verdict must not WEAKEN across a semantics-preserving
@@ -103,7 +105,6 @@ describe('wrap invariance (wrappers 1–2: subselect, CTE)', () => {
     const snapshot = await snapshotCatalog(pg)
     await pg.close()
     const catalogFor: CatalogFor = catalogCache(snapshot)
-    const evaluator = await createKillableEvaluator({ schema: schemaSql })
 
     for (const file of readdirSync(FIXTURES_DIR)
       .filter((f) => f.endsWith('.sql') && f !== 'schema.sql')
@@ -137,8 +138,7 @@ describe('wrap invariance (wrappers 1–2: subselect, CTE)', () => {
       ]
 
       const catalog = await catalogFor(directives.searchPath)
-      await evaluator.setSearchPath(directives.searchPath)
-      const options = { evaluate: evaluator.evaluate }
+      const options = { evaluate: expressionEvaluator }
 
       let bare: OutputNullability[]
       try {
@@ -185,7 +185,6 @@ describe('wrap invariance (wrappers 1–2: subselect, CTE)', () => {
         }
       }
     }
-    await evaluator.close()
   }, 600_000)
 
   afterAll(() => {

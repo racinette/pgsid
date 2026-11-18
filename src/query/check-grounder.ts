@@ -44,7 +44,7 @@ import { parseSql } from '../ast.js'
 import {
   evaluateClosedSubtrees,
   type EvalResult,
-  type Evaluate,
+  type ExpressionEvaluator,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
 import {
@@ -377,7 +377,7 @@ export async function groundEnforcedChecks(
 export async function evaluateGroundedChecks(
   checks: readonly GroundedCheck[],
   catalog: GrounderCatalog,
-  evaluate: Evaluate,
+  evaluate: ExpressionEvaluator,
 ): Promise<ReadonlyMap<Node, EvalResult>> {
   if (checks.length === 0) return new Map()
   const root = { List: { items: checks.map((c) => c.body) } } as unknown as Node

@@ -15,10 +15,12 @@ needs a constant evaluator that must match PostgreSQL exactly or produce
 unsound claims.
 
 _New information arrived:_ the premise is dissolved by subtree evaluation —
-closed trees are answered BY PostgreSQL, so nothing is reimplemented and
-nothing can drift. **The ban's actual object, an engine-internal constant
-evaluator, stays banned.** The rungs become charterable one at a time through
-the evaluator and the kernel's atom oracle, per rung, never wholesale.
+closed trees are answered by the evaluator generated code checks constraints
+with, a port of PostgreSQL's own algorithms held against PostgreSQL in every
+target, which reports unknown wherever the database decides. **The ban's
+actual object, a constant evaluator written for the walk, stays banned.** The
+rungs become charterable one at a time through the evaluator and the kernel's
+atom oracle, per rung, never wholesale.
 
 Two boundaries stand: cross-literal ORDER reasoning is a rung of this ladder
 and reopens only through the evaluator; collation-gated literal DISTINCTNESS
@@ -104,21 +106,17 @@ gate is what makes positional joining safe.
 The planner deleting a unique, unreferenced side is a row-count fact, not a
 nullability fact, and it is detectable from the plan itself.
 
-**Grouping clauses and common table expressions in the subtree evaluator.**
-Neither should be re-opened. Grouping is three admissions buying nothing, and
-the paying shape needs a FROM. Consuming a common table expression means
-resolving a NAME, which is the one thing the evaluator is defined by not
-doing. One inside a sublink reads the outer query's columns, making it a
-correlation site rather than an island.
-
-**Ordering beside a limit in a closed body.** The obstacle is not collation
-and no capture lifts it: two numerically equal literals with different
-renderings sort ambiguously, so the same body written two ways answers two
-ways. Sorting both directions and admitting on agreement would work, but
-costs one more mechanism and a round trip per sliced body, for two body
-shapes only, against demand every verification run measures at zero. **DO NOT
-RE-OPEN AS CHEAP: the sizing is the reason it was declined, not an argument
-for taking it.**
+**Evaluating sublink bodies, set-returning row counts and user routines.**
+Dropped when subtree evaluation moved inside the generator. The evaluator
+computes expressions: a sublink's value and a set-returning call's row count
+are a row set's, and a user routine's body is the user's. Answering any of them
+means teaching the evaluator to run queries or user code. Reopens on demand
+measured over real queries, not over the fixture corpus that was written to
+exercise them. Two arguments stand if sublinks are ever ported: ordering beside
+a limit cannot be answered, because two numerically equal literals with
+different renderings sort ambiguously and the same body written two ways
+answers two ways; and consuming a common table expression means resolving a
+NAME in the query's scope, which the evaluator is defined by not doing.
 
 **Claims about a user function's arguments beyond its declared parameter
 types.** A body is not an interface. The channel a schema author uses to GET

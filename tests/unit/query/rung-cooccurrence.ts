@@ -6,7 +6,6 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { inferNullabilityTraced } from '../../../src/query/nullability-walk.js'
 import type { TraceNode } from '../../../src/query/types.js'
 import { catalogCache } from './fixture-catalog.js'
-import { createKillableEvaluator } from './killable-evaluator.js'
 import { extractConcludeRungs, matchRung, type RungPattern } from './rung-extractor.js'
 
 const WALK_SOURCE = new URL('../../../src/query/nullability-walk.ts', import.meta.url)
@@ -95,33 +94,27 @@ async function runCorpus(
 
   const catalogFor = catalogCache(snapshot)
   const catalog = await catalogFor(null)
-  const evaluator = await createKillableEvaluator({ schema: schemaSql })
-  try {
-    await evaluator.setSearchPath(null)
-    for (const { sql } of units) {
-      let statement
-      try {
-        statement = (await parseSql(sql)).stmts?.[0]?.stmt
-      } catch {
-        continue
-      }
-      if (!statement) continue
-
-      const fired = new Set<string>()
-      try {
-        const columns = await inferNullabilityTraced(statement, catalog, undefined, {
-          evaluate: evaluator.evaluate,
-        })
-        for (const column of columns) {
-          if (column.trace) firedIn(patterns, column.trace, fired)
-        }
-      } catch {
-        // A refused statement has no partial trace to count.
-      }
-      addStatement(source, fired)
+  for (const { sql } of units) {
+    let statement
+    try {
+      statement = (await parseSql(sql)).stmts?.[0]?.stmt
+    } catch {
+      continue
     }
-  } finally {
-    await evaluator.close()
+    if (!statement) continue
+
+    const fired = new Set<string>()
+    try {
+      const columns = await inferNullabilityTraced(statement, catalog, undefined, {
+        evaluate: expressionEvaluator,
+      })
+      for (const column of columns) {
+        if (column.trace) firedIn(patterns, column.trace, fired)
+      }
+    } catch {
+      // A refused statement has no partial trace to count.
+    }
+    addStatement(source, fired)
   }
   return source
 }
@@ -163,3 +156,6 @@ export async function measureRungReach({
   return { patterns, worlds: measuredWorlds }
 }
 import { worldPurpose } from './world-purpose.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()

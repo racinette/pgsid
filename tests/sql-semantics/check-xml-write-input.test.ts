@@ -59,10 +59,10 @@ type recordingXmlDB struct { pgsid.DBTX; arguments []any; calls int; failure err
 func(db *recordingXmlDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawXmlAssignment(t *testing.T){
  db:=&recordingXmlDB{};queries:=New(db);raw:="<r/>";expected:="deliberately wrong"
- params:=InsertXmlParams{Xml:&raw,Expected:&expected}
+ params:=InsertXmlParams{Xml:raw,Expected:&expected}
  if err:=queries.InsertXml(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=2||db.arguments[0]!=params.Xml||db.arguments[1]!=params.Expected{t.Fatal("raw xml parameters changed")}
- db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw="<r>";params.Xml=&raw
+ db.failure=&pgconn.PgError{Code:"2200N",Message:"invalid xml"};raw="<r>";params.Xml=raw
  if err:=queries.InsertXml(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestExplicitXmlTextCast(t *testing.T){

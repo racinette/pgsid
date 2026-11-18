@@ -21,16 +21,15 @@
 -- returns `anycompatiblearray`, so nothing ABOVE it could close either, and
 -- the refusal propagated up the whole expression.
 --
--- `gated` is the check still doing its job. `date` is not in the immutable-I/O
--- set — `date_in` reads DateStyle — so the resolved landing fails the same
--- check the declared one used to, and the engine claims nothing. That refusal
--- is necessary rather than shy, and polymorphic-landing-red.test.ts carries
--- the value that proves it: `array_position(ARRAY['2020-01-02'::date],
--- '01/02/2020')` is 1 under MDY and NULL under DMY.
+-- `gated` lands an unknown literal on `date`, whose input reads DateStyle for
+-- an ambiguous spelling: `array_position(ARRAY['2020-01-02'::date],
+-- '01/02/2020')` is 1 under MDY and NULL under DMY. A year-first spelling
+-- reads the same under every DateStyle, so this one is decided, and it finds
+-- nothing.
 SELECT
   array_position(ARRAY['a','b'], 'a')                     AS found,      -- @notNull
   array_position(ARRAY['a','b'], 'z')                     AS missing,    -- @alwaysNull
   array_length(array_remove(ARRAY['a','b'], 'a'), 1)      AS remaining,  -- @notNull
   array_length(array_remove(ARRAY['a'], 'a'), 1)          AS emptied,    -- @alwaysNull
-  array_position(ARRAY['2020-01-02'::date], '2020-01-03') AS gated       -- @nullable
+  array_position(ARRAY['2020-01-02'::date], '2020-01-03') AS gated       -- @alwaysNull
 FROM mesh

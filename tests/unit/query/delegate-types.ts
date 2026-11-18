@@ -1,4 +1,4 @@
-import type { Evaluate } from '../../../src/query/subtree-evaluator.js'
+import type { Evaluate } from './killable-evaluator.js'
 import type { ResolveColumnTypes } from '../../../src/query/types.js'
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for the two remaining BARE-NAME GATES —
@@ -53,8 +56,7 @@ const scenarios: Record<string, Scenario> = {}
 
 async function claim(s: Scenario, sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (q: string) => (await s.pg.query<Record<string, unknown>>(q)).rows[0]
-  const cols = await inferNullability(stmt, s.catalog, { evaluate })
+  const cols = await inferNullability(stmt, s.catalog, { evaluate: expressionEvaluator })
   return cols[0]!.notNull
 }
 

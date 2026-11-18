@@ -377,16 +377,27 @@ export function splitCheckTypescriptRuntime(
 // Splits generated checks alone against the facts of a runtime split. The runtime's top-level
 // names are declared as ambient stubs, so each identifier in the checks resolves by scope to
 // the same declaration as in the whole program, and the checks module renders identically.
+// The runtime's names depend on the facts alone, so their stub file is parsed once per facts.
+const runtimeStubFiles = new WeakMap<CheckTypescriptFacts, ts.SourceFile>()
+function runtimeStubFile(facts: CheckTypescriptFacts): ts.SourceFile {
+  let file = runtimeStubFiles.get(facts)
+  if (!file) {
+    const stubs = runtimeGroups
+      .flatMap((group) => facts.names[group])
+      .map((name) => `declare const ${name}: any;\ntype ${name} = any;`)
+      .join('\n')
+    file = ts.createSourceFile('runtime.d.ts', stubs, ts.ScriptTarget.ES2022, true)
+    runtimeStubFiles.set(facts, file)
+  }
+  return file
+}
+
 export function splitCheckTypescriptChecks(
   generated: string,
   items: readonly Item[],
   facts: CheckTypescriptFacts,
 ): string {
-  const stubs = runtimeGroups
-    .flatMap((group) => facts.names[group])
-    .map((name) => `declare const ${name}: any;\ntype ${name} = any;`)
-    .join('\n')
-  const stubFile = ts.createSourceFile('runtime.d.ts', stubs, ts.ScriptTarget.ES2022, true)
+  const stubFile = runtimeStubFile(facts)
   const source = ts.createSourceFile('check.ts', generated, ts.ScriptTarget.ES2022, true)
   const checker = program([stubFile, source])
   const owners = new Map<string, Group>()

@@ -17,6 +17,9 @@ import {
 } from './fixture-args.js'
 import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
 import { worldPurpose } from './world-purpose.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // The generated corpus can check the soundness of groups the engine emits,
 // but it cannot know that a group disappeared. World fixtures are independent
@@ -114,7 +117,7 @@ for (const world of worldDirs()) {
         await evaluator.setSearchPath(directives.searchPath)
         const contract = await withSearchPath(pg, directives.searchPath, () =>
           inferQueryContract(stmt!, catalog, {
-            evaluate: evaluator.evaluate,
+            evaluate: expressionEvaluator,
             resolveColumnTypes: delegateTypesVia(evaluator.evaluate),
           }),
         )

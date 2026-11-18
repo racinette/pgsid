@@ -4,34 +4,31 @@ import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
-import type { EvalWarning } from '../../../src/query/nullability-walk.js'
+import type { EvalWarning, WalkOptions } from '../../../src/query/nullability-walk.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for the evaluation WARNING channel — FLIPPED 2026-08-23,
 // when the recording wrapper landed (see AGENTS.md, rule 1).
 //
-// A probe that cannot be answered costs the statement PRECISION, never
-// soundness: the round records no answer and the walk falls back to whatever
-// it claimed before evaluation existed. That degradation is already correct
-// and already measured — a rejecting `evaluate` returns `[false]` where a
-// working one returns `[true]`, and nothing throws.
+// An evaluation that fails costs the statement PRECISION, never soundness:
+// the round records no answer and the walk falls back to whatever it claimed
+// before evaluation existed. That degradation is already correct and already
+// measured — a rejecting evaluator returns `[false]` where a working one
+// returns `[true]`, and nothing throws.
 //
-// What is missing is that it happens SILENTLY. A consumer whose evaluator was
-// killed on a timeout gets a less precise contract and no way to know it, so
-// "my types got worse" has no diagnosis. The channel is a sink on
-// WalkOptions, the shape `joinAudit` and `typeSetAudit` already use, so no
-// consumer contract changes and consumers opt in by passing an array.
+// What is missing is that it happens SILENTLY. A consumer whose evaluator
+// broke gets a less precise contract and no way to know it, so "my types got
+// worse" has no diagnosis. The channel is a sink on WalkOptions, the shape
+// `joinAudit` and `typeSetAudit` already use, so no consumer contract changes
+// and consumers opt in by passing an array.
 //
-// A timeout is the case this exists for and is modelled here the way a
-// consumer's killable evaluator surfaces it: `evaluate` rejects. The engine
-// cannot enforce a time bound itself — `src/query` imports no database type,
-// and PGlite ignores `statement_timeout` (measured: set to 400ms, a 1473ms
-// query ran to completion) — so the bound lives in the consumer's callback
-// and the engine's job is only to report that it fired.
+// A broken evaluator is modelled as one whose evaluation rejects. An
+// expression it merely cannot decide is no failure and records nothing.
 //
 // The plain `it` blocks are the BOUNDARY GUARDS: a working evaluator must
-// stay silent, and a killed one must still degrade rather than throw.
+// stay silent, and a broken one must still degrade rather than throw.
 // ---------------------------------------------------------------------------
 
 let pg: PGlite
@@ -60,12 +57,18 @@ afterAll(async () => {
   if (!pg.closed) await pg.close()
 })
 
-const live = async (s: string) => (await pg.query<Record<string, unknown>>(s)).rows[0]
-const killed = async (): Promise<never> => {
-  throw new Error('evaluator terminated after 500ms')
+const live = createExpressionEvaluator()
+const broken: NonNullable<WalkOptions['evaluate']> = {
+  evaluateClosed: async () => {
+    throw new Error('evaluator module failed to load')
+  },
 }
 
-async function contractOf(sql: string, evaluate: typeof live, sink?: EvalWarning[]) {
+async function contractOf(
+  sql: string,
+  evaluate: NonNullable<WalkOptions['evaluate']>,
+  sink?: EvalWarning[],
+) {
   const parsed = await parseSql(sql)
   return inferQueryContract(parsed.stmts![0]!.stmt!, catalog, {
     evaluate,
@@ -74,22 +77,22 @@ async function contractOf(sql: string, evaluate: typeof live, sink?: EvalWarning
 }
 
 describe('evaluation warning channel', () => {
-  it('a killed evaluator is reported, not just absorbed', async () => {
+  it('a broken evaluator is reported, not just absorbed', async () => {
     const sink: EvalWarning[] = []
-    await contractOf(CLOSED_GUARD, killed as never, sink)
+    await contractOf(CLOSED_GUARD, broken, sink)
     expect(sink.length).toBeGreaterThan(0)
   })
 
   it('the warning names the round that went unanswered', async () => {
     const sink: EvalWarning[] = []
-    await contractOf(CLOSED_SRF, killed as never, sink)
-    expect(sink.map((w) => w.round)).toContain('srf-cardinality')
+    await contractOf(CLOSED_GUARD, broken, sink)
+    expect(sink.map((w) => w.round)).toContain('statement-map')
   })
 
   it("the warning carries the evaluator's own reason", async () => {
     const sink: EvalWarning[] = []
-    await contractOf(CLOSED_GUARD, killed as never, sink)
-    expect(sink[0]?.detail).toContain('terminated after 500ms')
+    await contractOf(CLOSED_GUARD, broken, sink)
+    expect(sink[0]?.detail).toContain('failed to load')
   })
 
   // --- Boundary guards: these must not move. --------------------------------
@@ -101,10 +104,10 @@ describe('evaluation warning channel', () => {
     expect(sink).toEqual([])
   })
 
-  it('a killed evaluator degrades rather than throwing', async () => {
+  it('a broken evaluator degrades rather than throwing', async () => {
     // The whole reason this is a WARNING and not an error: the contract is
     // still returned, still sound, only less precise.
-    const c = await contractOf(CLOSED_GUARD, killed as never)
+    const c = await contractOf(CLOSED_GUARD, broken)
     expect(c.outputs[0]!.notNull).toBe(false)
   })
 

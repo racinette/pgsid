@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 describe('conditional write-path inference', () => {
   let pg: PGlite
@@ -76,7 +79,7 @@ describe('conditional write-path inference', () => {
   async function contract(sql: string) {
     const parsed = await parseSql(sql)
     return inferQueryContract(parsed.stmts![0]!.stmt!, catalog, {
-      evaluate: async (statement) => (await pg.query<Record<string, unknown>>(statement)).rows[0],
+      evaluate: expressionEvaluator,
     })
   }
 

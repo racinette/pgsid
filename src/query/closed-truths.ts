@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// Closed truths — the truth value of a CLOSED boolean expression, asked of
-// PostgreSQL rather than matched as a token.
+// Closed truths — the truth value of a CLOSED boolean expression, computed
+// rather than matched as a token.
 //
 // PostgreSQL does NO constant folding on the way into `pg_constraint.conbin`.
 // What it DOES do is coerce an UNKNOWN literal during parse analysis, and the
@@ -18,9 +18,9 @@
 // exactly why `boolLiteral` refused the cast rather than following it.
 //
 // Every one of them is a CLOSED tree, which is the subtree evaluator's whole
-// subject, so the answer is to ask. That is total where matching is partial:
-// the module never learns what `starts_with` means, it learns what PostgreSQL
-// said about this call.
+// subject, so the answer is to evaluate. That is total where matching is
+// partial: the module never learns what `starts_with` means, it learns the
+// value of this call.
 //
 // TWO SOURCES, ONE KEY SPACE. The statement's own closed subtrees are already
 // evaluated by the statement map (consumer 1), so its boolean answers come
@@ -38,16 +38,15 @@
 // COLLECTION IS GATED TO BOOLEAN POSITIONS. A CHECK's maximal closed subtrees
 // include every `'x'::text` operand in it (measured: 28 across the fixture
 // corpus's 49 CHECKs, none of them a truth value), and asking about those
-// would spend probe columns on answers no consumer can read. Only positions
+// would spend evaluation on answers no consumer can read. Only positions
 // where a TRUTH is what gets read are collected — the CHECK root, the arms of
 // a BoolExpr, and a CASE's conditions and results.
 // ---------------------------------------------------------------------------
 
 import type { Node } from 'libpg-query'
 import {
-  collectClosedSubtrees,
   evaluateClosedSubtrees,
-  type Evaluate,
+  type ExpressionEvaluator,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
 import type { NullabilityCatalog } from './types.js'
@@ -175,10 +174,9 @@ function isNullConstant(node: Node): boolean {
 }
 
 /**
- * The closed boolean positions of the statement's tables' CHECK constraints,
- * deduplicated by structural key. A position is kept only when it is closed
- * AND rootable on its own — which is exactly `collectClosedSubtrees` handing
- * the position back rather than descending past it.
+ * The boolean positions of the statement's tables' CHECK constraints,
+ * deduplicated by structural key. Whether a position is closed is the
+ * evaluator's to decide: one it does not answer whole claims nothing.
  */
 export function collectClosedTruthQuestions(
   stmt: Node,
@@ -194,8 +192,6 @@ export function collectClosedTruthQuestions(
     for (const check of checks) {
       for (const position of booleanPositions(check)) {
         if (isNullConstant(position)) continue
-        const collected = collectClosedSubtrees(position, catalog)
-        if (collected.length !== 1 || collected[0] !== position) continue
         const key = truthKey(position)
         if (seen.has(key)) continue
         seen.add(key)
@@ -215,7 +211,7 @@ export function collectClosedTruthQuestions(
 export async function evaluateClosedTruths(
   questions: readonly Node[],
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
-  evaluate: Evaluate,
+  evaluate: ExpressionEvaluator,
 ): Promise<ReadonlyMap<string, boolean>> {
   const out = new Map<string, boolean>()
   if (questions.length === 0) return out

@@ -3,9 +3,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for BOOLEAN LITERALS inside a CHECK expression.
@@ -52,13 +54,16 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 /** What the engine claims for the named column of `lit_check`. */
 async function claim(column: string): Promise<boolean> {
   const sql = `SELECT c.${column} AS v FROM lit_check c`
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   return cols[0]!.notNull
 }
 
@@ -85,11 +90,9 @@ beforeAll(async () => {
   pg = await PGlite.create()
   await pg.exec(DDL)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   if (pg && !pg.closed) await pg.close()
 })
 
@@ -160,7 +163,7 @@ describe('boolean literals in CHECK — boundary guards', () => {
     expect(await claim('z')).toBe(false)
   })
 
-  it('no probe had to be killed', () => {
-    expect(evaluator.killedSql).toEqual([])
+  it('no evaluation failed', () => {
+    expect(evalWarnings).toEqual([])
   })
 })

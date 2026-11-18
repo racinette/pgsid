@@ -9,6 +9,9 @@ import {
   NON_STRICT_OVERLOADS,
 } from '../../../src/query/operators.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // THE OVERLOAD SUBSET RULE, AND WHAT KNOWING ONE OPERAND BUYS
@@ -70,8 +73,7 @@ let catalog: NullabilityCatalog
 /** The engine's claim for the named output column, or the first one. */
 async function claim(sql: string, column?: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (q: string) => (await pg.query<Record<string, unknown>>(q)).rows[0]
-  const cols = await inferNullability(stmt, catalog, { evaluate })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   const col = column ? cols.find((c) => c.name === column) : cols[0]
   if (!col) throw new Error(`no output column ${column ?? '[0]'} in ${sql}`)
   return col.notNull

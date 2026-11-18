@@ -4,7 +4,7 @@ import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator } from './killable-evaluator.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
 const schema = `
   CREATE TABLE text_state (state varchar(1) NOT NULL, amount text,
@@ -18,7 +18,7 @@ const schema = `
     CHECK (CASE WHEN state = 9007199254740993.0 THEN amount IS NULL ELSE amount IS NOT NULL END));
 `
 let pg: PGlite
-let evaluator: Awaited<ReturnType<typeof createKillableEvaluator>>
+const expressionEvaluator = createExpressionEvaluator()
 let catalog: Awaited<ReturnType<typeof buildNullabilityCatalog>>
 const cases = [
   {
@@ -61,11 +61,8 @@ beforeAll(async () => {
     "INSERT INTO rounded_state VALUES (1,NULL); INSERT INTO unicode_state VALUES ('😀',NULL); INSERT INTO exact_state VALUES (9007199254740993,NULL)",
   )
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg))
-  evaluator = await createKillableEvaluator({ schema })
 })
 afterAll(async () => {
-  expect(evaluator.killedSql).toEqual([])
-  await evaluator.close()
   await pg.close()
 })
 
@@ -79,7 +76,7 @@ async function execute(sql: string) {
 }
 async function infer(sql: string, evaluate: boolean) {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  return inferQueryContract(stmt, catalog, evaluate ? { evaluate: evaluator.evaluate } : {})
+  return inferQueryContract(stmt, catalog, evaluate ? { evaluate: expressionEvaluator } : {})
 }
 
 for (const c of cases) {
@@ -154,8 +151,10 @@ it('retains conservative typed evidence when evaluation fails', async () => {
   expect(await execute(sql)).toEqual([{ result: null }])
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
   const result = await inferQueryContract(stmt, catalog, {
-    evaluate: async () => {
-      throw new Error('probe unavailable')
+    evaluate: {
+      evaluateClosed: async () => {
+        throw new Error('probe unavailable')
+      },
     },
   })
   expect(result.outputs[0]).toMatchObject({ notNull: false })
@@ -172,7 +171,7 @@ it.each([null, 'not a valid type spelling'])(
     const result = await inferQueryContract(
       stmt,
       { ...catalog, resolveColumnTypeName: () => type },
-      { evaluate: evaluator.evaluate },
+      { evaluate: expressionEvaluator },
     )
     if (result.outputs[0]?.notNull)
       expect(

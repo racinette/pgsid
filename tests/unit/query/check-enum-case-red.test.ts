@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 const DDL = `
   CREATE TYPE member_state AS ENUM ('active', 'suspended', 'expired');
@@ -35,11 +38,10 @@ afterAll(async () => {
 
 async function notNullFor(state: string, evaluate = true): Promise<boolean> {
   const parsed = await parseSql(`SELECT suspended_on FROM enum_member WHERE state = '${state}'`)
-  const run = async (sql: string) => (await pg.query<Record<string, unknown>>(sql)).rows[0]
   const outputs = await inferNullability(
     parsed.stmts![0]!.stmt!,
     catalog,
-    evaluate ? { evaluate: run } : undefined,
+    evaluate ? { evaluate: expressionEvaluator } : undefined,
   )
   return outputs[0]!.notNull
 }

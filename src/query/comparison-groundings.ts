@@ -26,7 +26,7 @@ import { comparisonKey, scanLitComparisons, type Lit } from './check-entailment.
 import { referencedTables } from './closed-truths.js'
 import {
   evaluateClosedSubtrees,
-  type Evaluate,
+  type ExpressionEvaluator,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
 import type { NullabilityCatalog } from './types.js'
@@ -222,7 +222,7 @@ export async function collectComparisonQuestions(
 export async function evaluateComparisonQuestions(
   questions: readonly { key: string; tree: Node }[],
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
-  evaluate: Evaluate,
+  evaluate: ExpressionEvaluator,
 ): Promise<ReadonlyMap<string, boolean>> {
   const out = new Map<string, boolean>()
   if (questions.length === 0) return out

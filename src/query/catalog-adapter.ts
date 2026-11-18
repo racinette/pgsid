@@ -1,9 +1,5 @@
 import type { Node } from 'libpg-query'
-import type {
-  BuiltinFunctionVolatility,
-  BuiltinOperatorVolatility,
-  CatalogSnapshot,
-} from '../catalog/types.js'
+import type { CatalogSnapshot } from '../catalog/types.js'
 import type {
   BuiltinFunctionSignature,
   BuiltinOperatorSignature,
@@ -24,7 +20,7 @@ import type {
 } from './value-lineage.js'
 import { parseSql } from '../ast.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
-import { collectClosedSubtrees } from './subtree-evaluator.js'
+import { createRoutineSelection } from '../sql-semantics/routine-selection.js'
 import {
   TOTAL_OPERATORS as TOTAL_OPERATOR_NAMES,
   NON_TOTAL_OPERATOR_SIGNATURES,
@@ -1052,19 +1048,10 @@ export async function buildNullabilityCatalog(
     searchPath.some((s) => s === 'pg_catalog' || snapshotSchemas.has(s))
 
   // -------------------------------------------------------------------------
-  // SubtreeEvaluationCatalog — the closure gate's three questions.
-  // Each began as a capture lookup minus a
-  // bare-name collision check, on the argument that the evaluator resolves
-  // no names, so any user object sharing the name must open the subtree.
-  //
-  // Two of the three were retired by measurement (2026-08-20). FUNCTIONS and
-  // OPERATORS answer by SURVIVAL: the user rows join the pool and a candidate
-  // the operand types eliminate costs the builtin nothing.
-  // TYPES have no operands to eliminate
-  // with, so they answer by PATH — pg_catalog is searched first unless the
-  // path names it, which is what `evalUserTypeShadows` reads. What remains
-  // schema-blind is `evalUserFunctionNames`, and only where it still gates
-  // `isImmutableFunction`.
+  // SubtreeEvaluationCatalog — what the expression evaluator asks about the
+  // names a closed expression spells. A routine or operator is selected the
+  // way PostgreSQL selects it, the user rows on the path in the pool beside
+  // pg_catalog's; a type name is looked up along the path.
   // -------------------------------------------------------------------------
 
   const evalUserOperatorNames = new Set(snapshot.operators.map((o) => o.name))
@@ -1081,6 +1068,7 @@ export async function buildNullabilityCatalog(
     ...snapshot.views,
     ...snapshot.materializedViews,
     ...snapshot.sequences,
+    ...snapshot.rangeTypes,
   ]) {
     const existing = evalUserTypeSchemas.get(o.name)
     if (existing) {
@@ -1089,30 +1077,29 @@ export async function buildNullabilityCatalog(
   }
 
   // pg_catalog is searched FIRST unless the path names it explicitly —
-  // measured 2026-08-20 against a `public."date"` table: under
-  // `search_path = public` a bare `date` is pg_catalog's, and under
-  // `search_path = public, pg_catalog` it is the table's rowtype (there
-  // `'2020-01-01'::date` raises "malformed record literal", which is the
-  // shadow being real rather than theoretical). The gate used to assume the
-  // user type always wins, so one table named `line` or `date` or `interval`
-  // — ordinary names in an ordinary schema — cost every datetime and
-  // immutable-I/O fold in the query.
-  //
-  // This makes the engine's `searchPath` option MEAN something for types.
-  // A caller that under-reports the session path gets the builtin's reading
-  // where the session would take the user's — the same contract every other
-  // path-visible resolution here already runs on, not a new hazard.
-  const pgCatalogPathIndex = searchPath.indexOf('pg_catalog')
-  const evalUserTypeShadows = (typeName: string): boolean => {
-    if (pgCatalogPathIndex < 0) return false
-    const schemas = evalUserTypeSchemas.get(typeName)
-    if (schemas === undefined) return false
-    return schemas.some((s) => {
-      const i = searchPath.indexOf(s)
-      return i >= 0 && i < pgCatalogPathIndex
-    })
+  // measured against a `public."date"` table: under `search_path = public` a
+  // bare `date` is pg_catalog's, and under `search_path = public, pg_catalog`
+  // it is the table's rowtype (there `'2020-01-01'::date` raises "malformed
+  // record literal"). A caller that under-reports the session path gets the
+  // builtin's reading where the session would take the user's — the same
+  // contract every other path-visible resolution here runs on.
+  const typePath = searchPath.includes('pg_catalog') ? searchPath : ['pg_catalog', ...searchPath]
+  const resolveTypeName = (name: string): readonly [string, string] | null => {
+    for (const schema of typePath) {
+      if (schema === 'pg_catalog') {
+        if (builtinTypeKinds[name] !== undefined || typeAliases[name] !== undefined) return null
+      } else if (evalUserTypeSchemas.get(name)?.includes(schema)) return [schema, name]
+    }
+    return null
   }
-  const immutableIoTypes = new Set(snapshot.builtinImmutableIoTypes ?? [])
+  const valueCatalog = {
+    enums: snapshot.enums,
+    domains: snapshot.domains,
+    rangeTypes: snapshot.rangeTypes,
+    ...(snapshot.compositeTypeGraph ? { compositeGraph: snapshot.compositeTypeGraph } : {}),
+  }
+  const valueBindingCatalog = () => valueCatalog
+  const { selectsBuiltinRoutine } = createRoutineSelection(snapshot, searchPath)
 
   const btreeStrategies = snapshot.builtinBtreeStrategies ?? {}
   const equalityNegators = new Set(snapshot.builtinEqualityNegators ?? [])
@@ -1120,19 +1107,6 @@ export async function buildNullabilityCatalog(
     evalUserOperatorNames.has(op) ? null : (btreeStrategies[op] ?? null)
   const isEqualityComplement = (op: string): boolean =>
     !evalUserOperatorNames.has(op) && equalityNegators.has(op)
-
-  // `isImmutableFunction` and `isImmutableOperator` lived here and were
-  // DELETED 2026-08-20 as dead code. They asked the closure gate's question
-  // by bare NAME; the evaluator ended up asking it by SIGNATURE instead,
-  // through `closedFunctionTypes` and `closedOperatorTypes`, and these two
-  // were never rewired to anything. Their exemption from the cold-member
-  // census (`EVALUATION_CATALOG_ONLY`) is what kept them invisible.
-  //
-  // `isImmutableIoType` is the surviving sibling and is NOT dead — the
-  // evaluator calls it for an array-element cast. It answers by PATH now,
-  // not by name (see `evalUserTypeShadows`).
-  const isImmutableIoType = (typeName: string): boolean =>
-    !evalUserTypeShadows(typeName) && immutableIoTypes.has(typeName)
 
   // -------------------------------------------------------------------------
   // Coercibility — the elimination rule,
@@ -2114,54 +2088,6 @@ export async function buildNullabilityCatalog(
    * same reason the builtin pool filters on `kind === "f"`: they resolve by
    * rules of their own.
    */
-  /**
-   * The same projection as `userScalarSignatures`, into the shape the SUBTREE
-   * EVALUATOR's pool reads — volatility rather than totality, because the
-   * evaluator's question is whether a value is stable, not whether it exists.
-   * `returns` is the declared rendering and is never consumed for a user row:
-   * a surviving one refuses the fold before consensus reads it.
-   */
-  const userVolatilityRows = (name: string): BuiltinFunctionVolatility[] => {
-    const out: BuiltinFunctionVolatility[] = []
-    for (const f of functionCandidates(undefined, name)) {
-      const inputs = f.args.filter((a) => a.mode === 'in' || a.mode === 'inout')
-      const variadic = f.args.find((a) => a.mode === 'variadic')
-      out.push({
-        name,
-        // The VARIADIC parameter goes INTO args, at the end — the shape the
-        // builtin capture already has, because pg_proc.proargtypes includes
-        // it. The first projection left it out, so a variadic-only user row
-        // carried variadic ≠ null with args = [] and every paramAt-style
-        // consumer indexed args[-1] — measured as a walk CRASH on the regress
-        // corpus's textmultirange (a user multirange constructor,
-        // auto-created by CREATE TYPE ... AS RANGE).
-        args: [...inputs, ...(variadic ? [variadic] : [])].map((a) =>
-          normalizeTypeName(a.typeName),
-        ),
-        returns: f.returnType,
-        volatility: f.volatile === 'immutable' ? 'i' : f.volatile === 'stable' ? 's' : 'v',
-        kind: f.isAggregate ? 'a' : f.isWindow ? 'w' : 'f',
-        returnsSet: f.returnsSet,
-        variadic: variadic ? normalizeTypeName(variadic.typeName) : null,
-        numArgDefaults: inputs.filter((a) => a.hasDefault).length,
-      })
-    }
-    return out
-  }
-
-  /** User operator rows projected into the evaluator's pool shape — the
-   *  operator twin of `userVolatilityRows`. Whole-snapshot, matching the
-   *  gate it replaces: the evaluator resolves no names, so an off-path row
-   *  may only ever add conservatism. */
-  const userOperatorVolatilityRows = (name: string): BuiltinOperatorVolatility[] =>
-    (opByName.get(name) ?? []).map((o) => ({
-      name,
-      leftType: o.leftType === null ? null : normalizeTypeName(o.leftType),
-      rightType: o.rightType === null ? null : normalizeTypeName(o.rightType),
-      returns: normalizeTypeName(o.resultType),
-      volatility: o.volatility,
-    }))
-
   const userScalarSignatures = (
     schema: string | undefined,
     name: string,
@@ -2251,633 +2177,6 @@ export async function buildNullabilityCatalog(
   const resolveBuiltinFunctionShape = (schema: string | undefined, name: string): string | null =>
     schema === undefined || schema === 'pg_catalog' ? (builtinTableFunctions[name] ?? null) : null
 
-  // -------------------------------------------------------------------------
-  // Typed operand tracking — the survivor-level closure gate. The subtree evaluator
-  // threads type SETS bottom-up over the closed grammar and asks, per site,
-  // "may this fold?"; the answer is null (open) or the survivors'
-  // result-type union, which becomes the node's own set. `unknown` is
-  // first-class — always the singleton ["unknown"] — and the landing rules
-  // pinned in param-mechanism.test.ts run before elimination: all-unknown
-  // lands on text, one known operand types the other side for the
-  // exact-match step, a declared parameter types the literal, and every
-  // landing runs the landed type's INPUT function, so it must be
-  // immutable-I/O. Elimination may OVER-KEEP candidates but never
-  // over-drop (`mayCoerceImplicitly` is the reach test, reused as-is);
-  // the verdict is consensus over every survivor, so whichever row
-  // PostgreSQL actually resolves is covered by it.
-  // -------------------------------------------------------------------------
-
-  const fnVolatilities = new Map<string, BuiltinFunctionVolatility[]>()
-  for (const row of snapshot.builtinFunctionVolatilities ?? []) {
-    const existing = fnVolatilities.get(row.name)
-    if (existing) existing.push(row)
-    else fnVolatilities.set(row.name, [row])
-  }
-  const opVolatilities = new Map<string, BuiltinOperatorVolatility[]>()
-  for (const row of snapshot.builtinOperatorVolatilities ?? []) {
-    const existing = opVolatilities.get(row.name)
-    if (existing) existing.push(row)
-    else opVolatilities.set(row.name, [row])
-  }
-
-  /** The immutable-I/O set in format_type spelling: signature rows render
-   *  format names while the capture keys typname. */
-  const immutableIoRendered = new Set([...immutableIoTypes].map((t) => typeAliases[t] ?? t))
-
-  const UNKNOWN_TYPE = 'unknown'
-  const isUnknownOperand = (s: readonly string[]): boolean =>
-    s.length === 1 && s[0] === UNKNOWN_TYPE
-  const singletonOf = (s: readonly string[]): string | null => (s.length === 1 ? s[0]! : null)
-
-  /**
-   * Range-family polymorphics, dropped from every candidate pool: no range
-   * type has immutable I/O and unknown cannot instantiate one (both
-   * pinned), and the base-kind result rule below keeps every closed
-   * operand non-range — so no closed tree can reach such a row.
-   */
-  const RANGE_FAMILY_PARAMS = new Set([
-    'anyrange',
-    'anymultirange',
-    'anycompatiblerange',
-    'anycompatiblemultirange',
-  ])
-
-  /** Result types stay in the base-kind world ('b' covers arrays): a
-   *  pseudo-typed result names no concrete type to thread, and refusing
-   *  range/composite results is what keeps the range-family drop's premise
-   *  true. A SURVIVING POLYMORPHIC result is resolved before it gets here
-   *  (`polymorphicReturn`) — it names a concrete type once the call does. */
-  const isBaseKind = (t: string): boolean => builtinTypeKinds[t] === 'b'
-
-  /**
-   * The polymorphic families a candidate pool can still contain, split by
-   * whether the declared spelling stands for the ELEMENT or for the ARRAY
-   * over it. The range families are dropped from every pool before a
-   * candidate reaches here (`RANGE_FAMILY_PARAMS`).
-   */
-  const POLY_ELEMENT_PARAMS = new Set([
-    'anyelement',
-    'anynonarray',
-    'anyenum',
-    'anycompatible',
-    'anycompatiblenonarray',
-  ])
-  const POLY_ARRAY_PARAMS = new Set(['anyarray', 'anycompatiblearray'])
-  const isPolymorphicParam = (t: string | undefined): boolean =>
-    t !== undefined && (POLY_ELEMENT_PARAMS.has(t) || POLY_ARRAY_PARAMS.has(t))
-
-  /**
-   * The ELEMENT type this row's polymorphic family resolves to for this
-   * call, or null when the call does not determine one.
-   *
-   * Both checks in `survivorConsensus` are about the type a value is
-   * ACTUALLY read at, and both used to read the DECLARED spelling — which
-   * for a polymorphic row is `anycompatible` or `anycompatiblearray`, never
-   * a base type and never in a set of them. So every polymorphic signature
-   * refused on contact with a string literal, and every polymorphic RESULT
-   * refused outright: `array_position(ARRAY['a','b'], 'z')` was open while
-   * `array_position(ARRAY['a','b'], 'z'::text)` folded, which is a
-   * difference in SPELLING, not in volatility.
-   *
-   * The resolution here is deliberately the AGREEMENT case only: every
-   * known operand at a polymorphic position must contribute the same
-   * element type. That is exactly PostgreSQL's rule for the `anyelement`
-   * family (all such arguments must match), and a strict subset of the
-   * `anycompatible` family's (`select_common_type`, whose answer over
-   * identical inputs is that input). Disagreement returns null and the
-   * caller falls back to the pre-existing checks, so this can only ADD.
-   */
-  const polymorphicElement = (
-    params: readonly string[],
-    operands: readonly (readonly string[])[],
-  ): string | null => {
-    let resolved: string | null = null
-    for (let i = 0; i < operands.length; i++) {
-      const param = params[i]
-      if (!isPolymorphicParam(param) || isUnknownOperand(operands[i]!)) continue
-      for (const member of operands[i]!) {
-        let element = member
-        if (POLY_ARRAY_PARAMS.has(param!)) {
-          // An array position fed a scalar contributes nothing to resolve
-          // from, and inventing one is how a landing gets the wrong input
-          // function.
-          if (!member.endsWith('[]')) return null
-          element = member.slice(0, -2)
-        }
-        if (resolved === null) resolved = element
-        else if (resolved !== element) return null
-      }
-    }
-    return resolved
-  }
-
-  /** A declared result spelling with its polymorphic family resolved, or
-   *  unchanged when the call determined nothing (the fallback path, where
-   *  `isBaseKind` refuses it exactly as before). */
-  const polymorphicReturn = (returns: string, element: string | null): string =>
-    element === null
-      ? returns
-      : POLY_ARRAY_PARAMS.has(returns)
-        ? `${element}[]`
-        : POLY_ELEMENT_PARAMS.has(returns)
-          ? element
-          : returns
-
-  /**
-   * May a KNOWN operand rendered `from` cross to declared `to` without
-   * running session-dependent code? Same type: nothing runs. A pseudo-type
-   * parameter binds without a cast. Otherwise the implicit edge must be
-   * binary-coercible or carry an immutable cast function: text → regclass
-   * and the datetime → tz edges are STABLE (captured on the edge), and an
-   * I/O-conversion edge (no function, not binary) runs the endpoint types'
-   * I/O functions.
-   */
-  const cleanImplicitRoute = (from: string, to: string): boolean => {
-    if (from === to) return true
-    if (builtinTypeKinds[to] === 'p') return true
-    if (from.endsWith('[]') && to.endsWith('[]')) {
-      return cleanImplicitRoute(from.slice(0, -2), to.slice(0, -2))
-    }
-    const edge = implicitCastEdges.get(`${from}->${to}`)
-    return edge !== undefined && (edge.binary || edge.volatility === 'i')
-  }
-
-  interface SurvivorRow {
-    volatility: string
-    returns: string
-    /** Declared type at each operand position, in call order. */
-    params: string[]
-  }
-
-  /**
-   * The consensus verdict: null unless EVERY survivor is immutable with a
-   * base-kind result, every unknown operand lands on a concrete
-   * immutable-I/O parameter, and every known operand's implicit route to
-   * its parameter is clean. Returns the survivors' result-type union.
-   */
-  const survivorConsensus = (
-    rows: SurvivorRow[],
-    operands: readonly (readonly string[])[],
-  ): string[] | null => {
-    const returns: string[] = []
-    for (const row of rows) {
-      if (row.volatility !== 'i') return null
-      // Resolving the family says nothing about the FUNCTION's volatility —
-      // `array_to_string(anyarray, text)` is stable and stays refused above.
-      const element = polymorphicElement(row.params, operands)
-      const resolvedReturn = polymorphicReturn(row.returns, element)
-      if (!isBaseKind(resolvedReturn)) return null
-      returns.push(resolvedReturn)
-      for (let i = 0; i < operands.length; i++) {
-        const param = row.params[i]!
-        const operand = operands[i]!
-        if (isUnknownOperand(operand)) {
-          // What the literal is PARSED as. For a polymorphic position that
-          // is the resolved family, and for an array position the ARRAY over
-          // it — `array_in` is stable and no array type is in the set, so
-          // an unknown landing on `anycompatiblearray` still refuses.
-          const landing = !isPolymorphicParam(param)
-            ? param
-            : element === null
-              ? null
-              : POLY_ARRAY_PARAMS.has(param)
-                ? `${element}[]`
-                : element
-          if (landing === null || !immutableIoRendered.has(landing)) return null
-        } else {
-          for (const member of operand) {
-            if (mayCoerceImplicitly(member, param) && !cleanImplicitRoute(member, param)) {
-              return null
-            }
-          }
-        }
-      }
-    }
-    return [...new Set(returns)]
-  }
-
-  const closedOperatorTypes = (
-    name: string,
-    leftTypes: readonly string[] | null,
-    rightTypes: readonly string[],
-  ): string[] | null => {
-    // The user half of the pool — the operator twin of the function merge.
-    // This replaces a bare-name refusal,
-    // `evalUserOperatorNames.has(name)`, which opened every subtree using a
-    // SYMBOL any user operator anywhere happened to share, whatever its
-    // operand types: a `boolean || boolean` on a scheduling schema stopped
-    // `'a' || 'b'` from folding.
-    //
-    // A surviving user row is judged like any other. `survivorConsensus`
-    // demands `volatility === "i"`, which is why `OperatorInfo` carries the
-    // backing function's provolatile: an IMMUTABLE user operator folds and a
-    // STABLE or VOLATILE one does not. Schema-blind for the same reason the
-    // function side is — including a user row can only make the answer more
-    // conservative, never less.
-    const unary = leftTypes === null
-    const pool = [...(opVolatilities.get(name) ?? []), ...userOperatorVolatilityRows(name)].filter(
-      (o) =>
-        (unary ? o.leftType === null : o.leftType !== null && o.rightType !== null) &&
-        !RANGE_FAMILY_PARAMS.has(o.leftType ?? '') &&
-        !RANGE_FAMILY_PARAMS.has(o.rightType ?? ''),
-    )
-    if (pool.length === 0) return null
-
-    const toSurvivor = (o: BuiltinOperatorVolatility): SurvivorRow => ({
-      volatility: o.volatility,
-      returns: o.returns,
-      params: unary ? [o.rightType!] : [o.leftType!, o.rightType!],
-    })
-    const operands = unary ? [rightTypes] : [leftTypes, rightTypes]
-
-    // Exact match is terminal in PostgreSQL's own resolution, entered
-    // under the pinned assumptions: all-unknown lands text ('a' || 'b' is
-    // textcat), one known operand types the other side (5 + '3' is
-    // int4pl). A failed exact check falls through with the unknowns
-    // UNRESOLVED — the assumption exists only at this step.
-    const lUnknown = !unary && isUnknownOperand(leftTypes)
-    const rUnknown = isUnknownOperand(rightTypes)
-    const assumedL = unary
-      ? null
-      : lUnknown
-        ? rUnknown
-          ? 'text'
-          : singletonOf(rightTypes)
-        : singletonOf(leftTypes)
-    const assumedR = rUnknown
-      ? unary || lUnknown
-        ? 'text'
-        : singletonOf(leftTypes!)
-      : singletonOf(rightTypes)
-    if (assumedR !== null && (unary || assumedL !== null)) {
-      const exact = pool.find((o) => o.rightType === assumedR && (unary || o.leftType === assumedL))
-      if (exact) return survivorConsensus([toSurvivor(exact)], operands)
-    }
-
-    const reaches = (s: readonly string[], param: string): boolean =>
-      isUnknownOperand(s) || s.some((m) => mayCoerceImplicitly(m, param))
-    const survivors = pool.filter(
-      (o) => (unary || reaches(leftTypes, o.leftType!)) && reaches(rightTypes, o.rightType!),
-    )
-    if (survivors.length === 0) return null
-    return survivorConsensus(survivors.map(toSurvivor), operands)
-  }
-
-  const closedFunctionTypesOfKind = (
-    name: string,
-    argTypes: readonly (readonly string[])[],
-    wantSet: boolean,
-  ): string[] | null => {
-    // The user half of the pool. This
-    // replaces a bare-name refusal — `evalUserFunctionNames.has(name)` — which
-    // opened every subtree using a name any user function anywhere happened to
-    // share, whatever its arity or argument types.
-    //
-    // A surviving user row is now judged like any other: `survivorConsensus`
-    // demands `volatility === "i"`, a base-kind return and immutable-I/O
-    // parameters, so an IMMUTABLE user function folds and a volatile one does
-    // not. Ruled 2026-08-20: `IMMUTABLE` is taken at its word. PostgreSQL does
-    // not enforce it either — its own planner constant-folds immutable calls
-    // with constant arguments — so trusting the label is the same convention
-    // the database runs on, not a new one. A function that RAISES is already
-    // ordinary here: the batch retries subtrees individually and drops the
-    // raisers.
-    //
-    // Schema-blind on purpose. A `pg_catalog.`-qualified call cannot resolve
-    // to a user row, but the gate does not see the qualifier; including the
-    // user rows there can only make the answer MORE conservative, never less.
-    const userRows = userVolatilityRows(name)
-    const k = argTypes.length
-    const pool = [...(fnVolatilities.get(name) ?? []), ...userRows].filter((r) => {
-      const maxArity = r.args.length
-      const minArity =
-        r.variadic !== null
-          ? Math.max(maxArity - r.numArgDefaults - 1, 0)
-          : maxArity - r.numArgDefaults
-      if (k < minArity || (r.variadic === null && k > maxArity)) return false
-      return (
-        !r.args.some((a) => RANGE_FAMILY_PARAMS.has(a)) &&
-        (r.variadic === null || !RANGE_FAMILY_PARAMS.has(r.variadic))
-      )
-    })
-    if (pool.length === 0) return null
-
-    const paramAt = (r: BuiltinFunctionVolatility, i: number): string =>
-      r.variadic !== null && i >= r.args.length - 1 ? r.variadic : r.args[i]!
-    // A plainly-spelled call can resolve to an aggregate (max(1)) or — for
-    // the expression gate — a set-returning row: the verdict refuses,
-    // never the pool — dropping the row PostgreSQL picks would break the
-    // never-over-drop rule. The sublink-body gate asks the mirror
-    // question, where every survivor must RETURN SET (its `returns` is
-    // then the element type).
-    const kindRows = (rows: BuiltinFunctionVolatility[]): boolean =>
-      rows.every((r) => r.kind === 'f' && r.returnsSet === wantSet)
-    const toSurvivor = (r: BuiltinFunctionVolatility): SurvivorRow => ({
-      volatility: r.volatility,
-      returns: r.returns,
-      params: argTypes.map((_, i) => paramAt(r, i)),
-    })
-
-    // Landing rule 3, "a declared parameter types the literal": a LONE row
-    // exact at every known singleton position is PostgreSQL's own
-    // most-exact-matches selection — terminal by its resolution rules — so
-    // the verdict quantifies over it alone. This is what folds
-    // date_part('day', make_date(…)) beside the coercion-reachable stable
-    // timestamptz row.
-    const exactAtKnowns = pool.filter((r) =>
-      argTypes.every((s, i) => isUnknownOperand(s) || (s.length === 1 && paramAt(r, i) === s[0])),
-    )
-    if (exactAtKnowns.length === 1) {
-      if (!kindRows(exactAtKnowns)) return null
-      return survivorConsensus(exactAtKnowns.map(toSurvivor), argTypes)
-    }
-
-    const survivors = pool.filter((r) =>
-      argTypes.every(
-        (s, i) => isUnknownOperand(s) || s.some((m) => mayCoerceImplicitly(m, paramAt(r, i))),
-      ),
-    )
-    if (survivors.length === 0 || !kindRows(survivors)) return null
-    return survivorConsensus(survivors.map(toSurvivor), argTypes)
-  }
-
-  const closedFunctionTypes = (
-    name: string,
-    argTypes: readonly (readonly string[])[],
-  ): string[] | null => closedFunctionTypesOfKind(name, argTypes, false)
-
-  const closedSetFunctionTypes = (
-    name: string,
-    argTypes: readonly (readonly string[])[],
-  ): string[] | null => closedFunctionTypesOfKind(name, argTypes, true)
-
-  /**
-   * The unification landing for member lists PostgreSQL resolves to a
-   * common type (CASE results, COALESCE/GREATEST/LEAST arguments, array
-   * elements): all-unknown lands on text (pinned); a bare unknown member
-   * beside known ones lands on their common type — always one of the known
-   * members' types — so every member of the known union must be
-   * immutable-I/O for the landing's input function to be safe. Without an
-   * unknown member nothing lands and the union threads as-is (a
-   * cross-category list makes PREPARE raise, which contributes nothing).
-   */
-  const closedCommonTypes = (memberTypes: readonly (readonly string[])[]): string[] | null => {
-    const known = memberTypes.filter((s) => !isUnknownOperand(s))
-    if (known.length === 0) return ['text']
-    const union = [...new Set(known.flat())]
-    if (known.length < memberTypes.length && !union.every((t) => immutableIoRendered.has(t))) {
-      return null
-    }
-    return union
-  }
-
-  /** The closed cast gate with its landing type: the grammar-spelled
-   *  target, admitted and rendered, or null. */
-  // --- First-wave widenings: enums and domains fold under the snapshot contract.
-  // Their I/O is flagged stable for CATALOG-state reasons only — enum_in
-  // reads the value list, domain_in runs the CHECKs — and catalog change is
-  // this engine's re-analysis trigger, not a soundness hazard. Admission is
-  // by UNIQUENESS, not consensus: two same-named enums with opposite orders
-  // answer oppositely as search_path moves (measured 2026-08-12), so a bare
-  // name closes only when exactly one user type carries it and no
-  // pg_catalog spelling collides. Populated at build time below, after
-  // every face member exists; the maps are read at call time.
-  /** bare name → the type-set rendering a closed cast threads (the
-   *  canonical BASE for domains — operators resolve on it, measured —
-   *  and the qualified name for enums, the spelling `kindOfRendered`
-   *  classifies). */
-  const admissibleUserCasts = new Map<string, string>()
-  /** The `result_types` spellings of admissible user types (bare when the
-   *  session resolves them, qualified defensively) — the ROOT gate's side. */
-  const admissibleUserRenderings = new Set<string>()
-
-  const closedCastTargetType = (typeName: string): string | null =>
-    isImmutableIoType(typeName)
-      ? normalizeTypeName(typeName)
-      : (admissibleUserCasts.get(typeName) ?? null)
-
-  /** Design B's family gate: the three names whose casts the evaluator may
-   *  admit by value SHAPE. Family from the ALIAS-normalized
-   *  rendering, so `timestamptz` and `timestamp with time zone` answer
-   *  alike; a user type shadowing the spelling disqualifies it. */
-  const closedDatetimeCastTarget = (
-    typeName: string,
-  ): { family: 'date' | 'timestamp' | 'timestamptz'; rendered: string } | null => {
-    if (evalUserTypeShadows(typeName)) return null
-    const rendered = normalizeTypeName(typeName)
-    const family =
-      rendered === 'date'
-        ? ('date' as const)
-        : rendered === 'timestamp without time zone'
-          ? ('timestamp' as const)
-          : rendered === 'timestamp with time zone'
-            ? ('timestamptz' as const)
-            : null
-    return family === null ? null : { family, rendered }
-  }
-
-  /** May a value RENDERED as `typeName` (format spelling) cross the wire
-   *  to the driver session-independently? Immutable-I/O scalars and arrays
-   *  over them — first-wave admissible user types included (their output
-   *  routes are the base's or the snapshot-pinned labels) — record is
-   *  refused: a collected root's value crosses typoutput, where date_out
-   *  and friends read session state. */
-  const isImmutableIoRendering = (typeName: string): boolean => {
-    const base = typeName.endsWith('[]') ? typeName.slice(0, -2) : typeName
-    return immutableIoRendered.has(base) || admissibleUserRenderings.has(base)
-  }
-
-  /** The same question with the first-wave user admission REMOVED — the
-   *  builtin set, and only it. `isImmutableIoRendering` answers "may this
-   *  value cross the wire", where a user domain's output route is its base's
-   *  and an enum's is a snapshot-pinned label. A cast SOURCE is a different
-   *  question: a cast off a user type runs whatever function the user
-   *  attached, of whatever volatility, and the sweep that admits the cast
-   *  gate swept pg_catalog only. Same discipline the unknown-literal landings
-   *  already keep by reading the builtin set directly. */
-  const isBuiltinImmutableIoRendering = (typeName: string): boolean =>
-    immutableIoRendered.has(typeName.endsWith('[]') ? typeName.slice(0, -2) : typeName)
-
-  // --- First-wave admission, computed here where every face member exists.
-  // Single pass, no fixpoint: a domain whose CHECK casts to a not-yet-
-  // admitted domain stays out, and over-keeping only keeps a cast open —
-  // today's answer. The unknown-literal LANDINGS stay strict on purpose
-  // (they read the builtin set directly): landing 'red' on an enum runs
-  // enum_in, and widening that is not first-wave scope.
-  {
-    const owners = new Map<string, number>()
-    const tally = (name: string): void => {
-      owners.set(name, (owners.get(name) ?? 0) + 1)
-    }
-    for (const e of snapshot.enums) tally(e.name)
-    for (const d of snapshot.domains) tally(d.name)
-    for (const c of snapshot.compositeTypes) tally(c.name)
-    for (const t of snapshot.tables) tally(t.name)
-    for (const v of snapshot.views) tally(v.name)
-    for (const v of snapshot.materializedViews) tally(v.name)
-    for (const s of snapshot.sequences) tally(s.name)
-    const unique = (name: string): boolean =>
-      owners.get(name) === 1 &&
-      builtinTypeKinds[name] === undefined &&
-      typeAliases[name] === undefined
-
-    for (const e of snapshot.enums) {
-      if (!unique(e.name)) continue
-      admissibleUserCasts.set(e.name, `${e.schema}.${e.name}`)
-      admissibleUserRenderings.add(e.name)
-      admissibleUserRenderings.add(`${e.schema}.${e.name}`)
-    }
-
-    // The closure face the domain round consults — enums already admitted,
-    // so an enum-comparing CHECK body closes here.
-    const face: SubtreeEvaluationCatalog = {
-      isImmutableIoType,
-      closedOperatorTypes,
-      closedFunctionTypes,
-      closedSetFunctionTypes,
-      closedCommonTypes,
-      closedCastTargetType,
-      closedDatetimeCastTarget,
-      isImmutableIoRendering,
-      isBuiltinImmutableIoRendering,
-      resolveEnforcedCheckConstraints,
-      resolveColumnCollationDeterministic,
-      resolveColumnCollationIsDefault,
-      btreeStrategyOf,
-      isEqualityComplement,
-    }
-
-    /** The TypeName AST of a base rendering, harvested like the grounder's. */
-    const typeNameCache = new Map<string, unknown | null>()
-    const typeNameAstOf = async (rendered: string): Promise<unknown | null> => {
-      const hit = typeNameCache.get(rendered)
-      if (hit !== undefined) return hit
-      let ast: unknown | null = null
-      try {
-        const parsed = await parseSql(`SELECT NULL::${rendered}`)
-        const target = (
-          (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.['SelectStmt'] as
-            { targetList?: { ResTarget?: { val?: Record<string, unknown> } }[] } | undefined
-        )?.targetList?.[0]?.ResTarget?.val
-        ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
-      } catch {
-        ast = null
-      }
-      typeNameCache.set(rendered, ast)
-      return ast
-    }
-
-    /** VALUE stands for a value of the BASE type: substitute a typed NULL
-     *  and let the ordinary closure gate answer the body. The parser
-     *  case-folds VALUE to a bare ColumnRef 'value' (measured) — and a
-     *  domain-over-domain constraint renders it PRE-CAST,
-     *  `(VALUE)::integer < 100` (measured), so directly under a cast the
-     *  stand-in is a bare NULL: the rendered cast supplies the typing, and
-     *  a cast-wrapped stand-in there would trip the computed-argument
-     *  refusal it deserves to trip. */
-    const substituteValue = (body: unknown, typeName: unknown): unknown => {
-      const isValueRef = (n: unknown): boolean => {
-        const fields = (
-          (n as Record<string, unknown>)?.['ColumnRef'] as { fields?: unknown[] } | undefined
-        )?.fields
-        return (
-          Array.isArray(fields) &&
-          fields.length === 1 &&
-          (fields[0] as { String?: { sval?: string } })?.String?.sval === 'value'
-        )
-      }
-      const bareNull = (): unknown => ({ A_Const: { isnull: true, location: -1 } })
-      const standIn = (): unknown => ({
-        TypeCast: {
-          arg: bareNull(),
-          typeName: structuredClone(typeName),
-          location: -1,
-        },
-      })
-      const clone = structuredClone(body)
-      if (isValueRef(clone)) return standIn()
-      const walk = (n: unknown, castFields: boolean): void => {
-        if (Array.isArray(n)) {
-          n.forEach((child, i) => {
-            if (isValueRef(child)) n[i] = standIn()
-            else walk(child, false)
-          })
-          return
-        }
-        if (!n || typeof n !== 'object') return
-        for (const [key, child] of Object.entries(n as Record<string, unknown>)) {
-          if (isValueRef(child)) {
-            ;(n as Record<string, unknown>)[key] =
-              castFields && key === 'arg' ? bareNull() : standIn()
-          } else {
-            walk(child, key === 'TypeCast')
-          }
-        }
-      }
-      walk(clone, false)
-      return clone
-    }
-
-    /** Closed iff the NullTest wrapper is collected whole — the wrapper
-     *  makes a bare-literal body collectable too. */
-    const bodyClosed = (body: unknown): boolean => {
-      const wrapper = {
-        NullTest: { arg: body, nulltesttype: 'IS_NULL', location: -1 },
-      } as unknown as Node
-      const roots = collectClosedSubtrees(wrapper, face)
-      return roots.length === 1 && roots[0] === wrapper
-    }
-
-    const domainByQualified = new Map<string, (typeof snapshot.domains)[number]>(
-      snapshot.domains.map((d) => [`${d.schema}.${d.name}`, d]),
-    )
-    for (const d of snapshot.domains) {
-      if (!unique(d.name)) continue
-      // The whole chain runs at cast time: nested domains contribute their
-      // own CHECKs, and the canonical base must render immutable-I/O.
-      const chainChecks: { name: string; definition: string }[] = []
-      let cur: (typeof snapshot.domains)[number] | undefined = d
-      let base: string | null = null
-      for (let hops = 0; hops < 32 && cur !== undefined; hops++) {
-        chainChecks.push(...cur.checks)
-        const next = domainByQualified.get(cur.baseTypeName)
-        if (next === undefined) {
-          base = cur.baseTypeName
-          cur = undefined
-        } else {
-          cur = next
-        }
-      }
-      if (base === null || !immutableIoRendered.has(base)) continue
-      const typeName = await typeNameAstOf(base)
-      if (typeName === null) continue
-      let closed = true
-      for (const check of chainChecks) {
-        let body: unknown | undefined
-        try {
-          const parsed = await parseSql(
-            `ALTER DOMAIN _pgsid_dom ADD CONSTRAINT _pgsid_c ${check.definition}`,
-          )
-          body = (
-            (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
-              'AlterDomainStmt'
-            ] as { def?: { Constraint?: { contype?: string; raw_expr?: unknown } } } | undefined
-          )?.def?.Constraint?.raw_expr
-        } catch {
-          body = undefined
-        }
-        if (body === undefined || !bodyClosed(substituteValue(body, typeName))) {
-          closed = false
-          break
-        }
-      }
-      if (!closed) continue
-      admissibleUserCasts.set(d.name, base)
-      admissibleUserRenderings.add(d.name)
-      admissibleUserRenderings.add(`${d.schema}.${d.name}`)
-    }
-  }
-
   return {
     resolveTable,
     resolveFunctions,
@@ -2927,19 +2226,13 @@ export async function buildNullabilityCatalog(
     resolveColumnCollationIsDefault,
     btreeStrategyOf,
     isEqualityComplement,
+    resolveTypeName,
+    valueBindingCatalog,
+    selectsBuiltinRoutine,
     resolveForeignKey,
     resolveForeignKeyTree,
     isStrictBuiltin,
     searchPathResolves,
-    isImmutableIoType,
-    closedOperatorTypes,
-    closedFunctionTypes,
-    closedSetFunctionTypes,
-    closedCommonTypes,
-    closedCastTargetType,
-    closedDatetimeCastTarget,
-    isImmutableIoRendering,
-    isBuiltinImmutableIoRendering,
     isBuiltinFunction,
     isPolymorphicBuiltin,
     resolvePolymorphicArraySignatures,

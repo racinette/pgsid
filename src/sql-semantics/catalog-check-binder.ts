@@ -4684,6 +4684,48 @@ export function bindCatalogCheck(
         }
       }
       const operand = bind(indirection['arg'])
+      // A jsonb subscript fetches through the same path lookup as `#>`, each subscript rendered
+      // as text; it accepts an integer or text subscript and never a slice.
+      if (operand.type === 'pg_catalog.jsonb') {
+        const items = indirection['indirection']
+        if (!Array.isArray(items) || items.length === 0) return unbound()
+        const subscripts: unknown[] = []
+        for (const item of items) {
+          const index = fields(fields(item)?.['A_Indices'])
+          if (!index || index['is_slice'] === true || !index['uidx']) return unbound()
+          const subscript = bind(index['uidx'])
+          const type = boundType(subscript)
+          if (
+            type !== 'pg_catalog.int4' &&
+            type !== 'pg_catalog.text' &&
+            !(
+              type === null &&
+              (subscript.literal?.kind === 'string' || subscript.literal?.kind === 'null')
+            )
+          )
+            return unbound()
+          subscripts.push({
+            TypeCast: {
+              arg: index['uidx'],
+              typeName: {
+                names: [{ String: { sval: 'pg_catalog' } }, { String: { sval: 'text' } }],
+                typemod: -1,
+                location: -1,
+              },
+              location: -1,
+            },
+          })
+        }
+        return bind({
+          A_Expr: {
+            kind: 'AEXPR_OP',
+            name: [{ String: { sval: '#>' } }],
+            lexpr: indirection['arg'],
+            rexpr: { A_ArrayExpr: { elements: subscripts, location: -1 } },
+            location: -1,
+          },
+        })
+      }
       if (!isArrayLikeType(operand.type) || !operand.value) return unbound()
       const items = indirection['indirection']
       if (!Array.isArray(items) || items.length === 0 || items.length > 6) return unbound()

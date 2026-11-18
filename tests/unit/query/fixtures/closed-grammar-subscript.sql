@@ -16,13 +16,10 @@
 -- all. PostgreSQL's own rule decides the result type — ANY slice in the list
 -- gives the ARRAY type, otherwise the ELEMENT type.
 --
--- `unrendered` is the same value as `past_end` with one difference, and it is
--- not about closure at all: every collected subtree goes back out through
--- pgsql-deparser, which drops the parentheses a subscripted ARRAY CONSTRUCTOR
--- needs (`ARRAY['a','b'][5]` — syntax error) while parenthesising a function
--- call correctly. A batch whose render is rejected returns nothing for the
--- WHOLE statement, so the argument kind is gated on what renders rather than
--- tolerated; the measurement is pinned in subtree-evaluator.test.ts.
+-- `unrendered` is the same value as `past_end` over an ARRAY CONSTRUCTOR. It
+-- was refused while closed subtrees were rendered back to SQL, because the
+-- deparser drops the parentheses a subscripted constructor needs; evaluating
+-- the tree itself renders nothing, and the subscript past the end is NULL.
 --
 -- `collated` needs the map rather than the shape: NULLIF is nullable by shape,
 -- and the whole expression is closed because COLLATE names a catalog
@@ -33,6 +30,6 @@ SELECT
   (array_remove(ARRAY['a','b'], 'z'))[1:1] AS sliced,     -- @notNull
   ('{"a": 1}'::jsonb)['a']                 AS present,    -- @notNull
   ('{"a": 1}'::jsonb)['zz']                AS missing,    -- @alwaysNull
-  (ARRAY['a','b'])[5]                      AS unrendered, -- @nullable
+  (ARRAY['a','b'])[5]                      AS unrendered, -- @alwaysNull
   nullif('a'::text COLLATE "C", 'a')       AS collated    -- @alwaysNull
 FROM mesh

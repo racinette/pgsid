@@ -33,6 +33,9 @@ import {
   inferPresenceGroups,
 } from '../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../src/query/types.js'
+import { createExpressionEvaluator } from '../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 /**
  * What counts as "the NULL was rejected" here, for constraint-shaped
@@ -211,9 +214,10 @@ export class ProbeLoop {
       stmt = parsed.stmts![0]!.stmt!
       // Both evaluation consumers run live: the instrument adjudicates the
       // same claims the harnesses pin.
-      const evaluate = async (s: string) =>
-        (await this.pg.query<Record<string, unknown>>(s)).rows[0]
-      const contract = await inferQueryContract(stmt, this.catalog, { paramTypes, evaluate })
+      const contract = await inferQueryContract(stmt, this.catalog, {
+        paramTypes,
+        evaluate: expressionEvaluator,
+      })
       out.engineColumns = contract.outputs.map((o) => ({ name: o.name, notNull: o.notNull }))
       out.groups = contract.outputPresenceGroups.map((g) => ({
         columns: [...g.columns],
@@ -223,10 +227,13 @@ export class ProbeLoop {
       out.paramRejectionSets = contract.paramRejectionSets.map((s) => [...s])
       alwaysRaisesClaimed = contract.alwaysRaises
       // Parity: the traced walk must reach the same columns and groups.
-      const plain = await inferNullability(stmt, this.catalog, { paramTypes, evaluate })
+      const plain = await inferNullability(stmt, this.catalog, {
+        paramTypes,
+        evaluate: expressionEvaluator,
+      })
       const traced = await inferNullabilityTraced(stmt, this.catalog, undefined, {
         paramTypes,
-        evaluate,
+        evaluate: expressionEvaluator,
       })
       out.traced = traced.map((c) => ({
         name: c.name,

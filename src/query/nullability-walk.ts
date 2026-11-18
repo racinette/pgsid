@@ -12,11 +12,10 @@ import { collectComparisonQuestions, evaluateComparisonQuestions } from './compa
 import { collectClosedTruthQuestions, evaluateClosedTruths, truthKey } from './closed-truths.js'
 import {
   evaluateClosedSubtrees,
-  type Evaluate,
+  type ExpressionEvaluator,
   type EvalResult,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
-import { collectSrfCardinalityQuestions, evaluateSrfCardinalities } from './srf-cardinality.js'
 import {
   writtenColumnConstants,
   writtenGuardTruths,
@@ -107,48 +106,41 @@ const MAX_SETOP_DEPTH = 64
 
 /**
  * The walk's optional inputs. `paramTypes` is tier 0 (see the engine field's
- * doc); `evaluate` switches on the STATEMENT MAP consumer: the statement's
- * maximal closed subtrees run through PostgreSQL before the walk starts, and
- * the walk consults the answers as data — the engine itself stays
- * synchronous. No `evaluate` → no evaluation claims, everything else
+ * doc); `evaluate` switches on the evaluation consumers: the statement's
+ * maximal closed subtrees are computed by the expression evaluator before the
+ * walk starts, and the walk consults the answers as data — the engine itself
+ * stays synchronous. No `evaluate` → no evaluation claims, everything else
  * identical. Passing it
  * requires a catalog built by the adapter, which carries the
  * `SubtreeEvaluationCatalog` face beside the walk's own.
  */
 /**
- * One pre-walk probe that could not be answered.
+ * One pre-walk evaluation that failed outright.
  *
- * A probe going unanswered costs the statement PRECISION and never soundness:
+ * A failed evaluation costs the statement PRECISION and never soundness:
  * the round records nothing and the walk falls back to what it claimed before
  * evaluation existed. The reason this is reported at all is that the
- * degradation is otherwise SILENT — a consumer whose evaluator was killed on a
- * timeout gets a weaker contract with no way to diagnose it.
+ * degradation is otherwise SILENT — a consumer whose evaluator broke gets a
+ * weaker contract with no way to diagnose it.
  *
  * Not an error, and deliberately not on `QueryContract`: a consumer that does
  * not pass a sink pays no bookkeeping and gets the identical answer.
  */
 export interface EvalWarning {
   /** Which pre-walk round lost its answer. */
-  round: 'statement-map' | 'comparison-groundings' | 'srf-cardinality' | 'closed-truths'
-  /** What the evaluator said — a kill, a timeout, or a raise from the probe. */
+  round: 'statement-map' | 'check-grounder' | 'comparison-groundings' | 'closed-truths'
+  /** What the evaluator raised. */
   detail: string
 }
 
 export interface WalkOptions {
   paramTypes?: readonly string[]
-  evaluate?: Evaluate
+  evaluate?: ExpressionEvaluator
   materializedViews?: MaterializedViewNullabilityPolicy
   /**
-   * Sink for probes the evaluator could not answer (see `EvalWarning`) — the
-   * same opt-in shape as `joinAudit` and `typeSetAudit`, so the consumer
-   * contract is unchanged and absence costs nothing.
-   *
-   * The engine cannot enforce a TIME bound on `evaluate` itself: `src/query`
-   * imports no database type by charter, and `statement_timeout` does not fire
-   * under PGlite (measured — set to 400ms, a 1473ms query ran to completion),
-   * so a bound has to be a kill from outside the thread running it. That makes
-   * the bound the consumer's to own and this channel the engine's half of the
-   * bargain: it reports that one fired.
+   * Sink for evaluations that failed (see `EvalWarning`) — the same opt-in
+   * shape as `joinAudit` and `typeSetAudit`, so the consumer contract is
+   * unchanged and absence costs nothing.
    */
   evalWarnings?: EvalWarning[]
   /**
@@ -192,42 +184,40 @@ export interface MaterializedViewNullabilityPolicy {
 }
 
 /**
- * The consumer's `evaluate`, wrapped so a failed probe is RECORDED on its way
- * past — then rethrown unchanged, because every round's own degradation is
- * already correct and must keep running.
- *
- * Wrapping the callback rather than threading a sink through the three rounds
- * is what keeps this to one place. Each round already absorbs failures deep
- * inside its own module (`evaluateClosedSubtrees` degrades a raising batch to
- * per-subtree probes, `evaluateSrfCardinalities` does the same per call), and
- * a sink threaded to each of those sites would have to be plumbed through
- * `subtree-evaluator.ts` and `comparison-groundings.ts` to reach them. The
- * boundary the failure actually crosses is this callback, and it has the SQL
- * in hand.
- *
- * Only FAILURES are recorded. A probe that answers and is then refused on the
- * merits — a count over `SUBLINK_SRF_ROW_CAP`, a non-boolean comparison — is
- * an ordinary conservative outcome the rounds are designed around, not
- * something a consumer needs to hear about.
+ * The consumer's evaluator, wrapped so a failed evaluation is RECORDED on its
+ * way past — then rethrown unchanged, because every round's own degradation is
+ * already correct and must keep running. Only failures are recorded: an
+ * expression the evaluator cannot decide is an ordinary conservative outcome.
  */
 function recordingEvaluate(
-  evaluate: Evaluate,
+  evaluator: ExpressionEvaluator,
   round: EvalWarning['round'],
   sink: EvalWarning[] | undefined,
-): Evaluate {
-  if (!sink) return evaluate
-  return async (sql) => {
-    try {
-      return await evaluate(sql)
-    } catch (e) {
-      sink.push({ round, detail: e instanceof Error ? e.message : String(e) })
-      throw e
+): ExpressionEvaluator {
+  if (!sink) return evaluator
+  const recorded =
+    <T extends unknown[], R>(run: (...args: T) => Promise<R>) =>
+    async (...args: T): Promise<R> => {
+      try {
+        return await run(...args)
+      } catch (e) {
+        sink.push({ round, detail: e instanceof Error ? e.message : String(e) })
+        throw e
+      }
     }
+  return {
+    evaluateClosed: recorded(
+      (root: Node, catalog: Parameters<ExpressionEvaluator['evaluateClosed']>[1]) =>
+        evaluator.evaluateClosed(root, catalog),
+    ),
   }
 }
 
 /** `options.evaluate` under this round's recorder, or undefined without one. */
-function evalWith(round: EvalWarning['round'], options?: WalkOptions): Evaluate | undefined {
+function evalWith(
+  round: EvalWarning['round'],
+  options?: WalkOptions,
+): ExpressionEvaluator | undefined {
   return options?.evaluate
     ? recordingEvaluate(options.evaluate, round, options.evalWarnings)
     : undefined
@@ -242,7 +232,7 @@ interface StatementEvaluation {
 async function statementEvaluation(
   stmt: Node,
   catalog: NullabilityCatalog,
-  evaluate: Evaluate | undefined,
+  evaluate: ExpressionEvaluator | undefined,
 ): Promise<StatementEvaluation | undefined> {
   if (!evaluate) return undefined
   // Every adapter product carries the face (WalkOptions documents the
@@ -261,27 +251,12 @@ async function statementEvaluation(
   return { expressions: map, written: await evaluateWrittenConstants(stmt, face, evaluate) }
 }
 
-/** The padding bound's pre-walk round (srf-cardinality.ts): how many rows
- *  each CLOSED set-returning call emits, answered by running it. Same shape
- *  as the two rounds beside it — one async step, answers as data. */
-async function srfCardinalities(
-  stmt: Node,
-  catalog: NullabilityCatalog,
-  evaluate: Evaluate | undefined,
-): Promise<ReadonlyMap<object, number> | undefined> {
-  if (!evaluate) return undefined
-  const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-  const questions = collectSrfCardinalityQuestions(stmt, face)
-  if (questions.length === 0) return undefined
-  return evaluateSrfCardinalities(questions, evaluate)
-}
-
 /** The entailment consumer's pre-walk round (comparison-groundings.ts):
  *  same shape as `statementEvaluation`, one async step, answers as data. */
 async function comparisonGroundings(
   stmt: Node,
   catalog: NullabilityCatalog,
-  evaluate: Evaluate | undefined,
+  evaluate: ExpressionEvaluator | undefined,
   written?: WrittenConstantMaps,
 ): Promise<ReadonlyMap<string, boolean> | undefined> {
   if (!evaluate) return undefined
@@ -322,7 +297,7 @@ async function comparisonGroundings(
 async function closedTruths(
   stmt: Node,
   catalog: NullabilityCatalog,
-  evaluate: Evaluate | undefined,
+  evaluate: ExpressionEvaluator | undefined,
   evaluation: ReadonlyMap<Node, EvalResult> | undefined,
 ): Promise<ReadonlyMap<string, boolean> | undefined> {
   if (!evaluate) return undefined
@@ -373,7 +348,6 @@ async function delegatedTypes(
     undefined,
     undefined,
     undefined,
-    undefined,
     options.materializedViews,
   )
   probe.typeSetAuditSink = readings
@@ -401,7 +375,6 @@ export async function inferNullability(
     evalWith('comparison-groundings', options),
     evaluation?.written,
   )
-  const cardinalities = await srfCardinalities(stmt, catalog, evalWith('srf-cardinality', options))
   const delegated = await delegatedTypes(stmt, catalog, options)
   const truths = await closedTruths(
     stmt,
@@ -416,7 +389,6 @@ export async function inferNullability(
     options?.paramTypes,
     evaluation,
     comparisons,
-    cardinalities,
     delegated,
     truths,
     options?.materializedViews,
@@ -503,11 +475,12 @@ export async function inferQueryContract(
   // the collector as data. Same catalog-face requirement as `evaluate`
   // documents; no evaluator → no E claims, everything else identical.
   let mechanismE: MechanismEClaims | undefined
-  if (options?.evaluate) {
+  const grounderEvaluate = evalWith('check-grounder', options)
+  if (grounderEvaluate) {
     const grounderCatalog = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
     const grounded = await groundEnforcedChecks(stmt, grounderCatalog)
     if (grounded.length > 0) {
-      const answers = await evaluateGroundedChecks(grounded, grounderCatalog, options.evaluate)
+      const answers = await evaluateGroundedChecks(grounded, grounderCatalog, grounderEvaluate)
       mechanismE = groundedCheckClaims(grounded, answers, catalog)
     }
   }
@@ -518,7 +491,6 @@ export async function inferQueryContract(
     evalWith('comparison-groundings', options),
     evaluation?.written,
   )
-  const cardinalities = await srfCardinalities(stmt, catalog, evalWith('srf-cardinality', options))
   const delegated = await delegatedTypes(stmt, catalog, options)
   const truths = await closedTruths(
     stmt,
@@ -533,7 +505,6 @@ export async function inferQueryContract(
     options?.paramTypes,
     evaluation,
     comparisons,
-    cardinalities,
     delegated,
     truths,
     options?.materializedViews,
@@ -574,7 +545,6 @@ export function inferPresenceGroups(
     undefined,
     undefined,
     undefined,
-    undefined,
     options?.materializedViews,
   )
   if (traced) engine.runTraced(stmt)
@@ -601,7 +571,6 @@ export async function inferNullabilityTraced(
     evalWith('comparison-groundings', options),
     evaluation?.written,
   )
-  const cardinalities = await srfCardinalities(stmt, catalog, evalWith('srf-cardinality', options))
   const delegated = await delegatedTypes(stmt, catalog, options)
   const truths = await closedTruths(
     stmt,
@@ -616,7 +585,6 @@ export async function inferNullabilityTraced(
     options?.paramTypes,
     evaluation,
     comparisons,
-    cardinalities,
     delegated,
     truths,
     options?.materializedViews,
@@ -1483,13 +1451,6 @@ class NullabilityEngine {
   private readonly comparisons: ReadonlyMap<string, boolean> | undefined
 
   /**
-   * How many rows each CLOSED set-returning call emits, keyed by node
-   * identity — `srf-cardinality.ts`, read only by `armRowBounds`. Undefined
-   * without `evaluate`, and the padding bound then answers exactly as before.
-   */
-  private readonly cardinalities: ReadonlyMap<object, number> | undefined
-
-  /**
    * What PostgreSQL resolved an operand to, keyed by node identity
    * Read at the
    * head of `operandTypeSetOf`, ahead of the symbolic reading, and only ever
@@ -1517,7 +1478,6 @@ class NullabilityEngine {
     paramTypes?: readonly string[],
     evaluation?: StatementEvaluation,
     comparisons?: ReadonlyMap<string, boolean>,
-    cardinalities?: ReadonlyMap<object, number>,
     delegatedTypes?: ReadonlyMap<unknown, string>,
     closedTruths?: ReadonlyMap<string, boolean>,
     materializedViews?: MaterializedViewNullabilityPolicy,
@@ -1529,7 +1489,6 @@ class NullabilityEngine {
     this.evaluation = evaluation?.expressions
     this.writtenConstants = evaluation?.written
     this.comparisons = comparisons
-    this.cardinalities = cardinalities
     this.delegatedTypes = delegatedTypes
     this.closedTruths = closedTruths
     this.materializedViews = materializedViews
@@ -1805,21 +1764,6 @@ class NullabilityEngine {
 
   private armRowBounds(fc: FuncCall, depth: number): RowBounds {
     if (!this.isSetReturningCall(fc)) return { min: 1, max: 1 }
-
-    // A CLOSED call was RUN before the walk, and the count PostgreSQL gave is
-    // exact in both directions — the one source of a bound that is neither a
-    // shape rule nor an estimate. `jsonb_path_query('[1]'::jsonb, '$[*]')` is
-    // one row and there is no arithmetic on constants that says so; counting
-    // a jsonpath match is PostgreSQL's job.
-    //
-    // The map is keyed by node identity and holds only calls the evaluator's
-    // own closure gate admitted, whose volatility half is what makes this
-    // sound: a STABLE call's count at analysis time promises nothing about
-    // its count at execution time, and the padding turns this number into a
-    // notNull claim. Absent the evaluator the map is undefined and every
-    // reading below is what it always was.
-    const counted = this.cardinalities?.get(fc as unknown as object)
-    if (counted !== undefined) return { min: counted, max: counted }
 
     const name = this.funcName(fc)
     const schema = this.funcSchema(fc)

@@ -20,7 +20,9 @@
 -- the same rule and is still NULL, because what the row CONTAINS is the AND
 -- across branches — a guaranteed row is not a guaranteed value. And the last
 -- two are the rejected operators at identical shape: same constants, one
--- keyword different, zero rows, NULL.
+-- keyword different, zero rows, NULL. All three are always NULL, and none is
+-- claimed so: a sublink body is a query, which the expression evaluator does
+-- not compute.
 SELECT
   p.id                                            AS product_id,       -- @notNull
 
@@ -33,19 +35,14 @@ SELECT
   -- deduplication that makes UNION lossy leaves exactly the one row.
   (SELECT 7::bigint UNION SELECT 7::bigint)       AS union_agreeing,   -- @notNull
 
-  -- Same rule, same guaranteed row, and NULL anyway. This read @nullable
-  -- until 2026-08-24, with a note saying the alwaysNull channel needed both
-  -- branches to claim it — true of the SYMBOLIC channel, and beside the point
-  -- for a body with no relation in it. The whole sublink is a closed subtree,
-  -- the statement map already held its NULL, and the channel simply was not
-  -- reading the map in that direction. The three below flipped with it.
-  (SELECT NULL::bigint UNION SELECT NULL::bigint) AS union_null_both,  -- @alwaysNull
+  -- Same rule, same guaranteed row, and NULL anyway.
+  (SELECT NULL::bigint UNION SELECT NULL::bigint) AS union_null_both,  -- @nullable
 
   -- EXCEPT deletes the row it was given.
-  (SELECT 7::bigint EXCEPT SELECT 7::bigint)      AS except_empties,   -- @alwaysNull
+  (SELECT 7::bigint EXCEPT SELECT 7::bigint)      AS except_empties,   -- @nullable
 
   -- INTERSECT keeps only what both branches hold, which here is nothing.
-  (SELECT 7::bigint INTERSECT SELECT 8::bigint)   AS intersect_empties, -- @alwaysNull
+  (SELECT 7::bigint INTERSECT SELECT 8::bigint)   AS intersect_empties, -- @nullable
 
   -- LIMIT sits on the set-operation node and takes the row back off after
   -- the union produced it. The branch still guarantees its row; the node

@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // GRADUATED 2026-08-25 — predicate-aware GENERATED columns, "transitive
@@ -75,8 +78,7 @@ afterAll(async () => {
 
 async function verdict(sql: string): Promise<'notNull' | 'alwaysNull' | 'nullable'> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (s: string) => (await pg.query<Record<string, unknown>>(s)).rows[0]
-  const cols = await inferNullability(stmt, catalog, { evaluate })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   const c = cols[0]!
   return c.notNull ? 'notNull' : c.alwaysNull ? 'alwaysNull' : 'nullable'
 }

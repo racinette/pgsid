@@ -123,7 +123,7 @@ func(db *recordingJSONBDB)Exec(ctx context.Context,sql string,arguments ...any)(
 func TestRawJSONBReachesDatabase(t *testing.T){
  db:=&recordingJSONBDB{};queries:=New(db)
  raw:=documentText(t,${JSON.stringify('{"a":9007199254740993,"a":2}')});domain:=schema.RetainedDocument(raw);kind:="object";source:="deliberately wrong"
- params:=InsertDocumentParams{Document:&raw,DomainDocument:&domain,ExpectedKind:&kind,ExpectedSource:&source}
+ params:=InsertDocumentParams{Document:raw,DomainDocument:&domain,ExpectedKind:&kind,ExpectedSource:&source}
  if err:=queries.InsertDocument(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=4||db.arguments[0]!=params.Document||db.arguments[1]!=params.DomainDocument||db.arguments[2]!=params.ExpectedKind||db.arguments[3]!=params.ExpectedSource{t.Fatal("raw JSONB parameters changed")}
  db.failure=&pgconn.PgError{Code:"22P02",Message:"invalid JSONB input"};raw=documentText(t,"[1]")

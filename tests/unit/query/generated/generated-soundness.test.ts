@@ -26,6 +26,9 @@ import {
   generateQueries,
   type GeneratedQuery,
 } from './generator.js'
+import { createExpressionEvaluator } from '../../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Generated-query soundness: the engine vs PostgreSQL over the enumerated
@@ -354,7 +357,7 @@ describe('generated-query soundness (engine vs PostgreSQL)', () => {
 
       try {
         record.claimed = await inferNullability(stmt, catalog, {
-          evaluate: delegationEvaluate,
+          evaluate: expressionEvaluator,
           // Type-resolution delegation, ON since 2026-08-24. It shipped wired
           // into the walk and switched off in every suite that adjudicates
           // against PostgreSQL; this corpus is where it meets rows in bulk.

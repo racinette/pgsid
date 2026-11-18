@@ -1226,6 +1226,16 @@ export interface CatalogSnapshot {
    * ENVIRONMENT, not schema, exactly like `builtinStrictFunctions`.
    */
   builtinEqualityNegators: string[]
+  /**
+   * Every type outside pg_catalog except arrays, with what PostgreSQL's
+   * routine selection reads of it: the domain's base, the category and the
+   * preferred flag. Types render as `format_type` does under an empty search
+   * path, so a user type is always schema-qualified. Absent from snapshots
+   * taken before it was captured, which resolve no user routine at all.
+   *
+   * Read by the expression evaluator's overload check, never by the diff.
+   */
+  userTypeResolution?: RangeCallResolution['types']
 }
 
 // ---------------------------------------------------------------------------

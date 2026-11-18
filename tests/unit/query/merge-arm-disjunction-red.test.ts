@@ -3,9 +3,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for a MERGE arm's OWN condition.
@@ -52,12 +54,15 @@ const ROWS = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 /** The engine's claims, by output column name. */
 async function claims(sql: string): Promise<Record<string, boolean>> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   return Object.fromEntries(cols.map((c) => [c.name, c.notNull]))
 }
 
@@ -80,11 +85,9 @@ beforeAll(async () => {
   pg = await PGlite.create()
   await pg.exec(DDL)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   await pg?.close()
 })
 

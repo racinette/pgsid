@@ -18,17 +18,10 @@ are text; `nullability-soundness.test.ts` and `fixture-args.ts` hand that text
 to PGlite verbatim and reference no deparser. A deparser defect cannot make a
 static fixture wrong.
 
-It IS on two paths:
-
-- **The generated corpus** (`docs/query-generator.md`) constructs ASTs,
-  deparses them, and re-parses the text so the engine and PostgreSQL analyse
-  one identical string. Everything below is a construct the generator must not
-  request, or must request only behind an expected-node check.
-- **The subtree evaluator** (`src/query/subtree-evaluator.ts`) renders
-  `SELECT (subtree) AS e0, …` for closed subtrees, and DOES run over static
-  fixtures. Its allowlist is what keeps the defects below out of its way —
-  a window call is refused outright (`f.over !== undefined`), so no frame
-  bound is ever inside a closed subtree.
+It IS on the generated corpus's path (`docs/query-generator.md`), which
+constructs ASTs, deparses them, and re-parses the text so the engine and
+PostgreSQL analyse one identical string. Everything below is a construct the
+generator must not request, or must request only behind an expected-node check.
 
 `tests/unit/query/deparser-roundtrip.test.ts` measures the whole fixture
 corpus against the deparser and pins the outcome per fixture. The corpus is
@@ -184,14 +177,6 @@ constructor-shaped kinds. `(ROW(1,2))[1]` renders with parentheses and
 PostgreSQL rejects it anyway — records are not subscriptable, so that one is
 not a deparser defect.
 
-This is a GATE, not a note. The subtree evaluator renders every collected
-subtree through `deparseSelect`, and a batch whose render is rejected returns
-NOTHING for the whole statement — one unrenderable subtree would cost every
-other answer in the same query. `subtree-evaluator.ts` therefore admits
-`A_Indirection` only over the three argument kinds above
-(`SUBSCRIPTABLE_ARG_TAGS`), and `closed-grammar-subscript.sql` carries both
-sides of the split. Remove the gate when the upstream issue lands.
-
 ### Every SQL/JSON expression node is unhandled (2026-08-24)
 
 Measured as one blocker rather than seven: `deparseSync` throws
@@ -201,11 +186,8 @@ Measured as one blocker rather than seven: `deparseSync` throws
 `JSON_VALUE`, `JSON_QUERY` and `JSON_EXISTS` alike. `JsonTable` (issue B
 below) is the same family seen from the FROM side.
 
-Each of those expressions answers a definite value from all-literal arguments
-(measured in `closed-grammar-red.test.ts`), so the closed grammar could admit
-every one of them and is blocked on this alone. That makes filing the
-missing-feature issue below the single action that unblocks seven node kinds
-at once — which is a better reason to send it than tidiness.
+The generated corpus cannot request any of these kinds until the issue below
+is resolved.
 
 ## Bug report — drafted, not filed
 

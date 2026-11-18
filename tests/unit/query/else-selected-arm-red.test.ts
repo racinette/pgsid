@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for an ELSE-SELECTED generated CASE arm (register item 2a).
@@ -97,7 +100,7 @@ let catalog: NullabilityCatalog
 async function claim(sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
   const cols = await inferNullability(stmt, catalog, {
-    evaluate: async (q) => (await pg.query<Record<string, unknown>>(q)).rows[0],
+    evaluate: expressionEvaluator,
   })
   return cols[0]!.notNull
 }

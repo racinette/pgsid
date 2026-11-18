@@ -3,9 +3,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for a POLYMORPHIC LANDING, under typed operand tracking.
@@ -55,13 +57,16 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 type Claim = 'notNull' | 'alwaysNull' | 'nullable'
 
 async function claim(sql: string): Promise<Claim> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   const c = cols[0]!
   return c.notNull ? 'notNull' : c.alwaysNull ? 'alwaysNull' : 'nullable'
 }
@@ -77,13 +82,23 @@ beforeAll(async () => {
   await pg.exec(`INSERT INTO rows_t VALUES (1, 'a'), (2, NULL), (3, 'c')`)
   await pg.exec(`INSERT INTO guarded VALUES (1, 'x'), (2, 'y')`)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   if (pg && !pg.closed) await pg.close()
 })
+
+/** Whether the evaluator answers the first target-list expression whole. */
+async function answersWhole(expr: string): Promise<boolean> {
+  const stmt = (await parseSql(`SELECT ${expr} AS v`)).stmts![0]!.stmt!
+  const val = (stmt as { SelectStmt: { targetList: { ResTarget: { val: unknown } }[] } }).SelectStmt
+    .targetList[0]!.ResTarget.val
+  const answers = await expressionEvaluator.evaluateClosed(
+    stmt,
+    catalog as NullabilityCatalog & SubtreeEvaluationCatalog,
+  )
+  return answers.has(val as never)
+}
 
 describe('a polymorphic landing — the premise', () => {
   it('the signatures really are polymorphic, immutable, and shaped as claimed', async () => {
@@ -114,18 +129,12 @@ describe('a polymorphic landing — the premise', () => {
     ])
   })
 
-  it('the closure face folds or refuses by whether an argument was SPELLED', () => {
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    // FLIPPED: the first was null until the landing learned to resolve.
-    expect(face.closedFunctionTypes('array_position', [['text[]'], ['unknown']])).toEqual([
-      'integer',
-    ])
-    // The control that was never in doubt, and must not move.
-    expect(face.closedFunctionTypes('array_position', [['text[]'], ['text']])).toEqual(['integer'])
-    // A polymorphic RESULT threads as the resolved type, not as the pseudo
-    // spelling — `anycompatiblearray` over `text[]` inputs is `text[]`.
-    expect(face.closedFunctionTypes('array_remove', [['text[]'], ['text']])).toEqual(['text[]'])
-    expect(face.closedFunctionTypes('array_append', [['text[]'], ['unknown']])).toEqual(['text[]'])
+  it('a call folds whether or not an argument was SPELLED with its type', async () => {
+    expect(await answersWhole("array_position(ARRAY['a','b'], 'a')")).toBe(true)
+    expect(await answersWhole("array_position(ARRAY['a','b'], 'a'::text)")).toBe(true)
+    // A polymorphic RESULT is the resolved type, so a call above it folds too.
+    expect(await answersWhole("array_remove(ARRAY['a','b'], 'b')")).toBe(true)
+    expect(await answersWhole("array_append(ARRAY['a'], 'b')")).toBe(true)
   })
 })
 
@@ -234,50 +243,45 @@ describe('a polymorphic landing — the leak the check is for', () => {
     await pg.exec(`SET DateStyle = 'ISO, MDY'`)
   })
 
-  it('the face refuses it at the type level too', () => {
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    // `date` is not in the immutable-I/O set — `date_in` is stable — so the
-    // resolved landing fails the same check the declared one used to.
-    expect(face.closedFunctionTypes('array_position', [['date[]'], ['unknown']])).toBeNull()
-    // A KNOWN date operand still folds: nothing is landed, nothing is parsed.
-    expect(face.closedFunctionTypes('array_position', [['date[]'], ['date']])).toEqual(['integer'])
+  it('the evaluator refuses the ambiguous landing, and folds a known date', async () => {
+    // '01/02/2020' parses by DateStyle, which no setting here declares.
+    expect(await answersWhole("array_position(ARRAY['2020-01-02'::date], '01/02/2020')")).toBe(
+      false,
+    )
+    // A KNOWN date operand parses nothing ambiguous.
+    expect(
+      await answersWhole("array_position(ARRAY['2020-01-02'::date], '2020-01-02'::date)"),
+    ).toBe(true)
   })
 })
 
 describe('a polymorphic landing — boundary guards', () => {
-  it('a STABLE function through a polymorphic parameter stays refused', () => {
+  it('a STABLE function through a polymorphic parameter stays refused', async () => {
     // `array_to_string(anyarray, text)` is provolatile 's'. Resolving the
     // family says nothing about the function's own volatility, and this is
     // the row that keeps the two questions apart.
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    expect(face.closedFunctionTypes('array_to_string', [['text[]'], ['text']])).toBeNull()
-    expect(face.closedFunctionTypes('array_to_string', [['text[]'], ['unknown']])).toBeNull()
+    expect(await answersWhole("array_to_string(ARRAY['a','b'], ','::text)")).toBe(false)
+    expect(await answersWhole("array_to_string(ARRAY['a','b'], ',')")).toBe(false)
   })
 
   it("operands that do NOT agree keep exactly today's answer", async () => {
-    // `integer[]` beside `bigint` resolves through select_common_type, which
-    // this landing deliberately does not model — it requires agreement. The
-    // fallback is the pre-existing path, so nothing that folded stops folding.
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    expect(face.closedFunctionTypes('array_position', [['integer[]'], ['bigint']])).toEqual([
-      'integer',
-    ])
+    // `integer[]` beside `bigint` resolves through select_common_type to
+    // bigint, and the call folds like any other.
+    expect(await answersWhole('array_position(ARRAY[1,2], 3::bigint)')).toBe(true)
     const sql = 'SELECT array_position(ARRAY[1,2], 3::bigint) AS v FROM rows_t'
     expect((await witness(sql)).anyNull).toBe(true)
     expect(await claim(sql)).toBe('alwaysNull')
   })
 
-  it('a polymorphic array operand that is not an array rendering resolves nothing', () => {
-    // Defensive: `anycompatiblearray` fed a scalar set cannot contribute an
-    // element type, and a landing with no contribution must refuse rather
-    // than invent one.
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    expect(face.closedFunctionTypes('array_position', [['text'], ['unknown']])).toBeNull()
+  it('a polymorphic array parameter fed a scalar resolves nothing', async () => {
+    // `anycompatiblearray` fed a scalar cannot contribute an element type,
+    // and PostgreSQL finds no function; nothing may be invented.
+    expect(await answersWhole("array_position('a'::text, 'a')")).toBe(false)
   })
 })
 
 describe('a polymorphic landing — the probe budget', () => {
-  it('no probe had to be killed', () => {
-    expect(evaluator.killedSql).toEqual([])
+  it('no evaluation failed', () => {
+    expect(evalWarnings).toEqual([])
   })
 })

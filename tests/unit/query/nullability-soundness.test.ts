@@ -13,6 +13,9 @@ import { createKillableEvaluator } from './killable-evaluator.js'
 import { delegateTypesVia } from './delegate-types.js'
 import { bindParams, parseFixtureDirectives, type FixtureBinding } from './fixture-args.js'
 import { hasStatements, loadDataStates, type DataState } from './fixture-data/states.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Executable soundness check, and the coverage measurement that makes it mean
@@ -212,7 +215,7 @@ describe('nullability soundness (engine vs PostgreSQL)', () => {
       // Same analysis mode as the fixture suite: the statement map runs live,
       // so the claims the oracle adjudicates are the claims the pins assert.
       const claimed = await inferNullability(parsed.stmts![0]!.stmt!, catalog, {
-        evaluate: evaluator.evaluate,
+        evaluate: expressionEvaluator,
         evalWarnings,
         // Type-resolution delegation. It shipped wired into the walk
         // and switched off in every suite that adjudicates against PostgreSQL,

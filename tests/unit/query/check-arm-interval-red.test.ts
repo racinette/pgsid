@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // RED SUITE (graduated): selecting a CHECK's CASE arm by interval
@@ -69,8 +72,7 @@ afterAll(async () => {
 
 async function verdict(sql: string): Promise<'notNull' | 'nullable'> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (s: string) => (await pg.query<Record<string, unknown>>(s)).rows[0]
-  const cols = await inferNullability(stmt, catalog, { evaluate })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   return cols[0]!.notNull ? 'notNull' : 'nullable'
 }
 
@@ -90,11 +92,11 @@ describe('CHECK-CASE arm selection by interval containment', () => {
     expect(await verdict('SELECT o FROM cai WHERE a >= 3')).toBe('notNull')
   })
 
-  it('default-collation text rides the same containment', async () => {
-    // The kernel already anchors text order to the session's default
-    // collation (check-interval-text-default.sql); the same identity is what
-    // entitles arm selection here.
-    expect(await verdict("SELECT o FROM cais WHERE s >= 'p'")).toBe('notNull')
+  it('GUARD: default-collation text does not ride the containment', async () => {
+    // Every conforming row takes the arm, but selecting it needs 'p' vs 'm'
+    // to order under the database's default collation, which the analysis
+    // does not know.
+    expect(await verdict("SELECT o FROM cais WHERE s >= 'p'")).toBe('nullable')
   })
 
   it('guard: an OVERLAPPING interval proves nothing', async () => {

@@ -6,10 +6,9 @@ import { builtinModules } from 'node:module'
 // ---------------------------------------------------------------------------
 // The package manifest, censused against what `src/` actually imports.
 //
-// Found 2026-08-24: `pgsql-deparser` was a devDependency, and three modules
-// under `src/` imported it at RUNTIME — `subtree-evaluator.ts`,
-// `srf-cardinality.ts`, `type-delegation.ts`. Anyone installing this package
-// and calling the engine would have got a missing module.
+// Found 2026-08-24: `pgsql-deparser` was a devDependency, and modules under
+// `src/` imported it at RUNTIME. Anyone installing this package and calling
+// the engine would have got a missing module.
 //
 // It survived for the same reason everything else at that boundary survives:
 // nothing consumes `src/`. `tsup` builds `src/index.ts`, which does not exist;
@@ -133,14 +132,10 @@ describe('runtime dependencies', () => {
     ).toEqual([])
   })
 
-  it('`pgsql-deparser` in particular, since three modules need it', () => {
+  it('`pgsql-deparser` in particular, since a runtime module needs it', () => {
     // The finding this census was written for, pinned by name so a revert is
     // a named failure rather than a count.
-    expect(bySource.get('pgsql-deparser')?.sort()).toEqual([
-      'src/query/srf-cardinality.ts',
-      'src/query/subtree-evaluator.ts',
-      'src/query/type-delegation.ts',
-    ])
+    expect(bySource.get('pgsql-deparser')?.sort()).toEqual(['src/query/type-delegation.ts'])
     expect(dependencies['pgsql-deparser']).toBeDefined()
     expect(devDependencies['pgsql-deparser']).toBeUndefined()
   })

@@ -347,10 +347,38 @@ function typescriptRuntime(
   )
 }
 
+// The runtime items a checks module reaches: everything it names, then everything those name,
+// so a module translated against declarations alone carries only the ones it uses.
+function reachedItems<T extends object>(items: readonly T[], roots: readonly unknown[]): T[] {
+  const named = new Map<string, T[]>()
+  for (const item of items) {
+    const name = (item as { name?: unknown }).name
+    if (typeof name !== 'string') continue
+    const group = named.get(name)
+    if (group) group.push(item)
+    else named.set(name, [item])
+  }
+  const reached = new Set<T>()
+  const queue: unknown[] = [...roots]
+  while (queue.length) {
+    const value = queue.pop()
+    if (typeof value === 'string') {
+      for (const item of named.get(value) ?? [])
+        if (!reached.has(item)) {
+          reached.add(item)
+          queue.push(item)
+        }
+    } else if (Array.isArray(value)) queue.push(...value)
+    else if (value && typeof value === 'object') queue.push(...Object.values(value))
+  }
+  return items.filter((item) => reached.has(item))
+}
+
 function typescriptChecks(
   source: CheckRustSource,
   runtime: TypescriptRuntimeTranslation,
   schemaImportPath: string,
+  reachedOnly = false,
 ): CheckRustFileParts {
   const modules = source.modules.filter((module) => module.name === 'checks')
   const checks = JSON.parse(
@@ -359,8 +387,12 @@ function typescriptChecks(
       checkRustAsset('check-rust-parser.wasm'),
     ),
   ) as Parameters<typeof transpile>[0]
-  const items = [...runtime.items, ...checks.items]
-  const options = { ...checkValueOptions(items), split: true, schemaImportPath }
+  const all = [...runtime.items, ...checks.items]
+  const options = { ...checkValueOptions(all), split: true, schemaImportPath }
+  // The option lists name runtime types the transpiler checks, so they are reached too.
+  const items = reachedOnly
+    ? [...reachedItems(runtime.items, [...checks.items, options]), ...checks.items]
+    : all
   const typescript = splitCheckTypescriptChecks(
     transpile(
       { schemaVersion: 1, items },
@@ -441,6 +473,28 @@ function goChecks(
     ...runtime.go,
     checks: sourceNotices({ schemaVersion: 1, modules }, 'checks') + go.checks,
   }
+}
+
+// The TypeScript half alone: a runtime translated once, and checks translated against it.
+export function translateCheckRustTypescriptRuntime(
+  source: CheckRustSource,
+  schemaImportPath = 'checkrust/pg_catalog',
+): TypescriptRuntimeTranslation {
+  return translateTypescriptRuntime(parseCheckRustRuntime(source, schemaImportPath))
+}
+
+export function translateCheckRustTypescriptChecks(
+  source: CheckRustSource,
+  runtime: Pick<CheckRustRuntimeTranslation, 'items' | 'parserFacts' | 'typescriptFacts'>,
+  schemaImportPath = 'checkrust/pg_catalog',
+  reachedOnly = true,
+): string {
+  return typescriptChecks(
+    source,
+    { ...runtime, modules: [], typescript: {} as CheckRustFileParts },
+    schemaImportPath,
+    reachedOnly,
+  ).checks
 }
 
 export function translateCheckRustRuntime(

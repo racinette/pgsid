@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 let pg: PGlite
 let catalog: NullabilityCatalog
@@ -67,8 +70,7 @@ afterAll(async () => {
 
 async function contract(sql: string) {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (query: string) => (await pg.query<Record<string, unknown>>(query)).rows[0]
-  return inferQueryContract(stmt, catalog, { evaluate })
+  return inferQueryContract(stmt, catalog, { evaluate: expressionEvaluator })
 }
 
 async function execute(sql: string): Promise<Record<string, unknown>[]> {

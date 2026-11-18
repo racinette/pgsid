@@ -1,0 +1,423 @@
+import { gunzipSync } from 'node:zlib'
+import ts from 'typescript'
+import type { Node } from 'libpg-query'
+import { checkRustAsset, checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
+import { checkRustValueEntryName } from '../codegen/shared/check-rust-names.js'
+import { prepareCheckRustValueGroup } from '../codegen/shared/check-rust-source.js'
+import {
+  translateCheckRustTypescriptChecks,
+  typescriptRuntimeName,
+  type CheckRustRuntimeTranslation,
+} from '../codegen/shared/check-rust-transpile.js'
+import { builtinMetadata } from '../postgres/builtins/inventory.js'
+import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
+import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { EvalResult } from './subtree-evaluator.js'
+import type { SubtreeEvaluationCatalog } from './types.js'
+
+// Closed expressions computed by the CHECK evaluator inside the generator. An expression yields
+// an answer only when it binds, every name it spells reaches the pg_catalog object the binder
+// chose, every call it makes is an immutable plain function, and the evaluator computes a value
+// or NULL with no setting declared; anything it cannot decide that way yields none, which every
+// consumer reads as no knowledge.
+export interface ExpressionEvaluator {
+  // Every outermost subtree under the root that names nothing and binds, evaluated at once.
+  evaluateClosed(root: Node, catalog: NameResolution): Promise<Map<Node, EvalResult>>
+}
+
+type NameResolution = Pick<
+  SubtreeEvaluationCatalog,
+  'resolveTypeName' | 'selectsBuiltinRoutine' | 'valueBindingCatalog'
+>
+
+// Nodes that read a column, a parameter, a relation or a query's rows: a subtree holding one
+// has no value of its own.
+const openTags = new Set([
+  'ColumnRef',
+  'ParamRef',
+  'SubLink',
+  'RangeVar',
+  'RangeFunction',
+  'RangeSubselect',
+  'RangeTableFunc',
+  'JoinExpr',
+  'WithClause',
+  'CommonTableExpr',
+  'GroupingFunc',
+  'SetToDefault',
+  'CurrentOfExpr',
+])
+
+const tagOf = (node: object): string | undefined => {
+  const keys = Object.keys(node)
+  return keys.length === 1 && /^[A-Z]/u.test(keys[0]!) ? keys[0] : undefined
+}
+
+type RuntimeState = Pick<CheckRustRuntimeTranslation, 'items' | 'parserFacts' | 'typescriptFacts'>
+type EvaluatedValue = { kind: string; value?: unknown }
+type ArrayData = { elements: { kind: string; value?: unknown }[] }
+
+let runtime: RuntimeState | undefined
+const runtimeState = (): RuntimeState =>
+  (runtime ??= JSON.parse(
+    gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
+  ) as RuntimeState)
+
+// A call PostgreSQL may compute differently at another moment, in another session or over a
+// set of rows has no value the query's text fixes.
+function callsAreImmutable(expression: EvalBoolExpression): boolean {
+  let immutable = true
+  const visit = (value: unknown): void => {
+    if (!immutable || !value || typeof value !== 'object') return
+    if (Array.isArray(value)) return value.forEach(visit)
+    const signature = (value as { signature?: unknown }).signature
+    if (typeof signature === 'string') {
+      try {
+        const item = builtinMetadata(signature)
+        const called = item.kind === 'operator' ? builtinMetadata(item.implementation) : item
+        if (called.kind !== 'function' || called.volatility !== 'i' || called.returnsSet)
+          immutable = false
+      } catch {
+        immutable = false
+      }
+    }
+    Object.values(value).forEach(visit)
+  }
+  visit(expression)
+  return immutable
+}
+
+// Relative imports of the runtime resolve to the packaged runtime files, so an evaluator module
+// loads from memory without being written anywhere.
+function linkedJavascript(typescript: string): string {
+  const base = checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')
+  const link: ts.TransformerFactory<ts.SourceFile> = (context) => (file) =>
+    ts.visitEachChild(
+      file,
+      (node) => {
+        const specifier =
+          (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+          node.moduleSpecifier &&
+          ts.isStringLiteral(node.moduleSpecifier) &&
+          node.moduleSpecifier.text.startsWith('./')
+            ? context.factory.createStringLiteral(
+                new URL(`../${node.moduleSpecifier.text}`, base).href,
+              )
+            : undefined
+        if (!specifier) return node
+        return ts.isImportDeclaration(node)
+          ? context.factory.updateImportDeclaration(
+              node,
+              node.modifiers,
+              node.importClause,
+              specifier,
+              node.attributes,
+            )
+          : context.factory.updateExportDeclaration(
+              node as ts.ExportDeclaration,
+              (node as ts.ExportDeclaration).modifiers,
+              (node as ts.ExportDeclaration).isTypeOnly,
+              (node as ts.ExportDeclaration).exportClause,
+              specifier,
+              (node as ts.ExportDeclaration).attributes,
+            )
+      },
+      context,
+    )
+  return ts.transpileModule(typescript, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    transformers: { before: [link] },
+  }).outputText
+}
+
+// Whether each element is known to be present: NULL, and an element whose state the evaluator
+// did not decide, both count as absent.
+function arrayPresence(data: ArrayData): unknown[] {
+  return data.elements.map((element) =>
+    element.kind === 'Array'
+      ? arrayPresence(element.value as ArrayData)
+      : ['Null', 'Unknown', 'Unimplemented', 'Error'].includes(element.kind)
+        ? null
+        : true,
+  )
+}
+
+function answer(result: EvaluatedValue, type: string): EvalResult | undefined {
+  if (result.kind === 'Null') return { isNull: true, value: null, type }
+  if (result.kind === 'NonNull') return { isNull: false, value: undefined, type }
+  if (result.kind !== 'Value') return undefined
+  const value =
+    type.startsWith('array:') && result.value && typeof result.value === 'object'
+      ? arrayPresence(result.value as ArrayData)
+      : result.value
+  return { isNull: false, value, type }
+}
+
+// A range test compares its operand with each bound through the ordering operators.
+const betweenKinds = new Set([
+  'AEXPR_BETWEEN',
+  'AEXPR_NOT_BETWEEN',
+  'AEXPR_BETWEEN_SYM',
+  'AEXPR_NOT_BETWEEN_SYM',
+])
+
+const nameOf = (names: unknown): string[] | undefined =>
+  Array.isArray(names)
+    ? names.map((part) => (part as { String?: { sval?: string } }).String?.sval ?? '')
+    : undefined
+
+// A bare type name is looked up along the search path, so it is spelled with the schema of the
+// user type it reaches before the binder, which finds a qualified name exactly, reads it. The
+// tree is copied only when a name changes.
+function qualifiedTypeNames(root: unknown, names: NameResolution): unknown {
+  let changed = false
+  const visit = (node: unknown): unknown => {
+    if (!node || typeof node !== 'object') return node
+    if (Array.isArray(node)) return node.map(visit)
+    const copy: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(node)) {
+      const spelled =
+        key === 'TypeName' || key === 'typeName'
+          ? nameOf((child as { names?: unknown } | undefined)?.names)
+          : undefined
+      const reached = spelled?.length === 1 ? names.resolveTypeName(spelled[0]!) : null
+      if (reached) {
+        changed = true
+        copy[key] = {
+          ...(child as object),
+          names: reached.map((part) => ({ String: { sval: part } })),
+        }
+      } else copy[key] = visit(child)
+    }
+    return copy
+  }
+  const qualified = visit(root)
+  return changed ? qualified : root
+}
+
+// The binder resolves routines and operators against pg_catalog alone and refuses a name
+// qualified with any other schema. A bare routine or operator is selected among every candidate
+// the path makes visible, where a user one may win. Each call site is checked with the operand
+// types PostgreSQL selects by: an unknown literal stays unknown, anything else carries its bound
+// type.
+function namesReachBuiltins(
+  root: unknown,
+  names: NameResolution,
+  typeOf: (node: unknown, names: NameResolution) => string | null | undefined,
+): boolean {
+  const routine = (
+    kind: 'function' | 'operator',
+    name: readonly string[] | undefined,
+    operands: readonly unknown[] | null,
+    explicitVariadic = false,
+  ): boolean => {
+    if (!name || name.length !== 1) return true
+    if (names.selectsBuiltinRoutine(kind, name[0]!, null, explicitVariadic)) return true
+    const types = operands?.map((operand) => typeOf(operand, names))
+    return names.selectsBuiltinRoutine(
+      kind,
+      name[0]!,
+      types && types.every((type) => type !== undefined) ? (types as (string | null)[]) : null,
+      explicitVariadic,
+    )
+  }
+  const visit = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object') return true
+    if (Array.isArray(node)) return node.every(visit)
+    const fields = node as Record<string, Record<string, unknown> | undefined>
+    const call = fields['FuncCall']
+    // An explicit VARIADIC spread changes which candidates match, and the binder does not
+    // model it.
+    if (call?.['func_variadic'] === true) return false
+    if (call) {
+      const args = (call['args'] as unknown[] | undefined) ?? []
+      const named = args.some((arg) => (arg as Record<string, unknown>)['NamedArgExpr'])
+      if (
+        !routine(
+          'function',
+          nameOf(call['funcname']),
+          named ? null : args,
+          call['func_variadic'] === true,
+        )
+      )
+        return false
+    }
+    const expression = fields['A_Expr']
+    if (expression) {
+      const kind = expression['kind'],
+        name = nameOf(expression['name']),
+        left = expression['lexpr'],
+        right = expression['rexpr']
+      const pair = (operator: readonly string[] | undefined, a: unknown, b: unknown) =>
+        routine('operator', operator, a === undefined ? [b] : [a, b])
+      if (
+        kind === 'AEXPR_OP' ||
+        kind === 'AEXPR_LIKE' ||
+        kind === 'AEXPR_ILIKE' ||
+        kind === 'AEXPR_SIMILAR'
+      ) {
+        if (!pair(name, left, right)) return false
+      } else if (
+        kind === 'AEXPR_DISTINCT' ||
+        kind === 'AEXPR_NOT_DISTINCT' ||
+        kind === 'AEXPR_NULLIF'
+      ) {
+        if (!pair(['='], left, right)) return false
+      } else if (betweenKinds.has(kind as string)) {
+        const bounds = (right as { List?: { items?: unknown[] } } | undefined)?.List?.items ?? []
+        for (const bound of bounds)
+          for (const operator of ['<', '<=', '>', '>='])
+            if (!pair([operator], left, bound)) return false
+      } else if (!routine('operator', name, null)) return false
+    }
+    const conditional = fields['CaseExpr']
+    if (conditional?.['arg']) {
+      const whens = (conditional['args'] as { CaseWhen?: { expr?: unknown } }[] | undefined) ?? []
+      for (const when of whens)
+        if (!routine('operator', ['='], [conditional['arg'], when.CaseWhen?.expr])) return false
+    }
+    return Object.values(node).every(visit)
+  }
+  return visit(root)
+}
+
+type Candidate = { node: Node; expression: EvalBoolExpression; type: string }
+
+export function createExpressionEvaluator(): ExpressionEvaluator {
+  const bind = (node: unknown, names: NameResolution) =>
+    bindCatalogValue(qualifiedTypeNames(node, names), [], names.valueBindingCatalog())
+  const typeOf = (node: unknown, names: NameResolution): string | null | undefined => {
+    // A constant takes the type the parser gives it: a string or NULL stays unknown, an integer
+    // is int4, a numeric literal is int8 when it is integral and fits, numeric otherwise.
+    const constant = (node as { A_Const?: Record<string, unknown> } | undefined)?.A_Const
+    if (constant) {
+      if (constant['sval'] !== undefined || constant['isnull'] === true) return null
+      if (constant['ival'] !== undefined) return 'pg_catalog.int4'
+      if (constant['boolval'] !== undefined) return 'pg_catalog.bool'
+      if (constant['bsval'] !== undefined) return 'pg_catalog."bit"'
+      const digits = (constant['fval'] as { fval?: string } | undefined)?.fval
+      if (digits !== undefined)
+        return /^-?\d+$/u.test(digits) &&
+          BigInt(digits) >= -(2n ** 63n) &&
+          BigInt(digits) < 2n ** 63n
+          ? 'pg_catalog.int8'
+          : 'pg_catalog."numeric"'
+    }
+    try {
+      const value = bind(node, names)
+      return value.expression.kind === 'uncertain' || value.type === null ? undefined : value.type
+    } catch {
+      return undefined
+    }
+  }
+  const bound = (node: Node, names: NameResolution): Candidate | undefined => {
+    if (!namesReachBuiltins(node, names, typeOf)) return undefined
+    let value: ReturnType<typeof bindCatalogValue>
+    try {
+      value = bind(node, names)
+    } catch {
+      return undefined
+    }
+    if (value.expression.kind === 'uncertain' || value.type === null) return undefined
+    if (!callsAreImmutable(value.expression)) return undefined
+    return { node, expression: value.expression, type: value.type }
+  }
+  // A bound expression's answer is a fact of the expression alone, so one learned for any
+  // statement serves every later one; null records an expression with no answer.
+  const known = new Map<string, EvalResult | null>()
+  const keyOf = (candidate: Candidate): string =>
+    JSON.stringify([candidate.expression, candidate.type], (_, value: unknown) =>
+      typeof value === 'bigint' ? `${value}n` : value,
+    )
+  const evaluateCandidates = async (
+    candidates: readonly Candidate[],
+  ): Promise<Map<Node, EvalResult>> => {
+    const answers = new Map<Node, EvalResult>()
+    const keys = candidates.map(keyOf)
+    const fresh = [...new Set(keys.filter((key) => !known.has(key)))]
+    if (fresh.length) {
+      const computed = await computeAnswers(fresh.map((key) => candidates[keys.indexOf(key)]!))
+      fresh.forEach((key, index) => known.set(key, computed[index] ?? null))
+    }
+    candidates.forEach((candidate, index) => {
+      const answer = known.get(keys[index]!)
+      if (answer) answers.set(candidate.node, answer)
+    })
+    return answers
+  }
+  const computeAnswers = async (
+    candidates: readonly Candidate[],
+  ): Promise<(EvalResult | undefined)[]> => {
+    const answers: (EvalResult | undefined)[] = []
+    const group = prepareCheckRustValueGroup(
+      candidates.map((candidate, index) => ({
+        expression: candidate.expression,
+        type: candidate.type,
+        entryName: checkRustValueEntryName('fold', String(index)),
+      })),
+    )
+    if (!group.source) return answers
+    let module: Record<string, unknown>
+    try {
+      const javascript = linkedJavascript(
+        translateCheckRustTypescriptChecks(group.source, runtimeState()),
+      )
+      module = (await import(
+        `data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`
+      )) as Record<string, unknown>
+    } catch {
+      return answers
+    }
+    group.values.forEach((value, index) => {
+      if (value.kind !== 'supported') return
+      const entry = module[typescriptRuntimeName(value.entryName)]
+      if (typeof entry !== 'function') return
+      let result: EvaluatedValue
+      try {
+        result = (entry as () => EvaluatedValue)()
+      } catch {
+        return
+      }
+      answers[index] = answer(result, value.type)
+    })
+    return answers
+  }
+  return {
+    evaluateClosed(root, names) {
+      const open = new WeakMap<object, boolean>()
+      const holdsOpen = (value: unknown): boolean => {
+        if (!value || typeof value !== 'object') return false
+        const known = open.get(value)
+        if (known !== undefined) return known
+        const tag = Array.isArray(value) ? undefined : tagOf(value)
+        const result =
+          (tag !== undefined && openTags.has(tag)) ||
+          Object.entries(Array.isArray(value) ? { ...value } : value).some(
+            ([key, child]) => key !== 'typeName' && holdsOpen(child),
+          )
+        open.set(value, result)
+        return result
+      }
+      const candidates: Candidate[] = []
+      // A bare literal restates what the text already says, so it is never collected alone; a
+      // cast target's type modifiers are type syntax, not values.
+      const visit = (value: unknown): void => {
+        if (!value || typeof value !== 'object') return
+        if (Array.isArray(value)) return value.forEach(visit)
+        const tag = tagOf(value)
+        if (tag !== undefined && tag !== 'A_Const' && !holdsOpen(value)) {
+          const candidate = bound(value as Node, names)
+          if (candidate) {
+            candidates.push(candidate)
+            return
+          }
+        }
+        const fields = tag !== undefined ? (value as Record<string, unknown>)[tag] : value
+        if (!fields || typeof fields !== 'object') return
+        for (const [key, child] of Object.entries(fields)) if (key !== 'typeName') visit(child)
+      }
+      visit(root)
+      return evaluateCandidates(candidates)
+    },
+  }
+}

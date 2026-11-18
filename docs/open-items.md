@@ -18,8 +18,8 @@ the finding under the finding — both survived because nothing downstream was
 strict enough to notice.
 
 That immunity has since expired for domain checks: the subtree evaluator now
-walks a domain chain to decide whether a cast renders immutably, so a
-truncated capture would reach real claims.
+runs a domain chain's checks when it computes a cast, so a truncated capture
+would reach real claims.
 
 **Trigger.** The next time any capture is added to the snapshot, and before
 the consumer's first contract-holding slice. Check which consumers a capture

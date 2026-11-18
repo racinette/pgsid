@@ -15,8 +15,10 @@ import {
 } from './rung-extractor.js'
 import { catalogCache, type CatalogFor } from './fixture-catalog.js'
 import { parseFixtureDirectives } from './fixture-args.js'
-import { createKillableEvaluator } from './killable-evaluator.js'
 import { GRAMMAR_SAMPLER } from './grammar-sampler.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Decision-site reach — the rung census.
@@ -66,7 +68,7 @@ import { GRAMMAR_SAMPLER } from './grammar-sampler.js'
 //     their conclusions.
 //
 // The corpus is the hand fixtures plus the grammar sampler, walked WITH the
-// evaluator on (killable, per AGENTS.md rule 8) — the evaluation-informed
+// evaluator on — the evaluation-informed
 // rungs are rungs too, and a pass without `evaluate` would leave every one of
 // them dark by harness construction, which is exactly the mistake the r_ce
 // register entry records.
@@ -102,8 +104,6 @@ describe('rung census (decision-site reach)', () => {
     const snapshot = await snapshotCatalog(pg)
     await pg.close()
     const catalogFor: CatalogFor = catalogCache(snapshot)
-
-    const evaluator = await createKillableEvaluator({ schema: schemaSql })
 
     const corpus: { file: string; sql: string; searchPath: string[] | null }[] = [
       ...GRAMMAR_SAMPLER.map((sql, i) => ({
@@ -145,18 +145,16 @@ describe('rung census (decision-site reach)', () => {
       }
       if (!stmt) continue
       const catalog = await catalogFor(searchPath)
-      await evaluator.setSearchPath(searchPath)
       statements++
       try {
         const columns = await inferNullabilityTraced(stmt, catalog, undefined, {
-          evaluate: evaluator.evaluate,
+          evaluate: expressionEvaluator,
         })
         for (const c of columns) if (c.trace) record(file, c.trace)
       } catch {
         // a refusal's partial trace is not returned; nothing to record
       }
     }
-    await evaluator.close()
   }, 600_000)
 
   afterAll(() => {

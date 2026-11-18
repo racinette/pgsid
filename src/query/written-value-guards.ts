@@ -49,7 +49,7 @@ import { parseSync, type Node, type ParseResult, type TypeName } from 'libpg-que
 import {
   evaluateClosedSubtrees,
   type EvalResult,
-  type Evaluate,
+  type ExpressionEvaluator,
   type SubtreeEvaluationCatalog,
 } from './subtree-evaluator.js'
 import type { NullabilityCatalog } from './types.js'
@@ -306,7 +306,7 @@ export type WrittenConstantMaps = ReadonlyMap<object, ReadonlyMap<string, Node>>
 export async function evaluateWrittenConstants(
   stmt: Node,
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
-  evaluate: Evaluate,
+  evaluate: ExpressionEvaluator,
 ): Promise<WrittenConstantMaps> {
   const maps = new Map<object, Map<string, Node>>()
   const questions: {
@@ -458,7 +458,7 @@ function substitute(
 export async function writtenGuardTruths(
   stmt: Node,
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
-  evaluate: Evaluate | undefined,
+  evaluate: ExpressionEvaluator | undefined,
 ): Promise<Map<Node, EvalResult>> {
   const out = new Map<Node, EvalResult>()
   if (!evaluate) return out

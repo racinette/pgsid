@@ -59,10 +59,10 @@ type recordingPathDB struct { pgsid.DBTX; arguments []any; calls int; failure er
 func(db *recordingPathDB)Exec(ctx context.Context,sql string,arguments ...any)(pgconn.CommandTag,error){db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure}
 func TestRawPathAssignment(t *testing.T){
  db:=&recordingPathDB{};queries:=New(db);raw:="$.a";expected:="deliberately wrong"
- params:=InsertPathParams{Path:&raw,Expected:&expected}
+ params:=InsertPathParams{Path:raw,Expected:&expected}
  if err:=queries.InsertPath(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=2||db.arguments[0]!=params.Path||db.arguments[1]!=params.Expected{t.Fatal("raw path parameters changed")}
- db.failure=&pgconn.PgError{Code:"42601",Message:"invalid path"};raw="(";params.Path=&raw
+ db.failure=&pgconn.PgError{Code:"42601",Message:"invalid path"};raw="(";params.Path=raw
  if err:=queries.InsertPath(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestExplicitPathTextCast(t *testing.T){

@@ -17,6 +17,9 @@ import {
 } from '../../../src/query/types.js'
 import { GRAMMAR_SAMPLER } from './grammar-sampler.js'
 import { VALUE_LINEAGE_CATALOG_ONLY } from '../../../src/query/value-lineage.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // Catalog-feature census.
@@ -300,13 +303,12 @@ describe('catalog-feature census', () => {
     // rides the CONTRACT path and `resolveEnforcedCheckConstraints` is
     // reached through nothing else — measured, 12 of 13 without it.
     const evalSpy = spyOnCatalog(await buildNullabilityCatalog(snapshot))
-    const evaluate = async (sql: string) => (await pg.query<Record<string, unknown>>(sql)).rows[0]
     for (const sql of corpus) {
       const stmt = (await parseSql(sql)).stmts?.[0]?.stmt
       if (!stmt) continue
       try {
-        await inferNullability(stmt, evalSpy.catalog, { evaluate })
-        await inferQueryContract(stmt, evalSpy.catalog, { evaluate })
+        await inferNullability(stmt, evalSpy.catalog, { evaluate: expressionEvaluator })
+        await inferQueryContract(stmt, evalSpy.catalog, { evaluate: expressionEvaluator })
       } catch {
         // As above: a refusal still asked its questions.
       }

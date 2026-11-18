@@ -3,9 +3,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for a CAST OVER A COMPUTED ARGUMENT — as built, casts closed
@@ -74,12 +76,15 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 /** What the engine claims for the first output column of `sql`. */
 async function claim(sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   return cols[0]!.notNull
 }
 
@@ -96,13 +101,23 @@ beforeAll(async () => {
   await pg.exec(`INSERT INTO rows_t VALUES (1, 'a'), (2, NULL), (3, 'c')`)
   await pg.exec(`INSERT INTO guarded VALUES (1, 'x'), (2, 'y')`)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   if (pg && !pg.closed) await pg.close()
 })
+
+/** The evaluator's answer for the first target-list expression, when it answers it whole. */
+async function answerOf(expr: string): Promise<{ isNull: boolean; value: unknown } | undefined> {
+  const stmt = (await parseSql(`SELECT ${expr} AS v`)).stmts![0]!.stmt!
+  const val = (stmt as { SelectStmt: { targetList: { ResTarget: { val: unknown } }[] } }).SelectStmt
+    .targetList[0]!.ResTarget.val
+  const answers = await expressionEvaluator.evaluateClosed(
+    stmt,
+    catalog as NullabilityCatalog & SubtreeEvaluationCatalog,
+  )
+  return answers.get(val as never)
+}
 
 describe('a cast over a computed argument — the soundness sweep', () => {
   it('the set is the 48, and `unknown` is not one of them', async () => {
@@ -242,30 +257,34 @@ describe('a cast over a computed argument — the leak that keeps its gate', () 
   })
 })
 
-describe('a cast over a computed argument — the face the gate consults', () => {
-  it('admissible USER renderings cross the wire but may not be a cast source', async () => {
-    // `isImmutableIoRendering` is the ROOT gate: may this value reach the
-    // driver? A domain over integer and an enum both may — their output
-    // routes are the base's and the snapshot-pinned labels. The CAST gate is
-    // a different question, and the sweep that answers it swept pg_catalog
-    // only: a cast off a user type runs whatever function the user attached.
-    // So the two faces must differ, and here is the difference.
-    const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-    for (const t of ['pct', 'color']) {
-      expect(face.isImmutableIoRendering(t), t).toBe(true)
-      expect(face.isBuiltinImmutableIoRendering(t), t).toBe(false)
+describe('a cast over a computed argument — what the evaluator computes', () => {
+  it('a cast to text is computed wherever its output reads no setting', async () => {
+    // A domain casts through its base type's output and an enum through its
+    // label, so both are computed, the way PostgreSQL renders them.
+    for (const [expr, text] of [
+      ["'5'::pct::text", '5'],
+      ["'red'::color::text", 'red'],
+      ['true::text', 'true'],
+      ['5::text', '5'],
+      [`'{"a":1}'::jsonb::text`, '{"a": 1}'],
+      ["ARRAY['a']::text", '{a}'],
+    ] as const) {
+      expect((await pg.query<{ v: string }>(`SELECT (${expr}) AS v`)).rows[0]!.v, expr).toBe(text)
+      expect((await answerOf(expr))?.value, expr).toBe(text)
     }
-    for (const t of ['text', 'boolean', 'integer', 'jsonb', 'text[]']) {
-      expect(face.isBuiltinImmutableIoRendering(t), t).toBe(true)
-    }
-    for (const t of ['date', 'timestamp with time zone', 'record']) {
-      expect(face.isBuiltinImmutableIoRendering(t), t).toBe(false)
-    }
+    // A datetime's output reads DateStyle or TimeZone: the text is never NULL
+    // and is not known.
+    for (const expr of ["'2020-01-01'::date::text", 'to_timestamp(0)::text'])
+      expect(await answerOf(expr), expr).toEqual({
+        isNull: false,
+        value: undefined,
+        type: 'pg_catalog.text',
+      })
   })
 })
 
 describe('a cast over a computed argument — the probe budget', () => {
-  it('no probe had to be killed', () => {
-    expect(evaluator.killedSql).toEqual([])
+  it('no evaluation failed', () => {
+    expect(evalWarnings).toEqual([])
   })
 })

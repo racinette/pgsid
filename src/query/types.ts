@@ -20,7 +20,11 @@ export type { BuiltinFunctionSignature, BuiltinOperatorSignature } from '../cata
 import type {
   BuiltinFunctionSignature,
   BuiltinOperatorSignature,
+  CompositeTypeGraph,
+  DomainInfo,
+  EnumInfo,
   FunctionInfo,
+  RangeTypeInfo,
 } from '../catalog/types.js'
 import type { Node } from 'libpg-query'
 
@@ -197,98 +201,13 @@ export const OVERLOAD_CATALOG_ONLY = [
 ] as const satisfies readonly (keyof OverloadCatalog)[]
 
 /**
- * The catalog face of the subtree evaluator —
- * the three questions its closure gate asks, each answered from the
- * captures documented on `CatalogSnapshot.builtinImmutableIoTypes` and its
- * two siblings. A SEPARATE face like `OverloadCatalog`, and for the same
- * reason: the walk never asks these, so they must not sit where the
- * catalog census demands walk-fixture coverage of every member.
- *
- * Each answer is already scope-blind-safe: a name ANY user schema also
- * carries answers false, because the evaluator cannot know which object an
- * unqualified reference resolves to and the user's could be volatile — or
- * a shadowing domain whose input function is `domain_in` (STABLE).
+ * The catalog face of the evaluation rounds: what the expression evaluator
+ * asks about names, and what the rounds that build its questions read. A
+ * SEPARATE face like `OverloadCatalog`, and for the same reason: the walk
+ * never asks these, so they must not sit where the catalog census demands
+ * walk-fixture coverage of every member.
  */
 export interface SubtreeEvaluationCatalog {
-  /**
-   * May `typeName` (the grammar's canonical spelling — `int4`, `bpchar`)
-   * be a closed literal cast's target? True when the pg_catalog type's
-   * input and output functions are both immutable and no user type — of
-   * any kind, a relation rowtype included — shares the name.
-   */
-  isImmutableIoType(typeName: string): boolean
-  /**
-   * The survivor-level operator gate of typed operand tracking: given the
-   * operand TYPE SETS a closed tree threads bottom-up — `["unknown"]` for
-   * a bare literal, `leftTypes` null for a prefix operator — the
-   * survivors' result-type union when the fold verdict holds, else null.
-   * The landing rules pinned in param-mechanism.test.ts run before
-   * elimination; elimination may over-keep but never over-drops; the
-   * verdict is consensus over every survivor.
-   */
-  closedOperatorTypes(
-    name: string,
-    leftTypes: readonly string[] | null,
-    rightTypes: readonly string[],
-  ): string[] | null
-  /** The function-call half of `closedOperatorTypes`, keyed by call arity
-   *  the way PostgreSQL's own resolution spans it (defaults, variadics). */
-  closedFunctionTypes(name: string, argTypes: readonly (readonly string[])[]): string[] | null
-  /**
-   * The SET-RETURNING twin of `closedFunctionTypes` (the closed-sublinks
-   * rung): same pool, same landing rules,
-   * same consensus, but every survivor must be a plain function that
-   * RETURNS SET — the rows `closedFunctionTypes` refuses. The verdict is
-   * the ELEMENT type union (pg_proc.prorettype of a proretset row is the
-   * element). Only the sublink-body gate consults it: a set-returning
-   * call never closes as an expression, and the body's row count is the
-   * runtime pre-probe's question, not this one's.
-   */
-  closedSetFunctionTypes(name: string, argTypes: readonly (readonly string[])[]): string[] | null
-  /**
-   * The unification landing for a member list resolved to a common type
-   * (CASE results, COALESCE/GREATEST/LEAST, array elements): all-unknown
-   * lands on text; an unknown member beside known ones requires every
-   * known union member immutable-I/O (the landing runs its input
-   * function); the union threads on, or null when the landing fails.
-   */
-  closedCommonTypes(memberTypes: readonly (readonly string[])[]): string[] | null
-  /** The closed cast gate with its landing: `isImmutableIoType` plus the
-   *  format_type rendering the type sets thread (`int4` → `integer`). */
-  closedCastTargetType(typeName: string): string | null
-  /**
-   * Design B's family gate, for settings-independent datetime literals:
-   * when `typeName` (grammar spelling)
-   * is date / timestamp / timestamptz — whose INPUT is stable, so
-   * `closedCastTargetType` refuses them — the family for the evaluator's
-   * value-SHAPE regex plus the format rendering the type sets thread.
-   * Null for every other name, a user type shadowing the spelling
-   * included (the standing collision rule). The shape gate itself lives
-   * in the evaluator; this face answers only what the catalog knows.
-   */
-  closedDatetimeCastTarget(
-    typeName: string,
-  ): { family: 'date' | 'timestamp' | 'timestamptz'; rendered: string } | null
-  /**
-   * May a value rendered as `typeName` (format spelling, the set-member
-   * form) cross to the driver session-independently? Immutable-I/O
-   * scalars and arrays over them. This is the ROOT gate: a subtree may be
-   * closed as a member on any base-kind type (`make_date(…)` composes
-   * under `date_part`), but collecting it hands its rendering to the
-   * consumer, and `date_out` reads DateStyle.
-   */
-  isImmutableIoRendering(typeName: string): boolean
-  /**
-   * The same set with the first-wave USER admission removed — the builtin
-   * immutable-I/O renderings and nothing else. This is the CAST-SOURCE gate,
-   * a different question from the one above: `isImmutableIoRendering` asks
-   * whether a value may cross the wire, which a domain over integer and an
-   * enum both may; a cast off a user type runs whatever function the user
-   * attached, of whatever volatility, and the sweep that admits the cast gate
-   * swept pg_catalog only. The unknown-literal landings already read the
-   * builtin set directly for the same reason.
-   */
-  isBuiltinImmutableIoRendering(typeName: string): boolean
   /**
    * Pre-parsed expressions of the ENFORCED table CHECK constraints on
    * `schema.table` — the CHECK grounder's input channel, gated on
@@ -333,6 +252,33 @@ export interface SubtreeEvaluationCatalog {
   /** Whether every pg_catalog row of `op` negates equality — the
    *  complement-of-point shape — under the same collision rule. */
   isEqualityComplement(op: string): boolean
+  /**
+   * The user type an unqualified type name reaches along the search path,
+   * pg_catalog first unless the path places it, or null when pg_catalog's
+   * type comes first. A type name is looked up, never resolved by argument.
+   */
+  resolveTypeName(name: string): readonly [string, string] | null
+  /** The user types the expression evaluator binds values of. */
+  valueBindingCatalog(): {
+    enums: readonly EnumInfo[]
+    domains: readonly DomainInfo[]
+    rangeTypes: readonly RangeTypeInfo[]
+    compositeGraph?: CompositeTypeGraph
+  }
+  /**
+   * Does PostgreSQL's routine selection pick the same pg_catalog routine for
+   * an unqualified call once the user routines on the search path join the
+   * candidates? `args` are the argument types as the binder renders them,
+   * null for an unknown literal, in call order (a prefix operator passes its
+   * one operand); a null list stands for operands that are not modelled and
+   * answers true only when no user routine on the path carries the name.
+   */
+  selectsBuiltinRoutine(
+    kind: 'function' | 'operator',
+    name: string,
+    args: readonly (string | null)[] | null,
+    explicitVariadic: boolean,
+  ): boolean
 }
 
 /**
@@ -354,20 +300,14 @@ export interface SubtreeEvaluationCatalog {
  * corpus statement that exercises it now fails.
  */
 export const EVALUATION_CATALOG_ONLY = [
-  'isImmutableIoType',
-  'closedOperatorTypes',
-  'closedFunctionTypes',
-  'closedSetFunctionTypes',
-  'closedCommonTypes',
-  'closedCastTargetType',
-  'closedDatetimeCastTarget',
-  'isImmutableIoRendering',
-  'isBuiltinImmutableIoRendering',
   'resolveEnforcedCheckConstraints',
   'resolveColumnCollationDeterministic',
   'resolveColumnCollationIsDefault',
   'btreeStrategyOf',
   'isEqualityComplement',
+  'resolveTypeName',
+  'valueBindingCatalog',
+  'selectsBuiltinRoutine',
 ] as const satisfies readonly (keyof SubtreeEvaluationCatalog)[]
 
 /**
@@ -1275,7 +1215,7 @@ export interface TypeSetAudit {
  * array rather than throw; the caller drops that probe to the symbolic path.
  *
  * The consumer maps driver OIDs through `format_type(oid, null)`, so nothing
- * under `src/query` ever sees an OID — the same boundary `Evaluate` keeps.
+ * under `src/query` ever sees an OID.
  *
  * Absent → the walk answers exactly what it answered before. Delegation only
  * ever NARROWS a union it could already state, and never invents one.

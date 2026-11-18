@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract, type QueryContract } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for subtree evaluation; the CHECK-channel consumer is
@@ -128,7 +131,7 @@ async function contract(sql: string): Promise<QueryContract> {
   // consumer that answers them, and every boundary guard holds with the
   // evaluator live — which is the direction the guards exist to test.
   return inferQueryContract(parsed.stmts![0]!.stmt!, catalog, {
-    evaluate: async (s) => (await pg.query<Record<string, unknown>>(s)).rows[0],
+    evaluate: expressionEvaluator,
   })
 }
 
@@ -480,14 +483,14 @@ describe('interval exclusivity (flipped 2026-08-12 — the chartered rung landed
     )
   })
 
-  it("a DEFAULT-collated column's order anchors claim (flipped 2026-08-12)", async () => {
-    // Collation identity landed: stx's column carries pg_catalog."default",
-    // the very collation the analysis session evaluates under, so 'k' vs
-    // 'm' answers and (-inf,'k'] misses ('m',inf). Adjudicated: no
+  it("GUARD: a DEFAULT-collated column's order anchors no claim", async () => {
+    // stx's column carries pg_catalog."default", the database's own
+    // collation, whose order the analysis does not know: 'k' vs 'm' has no
+    // answer, so (-inf,'k'] is not shown to miss ('m',inf) — though no
     // conforming row fires the arm.
     expect(
       await notNullOf("SELECT CASE WHEN c.s <= 'k' THEN NULL ELSE 5 END AS r FROM stx c"),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('the equality arm still works under an explicit collation', async () => {
@@ -919,44 +922,38 @@ describe('always-raises (flipped 2026-08-16 — the rung landed)', () => {
 })
 
 // --- Closed sublinks. --------------------------------------------------------
-// A sublink whose body
-// references no tables, columns or parameters is a closed tree wearing
-// subquery syntax — it deparses as a scalar expression and batches through
-// the existing protocol unchanged; the consumers read it through the same
-// map identity they already use. Three tiers: table-free SRF-free bodies
-// unconditionally; target-list-SRF bodies behind the runtime cardinality
-// pre-probe (cap 1000, recorded — LIMIT keeps ProjectSet lazy, pinned);
-// FROM-position SRF bodies refused outright (trap 1's materializing
-// shape). EXISTS is pre-probe-exempt: the first row answers it, pinned at
-// 10^10. Every value adjudicated 2026-08-16 (rows (1,1) and (2,5)): the
-// targets return no NULL; each guard's data fires the NULL a claim would
-// reject.
+// A sublink whose body references no tables, columns or parameters is
+// still a query: its value is a row set's, and the expression evaluator
+// computes expressions, not query bodies. Every target below is TRUE in
+// PostgreSQL over orders' rows (1,1) and (2,5), so no NULL is returned, and
+// the engine claims nothing; each guard's own data fires the NULL a claim
+// would reject, and must keep refusing whatever reaches these shapes.
 
-describe('closed sublinks (flipped 2026-08-16 — the rung landed)', () => {
+describe('closed sublinks are not evaluated', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a closed EXPR sublink answers and the guard prunes', async () => {
+  it('a closed EXPR sublink claims nothing', async () => {
     expect(
       await notNullOf('SELECT CASE WHEN (SELECT 7) = 7 THEN o.id ELSE NULL END AS c FROM orders o'),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('an IN over a small generated series admits through the pre-probe', async () => {
+  it('an IN over a small generated series claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 5 IN (SELECT generate_series(1, 8)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('EXISTS early-exits over an unbounded lazy body — no pre-probe', async () => {
-    // 10^10 rows; the first answers. If this test ever hangs, the EXISTS
-    // exemption has leaked to a shape whose laziness was never measured.
+  it('EXISTS over an unbounded lazy body claims nothing', async () => {
+    // 10^10 rows, and the first makes EXISTS true; nothing is executed to
+    // decide it, so nothing here can hang.
     expect(
       await notNullOf(
         'SELECT CASE WHEN EXISTS (SELECT generate_series(1, 10000000000)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('GUARD: a correlated body stays open — the no-query-context wall', async () => {
@@ -970,9 +967,8 @@ describe('closed sublinks (flipped 2026-08-16 — the rung landed)', () => {
   })
 
   it('GUARD: a FROM-position SRF body stays open', async () => {
-    // Trap 1's materializing shape — the guard query itself would hang
-    // unbounded, so the shape is refused outright; here EXISTS is TRUE
-    // and every row fires the NULL arm (adjudicated).
+    // A FROM-position set-returning body: EXISTS is TRUE and every row
+    // fires the NULL arm (adjudicated).
     expect(
       await notNullOf(
         'SELECT CASE WHEN EXISTS (SELECT * FROM generate_series(1, 3)) THEN NULL ELSE 5 END AS c FROM orders o',
@@ -981,8 +977,7 @@ describe('closed sublinks (flipped 2026-08-16 — the rung landed)', () => {
   })
 
   it('GUARD: an over-cap SRF body stays open', async () => {
-    // 2000 > the recorded cap: the pre-probe refuses, no claim — though
-    // the membership is in fact TRUE and every row fires the NULL arm
+    // The membership is TRUE and every row fires the NULL arm
     // (adjudicated). Refusal must not be mistaken for FALSE.
     expect(
       await notNullOf(
@@ -992,47 +987,38 @@ describe('closed sublinks (flipped 2026-08-16 — the rung landed)', () => {
   })
 })
 
-// --- Sublink body-clause widening: set operations. ---------------------------
-// The first wave's body
-// gate admits ONE shape, the bare projection, so `(SELECT 1 UNION SELECT 1)`
-// refuses on a clause that changes nothing about closure — both arms are
-// closed and the result is constant. The clause rides alone, per the
-// charter's one-at-a-time rule. Every value adjudicated 2026-08-16 over
-// orders' rows (1,1) and (2,5): the targets return no NULL, and each
-// guard's own data fires the NULL a claim would reject.
-
-describe('sublink set-operation bodies (flipped 2026-08-16 — the clause landed)', () => {
+describe('sublink set-operation bodies are not evaluated', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a UNION body answers and the guard prunes', async () => {
+  it('a UNION body claims nothing', async () => {
     // Two arms, one row after deduplication — the EXPR multi-row raise is
     // not provoked (measured).
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 UNION SELECT 1) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('INTERSECT and EXCEPT bodies answer the same way', async () => {
+  it('INTERSECT and EXCEPT bodies claim nothing either', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 INTERSECT SELECT 1) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 EXCEPT SELECT 2) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('an IN over a set-operation body answers through the same gate', async () => {
+  it('an IN over a set-operation body claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 5 IN (SELECT 5 UNION SELECT 6) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('GUARD: a correlated ARM keeps the whole body open', async () => {
@@ -1057,54 +1043,44 @@ describe('sublink set-operation bodies (flipped 2026-08-16 — the clause landed
   })
 })
 
-// --- Sublink body-clause widening: LIMIT/OFFSET (chartered 2026-08-16). ------
-// The widening's second clause, riding alone after the set operations.
-// LIMIT and OFFSET are closed count expressions; what makes the clause its
-// own decision is the SRF interaction — a LIMIT bounds what the runtime
-// pre-probe returns (so the probe still answers, measured), while an OFFSET
-// bounds nothing it must WALK, and the cost is linear in the offset. The
-// gate refuses an OFFSET on an SRF-carrying body for exactly that reason.
-// Every value adjudicated 2026-08-16 over orders' rows (1,1) and (2,5).
-
-describe('sublink LIMIT/OFFSET bodies (flipped 2026-08-16 — the clause landed)', () => {
+describe('sublink LIMIT/OFFSET bodies are not evaluated', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a LIMIT makes an SRF body single-row, and the EXPR sublink answers', async () => {
+  it('a LIMITed SRF body claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT generate_series(1,5) LIMIT 1) = 1' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('LIMIT and OFFSET on a plain projection answer too', async () => {
+  it('LIMIT and OFFSET on a plain projection claim nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 LIMIT 1) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
     // One row in, one row skipped, no row out: the sublink is NULL.
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 OFFSET 1) IS NULL THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('a membership test over a LIMITed SRF body answers through the pre-probe', async () => {
+  it('a membership test over a LIMITed SRF body claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (SELECT generate_series(1,8) LIMIT 3)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('GUARD: an OFFSET over an SRF body stays open — the probe would walk it', async () => {
-    // Nothing bounds the skipped rows statically, so the shape is refused
-    // whatever the offset's size. The membership is in fact TRUE and every
-    // row fires the NULL arm (adjudicated): refusal must not read as FALSE.
+    // The membership is TRUE and every row fires the NULL arm
+    // (adjudicated): refusal must not read as FALSE.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 4 IN (SELECT generate_series(1,8) LIMIT 1 OFFSET 3)' +
@@ -1138,36 +1114,28 @@ describe('sublink LIMIT/OFFSET bodies (flipped 2026-08-16 — the clause landed)
   })
 })
 
-// --- Sublink body-clause widening: VALUES bodies (chartered 2026-08-16). ----
-// The widening's third clause, gated on the parser/deparser pre-work the
-// charter asked for and now pinned: PostgreSQL forbids set-returning calls
-// in VALUES, requires equal row lengths, unifies the columns the way
-// COALESCE does, and keeps the written row order (a Values Scan has no
-// deduplication to reorder). Every value adjudicated 2026-08-16 over
-// orders' rows (1,1) and (2,5).
-
-describe('sublink VALUES bodies (flipped 2026-08-16 — the clause landed)', () => {
+describe('sublink VALUES bodies are not evaluated', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a membership test over a VALUES body answers', async () => {
+  it('a membership test over a VALUES body claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (VALUES (1),(2)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('a single-row VALUES body answers as an EXPR sublink, and a LIMIT may slice it', async () => {
+  it('a single-row VALUES body claims nothing, sliced or not', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7)) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7),(8) LIMIT 1) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('GUARD: a correlated element keeps the body open', async () => {
@@ -1191,14 +1159,10 @@ describe('sublink VALUES bodies (flipped 2026-08-16 — the clause landed)', () 
   })
 
   it('GUARD: a volatile SORT KEY keeps it open too, and a sort bars the slice', async () => {
-    // Found and fixed 2026-08-17. A VALUES body takes an ORDER BY (WHERE
-    // and DISTINCT are syntax errors there, a sort is not), and this
-    // branch used to return above the clause gates — so the key was
-    // admitted unread and the limit sliced what it left. Both bodies
-    // answer 2 today and the claim would have been notNull, right by luck
-    // for the second and not even that for the first: ten analyses of the
-    // random body folded 3 2 2 3 2 7 2 3 5 7, so the claim moved with the
-    // analysis and no row of `orders` was involved in deciding it.
+    // A VALUES body takes an ORDER BY (WHERE and DISTINCT are syntax errors
+    // there, a sort is not), and a limit slices what the sort leaves. The
+    // random body's answer moves from one execution to the next, so a claim
+    // would move with the analysis and no row of `orders` would decide it.
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (2),(1) ORDER BY random() LIMIT 1) = 2' +
@@ -1214,56 +1178,43 @@ describe('sublink VALUES bodies (flipped 2026-08-16 — the clause landed)', () 
   })
 })
 
-// --- Sublink body-clause widening: the free clauses (decided 2026-08-16). ---
-// One rule, taken from what the measurements showed rather than from a
-// clause list: a clause that changes WHICH ROWS a body has is admitted,
-// and joins the no-slice family unless the row order is structural. WHERE
-// (with no FROM) filters the single Result row; ORDER BY cannot move an
-// admitted answer, since membership is a set question and an EXPR body
-// still raises above one row; DISTINCT deduplicates and leaves the same
-// planner-chosen order a set operation does — so neither ORDER BY nor
-// DISTINCT may sit beside a limit. DISTINCT ON and ORDER BY ... USING stay
-// refused: the first picks an unspecified row per group, the second names
-// an operator whose order semantics no gate here checks. Every value
-// adjudicated 2026-08-16 over orders' rows (1,1) and (2,5).
-
-describe('sublink free body clauses (flipped 2026-08-16 — the batch landed)', () => {
+describe('sublink free body clauses are not evaluated', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a WHERE with no FROM keeps or drops the one row, and both answers fold', async () => {
+  it('a WHERE with no FROM claims nothing either way', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 WHERE true) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 WHERE false) IS NULL THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('DISTINCT and ORDER BY bodies answer', async () => {
+  it('DISTINCT and ORDER BY bodies claim nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT DISTINCT 1) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT generate_series(1,3) ORDER BY 1)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
-  it('an ORDER BY on the set operation itself answers too', async () => {
+  it('an ORDER BY on the set operation claims nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (SELECT 1 UNION SELECT 2 ORDER BY 1)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('GUARD: neither DISTINCT nor ORDER BY may sit beside a limit', async () => {
@@ -1300,7 +1251,7 @@ describe('sublink free body clauses (flipped 2026-08-16 — the batch landed)', 
 
   it('GUARD: DISTINCT ON and ORDER BY ... USING stay refused', async () => {
     // DISTINCT ON returns an unspecified row per group without an ORDER
-    // BY; USING names an ordering operator this gate does not check. Both
+    // BY; USING names an ordering operator by its symbol. Both
     // memberships are TRUE and every row fires the NULL arm (adjudicated).
     expect(
       await notNullOf(

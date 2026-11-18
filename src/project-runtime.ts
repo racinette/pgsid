@@ -19,6 +19,7 @@ import {
 } from './project-build.js'
 import { ProjectBuildWatcher, type ProjectBuildWatcherOptions } from './project-watcher.js'
 import { buildNullabilityCatalog } from './query/catalog-adapter.js'
+import { createExpressionEvaluator } from './query/expression-evaluation.js'
 import type { QueryAnalysisCatalog } from './query-analysis.js'
 import type { CheckCaseCatalog } from './query/types.js'
 import { loadQuerySources } from './query-source-loader.js'
@@ -189,6 +190,7 @@ export class ProjectRuntime {
     })
     this.#ignoredRoots = targets.flatMap((target) => target.outputRoots)
     const walkOptions = {
+      evaluate: createExpressionEvaluator(),
       materializedViews: config.sql.analysis.nullability.materializedViews,
       resolveColumnTypes: (sql: string) => resolveColumnTypes(generation, sql),
     }

@@ -1,5 +1,11 @@
 import { Worker } from 'node:worker_threads'
-import type { Evaluate, EvaluateRow } from '../../../src/query/subtree-evaluator.js'
+
+/** The single row of a single SELECT, as the driver returns it — or undefined where the
+ *  statement returns no row. */
+export type EvaluateRow = Record<string, unknown>
+
+/** Run one SQL statement and return its first row. */
+export type Evaluate = (sql: string) => Promise<EvaluateRow | undefined>
 
 // ---------------------------------------------------------------------------
 // A time-bounded `evaluate` for the test harnesses.

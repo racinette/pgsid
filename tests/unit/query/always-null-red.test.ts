@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract, type QueryContract } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for the always-null channel (`OutputNullability.alwaysNull`).
@@ -75,7 +78,7 @@ afterAll(async () => {
 async function contract(sql: string): Promise<QueryContract> {
   const parsed = await parseSql(sql)
   return inferQueryContract(parsed.stmts![0]!.stmt!, catalog, {
-    evaluate: async (s) => (await pg.query<Record<string, unknown>>(s)).rows[0],
+    evaluate: expressionEvaluator,
   })
 }
 

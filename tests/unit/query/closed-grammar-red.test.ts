@@ -1,31 +1,22 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { deparseSync } from 'pgsql-deparser'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability } from '../../../src/query/nullability-walk.js'
-import { collectClosedSubtrees } from '../../../src/query/subtree-evaluator.js'
-import { createKillableEvaluator, type KillableEvaluator } from './killable-evaluator.js'
+import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for the CLOSED GRAMMAR's missing node kinds.
 //
-// The allowlist census in `subtree-evaluator.test.ts` ran two directions and
-// needed a third. It caught OVER-ADMISSION (an unclassified kind inside a
-// collected subtree) and DEAD GATES (a kind classified `closed` that nothing
-// collects). Neither can see ABSENCE: a kind the gate has never heard of is
-// never inside a collected subtree and is never classified `closed`, so both
-// assertions pass while the gate does not exist.
-//
-// Twenty-six expression kinds were sitting in that blind spot. Most are
-// genuinely open — a relation is context, an aggregate needs rows, `xml_in` is
-// stable — but three were closed all the way down and refused anyway, and the
-// reason one of them carried was TRUE OF A DIFFERENT SHAPE: `A_Indirection`
-// was excluded as "structural facts over open trees are refused", which is
-// right about `arr[i]` over a column and silent about
-// `(array_remove(ARRAY['a','b'], 'a'))[1]`.
+// Expression kinds a closed tree may hold. Many are genuinely open — a
+// relation is context, an aggregate needs rows, `xml_in` is stable — and the
+// ones below are closed all the way down: a subscript over a closed argument
+// is a fact of the argument, so `(array_remove(ARRAY['a','b'], 'a'))[1]` has
+// a value as surely as `arr[i]` over a column has none.
 //
 // Every target is adjudicated by running the query and reading the rows back.
 // ---------------------------------------------------------------------------
@@ -39,13 +30,16 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-let evaluator: KillableEvaluator
+const evalWarnings: EvalWarning[] = []
 
 type Claim = 'notNull' | 'alwaysNull' | 'nullable'
 
 async function claim(sql: string): Promise<Claim> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, { evaluate: evaluator.evaluate })
+  const cols = await inferNullability(stmt, catalog, {
+    evaluate: expressionEvaluator,
+    evalWarnings,
+  })
   const c = cols[0]!
   return c.notNull ? 'notNull' : c.alwaysNull ? 'alwaysNull' : 'nullable'
 }
@@ -55,18 +49,18 @@ async function witness(sql: string): Promise<{ rows: number; anyNull: boolean }>
   return { rows: r.rows.length, anyNull: r.rows.some((x) => Object.values(x)[0] === null) }
 }
 
-/** Whether the first target-list expression collects as ONE closed subtree. */
+/** Whether the evaluator answers the first target-list expression whole. */
 async function closesWhole(expr: string): Promise<boolean> {
   const stmt = (await parseSql(`SELECT ${expr} AS v`)).stmts![0]!.stmt!
   const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-  const roots = collectClosedSubtrees(stmt, face)
-  if (roots.length !== 1) return false
+  const answers = await expressionEvaluator.evaluateClosed(stmt, face)
+  if (answers.size !== 1) return false
   const val = (
     (stmt as Record<string, unknown>)['SelectStmt'] as {
       targetList?: { ResTarget?: { val?: unknown } }[]
     }
   ).targetList?.[0]?.ResTarget?.val
-  return roots[0] === val
+  return answers.has(val as never)
 }
 
 beforeAll(async () => {
@@ -74,11 +68,9 @@ beforeAll(async () => {
   await pg.exec(DDL)
   await pg.exec(`INSERT INTO rows_t VALUES (1, 'a'), (2, NULL), (3, 'c')`)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
-  evaluator = await createKillableEvaluator({ schema: DDL })
 }, 120_000)
 
 afterAll(async () => {
-  await evaluator?.close()
   if (pg && !pg.closed) await pg.close()
 })
 
@@ -133,53 +125,24 @@ describe('A_Indirection — a subscript over a CLOSED argument', () => {
     expect(await claim(sql)).toBe('notNull')
   })
 
-  it('the ARGUMENT KIND is gated by what the DEPARSER renders, not by closure', async () => {
-    // `(ARRAY['a','b'])[1]` is closed by every argument this module makes,
-    // and it is refused anyway: the collected subtree goes back out through
-    // `deparseSelect`, and pgsql-deparser drops the parentheses a subscripted
-    // ARRAY constructor needs. Measured below rather than assumed, and the
-    // cost of tolerating it is not local — a batch whose render is rejected
-    // returns NOTHING for the whole statement, so one unrenderable subtree
-    // would cost every other answer in the same query.
-    const renders = async (expr: string): Promise<boolean> => {
-      const parsed = await parseSql(`SELECT ${expr} AS e0`)
-      let sql: string
-      try {
-        sql = deparseSync(parsed as never)
-      } catch {
-        return false
-      }
-      try {
-        await pg.query(sql)
-        return true
-      } catch {
-        return false
-      }
-    }
-    for (const ok of [
+  it('the ARGUMENT KIND does not matter: nothing is rendered back to SQL', async () => {
+    // Every argument a subscript can take is evaluated as a tree, so an
+    // ARRAY constructor, a CASE or a COALESCE beneath it folds like a call.
+    for (const expr of [
       "(array_remove(ARRAY['a','b'], 'a'))[1]",
       `('{"a":1}'::jsonb)['a']`,
-      "((SELECT ARRAY['a']))[1]",
-    ]) {
-      expect(await renders(ok), ok).toBe(true)
-      expect(await closesWhole(ok), ok).toBe(true)
-    }
-    for (const broken of [
       "(ARRAY['a','b'])[1]",
       "(CASE WHEN true THEN ARRAY['a'] ELSE ARRAY['b'] END)[1]",
       "(COALESCE(ARRAY['a'], ARRAY['b']))[1]",
-    ]) {
-      expect(await renders(broken), broken).toBe(false)
-      expect(await closesWhole(broken), broken).toBe(false)
-    }
+    ])
+      expect(await closesWhole(expr), expr).toBe(true)
   })
 
-  it('a FIELD name is refused — `record` names no type to thread', async () => {
-    // PostgreSQL answers 1, so this is a real refusal rather than an absent
-    // case: the indirection step is a String, and a composite's field type is
-    // not derivable from the `record` rendering the type sets carry.
+  it('a FIELD step over a row constructor folds', async () => {
+    // PostgreSQL answers 1: the field of a constructed row is the value
+    // written in its position.
     expect((await witness("SELECT (ROW(1,'x')).f1 AS v FROM rows_t")).anyNull).toBe(false)
-    expect(await closesWhole("(ROW(1,'x')).f1")).toBe(false)
+    expect(await closesWhole("(ROW(1,'x')).f1")).toBe(true)
   })
 
   it('a jsonb SLICE is refused, and PostgreSQL raises on it', async () => {
@@ -211,18 +174,13 @@ describe('CollateClause — a collation names no session state', () => {
   })
 })
 
-describe('JsonIsPredicate — closable by every argument except one', () => {
-  it('PostgreSQL answers it, and the DEPARSER cannot write it down', async () => {
+describe('JsonIsPredicate — closed, and not computed', () => {
+  it('PostgreSQL answers it, and the evaluator does not lower it', async () => {
     // `IS JSON` is a strict boolean over `json_in`/`jsonb_in`, both immutable,
-    // and it would close on those grounds alone. It is refused because
-    // `pgsql-deparser` has no case for the node at all — so a collected one
-    // would throw during render and zero the whole statement's map. This is
-    // the same defect class as the drafted upstream deparser issue, and
-    // closing that report is what unblocks this entry.
+    // so its value is a fact of its argument. The evaluator has no lowering
+    // for the node, so it answers nothing and the claim stays unmade.
     const r = await pg.query<{ v: boolean }>(`SELECT 'nope' IS JSON AS v`)
     expect(r.rows[0]!.v).toBe(false)
-    const parsed = await parseSql(`SELECT 'nope' IS JSON AS e0`)
-    expect(() => deparseSync(parsed as never)).toThrow(/JsonIsPredicate/)
     expect(await closesWhole(`'nope' IS JSON`)).toBe(false)
     expect(await claim("SELECT v FROM rows_t WHERE ('nope' IS JSON) OR v IS NOT NULL")).toBe(
       'nullable',
@@ -231,15 +189,17 @@ describe('JsonIsPredicate — closable by every argument except one', () => {
 })
 
 describe('the kinds that stay open, each for a MEASURED reason', () => {
-  it('xml: `xml_in` is STABLE, so xml is outside the immutable-I/O set', async () => {
+  it('xml: constructors fold, though `xml_in` is STABLE', async () => {
+    // `xml_in` reads xmloption, but a constructor builds its value without
+    // parsing input text, so the value reads no setting.
     const r = await pg.query<{ i: string; o: string }>(`
       SELECT pi.provolatile AS i, po.provolatile AS o
         FROM pg_type t JOIN pg_proc pi ON pi.oid = t.typinput
         JOIN pg_proc po ON po.oid = t.typoutput
        WHERE t.typname = 'xml'`)
     expect(r.rows[0]).toEqual({ i: 's', o: 'i' })
-    expect(await closesWhole("xmlelement(name foo, 'bar')")).toBe(false)
-    expect(await closesWhole('xmlserialize(content xmlelement(name foo) AS text)')).toBe(false)
+    expect(await closesWhole("xmlelement(name foo, 'bar')")).toBe(true)
+    expect(await closesWhole('xmlserialize(content xmlelement(name foo) AS text)')).toBe(true)
   })
 
   it('NamedArgExpr: the AST carries the WRITTEN order and `argnumber` is unresolved', async () => {
@@ -278,7 +238,7 @@ describe('the kinds that stay open, each for a MEASURED reason', () => {
 })
 
 describe('the closed grammar — the probe budget', () => {
-  it('no probe had to be killed', () => {
-    expect(evaluator.killedSql).toEqual([])
+  it('no evaluation failed', () => {
+    expect(evalWarnings).toEqual([])
   })
 })

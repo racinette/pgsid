@@ -5,6 +5,9 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The RED SUITE for the function overload merge.
@@ -45,8 +48,7 @@ const scenarios: Record<string, Scenario> = {}
  *  as the fixture suites wire it. */
 async function claim(s: Scenario, sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const evaluate = async (q: string) => (await s.pg.query<Record<string, unknown>>(q)).rows[0]
-  const cols = await inferNullability(stmt, s.catalog, { evaluate })
+  const cols = await inferNullability(stmt, s.catalog, { evaluate: expressionEvaluator })
   return cols[0]!.notNull
 }
 
@@ -222,22 +224,15 @@ describe('function overload merge — boundary guards', () => {
     expect(await claim(s, "SELECT cat('a','b') AS v")).toBe(true)
   })
 
-  it('volatility is the line: IMMUTABLE folds, STABLE and VOLATILE do not', async () => {
-    // Ruled 2026-08-20: `IMMUTABLE` is taken at its word. PostgreSQL does not
-    // enforce the label either — its own planner constant-folds immutable
-    // calls with constant arguments — so trusting it is the convention the
-    // database already runs on rather than a new one this engine invents.
-    // `opaque` has a body the walk cannot read, which is the point: nothing
-    // about the ANSWER comes from analysis, it comes from execution.
-    //
-    // The other two are the boundary. `survivorConsensus` demands
-    // `volatility === "i"`, so a STABLE or VOLATILE user row refuses the fold
-    // — and it must, because their values are not properties of the arguments.
-    // If either of these flips, the trust model moved and someone owes the
-    // argument.
+  it('GUARD: a user function folds at no volatility', async () => {
+    // The evaluator computes builtins, whose bodies it carries; a user
+    // function's body is the user's, so even an IMMUTABLE one with a constant
+    // answer is not computed. `opaque` returns 'x' for every argument and
+    // still claims nothing; the STABLE and VOLATILE ones refuse for the same
+    // reason and would refuse for their volatility besides.
     const s = scenarios.userFns!
     expect(await oracle(s, "SELECT opaque('a') AS v")).toBe('x')
-    expect(await claim(s, "SELECT opaque('a') AS v")).toBe(true)
+    expect(await claim(s, "SELECT opaque('a') AS v")).toBe(false)
     expect(await claim(s, "SELECT stab('a') AS v")).toBe(false)
     expect(await claim(s, "SELECT vol('a') AS v")).toBe(false)
   })

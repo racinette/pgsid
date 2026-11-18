@@ -25,6 +25,9 @@ import {
   DISAGREEMENTS,
   ADJUDICATED,
 } from './sqlc-corpus.js'
+import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
+
+const expressionEvaluator = createExpressionEvaluator()
 
 // ---------------------------------------------------------------------------
 // The sqlc borrowed corpus, judged by PostgreSQL. See
@@ -260,7 +263,7 @@ describe('sqlc borrowed corpus (PostgreSQL-judged)', () => {
             // the evaluator savepoints each probe inside the case's scope so
             // one raise cannot abort the scope and take every later probe
             // with it.
-            evaluate: evaluator.evaluate,
+            evaluate: expressionEvaluator,
             // Type-resolution delegation, ON since 2026-08-24. Foreign input
             // is where a delegated type is most likely to be asked a question
             // the fixture corpus never poses, and the judge here is
