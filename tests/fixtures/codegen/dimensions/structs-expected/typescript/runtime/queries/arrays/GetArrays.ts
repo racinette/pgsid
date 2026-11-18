@@ -1,6 +1,6 @@
 import type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
 export type { GetArraysParams, GetArraysRow } from "../../../types/queries/arrays/GetArrays.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -71,11 +71,13 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getArraysSql = "SELECT ordinary, matrix, cube, flexible, optional_flexible, owners FROM arrays WHERE id = $1;";
-export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): Promise<GetArraysRow | undefined> {
-    const result = await db.queryText(getArraysSql, [encodeInt(params["id"], "id")]);
-    const values = result.rows[0];
+export async function getArrays(db: pgsid.Queryable, params: GetArraysParams): Promise<pgsid.Result<GetArraysRow | undefined, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, getArraysSql, [encodeInt(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "ordinary": decodeArray(values[0], decodeInt, ",", [1], "the default of one array dimension"), "matrix": decodeArray(values[1], decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.matrix\"].dimensions"), "cube": decodeArray(values[2], decodeInt, ",", [3], "sql.codegen.typescript.mappings.column[\"public.arrays.cube\"].dimensions"), "flexible": decodeArray(values[3], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions"), "optional_flexible": decodeArray(values[4], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.optional_flexible\"].dimensions"), "owners": decodeArray(values[5], decodeInt, ",", [2], "sql.codegen.typescript.mappings.column[\"public.arrays.owners\"].dimensions") };
-    return row as GetArraysRow;
+    return { ok: true, value: row as GetArraysRow };
 }

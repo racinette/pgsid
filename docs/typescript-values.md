@@ -35,15 +35,14 @@ text whose years extend past four digits and below zero as astronomical years.
 Geometric values are objects of exact float coordinates. A JSON value is a
 container of the server's JSON text, `PgsidJson<T>`: `text` is that text,
 exactly, and `value()` parses it with `JSON.parse` on first use, so numbers
-become JavaScript numbers. `value()` throws when the text does not parse or,
-for a column with a JSON Schema, when the value does not match it, as a
-`QueryValidationError` naming the query and column; `safeValue()` returns
-`{ ok, value }` or `{ ok, error }` instead. A JSON null document is a container
-whose value is null, while SQL NULL is `null`. Values to send are built with
-`json(value)`, which serializes, or `jsonText(text)`, which sends the text as
-written, both exported from the runtime's `pgsid` module; a parameter's JSON
-Schema is checked before it is sent. Money, bit strings, network
-addresses, UUIDs, XML and text search values are the server's canonical text,
+become JavaScript numbers. `value()` returns the parsed value, or the error when
+the text does not parse or, for a column with a JSON Schema, when the value does
+not match it, as a `QueryValidationError` naming the query and column. A JSON
+null document is a container whose value is null, while SQL NULL is `null`.
+Values to send are built with `json(value)`, which serializes, or
+`jsonText(text)`, which sends the text as written, both exported from the
+runtime's `pgsid` module; a parameter's JSON Schema is checked before it is
+sent. Money, bit strings, network addresses, UUIDs, XML and text search values are the server's canonical text,
 as client libraries already return them; money's text depends on the server's
 monetary locale, so it is not reinterpreted.
 
@@ -58,9 +57,12 @@ its exact text, `19.90` keeping its trailing zero, and `toNumber()` the nearest
 double, losing what a double cannot hold.
 
 `add`, `sub`, `mul`, `div`, `mod`, `neg`, `abs`, `round(scale?)` and
-`trunc(scale?)` return new numerics, computed by the same PostgreSQL arithmetic
-the CHECK evaluator uses, so `div` by zero throws an error with code `22012`
-and an overflow `22003`. `compare` and `equals` follow PostgreSQL's order, in
+`trunc(scale?)` compute new numerics by the same PostgreSQL arithmetic the
+CHECK evaluator uses. The operations the server can refuse return a result, so
+`div` by zero returns an error with code `22012` and an overflow `22003`, and
+so does `numeric` given text the server's numeric input rejects; `neg`, `abs`
+and `trunc`, which the server never refuses, return the numeric itself.
+`compare` and `equals` follow PostgreSQL's order, in
 which NaN equals itself and sorts after every other value; `isNaN`,
 `isInfinite` and `sign` inspect it. The operators `+`, `-`, `<` and `>` throw
 rather than act on the text.
@@ -79,13 +81,27 @@ own, pruned to those operations, in the same place.
 Parameters are written in forms the server reads identically under every
 session setting, such as hexadecimal bytea, the shortest text that reproduces a
 float, and quoted array elements. A parameter of the wrong shape throws a type
-error naming it before the server is contacted.
+error naming it before the server is contacted; the declared types already
+rule it out, so it signals a defect in the calling code rather than a failure
+to handle.
 
 Results are the server's output text, decoded by the shape of the column's
 type. Where the server offers more than one output format for a type, as for
 bytea and intervals, the decoder reads each format it can read exactly. Dates
 and timestamps are read in the ISO date style, as client libraries already
 assume; any other style fails loudly instead of being misread.
+
+## Results
+
+What a caller can expect to fail is returned, never thrown: a query returns
+`{ ok: true, value }` or `{ ok: false, error }`. The error's `kind` says what
+stopped it. `sql` carries the SQLSTATE and message, and the table or domain and
+constraint where the server names them, whether the server raised it or the
+generated code raised it first by evaluating a CHECK locally; `validation`
+names the query and column whose value a JSON Schema rejected; `driver` holds
+what the driver threw without a SQLSTATE, such as a lost connection. A thrown
+exception is a defect: an argument of the wrong shape, or server output the
+generated decoder cannot read.
 
 ## CHECK inputs
 

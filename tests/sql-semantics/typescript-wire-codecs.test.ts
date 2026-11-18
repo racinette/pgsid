@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { acceptedNumeric, succeeding } from './query-results.js'
 
 const run = promisify(execFile)
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
@@ -35,7 +36,7 @@ const tricky = 'quote " backslash \\ comma , brace { } NULL ü 𝄞'
 type Json = { text: string; value(): unknown }
 let json: (value: unknown) => Json
 let jsonText: (text: string) => Json
-let numeric: (value: string | bigint) => { toString(): string }
+let numeric: (value: string) => { toString(): string }
 // JSON values are containers and numerics numeric values, built once the generated support
 // modules are loaded.
 const values = () => [
@@ -183,18 +184,21 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
+  const exported = {}
   for (const name of ['InsertWire', 'GetWire', 'ListWire', 'CountWire'])
-    Object.assign(
-      runtime ?? (runtime = {}),
-      await import(join(root, `generated/runtime/wire/${name}.ts`)),
-    )
+    Object.assign(exported, await import(join(root, `generated/runtime/wire/${name}.ts`)))
+  runtime = succeeding(exported)
   helpers = (await import(
     join(root, 'generated/runtime/wire/pgsid/queryable.ts')
   )) as typeof helpers
   ;({ json, jsonText } = helpers)
-  ;({ numeric } = (await import(join(root, 'generated/runtime/wire/pgsid/numeric.ts'))) as {
-    numeric: typeof numeric
-  })
+  numeric = acceptedNumeric(
+    (
+      (await import(join(root, 'generated/runtime/wire/pgsid/numeric.ts'))) as {
+        numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
+      }
+    ).numeric,
+  )
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -230,19 +234,26 @@ import { numeric, type PgsidNumeric } from './generated/runtime/wire/pgsid/numer
 import { getWire } from './generated/runtime/wire/GetWire.js'
 import type { InsertWireParams } from './generated/types/wire/InsertWire.js'
 export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
-  const row = await getWire(fromPg(pool), { id: 1 })
+  const read = await getWire(fromPg(pool), { id: 1 })
+  if (!read.ok) return read.error.kind
+  const row = read.value
   await getWire(fromPg(client), { id: 1 })
   await db.transaction(async (tx) => getWire(fromPglite(tx), { id: 1 }))
   // @ts-expect-error a driver needs its adapter
   await getWire(pool, { id: 1 })
   const wide: bigint | null | undefined = row?.wide
-  const bytes: Uint8Array | null | undefined = (await getWire(fromPglite(db), { id: 1 }))?.bytes
+  const again = await getWire(fromPglite(db), { id: 1 })
+  const bytes: Uint8Array | null | undefined = again.ok ? again.value?.bytes : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
-  const value: PgsidJsonValue | undefined = row?.binary_document?.value()
+  const parsed = row?.binary_document?.value()
+  const value: PgsidJsonValue | undefined = parsed?.ok ? parsed.value : undefined
   const sent: PgsidJson<PgsidJsonValue> = json({ a: [1, null] })
   const exact: PgsidNumeric | null | undefined = row?.exact
-  const doubled: PgsidNumeric | undefined = row?.exact?.mul(numeric(2n))
-  const sentExact: InsertWireParams['exact'] = numeric('1.50')
+  const product = row?.exact?.mul(numeric(2n))
+  const doubled: PgsidNumeric | undefined = product?.ok ? product.value : undefined
+  const parsedExact = numeric('1.50')
+  if (!parsedExact.ok) return parsedExact.error.code
+  const sentExact: InsertWireParams['exact'] = parsedExact.value
   // @ts-expect-error a numeric is sent as a numeric value, not its text
   const textExact: InsertWireParams['exact'] = '1'
   return [wide, bytes, document, value, sent, exact, doubled, sentExact, textExact]
@@ -304,7 +315,7 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
         expect(readDocument && readDocument.text).toBe(document && document.text)
       }
       expect(texts.at(-1)).toEqual([' {"a":1,  "a":[2, "\\u00e9"]}\n', 'null'])
-      expect(sent.at(-1)!.document!.value()).toEqual({ a: [2, 'é'] })
+      expect(sent.at(-1)!.document!.value()).toEqual({ ok: true, value: { a: [2, 'é'] } })
       expect(texts[0]![1]).toBe('[{"a": 1}, "two", 3.5]')
       expect(await runtime['getWire']!(queryable, { id: 99 })).toBeUndefined()
       expect(await runtime['listWire']!(queryable)).toEqual(

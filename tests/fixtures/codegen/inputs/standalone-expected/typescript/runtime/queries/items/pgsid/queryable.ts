@@ -1,17 +1,18 @@
+import type { QueryValidationError } from "../../../jsonschemas/pgsid/validation.js";
 export type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | {
     [key: string]: PgsidJsonValue;
 };
 export interface PgsidJson<T = PgsidJsonValue> {
     readonly text: string;
-    value(): T;
-    safeValue(): {
-        readonly ok: true;
-        readonly value: T;
-    } | {
-        readonly ok: false;
-        readonly error: Error;
-    };
+    value(): Result<T, Error>;
 }
+export type Result<T, E> = {
+    readonly ok: true;
+    readonly value: T;
+} | {
+    readonly ok: false;
+    readonly error: E;
+};
 export function json<T = PgsidJsonValue>(value: T): PgsidJson<T> {
     const text = JSON.stringify(value);
     if (typeof text !== "string")
@@ -39,23 +40,58 @@ export function jsonText<T = PgsidJsonValue>(text: string): PgsidJson<T> {
     return Object.assign(Object.create(null), {
         [Symbol.for("pgsid.json")]: true,
         text,
-        value(): T {
+        value(): Result<T, Error> {
             const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
-            const result = parsed();
-            return "error" in result ? { ok: false as const, error: result.error } : { ok: true as const, value: result.value };
+            return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
     }) as PgsidJson<T>;
 }
 export interface Queryable {
-    queryText(sql: string, values: readonly (string | null)[]): Promise<{
-        rows: readonly (readonly (string | null)[])[];
-        rowCount?: number | null;
-    }>;
+    queryText(sql: string, values: readonly (string | null)[]): Promise<QueryText>;
+}
+export type QueryText = {
+    rows: readonly (readonly (string | null)[])[];
+    rowCount?: number | null;
+};
+export class SqlError extends Error {
+    readonly kind = "sql";
+    constructor(readonly code: string, message: string, readonly owner?: string, readonly constraint?: string, readonly cause?: unknown) {
+        super(message);
+        this.name = "SqlError";
+    }
+}
+export class DriverError extends Error {
+    readonly kind = "driver";
+    constructor(readonly cause: unknown) {
+        super(cause instanceof Error ? cause.message : String(cause));
+        this.name = "DriverError";
+    }
+}
+export type QueryError = QueryValidationError | SqlError | DriverError;
+export async function queryResult(db: Queryable, sql: string, values: readonly (string | null)[]): Promise<Result<QueryText, SqlError | DriverError>> {
+    try {
+        return { ok: true, value: await db.queryText(sql, values) };
+    }
+    catch (error) {
+        return { ok: false, error: queryFailure(error) };
+    }
+}
+function queryFailure(error: unknown): SqlError | DriverError {
+    if (typeof error !== "object" || error === null)
+        return new DriverError(error);
+    const fields = error as {
+        code?: unknown;
+        message?: unknown;
+        schema?: unknown;
+        table?: unknown;
+        dataType?: unknown;
+        constraint?: unknown;
+    };
+    if (typeof fields.code !== "string" || !/^[0-9A-Z]{5}$/u.test(fields.code))
+        return new DriverError(error);
+    const name = typeof fields.table === "string" ? fields.table : typeof fields.dataType === "string" ? fields.dataType : undefined;
+    const owner = name === undefined ? undefined : typeof fields.schema === "string" ? fields.schema + "." + name : name;
+    return new SqlError(fields.code, typeof fields.message === "string" ? fields.message : "SQL error " + fields.code, owner, typeof fields.constraint === "string" ? fields.constraint : undefined, error);
 }
 const textParser = (value: string): string => value;
 export function fromPg(client: {

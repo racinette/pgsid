@@ -104,13 +104,15 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+// Only a violation names its constraint; an input error is the same error wherever it is raised.
+const described = (error: { code?: string; constraint?: string }) =>
+  error.code === '23514' ? `23514 ${error.constraint}` : String(error.code)
+// PGlite throws a server error, while a generated query returns it as a failed result.
 const outcome = (work: () => Promise<unknown>): Promise<string> =>
-  work().then(
-    () => 'accepted',
-    // Only a violation names its constraint; an input error is the same error wherever it is raised.
-    (error: { code?: string; constraint?: string }) =>
-      error.code === '23514' ? `23514 ${error.constraint}` : String(error.code),
-  )
+  work().then((result) => {
+    const failed = result as { ok?: boolean; error?: { code?: string; constraint?: string } }
+    return failed.ok === false ? described(failed.error!) : 'accepted'
+  }, described)
 const rolledBack = async <T>(work: () => Promise<T>): Promise<T> => {
   await db.exec('BEGIN')
   try {
@@ -162,7 +164,9 @@ export async function usage(): Promise<bigint | null | undefined> {
   evaluatePublicBookingChecks({ seats: { empty: true } })
   const stored: Booking['select']['seats'] = { empty: true }
   void stored
-  const row = await getBooking(db, { id: 1 })
+  const read = await getBooking(db, { id: 1 })
+  if (!read.ok) return undefined
+  const row = read.value
   return row && !row.seats.empty ? (row.seats.lower?.value ?? null) : undefined
 }
 `,
@@ -234,21 +238,24 @@ export async function usage(): Promise<bigint | null | undefined> {
     const { insertBooking } = await load('InsertBooking')
     const { getBooking } = await load('GetBooking')
     const calls = { count: 0 }
-    await insertBooking!(await queryable(calls), { id: 7, seats: range('(0,10]') })
-    await insertBooking!(await queryable(calls), { id: 8, seats: { empty: true } })
-    await insertBooking!(await queryable(calls), { id: 9, seats: range('[,5]') })
-    expect(await getBooking!(await queryable(calls), { id: 7 })).toEqual({
-      id: 7,
-      seats: range('[1,11)'),
-    })
-    expect(await getBooking!(await queryable(calls), { id: 8 })).toEqual({
-      id: 8,
-      seats: { empty: true },
-    })
-    expect(await getBooking!(await queryable(calls), { id: 9 })).toEqual({
-      id: 9,
-      seats: range('(,6)'),
-    })
+    for (const [id, seats] of [
+      [7, range('(0,10]')],
+      [8, { empty: true }],
+      [9, range('[,5]')],
+    ] as const)
+      expect(await insertBooking!(await queryable(calls), { id, seats })).toEqual({
+        ok: true,
+        value: undefined,
+      })
+    for (const [id, seats] of [
+      [7, range('[1,11)')],
+      [8, { empty: true }],
+      [9, range('(,6)')],
+    ] as const)
+      expect(await getBooking!(await queryable(calls), { id })).toEqual({
+        ok: true,
+        value: { id, seats },
+      })
   })
 
   it('evaluates the schema-level CHECK API on public values', async () => {

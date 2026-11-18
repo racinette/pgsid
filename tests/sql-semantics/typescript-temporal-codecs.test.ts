@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { succeeding } from './query-results.js'
 
 const schema = `CREATE TABLE moments (
   id integer PRIMARY KEY, day date, local timestamp, instant timestamptz, clock time, zoned timetz,
@@ -145,9 +146,10 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  runtime = {}
+  const exported = {}
   for (const name of ['InsertMoment', 'GetMoment'])
-    Object.assign(runtime, await import(join(root, `generated/runtime/moments/${name}.ts`)))
+    Object.assign(exported, await import(join(root, `generated/runtime/moments/${name}.ts`)))
+  runtime = succeeding(exported)
   helpers = (await import(
     join(root, 'generated/runtime/moments/pgsid/queryable.ts')
   )) as typeof helpers

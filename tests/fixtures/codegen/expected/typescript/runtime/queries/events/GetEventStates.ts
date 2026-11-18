@@ -1,6 +1,6 @@
 import type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
 export type { GetEventStatesParams, GetEventStatesRow } from "../../../types/queries/events/GetEventStates.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -71,11 +71,13 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getEventStatesSql = "SELECT states FROM public.events WHERE id = $1;";
-export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): Promise<GetEventStatesRow | undefined> {
-    const result = await db.queryText(getEventStatesSql, [encodeBigint(params["id"], "id")]);
-    const values = result.rows[0];
+export async function getEventStates(db: pgsid.Queryable, params: GetEventStatesParams): Promise<pgsid.Result<GetEventStatesRow | undefined, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, getEventStatesSql, [encodeBigint(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "states": decodeArray(values[0], decodeText, ",", [1], "the default of one array dimension") };
-    return row as GetEventStatesRow;
+    return { ok: true, value: row as GetEventStatesRow };
 }

@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { ReturningPayloadParams, ReturningPayloadRow } from "../../../types/queries/items/ReturningPayload.js";
 export type { ReturningPayloadParams, ReturningPayloadRow } from "../../../types/queries/items/ReturningPayload.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -30,12 +30,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         [Symbol.for("pgsid.json")]: true,
         text,
         value() {
-            const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
             const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
@@ -90,18 +84,20 @@ export function validateReturningPayloadParamsPayloadPublicItemsPayload(value: u
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function returningPayload(db: pgsid.Queryable, params: ReturningPayloadParams): Promise<ReturningPayloadRow | undefined> {
+export async function returningPayload(db: pgsid.Queryable, params: ReturningPayloadParams): Promise<pgsid.Result<ReturningPayloadRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await db.queryText(returningPayloadSql, [jsonInput1]);
-    const values = result.rows[0];
+    const result = await pgsid.queryResult(db, returningPayloadSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "payload": decodeJson(values[0]) };
     row["payload"] = checkedJson(row["payload"], (value: unknown) => isReturningPayloadPayload(value) ? null : new pgsid.QueryValidationError("ReturningPayload", "payload", validateReturningPayloadPayload(value).issues));
-    return row as ReturningPayloadRow;
+    return { ok: true, value: row as ReturningPayloadRow };
 }

@@ -105,8 +105,13 @@ describe('generated TypeScript project', () => {
         const params = { id: 1 } satisfies GetEventParams
         void getEvent(db, params)
         expectType<PgsidJson<{ actor: number }>>(row.payload)
-        expectType<{ actor: number }>(row.payload.value())
-        expectType<boolean>(isGetEventPayload(row.payload.value()))
+        const read = row.payload.value()
+        if (read.ok) {
+          expectType<{ actor: number }>(read.value)
+          expectType<boolean>(isGetEventPayload(read.value))
+        } else {
+          expectType<Error>(read.error)
+        }
 
         if (row.actor_id !== null) {
           expectType<string>(row.actor_name)
@@ -210,8 +215,12 @@ describe('generated TypeScript project', () => {
       const child: (bigint & {readonly __brand: 'public.child_id'}) | null = row.child;
       const state: 'ready' | 'done' = row.state;
       const numbers: GetEventRow['numbers'] = [1, null];
-      const container: {readonly text: string; value(): Document} = row.payload;
-      const payload: Document = row.payload.value();
+      const container: {
+        readonly text: string;
+        value(): {readonly ok: true; readonly value: Document} | {readonly ok: false; readonly error: Error};
+      } = row.payload;
+      const read = row.payload.value();
+      const payload: Document | undefined = read.ok ? read.value : undefined;
       // @ts-expect-error A JSON column holds a container, not a plain value.
       const plainPayload: GetEventRow['payload'] = {id: 1};
       const valid: Document = {id: 1, next: {id: 2, next: {id: 3}}};
@@ -378,18 +387,18 @@ describe('generated TypeScript project', () => {
             for (const [execute, name, many] of [[getEvent, 'GetEvent', false], [listEvents, 'ListEvents', true], [reports.getReport, 'GetReport', false]]) {
               // Reading the row never fails on a schema; reading the rejected column's value does.
               const result = await execute(db);
-              const row = many ? result[0] : result;
+              assert.equal(result.ok, true);
+              const row = many ? result.value[0] : result.value;
               assert.equal(row.id, 1);
               for (const column of ['payload', 'audit']) {
                 assert.equal(row[column].text, JSON.stringify(values[column]));
                 if (column !== rejectedColumn) {
-                  assert.deepEqual(row[column].value(), values[column]);
-                  assert.deepEqual(row[column].safeValue(), {ok: true, value: values[column]});
+                  assert.deepEqual(row[column].value(), {ok: true, value: values[column]});
                   continue;
                 }
                 const expectRejection = error => {
                   assert.ok(error instanceof QueryValidationError);
-                  assert.ok(error instanceof TypeError);
+                  assert.equal(error.kind, 'validation');
                   assert.equal(error.name, 'QueryValidationError');
                   assert.equal(error.query, name);
                   assert.equal(error.column, rejectedColumn);
@@ -400,10 +409,9 @@ describe('generated TypeScript project', () => {
                   assert.match(error.message, /next.next.actor.id/);
                   return true;
                 };
-                assert.throws(() => row[column].value(), expectRejection);
-                const safe = row[column].safeValue();
-                assert.equal(safe.ok, false);
-                expectRejection(safe.error);
+                const read = row[column].value();
+                assert.equal(read.ok, false);
+                expectRejection(read.error);
               }
             }
           };

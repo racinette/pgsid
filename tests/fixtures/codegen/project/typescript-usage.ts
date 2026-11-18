@@ -7,6 +7,7 @@ import type {
   EventPayloadActor,
 } from './generated/typescript/types/jsonschemas/EventPayload.js'
 import type { GetEventRow } from './generated/typescript/types/queries/events/GetEvent.js'
+import type { getEvent } from './generated/typescript/runtime/queries/events/GetEvent.js'
 import type { GetEventTypesRow } from './generated/typescript/types/queries/events/GetEventTypes.js'
 import type { GetBillingEventRow } from './generated/typescript/types/queries/events/GetBillingEvent.js'
 import type { Events as BillingEvents } from './generated/typescript/types/schema/billing/tables.js'
@@ -17,10 +18,19 @@ declare function expectType<T>(value: T): void
 declare const event: GetEventRow
 expectType<EventId>(event.id)
 expectType<EventState>(event.state)
-// JSON values are containers of the server's text, read as their schema's type.
-expectType<EventPayload>(event.payload.value())
-expectType<EventPayloadActor | undefined>(event.actor?.value() ?? undefined)
+// JSON values are containers of the server's text, read as their schema's type or as the
+// reason they do not parse or match it.
+const payload = event.payload.value()
+if (payload.ok) expectType<EventPayload>(payload.value)
+else expectType<Error>(payload.error)
+const actor = event.actor?.value()
+if (actor?.ok) expectType<EventPayloadActor>(actor.value)
 expectType<string>(event.payload.text)
+
+// A query returns its rows or the error that stopped it, and throws only for a malformed argument.
+declare const fetched: Awaited<ReturnType<typeof getEvent>>
+if (fetched.ok) expectType<GetEventRow | undefined>(fetched.value)
+else expectType<'validation' | 'sql' | 'driver'>(fetched.error.kind)
 
 declare const types: GetEventTypesRow
 expectType<DefaultEventId | null>(types.default_id)

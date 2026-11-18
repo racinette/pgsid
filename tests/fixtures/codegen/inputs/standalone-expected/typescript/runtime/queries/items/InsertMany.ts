@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { InsertManyParams } from "../../../types/queries/items/InsertMany.js";
 export type { InsertManyParams } from "../../../types/queries/items/InsertMany.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -51,18 +51,21 @@ export function validateInsertManyParamsSecondPublicItemsPayload(value: unknown)
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function insertMany(db: pgsid.Queryable, params: InsertManyParams): Promise<void> {
+export async function insertMany(db: pgsid.Queryable, params: InsertManyParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["first"], "first");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     const jsonInput2 = encodeJson(params["second"], "second");
     const jsonInput2Value = jsonInput2 === null ? null : JSON.parse(jsonInput2);
     if (jsonInput1 !== null) {
         if (!isInsertManyParamsFirstPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("InsertMany", "first", validateInsertManyParamsFirstPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("InsertMany", "first", validateInsertManyParamsFirstPublicItemsPayload(jsonInput1Value).issues) };
     }
     if (jsonInput2 !== null) {
         if (!isInsertManyParamsSecondPublicItemsPayload(jsonInput2Value))
-            throw new pgsid.QueryValidationError("InsertMany", "second", validateInsertManyParamsSecondPublicItemsPayload(jsonInput2Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("InsertMany", "second", validateInsertManyParamsSecondPublicItemsPayload(jsonInput2Value).issues) };
     }
-    await db.queryText(insertManySql, [jsonInput1, jsonInput2]);
+    const result = await pgsid.queryResult(db, insertManySql, [jsonInput1, jsonInput2]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

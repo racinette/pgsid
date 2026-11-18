@@ -776,17 +776,18 @@ func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,
       }),
     ).rejects.toThrow(new TypeError('CHECK input entry holds a malformed value'))
     expect(captured).toEqual([])
+    // A driver failure without a SQLSTATE comes back as a failed result that keeps the original.
     const failure = new Error('database ACL rejection')
-    await expect(
-      generated.insertEntry(
-        {
-          queryText: async () => {
-            throw failure
-          },
+    const failed = await generated.insertEntry(
+      {
+        queryText: async () => {
+          throw failure
         },
-        raw,
-      ),
-    ).rejects.toBe(failure)
+      },
+      raw,
+    )
+    expect(failed).toMatchObject({ ok: false, error: { kind: 'driver' } })
+    expect(failed.error.cause).toBe(failure)
     await mkdir(packet, { recursive: true })
     await writeFile(
       join(packet, 'writes-reference.json'),

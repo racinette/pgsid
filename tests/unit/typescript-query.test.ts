@@ -163,7 +163,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     const runtime = compact(rendered.runtime!)
     expect(types).toContain('export type GetEventParams = { "id": bigint; };')
     expect(types).toContain(
-      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
+      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
     )
     expect(types).toContain(
       'export type GetEventRow = { "id": bigint; "actor": PgsidJson<number> | null; };',
@@ -176,7 +176,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(runtime).toContain(
       'export async function getEvent(db: Queryable, params: GetEventParams)',
     )
-    expect(runtime).toContain('db.queryText(getEventSql, [encodeBigint(params["id"], "id")])')
+    expect(runtime).toContain('queryResult(db, getEventSql, [encodeBigint(params["id"], "id")])')
     expect(runtime).toContain(
       'const row = { "id": decodeBigint(values[0]), "actor": decodeJson(values[1]) };',
     )
@@ -284,7 +284,7 @@ describe('renderTypescriptQueryArtifacts', () => {
     expect(types).toContain('export type GroupedRow =')
     expect(types).toContain('"child_id": number; "child_note": string | null;')
     expect(types).toContain('"child_id": null; "child_note": null;')
-    expect(compact(rendered.runtime!)).toContain('Promise<GroupedRow[]>')
+    expect(compact(rendered.runtime!)).toContain('Promise<Result<GroupedRow[], QueryError>>')
   })
 
   it('refuses duplicate result names and generated identifier collisions', () => {
@@ -334,7 +334,7 @@ describe('renderTypescriptQueryArtifacts', () => {
       'readonly [ { readonly localMicroseconds: bigint; } | { readonly infinity: 1 | -1; } | null, string ]',
     )
     expect(runtime).toContain('db: Queryable, ...params: DeleteOldParams')
-    expect(runtime).toContain('return result.rowCount ?? 0')
+    expect(runtime).toContain('return { ok: true, value: result.value.rowCount ?? 0 }')
   })
 })
 

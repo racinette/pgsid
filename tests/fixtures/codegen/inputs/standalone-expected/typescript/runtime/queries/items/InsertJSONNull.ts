@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { InsertJSONNullParams } from "../../../types/queries/items/InsertJSONNull.js";
 export type { InsertJSONNullParams } from "../../../types/queries/items/InsertJSONNull.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -36,12 +36,15 @@ export function validateInsertJSONNullParamsPayloadPublicItemsLiteral(value: unk
 } {
     return _jsonSchemas.validateMaybe(value);
 }
-export async function insertJSONNull(db: pgsid.Queryable, params: InsertJSONNullParams): Promise<void> {
+export async function insertJSONNull(db: pgsid.Queryable, params: InsertJSONNullParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isInsertJSONNullParamsPayloadPublicItemsLiteral(jsonInput1Value))
-            throw new pgsid.QueryValidationError("InsertJSONNull", "payload", validateInsertJSONNullParamsPayloadPublicItemsLiteral(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("InsertJSONNull", "payload", validateInsertJSONNullParamsPayloadPublicItemsLiteral(jsonInput1Value).issues) };
     }
-    await db.queryText(insertJSONNullSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, insertJSONNullSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

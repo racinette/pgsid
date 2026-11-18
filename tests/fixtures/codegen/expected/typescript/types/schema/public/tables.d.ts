@@ -1,24 +1,29 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 interface PgsidNumeric {
   readonly [Symbol.toStringTag]: 'PgsidNumeric'
   toString(): string
   toJSON(): string
   toNumber(): number
-  add(other: PgsidNumeric): PgsidNumeric
-  sub(other: PgsidNumeric): PgsidNumeric
-  mul(other: PgsidNumeric): PgsidNumeric
-  div(other: PgsidNumeric): PgsidNumeric
-  mod(other: PgsidNumeric): PgsidNumeric
+  add(other: PgsidNumeric): PgsidNumericResult
+  sub(other: PgsidNumeric): PgsidNumericResult
+  mul(other: PgsidNumeric): PgsidNumericResult
+  div(other: PgsidNumeric): PgsidNumericResult
+  mod(other: PgsidNumeric): PgsidNumericResult
   neg(): PgsidNumeric
   abs(): PgsidNumeric
-  round(scale?: number): PgsidNumeric
+  round(scale?: number): PgsidNumericResult
   trunc(scale?: number): PgsidNumeric
   compare(other: PgsidNumeric): -1 | 0 | 1
   equals(other: PgsidNumeric): boolean
   isNaN(): boolean
   isInfinite(): boolean
   sign(): number
+}
+type PgsidNumericResult = { readonly ok: true; readonly value: PgsidNumeric } | { readonly ok: false; readonly error: PgsidNumericError }
+interface PgsidNumericError extends Error {
+  readonly kind: 'sql'
+  readonly code: string
 }
 import type { TableTypes } from "../helpers.js";
 export type Accounts = TableTypes<{

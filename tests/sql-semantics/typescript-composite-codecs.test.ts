@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { acceptedNumeric, succeeding } from './query-results.js'
 
 const schema = `CREATE TYPE address AS (street text, number integer, tags text[]);
 CREATE TYPE person AS (name text, home address, balance numeric, seen timestamptz, stay int4range);
@@ -107,15 +108,20 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  runtime = {}
+  const exported = {}
   for (const name of ['InsertPerson', 'GetPerson', 'GetRow'])
-    Object.assign(runtime, await import(join(root, `generated/runtime/people/${name}.ts`)))
+    Object.assign(exported, await import(join(root, `generated/runtime/people/${name}.ts`)))
+  runtime = succeeding(exported)
   helpers = (await import(
     join(root, 'generated/runtime/people/pgsid/queryable.ts')
   )) as typeof helpers
-  ;({ numeric } = (await import(join(root, 'generated/runtime/people/pgsid/numeric.ts'))) as {
-    numeric: typeof numeric
-  })
+  numeric = acceptedNumeric(
+    (
+      (await import(join(root, 'generated/runtime/people/pgsid/numeric.ts'))) as {
+        numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
+      }
+    ).numeric,
+  )
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)
@@ -184,7 +190,7 @@ describe('TypeScript composite codecs', () => {
         everyone: null,
         mail: address('Main', 0, null),
       }),
-    ).rejects.toMatchObject({ code: '23514' })
+    ).rejects.toMatchObject({ kind: 'sql', code: '23514' })
   })
 
   it('rejects malformed composite parameters', async () => {

@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { MergePayloadParams } from "../../../types/queries/items/MergePayload.js";
 export type { MergePayloadParams } from "../../../types/queries/items/MergePayload.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -43,12 +43,15 @@ export function validateMergePayloadParamsPayloadPublicItemsPayload(value: unkno
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function mergePayload(db: pgsid.Queryable, params: MergePayloadParams): Promise<void> {
+export async function mergePayload(db: pgsid.Queryable, params: MergePayloadParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput2 = encodeJson(params["payload"], "payload");
     const jsonInput2Value = jsonInput2 === null ? null : JSON.parse(jsonInput2);
     if (jsonInput2 !== null) {
         if (!isMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value))
-            throw new pgsid.QueryValidationError("MergePayload", "payload", validateMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("MergePayload", "payload", validateMergePayloadParamsPayloadPublicItemsPayload(jsonInput2Value).issues) };
     }
-    await db.queryText(mergePayloadSql, [encodeInt(params["id"], "id"), jsonInput2]);
+    const result = await pgsid.queryResult(db, mergePayloadSql, [encodeInt(params["id"], "id"), jsonInput2]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

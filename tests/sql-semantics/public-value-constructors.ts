@@ -24,8 +24,19 @@ export async function publicValueConstructors(): Promise<{
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, artifact.content)
   }
-  const { numeric } = (await import(join(directory, 'pgsid', 'numeric.ts'))) as {
-    numeric(value: string | bigint): PublicNumeric
+  const generated = (await import(join(directory, 'pgsid', 'numeric.ts'))) as {
+    numeric(
+      value: string | bigint,
+    ): PublicNumeric | { ok: true; value: PublicNumeric } | { ok: false; error: Error }
+  }
+  // Suites build numerics from texts PostgreSQL already accepted, so a rejected text is a defect
+  // of the suite rather than an outcome it asserts.
+  const numeric = (value: string | bigint): PublicNumeric => {
+    const result = generated.numeric(value)
+    if (typeof value === 'bigint') return result as PublicNumeric
+    const parsed = result as { ok: true; value: PublicNumeric } | { ok: false; error: Error }
+    if (!parsed.ok) throw parsed.error
+    return parsed.value
   }
   const { json, jsonText } = (await import(join(directory, 'pgsid', 'queryable.ts'))) as {
     json(value: unknown): PublicJson

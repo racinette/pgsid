@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of query parameters and rows: a field accepts what the query sends or reads, a
 // CHECK literal set as its literals, and the inferred types are the generated parameter and row
@@ -108,16 +109,23 @@ describe('zod v4 query schemas', () => {
   it('accepts what the query sends and reads, and refuses what it cannot', async () => {
     const add = (await import(join(root, 'generated/runtime/q/AddPayment.ts'))) as {
       addPaymentParamsSchema: Schema
-      addPayment(db: unknown, params: unknown): Promise<void>
+      addPayment(db: unknown, params: unknown): Promise<{ ok: boolean }>
     }
     const get = (await import(join(root, 'generated/runtime/q/GetPayment.ts'))) as {
       getPaymentParamsSchema: Schema
       getPaymentRowSchema: Schema
-      getPayment(db: unknown, ...params: unknown[]): Promise<unknown>
+      getPayment(
+        db: unknown,
+        ...params: unknown[]
+      ): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }>
     }
-    const { numeric } = (await import(join(root, 'generated/runtime/q/pgsid/numeric.ts'))) as {
-      numeric(text: string): unknown
-    }
+    const numeric = acceptedNumeric(
+      (
+        (await import(join(root, 'generated/runtime/q/pgsid/numeric.ts'))) as {
+          numeric(text: string): { ok: true; value: unknown } | { ok: false; error: unknown }
+        }
+      ).numeric,
+    )
     const { fromPglite } = (await import(join(root, 'generated/runtime/q/pgsid/queryable.ts'))) as {
       fromPglite(db: PGlite): unknown
     }
@@ -143,8 +151,10 @@ describe('zod v4 query schemas', () => {
     expect(issues(get.getPaymentParamsSchema, ['1'])).toEqual(['0'])
     // A row the query reads is a row its schema accepts.
     const queryable = fromPglite(db)
-    await add.addPayment(queryable, params)
-    const row = await get.getPayment(queryable, 1)
+    expect(await add.addPayment(queryable, params)).toEqual({ ok: true, value: undefined })
+    const read = await get.getPayment(queryable, 1)
+    if (!read.ok) throw read.error
+    const row = read.value
     expect(issues(get.getPaymentRowSchema, row)).toEqual([])
     expect(issues(get.getPaymentRowSchema, { ...(row as object), kind: 'refunded' })).toEqual([
       'kind',

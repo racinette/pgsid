@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { InsertPayloadParams } from "../../../types/queries/items/InsertPayload.js";
 export type { InsertPayloadParams } from "../../../types/queries/items/InsertPayload.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -36,12 +36,15 @@ export function validateInsertPayloadParamsPayloadPublicItemsPayload(value: unkn
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function insertPayload(db: pgsid.Queryable, params: InsertPayloadParams): Promise<void> {
+export async function insertPayload(db: pgsid.Queryable, params: InsertPayloadParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isInsertPayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("InsertPayload", "payload", validateInsertPayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("InsertPayload", "payload", validateInsertPayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    await db.queryText(insertPayloadSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, insertPayloadSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

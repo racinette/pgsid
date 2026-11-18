@@ -1,6 +1,6 @@
 import type { SharedDimensionsParams } from "../../../types/queries/arrays/SharedDimensions.js";
 export type { SharedDimensionsParams } from "../../../types/queries/arrays/SharedDimensions.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -34,6 +34,9 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const sharedDimensionsSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES (1, ARRAY[1], $1, $1, ARRAY[1]::user_id[]);";
-export async function sharedDimensions(db: pgsid.Queryable, params: SharedDimensionsParams): Promise<void> {
-    await db.queryText(sharedDimensionsSql, [encodeArray(params["shared"], encodeInt, ",", [2], "shared")]);
+export async function sharedDimensions(db: pgsid.Queryable, params: SharedDimensionsParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, sharedDimensionsSql, [encodeArray(params["shared"], encodeInt, ",", [2], "shared")]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

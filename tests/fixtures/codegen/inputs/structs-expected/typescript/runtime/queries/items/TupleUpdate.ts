@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { TupleUpdateParams } from "../../../types/queries/items/TupleUpdate.js";
 export type { TupleUpdateParams } from "../../../types/queries/items/TupleUpdate.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -36,13 +36,16 @@ export function validateTupleUpdateParamsFirstPublicItemsPayload(value: unknown)
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function tupleUpdate(db: pgsid.Queryable, params: TupleUpdateParams): Promise<void> {
+export async function tupleUpdate(db: pgsid.Queryable, params: TupleUpdateParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["first"], "first");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     const jsonInput2 = params["second"] === null ? null : encodeJson(params["second"], "second");
     if (jsonInput1 !== null) {
         if (!isTupleUpdateParamsFirstPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("TupleUpdate", "first", validateTupleUpdateParamsFirstPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("TupleUpdate", "first", validateTupleUpdateParamsFirstPublicItemsPayload(jsonInput1Value).issues) };
     }
-    await db.queryText(tupleUpdateSql, [jsonInput1, jsonInput2]);
+    const result = await pgsid.queryResult(db, tupleUpdateSql, [jsonInput1, jsonInput2]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

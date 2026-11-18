@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { UpdatePayloadParams } from "../../../types/queries/items/UpdatePayload.js";
 export type { UpdatePayloadParams } from "../../../types/queries/items/UpdatePayload.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -43,13 +43,15 @@ export function validateUpdatePayloadParamsPayloadPublicItemsPayload(value: unkn
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadParams): Promise<number> {
+export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadParams): Promise<pgsid.Result<number, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("UpdatePayload", "payload", validateUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("UpdatePayload", "payload", validateUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await db.queryText(updatePayloadSql, [jsonInput1, encodeInt(params["id"], "id")]);
-    return result.rowCount ?? 0;
+    const result = await pgsid.queryResult(db, updatePayloadSql, [jsonInput1, encodeInt(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: result.value.rowCount ?? 0 };
 }

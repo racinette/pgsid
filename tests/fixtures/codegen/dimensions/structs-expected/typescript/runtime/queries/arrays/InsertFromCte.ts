@@ -1,6 +1,6 @@
 import type { InsertFromCteParams } from "../../../types/queries/arrays/InsertFromCte.js";
 export type { InsertFromCteParams } from "../../../types/queries/arrays/InsertFromCte.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -34,6 +34,9 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const insertFromCteSql = "WITH input AS (SELECT $1::integer[] AS matrix, $2::integer[] AS flexible)\nINSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nSELECT 1, ARRAY[1], matrix, flexible, ARRAY[1]::user_id[] FROM input;";
-export async function insertFromCte(db: pgsid.Queryable, params: InsertFromCteParams): Promise<void> {
-    await db.queryText(insertFromCteSql, [encodeArray(params["matrix"], encodeInt, ",", [2], "matrix"), encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible")]);
+export async function insertFromCte(db: pgsid.Queryable, params: InsertFromCteParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, insertFromCteSql, [encodeArray(params["matrix"], encodeInt, ",", [2], "matrix"), encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible")]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

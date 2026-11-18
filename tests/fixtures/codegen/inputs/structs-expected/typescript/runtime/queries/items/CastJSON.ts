@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { CastJSONParams } from "../../../types/queries/items/CastJSON.js";
 export type { CastJSONParams } from "../../../types/queries/items/CastJSON.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -36,12 +36,15 @@ export function validateCastJSONParamsPayloadPublicItemsPayload(value: unknown):
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function castJSON(db: pgsid.Queryable, params: CastJSONParams): Promise<void> {
+export async function castJSON(db: pgsid.Queryable, params: CastJSONParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isCastJSONParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("CastJSON", "payload", validateCastJSONParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("CastJSON", "payload", validateCastJSONParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    await db.queryText(castJSONSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, castJSONSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

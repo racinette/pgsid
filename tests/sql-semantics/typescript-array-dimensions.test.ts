@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { serverCheckResults } from '../support/check-server-results.js'
+import { succeeding } from './query-results.js'
 
 const schema = `CREATE DOMAIN ints AS integer[];
 CREATE TABLE grids (
@@ -92,9 +93,10 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  runtime = {}
+  const exported = {}
   for (const name of ['InsertGrid', 'GetGrid', 'GetMixed'])
-    Object.assign(runtime, await import(join(root, `generated/runtime/grids/${name}.ts`)))
+    Object.assign(exported, await import(join(root, `generated/runtime/grids/${name}.ts`)))
+  runtime = succeeding(exported)
   const helpers = (await import(join(root, 'generated/runtime/grids/pgsid/queryable.ts'))) as {
     fromPglite(db: unknown): unknown
     json: typeof json
@@ -176,10 +178,10 @@ void docs
       expect(texts).toEqual(['[1, 2]', '{"a": [3]}', '"text"', 'null', null])
       expect(docs.map((element) => element && element.text)).toEqual(texts)
       expect(docs.map((element) => element && element.value())).toEqual([
-        [1, 2],
-        { a: [3] },
-        'text',
-        null,
+        { ok: true, value: [1, 2] },
+        { ok: true, value: { a: [3] } },
+        { ok: true, value: 'text' },
+        { ok: true, value: null },
         null,
       ])
       expect(docs[3]).not.toBeNull()

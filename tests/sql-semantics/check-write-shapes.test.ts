@@ -245,6 +245,17 @@ const outcome = async (work: () => Promise<unknown>): Promise<string | null> =>
       return error.constraint ?? 'missing constraint'
     },
   )
+// Generated queries return a violation, whether found locally or by the server, as a failed result.
+const resultOutcome = async (
+  work: () => Promise<
+    { ok: true } | { ok: false; error: { kind: string; code?: string; constraint?: string } }
+  >,
+): Promise<string | null> => {
+  const result = await work()
+  if (result.ok) return null
+  expect(result.error).toMatchObject({ kind: 'sql', code: '23514' })
+  return result.error.constraint ?? 'missing constraint'
+}
 
 describe('CHECK prevalidation across write shapes', () => {
   it.each(cases.map((item, index) => ({ ...item, index })))(
@@ -272,8 +283,13 @@ describe('CHECK prevalidation across write shapes', () => {
           return text.queryText(sql, parameters)
         },
       }
-      const generated = module[name] as (db: unknown, params: unknown) => Promise<unknown>
-      const result = await rolledBack(() => outcome(() => generated(queryable, params)))
+      const generated = module[name] as (
+        db: unknown,
+        params: unknown,
+      ) => Promise<
+        { ok: true } | { ok: false; error: { kind: string; code?: string; constraint?: string } }
+      >
+      const result = await rolledBack(() => resultOutcome(() => generated(queryable, params)))
       expect({ result, calls }).toEqual(
         local === null ? { result: server, calls: 1 } : { result: local, calls: 0 },
       )

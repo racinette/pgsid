@@ -1,6 +1,6 @@
 import type { InsertArraysParams } from "../../../types/queries/arrays/InsertArrays.js";
 export type { InsertArraysParams } from "../../../types/queries/arrays/InsertArrays.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -34,6 +34,9 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const insertArraysSql = "INSERT INTO arrays (id, ordinary, matrix, flexible, owners)\nVALUES ($1, $2, $3, $4, $5);";
-export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): Promise<void> {
-    await db.queryText(insertArraysSql, [encodeInt(params["id"], "id"), encodeArray(params["ordinary"], encodeInt, ",", [1], "ordinary"), encodeArray(params["matrix"], encodeInt, ",", [2], "matrix"), encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible"), encodeArray(params["owners"], encodeInt, ",", [2], "owners")]);
+export async function insertArrays(db: pgsid.Queryable, params: InsertArraysParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, insertArraysSql, [encodeInt(params["id"], "id"), encodeArray(params["ordinary"], encodeInt, ",", [1], "ordinary"), encodeArray(params["matrix"], encodeInt, ",", [2], "matrix"), encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible"), encodeArray(params["owners"], encodeInt, ",", [2], "owners")]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

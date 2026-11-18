@@ -1140,27 +1140,36 @@ func TestPartialCheckInputs(t *testing.T) {
           return { rows: [], rowCount: 1 }
         },
       }
-      await expect(
-        module.exports['insertRegulated']!(db, { email: 'b', amount: 1 }),
-      ).rejects.toMatchObject({
-        code: '23514',
-        constraint: 'email_format',
+      expect(await module.exports['insertRegulated']!(db, { email: 'b', amount: 1 })).toMatchObject(
+        {
+          ok: false,
+          error: { kind: 'sql', code: '23514', constraint: 'email_format' },
+        },
+      )
+      expect(queries).toBe(0)
+      expect(
+        await module.exports['insertRegulated']!(db, { email: 'a', amount: -1 }),
+      ).toMatchObject({
+        ok: false,
+        error: { kind: 'sql', code: '23514', constraint: 'amount_minus' },
       })
       expect(queries).toBe(0)
-      await expect(
-        module.exports['insertRegulated']!(db, { email: 'a', amount: -1 }),
-      ).rejects.toMatchObject({
-        code: '23514',
-        constraint: 'amount_minus',
+      expect(
+        await module.exports['insertRegulated']!(db, { email: 'a', amount: 2147483647 }),
+      ).toMatchObject({
+        ok: false,
+        error: { kind: 'sql', code: '22003', message: expect.stringContaining('out of range') },
       })
       expect(queries).toBe(0)
-      await expect(
-        module.exports['insertRegulated']!(db, { email: 'a', amount: 2147483647 }),
-      ).rejects.toMatchObject({ code: '22003', message: expect.stringContaining('out of range') })
-      expect(queries).toBe(0)
-      await module.exports['insertRegulated']!(db, { email: 'a', amount: 1 })
+      expect(await module.exports['insertRegulated']!(db, { email: 'a', amount: 1 })).toEqual({
+        ok: true,
+        value: undefined,
+      })
       expect(queries).toBe(1)
-      await module.exports['insertRegulated']!(db, { email: null, amount: 1 })
+      expect(await module.exports['insertRegulated']!(db, { email: null, amount: 1 })).toEqual({
+        ok: true,
+        value: undefined,
+      })
       expect(queries).toBe(2)
     } finally {
       await rm(typesDirectory, { recursive: true, force: true })

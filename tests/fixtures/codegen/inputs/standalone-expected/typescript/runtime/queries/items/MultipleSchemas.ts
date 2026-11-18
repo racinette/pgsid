@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { MultipleSchemasParams } from "../../../types/queries/items/MultipleSchemas.js";
 export type { MultipleSchemasParams } from "../../../types/queries/items/MultipleSchemas.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -51,16 +51,19 @@ export function validateMultipleSchemasParamsPayloadPublicItemsAudit(value: unkn
 } {
     return _jsonSchemas.validateAudit(value);
 }
-export async function multipleSchemas(db: pgsid.Queryable, params: MultipleSchemasParams): Promise<void> {
+export async function multipleSchemas(db: pgsid.Queryable, params: MultipleSchemasParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isMultipleSchemasParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("MultipleSchemas", "payload", validateMultipleSchemasParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("MultipleSchemas", "payload", validateMultipleSchemasParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
     if (jsonInput1 !== null) {
         if (!isMultipleSchemasParamsPayloadPublicItemsAudit(jsonInput1Value))
-            throw new pgsid.QueryValidationError("MultipleSchemas", "payload", validateMultipleSchemasParamsPayloadPublicItemsAudit(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("MultipleSchemas", "payload", validateMultipleSchemasParamsPayloadPublicItemsAudit(jsonInput1Value).issues) };
     }
-    await db.queryText(multipleSchemasSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, multipleSchemasSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

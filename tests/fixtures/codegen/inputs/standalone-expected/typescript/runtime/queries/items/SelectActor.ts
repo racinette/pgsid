@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { SelectActorParams, SelectActorRow } from "../../../types/queries/items/SelectActor.js";
 export type { SelectActorParams, SelectActorRow } from "../../../types/queries/items/SelectActor.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -38,12 +38,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         text,
         value() {
             const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
-            const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
     }) as PgsidJson<unknown>;
@@ -75,12 +69,14 @@ export function validateSelectActorActor(value: unknown): {
 } {
     return _jsonSchemas.jsonSchemaValidators["Event"]["/properties/actor"].validate(value);
 }
-export async function selectActor(db: pgsid.Queryable, params: SelectActorParams): Promise<SelectActorRow | undefined> {
-    const result = await db.queryText(selectActorSql, [encodeInt(params["id"], "id")]);
-    const values = result.rows[0];
+export async function selectActor(db: pgsid.Queryable, params: SelectActorParams): Promise<pgsid.Result<SelectActorRow | undefined, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, selectActorSql, [encodeInt(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "actor": decodeJson(values[0]) };
     row["actor"] = checkedJson(row["actor"], (value: unknown) => isSelectActorActor(value) ? null : new pgsid.QueryValidationError("SelectActor", "actor", validateSelectActorActor(value).issues));
-    return row as SelectActorRow;
+    return { ok: true, value: row as SelectActorRow };
 }

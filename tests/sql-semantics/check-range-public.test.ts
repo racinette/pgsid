@@ -153,12 +153,14 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+const described = (error: { code?: string; constraint?: string }) =>
+  error.code === '23514' ? `23514 ${error.constraint}` : String(error.code)
+// PGlite throws a server error, while a generated query returns it as a failed result.
 const outcome = (work: () => Promise<unknown>): Promise<string> =>
-  work().then(
-    () => 'accepted',
-    (error: { code?: string; constraint?: string }) =>
-      error.code === '23514' ? `23514 ${error.constraint}` : String(error.code),
-  )
+  work().then((result) => {
+    const failed = result as { ok?: boolean; error?: { code?: string; constraint?: string } }
+    return failed.ok === false ? described(failed.error!) : 'accepted'
+  }, described)
 
 // Each bound is null or an object with a present value and a boolean inclusivity: an unbounded
 // side cannot be inclusive, and the former flat shape is not a public value.

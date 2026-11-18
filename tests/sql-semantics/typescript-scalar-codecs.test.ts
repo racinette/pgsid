@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { succeeding } from './query-results.js'
 
 const schema = `CREATE TABLE shapes (
   id integer PRIMARY KEY, spot point, edge line, piece lseg, frame box, route path, area polygon,
@@ -122,9 +123,10 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  runtime = {}
+  const exported = {}
   for (const name of ['InsertShape', 'GetShape'])
-    Object.assign(runtime, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
+    Object.assign(exported, await import(join(root, `generated/runtime/shapes/${name}.ts`)))
+  runtime = succeeding(exported)
   helpers = (await import(
     join(root, 'generated/runtime/shapes/pgsid/queryable.ts')
   )) as typeof helpers
@@ -156,10 +158,14 @@ import type { Shapes } from './generated/schema/public/tables.js'
 import { json, jsonText, type PgsidJson, type PgsidJsonValue } from './generated/runtime/shapes/pgsid/queryable.js'
 declare const db: Parameters<typeof getShape>[0]
 export async function usage() {
-  const row = await getShape(db, { id: 1 })
+  const read = await getShape(db, { id: 1 })
+  const row = read.ok ? read.value : undefined
   const document: PgsidJson<PgsidJsonValue> | null | undefined = row?.document
   const text: string | undefined = row?.document?.text
-  const value: string | number | boolean | null | undefined | object = row?.document?.value()
+  const parsed = row?.document?.value()
+  const value: string | number | boolean | null | undefined | object = parsed?.ok
+    ? parsed.value
+    : undefined
   const stored: Shapes['select']['document'] = json({ list: [1, 'two', null, { deep: true }] })
   const written: Shapes['select']['document'] = jsonText('{"list": [1]}')
   // @ts-expect-error a JSON value is a container, not a plain value

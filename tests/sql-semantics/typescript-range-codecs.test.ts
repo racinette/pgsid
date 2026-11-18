@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import pg from 'pg'
 import { buildProject } from '../../src/project-runtime.js'
 import { servePglite } from '../support/pglite-server.js'
+import { acceptedNumeric, succeeding } from './query-results.js'
 
 const schema = `CREATE TYPE textrange AS RANGE (subtype = text, collation = "C");
 CREATE TYPE floatrange AS RANGE (subtype = float8);
@@ -135,15 +136,20 @@ sql:
   )
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  runtime = {}
+  const exported = {}
   for (const name of ['InsertSpan', 'GetSpan', 'Canonical'])
-    Object.assign(runtime, await import(join(root, `generated/runtime/spans/${name}.ts`)))
+    Object.assign(exported, await import(join(root, `generated/runtime/spans/${name}.ts`)))
+  runtime = succeeding(exported)
   helpers = (await import(
     join(root, 'generated/runtime/spans/pgsid/queryable.ts')
   )) as typeof helpers
-  ;({ numeric } = (await import(join(root, 'generated/runtime/spans/pgsid/numeric.ts'))) as {
-    numeric: typeof numeric
-  })
+  numeric = acceptedNumeric(
+    (
+      (await import(join(root, 'generated/runtime/spans/pgsid/numeric.ts'))) as {
+        numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
+      }
+    ).numeric,
+  )
   db = new PGlite()
   await db.exec(schema)
   server = await servePglite(db)

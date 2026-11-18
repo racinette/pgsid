@@ -8,14 +8,14 @@ import { buildProject } from '../../src/project-runtime.js'
 
 const fixture = fileURLToPath(new URL('../fixtures/codegen/inputs/project', import.meta.url))
 const load = (url: string): Promise<Record<string, unknown>> => import(url)
+type Outcome = { ok: true; value: unknown } | { ok: false; error: unknown }
 type Executor = (
   db: { queryText: (...args: unknown[]) => Promise<unknown> },
   params: unknown,
-) => Promise<unknown>
+) => Promise<Outcome>
 type Container = {
   text: string
-  value(): unknown
-  safeValue(): { ok: boolean; value?: unknown; error?: unknown }
+  value(): Outcome
 }
 type Support = {
   json(value: unknown): Container
@@ -69,6 +69,12 @@ describe('generated TypeScript JSON write validation', () => {
     const functionName = `${name[0]!.toLowerCase()}${name.slice(1)}`
     return (module[functionName] as Executor)({ queryText: query }, params)
   }
+  // A rejected input comes back as a failed result rather than a thrown error.
+  const rejection = async (outcome: Promise<Outcome>): Promise<unknown> => {
+    const result = await outcome
+    expect(result.ok).toBe(false)
+    return result.ok ? undefined : result.error
+  }
   it.each([
     'InsertPayload',
     'UpdatePayload',
@@ -80,12 +86,15 @@ describe('generated TypeScript JSON write validation', () => {
     'MergePayload',
   ])('rejects invalid %s inputs before execution', async (name) => {
     let calls = 0
-    await expect(
-      execute(name, { payload: json({ actor: 0 }), id: 1 }, async () => {
-        calls++
-        return { rows: [], rowCount: 0 }
-      }),
-    ).rejects.toMatchObject({
+    expect(
+      await rejection(
+        execute(name, { payload: json({ actor: 0 }), id: 1 }, async () => {
+          calls++
+          return { rows: [], rowCount: 0 }
+        }),
+      ),
+    ).toMatchObject({
+      kind: 'validation',
       query: name,
       column: 'payload',
       issues: expect.arrayContaining([
@@ -100,12 +109,14 @@ describe('generated TypeScript JSON write validation', () => {
       name === 'TupleUpdate'
         ? { first: json({ actor: 0 }), second: json({ actor: 1 }) }
         : { first: json({ actor: 1 }), second: json({ actor: 0 }) }
-    await expect(
-      execute(name, { ...invalid, id: 1 }, async () => {
-        calls++
-        return { rows: [] }
-      }),
-    ).rejects.toHaveProperty('issues')
+    expect(
+      await rejection(
+        execute(name, { ...invalid, id: 1 }, async () => {
+          calls++
+          return { rows: [] }
+        }),
+      ),
+    ).toHaveProperty('issues')
     expect(calls).toBe(0)
   })
   it('serializes valid recursive input, preserves parameter order, and leaves the input untouched', async () => {
@@ -117,7 +128,7 @@ describe('generated TypeScript JSON write validation', () => {
       calls.push(args)
       return { rows: [], rowCount: 4 }
     })
-    expect(result).toBe(4)
+    expect(result).toEqual({ ok: true, value: 4 })
     expect(calls[0]?.[1]).toEqual([JSON.stringify(payload), '7'])
     expect(payload).toEqual(before)
     // Text written by hand is sent exactly as written, after its parsed value is checked.
@@ -127,12 +138,14 @@ describe('generated TypeScript JSON write validation', () => {
       return { rows: [], rowCount: 1 }
     })
     expect(calls[1]?.[1]).toEqual([spaced, '8'])
-    await expect(
-      execute('UpdatePayload', { payload: jsonText(' { "actor" : 0 } '), id: 8 }, async () => {
-        calls.push([])
-        return { rows: [], rowCount: 1 }
-      }),
-    ).rejects.toMatchObject({
+    expect(
+      await rejection(
+        execute('UpdatePayload', { payload: jsonText(' { "actor" : 0 } '), id: 8 }, async () => {
+          calls.push([])
+          return { rows: [], rowCount: 1 }
+        }),
+      ),
+    ).toMatchObject({
       column: 'payload',
       issues: expect.arrayContaining([expect.objectContaining({ keyword: 'minimum' })]),
     })
@@ -149,12 +162,12 @@ describe('generated TypeScript JSON write validation', () => {
     await execute('InsertJSONNull', { payload: json(null) }, query)
     await execute('InsertArray', { payload: json([1, 2]) }, query)
     expect(values).toEqual([[null], ['null'], ['[1,2]']])
-    await expect(execute('InsertArray', { payload: json([0]) }, query)).rejects.toHaveProperty(
+    expect(await rejection(execute('InsertArray', { payload: json([0]) }, query))).toHaveProperty(
       'issues',
     )
-    await expect(
-      execute('InsertArray', { payload: json({ toJSON: () => null }) }, query),
-    ).rejects.toMatchObject({
+    expect(
+      await rejection(execute('InsertArray', { payload: json({ toJSON: () => null }) }, query)),
+    ).toMatchObject({
       column: 'payload',
       issues: expect.arrayContaining([expect.objectContaining({ keyword: 'type' })]),
     })
@@ -177,7 +190,7 @@ describe('generated TypeScript JSON write validation', () => {
     const container = json(payload)
     expect(encodings).toBe(1)
     expect(container.text).toBe('{"actor":0}')
-    await expect(execute('InsertPayload', { payload: container }, query)).rejects.toMatchObject({
+    expect(await rejection(execute('InsertPayload', { payload: container }, query))).toMatchObject({
       column: 'payload',
       issues: expect.arrayContaining([expect.objectContaining({ keyword: 'minimum' })]),
     })
@@ -201,9 +214,9 @@ describe('generated TypeScript JSON write validation', () => {
     }
     await execute('InsertUnchecked', { payload: json({ actor: 0 }) }, query)
     for (const payload of [{ actor: 0, label: 'ok' }, { actor: 11, label: 'ok' }, { actor: 2 }])
-      await expect(
-        execute('MultipleSchemas', { payload: json(payload) }, query),
-      ).rejects.toHaveProperty('issues')
+      expect(
+        await rejection(execute('MultipleSchemas', { payload: json(payload) }, query)),
+      ).toHaveProperty('issues')
     expect(calls).toBe(1)
     await execute('MultipleSchemas', { payload: json({ actor: 2, label: 'ok' }) }, query)
     expect(calls).toBe(2)
@@ -232,16 +245,17 @@ describe('generated TypeScript JSON write validation', () => {
       Record<string, { is(value: unknown): boolean }>
     >
     const actor = registry['Event']!['/properties/actor']!
-    const actorOf = async (name: string, text: string) =>
-      ((await execute(name, { id: 1 }, async () => ({ rows: [[text]] }))) as { actor: Container })
-        .actor
+    const actorOf = async (name: string, text: string) => {
+      const result = await execute(name, { id: 1 }, async () => ({ rows: [[text]] }))
+      if (!result.ok) throw result.error
+      return (result.value as { actor: Container }).actor
+    }
     const guard = vi.spyOn(actor, 'is')
     try {
       for (const name of ['SelectActor', 'SelectActorFromCte', 'SelectActorChoice']) {
         const value = await actorOf(name, '2')
         expect(value.text).toBe('2')
-        expect(value.value()).toBe(2)
-        expect(value.safeValue()).toEqual({ ok: true, value: 2 })
+        expect(value.value()).toEqual({ ok: true, value: 2 })
       }
       expect(guard).toHaveBeenCalledTimes(3)
       for (const name of ['SelectActor', 'SelectActorFromCte']) {
@@ -255,30 +269,26 @@ describe('generated TypeScript JSON write validation', () => {
           column: 'actor',
           issues: [expect.objectContaining({ path: [], keyword: 'minimum' })],
         }
-        let thrown: unknown
-        try {
-          value.value()
-        } catch (error) {
-          thrown = error
-        }
-        expect(thrown).toMatchObject(expected)
-        expect(value.safeValue()).toEqual({ ok: false, error: thrown })
+        expect(value.value()).toMatchObject({
+          ok: false,
+          error: { kind: 'validation', ...expected },
+        })
         expect(guard).toHaveBeenCalledTimes(before + 1)
       }
     } finally {
       guard.mockRestore()
     }
     const anyOf = await actorOf('SelectActorChoice', 'false')
-    expect(anyOf.safeValue()).toMatchObject({
+    expect(anyOf.value()).toMatchObject({
       ok: false,
       error: {
+        kind: 'validation',
         query: 'SelectActorChoice',
         column: 'actor',
         issues: expect.arrayContaining([expect.objectContaining({ keyword: 'anyOf' })]),
       },
     })
-    expect(() => anyOf.value()).toThrow(anyOf.safeValue().error as Error)
-    expect((await actorOf('SelectActorChoice', '0')).value()).toBe(0)
+    expect((await actorOf('SelectActorChoice', '0')).value()).toEqual({ ok: true, value: 0 })
     const choice = await load(
       pathToFileURL(join(root, 'generated/typescript/runtime/queries/items/SelectActorChoice.js'))
         .href,
@@ -311,7 +321,8 @@ if (isSelectActorActor(unknownValue)) {
   void exact;
 }
 const good: InsertPayloadParams = {payload: json({actor: 2, next: {actor: 3}})};
-const value: Event = good.payload.value();
+const read = good.payload.value();
+const value: Event | undefined = read.ok ? read.value : undefined;
 // @ts-expect-error Invalid JSON field types are rejected.
 const wrong: InsertPayloadParams = {payload: json({actor: 'bad'})};
 // @ts-expect-error A JSON parameter is a container, not a plain value.

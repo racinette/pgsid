@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { acceptedNumeric } from './query-results.js'
 
 const schema = `CREATE TABLE items (id int PRIMARY KEY, price numeric CHECK (price > 0), name text CHECK (length(name) < 5));
 CREATE TABLE tags (id int PRIMARY KEY, label text CHECK (label ~ '^[a-z]+$'));
@@ -92,16 +93,27 @@ it('translates one CHECK evaluator per runtime directory, shared by its queries'
   expect(prices).toContain('pgsid/check-rust/pg_catalog/operations.ts')
   expect(prices).not.toContain('pgsid/check-rust/checks.ts')
   for (const directory of ['items', 'prices']) {
-    const { numeric } = (await import(
-      join(root, 'generated/runtime', directory, 'pgsid/numeric.ts')
-    )) as {
-      numeric(text: string): {
-        add(other: unknown): { toString(): string }
-        div(other: unknown): unknown
-      }
+    type Numeric = {
+      add(other: Numeric): Outcome
+      div(other: Numeric): Outcome
+      toString(): string
     }
-    expect(numeric('0.1').add(numeric('0.2')).toString(), directory).toBe('0.3')
-    expect(() => numeric('1').div(numeric('0')), directory).toThrow(/division by zero/u)
+    type Outcome =
+      | { ok: true; value: Numeric }
+      | { ok: false; error: { kind: string; code: string; message: string } }
+    const numeric = acceptedNumeric(
+      (
+        (await import(join(root, 'generated/runtime', directory, 'pgsid/numeric.ts'))) as {
+          numeric(text: string): Outcome
+        }
+      ).numeric,
+    )
+    const sum = numeric('0.1').add(numeric('0.2'))
+    expect(sum.ok && sum.value.toString(), directory).toBe('0.3')
+    expect(numeric('1').div(numeric('0')), directory).toMatchObject({
+      ok: false,
+      error: { kind: 'sql', code: '22012', message: expect.stringMatching(/division by zero/u) },
+    })
   }
 
   const { fromPglite } = (await import(
@@ -116,18 +128,24 @@ it('translates one CHECK evaluator per runtime directory, shared by its queries'
   const rename = (await import(join(root, 'generated/runtime/items/RenameItem.ts'))) as {
     renameItem(db: unknown, params: Record<string, unknown>): Promise<unknown>
   }
-  const refused = (work: Promise<unknown>) =>
-    work.then(
-      () => null,
-      (error: { code?: string; constraint?: string; message?: string }) =>
-        error.code ? `${error.code} ${error.constraint}` : String(error.message),
-    )
+  const refused = async (work: Promise<unknown>) => {
+    const result = (await work) as
+      { ok: true } | { ok: false; error: { code?: string; constraint?: string; message: string } }
+    if (result.ok) return null
+    return result.error.code
+      ? `${result.error.code} ${result.error.constraint}`
+      : result.error.message
+  }
   expect(await refused(rename.renameItem(queryable, { id: 1, name: 'too long' }))).toBe(
     '23514 items_name_check',
   )
-  const { numeric } = (await import(join(root, 'generated/runtime/items/pgsid/numeric.ts'))) as {
-    numeric(text: string): unknown
-  }
+  const numeric = acceptedNumeric(
+    (
+      (await import(join(root, 'generated/runtime/items/pgsid/numeric.ts'))) as {
+        numeric(text: string): { ok: true; value: unknown } | { ok: false; error: Error }
+      }
+    ).numeric,
+  )
   expect(
     await refused(add.addItem(queryable, { id: 1, price: numeric('2'), name: 'abcdef' })),
   ).toBe('23514 items_name_check')

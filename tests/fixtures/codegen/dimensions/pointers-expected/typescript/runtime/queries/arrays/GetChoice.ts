@@ -1,6 +1,6 @@
 import type { GetChoiceParams, GetChoiceRow } from "../../../types/queries/arrays/GetChoice.js";
 export type { GetChoiceParams, GetChoiceRow } from "../../../types/queries/arrays/GetChoice.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function decodeInt(value: string | null): number | null {
     return value === null ? null : Number(value);
 }
@@ -61,11 +61,13 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
 export const getChoiceSql = "SELECT CASE WHEN id > 0 THEN matrix ELSE ordinary END AS mixed FROM arrays;";
-export async function getChoice(db: pgsid.Queryable): Promise<GetChoiceRow | undefined> {
-    const result = await db.queryText(getChoiceSql, []);
-    const values = result.rows[0];
+export async function getChoice(db: pgsid.Queryable): Promise<pgsid.Result<GetChoiceRow | undefined, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, getChoiceSql, []);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "mixed": decodeArray(values[0], decodeInt, ",", [1, 2], "the array dimensions declared for its source columns") };
-    return row as GetChoiceRow;
+    return { ok: true, value: row as GetChoiceRow };
 }

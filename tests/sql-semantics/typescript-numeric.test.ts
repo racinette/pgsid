@@ -8,18 +8,20 @@ import { buildTypescriptNumericAsset } from '../../scripts/build-typescript-nume
 
 // The public numeric against PostgreSQL itself: every operation over a fixed sweep of values,
 // compared by exact output text or by SQLSTATE.
+type NumericResult =
+  { ok: true; value: Numeric } | { ok: false; error: { kind: 'sql'; code: string } }
 type Numeric = {
   toString(): string
   toJSON(): string
   toNumber(): number
-  add(other: Numeric): Numeric
-  sub(other: Numeric): Numeric
-  mul(other: Numeric): Numeric
-  div(other: Numeric): Numeric
-  mod(other: Numeric): Numeric
+  add(other: Numeric): NumericResult
+  sub(other: Numeric): NumericResult
+  mul(other: Numeric): NumericResult
+  div(other: Numeric): NumericResult
+  mod(other: Numeric): NumericResult
   neg(): Numeric
   abs(): Numeric
-  round(scale?: number): Numeric
+  round(scale?: number): NumericResult
   trunc(scale?: number): Numeric
   compare(other: Numeric): number
   equals(other: Numeric): boolean
@@ -28,7 +30,8 @@ type Numeric = {
   sign(): number
 }
 type Module = {
-  numeric(value: string | bigint): Numeric
+  numeric(value: bigint): Numeric
+  numeric(value: string): NumericResult
   numericFromServer(text: string): Numeric
   isNumeric(value: unknown): value is Numeric
 }
@@ -96,12 +99,23 @@ async function server(sql: string, params: unknown[]): Promise<Outcome> {
     return { code: (error as { code: string }).code }
   }
 }
+// A fallible operation returns its SQL error as a failed result; the others return the value.
 function local(run: () => unknown): Outcome {
   try {
-    return { text: String(run()) }
+    const result = run()
+    if (typeof result === 'object' && result !== null && 'ok' in result) {
+      const outcome = result as NumericResult
+      return outcome.ok ? { text: String(outcome.value) } : { code: outcome.error.code }
+    }
+    return { text: String(result) }
   } catch (error) {
     return { code: (error as { code?: string }).code ?? String(error) }
   }
+}
+// The sweep reads only texts PostgreSQL accepts, so a rejected one is a defect of the suite.
+function value(result: NumericResult): Numeric {
+  if (!result.ok) throw new Error(`numeric failed with ${result.error.code}`)
+  return result.value
 }
 
 beforeAll(async () => {
@@ -136,8 +150,8 @@ describe('TypeScript numeric', () => {
     ] as const
     for (const left of values)
       for (const right of values) {
-        const a = one.numeric(left)
-        const b = one.numeric(right)
+        const a = value(one.numeric(left))
+        const b = value(one.numeric(right))
         for (const [method, operator] of binary)
           expect([left, method, right, local(() => a[method](b))]).toEqual([
             left,
@@ -159,8 +173,8 @@ describe('TypeScript numeric', () => {
             'true',
         ])
       }
-    for (const value of values) {
-      const a = one.numeric(value)
+    for (const text of values) {
+      const a = value(one.numeric(text))
       const unary: [string, () => unknown, string][] = [
         ['neg', () => a.neg(), '(-$1::numeric)::text'],
         ['abs', () => a.abs(), 'abs($1::numeric)::text'],
@@ -173,15 +187,15 @@ describe('TypeScript numeric', () => {
         ]),
       ]
       for (const [name, run, sql] of unary)
-        expect([value, name, local(run)]).toEqual([value, name, await server(sql, [value])])
-      expect(a.isNaN()).toBe(value === 'NaN')
-      expect(a.isInfinite()).toBe(value.endsWith('Infinity'))
+        expect([text, name, local(run)]).toEqual([text, name, await server(sql, [text])])
+      expect(a.isNaN()).toBe(text === 'NaN')
+      expect(a.isInfinite()).toBe(text.endsWith('Infinity'))
       expect(Object.is(a.toNumber(), Number(a.toString()))).toBe(true)
     }
   }, 120_000)
 
   it('keeps the exact text and refuses implicit arithmetic', () => {
-    const price = one.numeric('19.90')
+    const price = value(one.numeric('19.90'))
     expect(price.toString()).toBe('19.90')
     expect(`${price}`).toBe('19.90')
     expect(JSON.stringify({ price })).toBe('{"price":"19.90"}')
@@ -195,11 +209,11 @@ describe('TypeScript numeric', () => {
   })
 
   it('takes values from another copy of the module', () => {
-    const a = one.numeric('1.25')
-    const b = other.numeric('2.5')
+    const a = value(one.numeric('1.25'))
+    const b = value(other.numeric('2.5'))
     expect(other.isNumeric(a)).toBe(true)
-    expect(a.add(b).toString()).toBe('3.75')
-    expect(b.mul(a).toString()).toBe('3.125')
+    expect(value(a.add(b)).toString()).toBe('3.75')
+    expect(value(b.mul(a)).toString()).toBe('3.125')
     expect(one.numericFromServer('-0.50').abs().toString()).toBe('0.50')
     // A forged value that only claims to be numeric is refused.
     const forged = { [Symbol.for('pgsid.numeric')]: true, toString: () => 'abc' }

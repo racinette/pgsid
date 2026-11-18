@@ -121,7 +121,7 @@ describe('renderTypescriptSchemaArtifacts', () => {
     const tables = artifacts['/generated/public/tables.d.ts']!
     expect(tables).toContain('export type Events = TableTypes<')
     expect(tables).toContain(
-      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
+      'interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }',
     )
     expect(tables).toContain(
       '"payload"?: PgsidJson<import("../../jsonschemas/index.js").EventPayload> | null;',

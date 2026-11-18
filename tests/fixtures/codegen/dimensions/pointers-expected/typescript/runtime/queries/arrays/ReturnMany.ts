@@ -1,6 +1,6 @@
 import type { ReturnManyParams, ReturnManyRow } from "../../../types/queries/arrays/ReturnMany.js";
 export type { ReturnManyParams, ReturnManyRow } from "../../../types/queries/arrays/ReturnMany.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -93,10 +93,14 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const returnManySql = "UPDATE arrays SET flexible = $1 RETURNING flexible;";
-export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): Promise<ReturnManyRow[]> {
-    const result = await db.queryText(returnManySql, [encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible")]);
-    return result.rows.map(values => {
+export async function returnMany(db: pgsid.Queryable, params: ReturnManyParams): Promise<pgsid.Result<ReturnManyRow[], pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, returnManySql, [encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible")]);
+    if (!result.ok)
+        return result;
+    const rows: ReturnManyRow[] = [];
+    for (const values of result.value.rows) {
         const row = { "flexible": decodeArray(values[0], decodeInt, ",", [1, 2], "sql.codegen.typescript.mappings.column[\"public.arrays.flexible\"].dimensions") };
-        return row as ReturnManyRow;
-    });
+        rows.push(row as ReturnManyRow);
+    }
+    return { ok: true, value: rows };
 }

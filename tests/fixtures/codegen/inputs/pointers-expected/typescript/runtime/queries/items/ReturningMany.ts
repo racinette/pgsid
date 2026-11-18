@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { ReturningManyParams, ReturningManyRow } from "../../../types/queries/items/ReturningMany.js";
 export type { ReturningManyParams, ReturningManyRow } from "../../../types/queries/items/ReturningMany.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -30,12 +30,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         [Symbol.for("pgsid.json")]: true,
         text,
         value() {
-            const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
             const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
@@ -90,17 +84,21 @@ export function validateReturningManyParamsPayloadPublicItemsPayload(value: unkn
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function returningMany(db: pgsid.Queryable, params: ReturningManyParams): Promise<ReturningManyRow[]> {
+export async function returningMany(db: pgsid.Queryable, params: ReturningManyParams): Promise<pgsid.Result<ReturningManyRow[], pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isReturningManyParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await db.queryText(returningManySql, [jsonInput1]);
-    return result.rows.map(values => {
+    const result = await pgsid.queryResult(db, returningManySql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    const rows: ReturningManyRow[] = [];
+    for (const values of result.value.rows) {
         const row = { "payload": decodeJson(values[0]) };
         row["payload"] = checkedJson(row["payload"], (value: unknown) => isReturningManyPayload(value) ? null : new pgsid.QueryValidationError("ReturningMany", "payload", validateReturningManyPayload(value).issues));
-        return row as ReturningManyRow;
-    });
+        rows.push(row as ReturningManyRow);
+    }
+    return { ok: true, value: rows };
 }

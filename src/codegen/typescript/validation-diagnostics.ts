@@ -276,10 +276,17 @@ export const queryValidationErrorDeclarations = (): ts.Statement[] => {
       undefined,
       [
         factory.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [
-          factory.createExpressionWithTypeArguments(identifier('TypeError'), undefined),
+          factory.createExpressionWithTypeArguments(identifier('Error'), undefined),
         ]),
       ],
       [
+        factory.createPropertyDeclaration(
+          [readonlyModifier],
+          'kind',
+          undefined,
+          undefined,
+          string('validation'),
+        ),
         factory.createConstructorDeclaration(
           undefined,
           [

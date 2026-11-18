@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { UpdateEventParams, UpdateEventRow } from "../../../types/queries/events/UpdateEvent.js";
 export type { UpdateEventParams, UpdateEventRow } from "../../../types/queries/events/UpdateEvent.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -50,12 +50,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         [Symbol.for("pgsid.json")]: true,
         text,
         value() {
-            const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
             const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
@@ -133,20 +127,22 @@ export function validateUpdateEventParamsPayloadPublicEventsPayload(value: unkno
 } {
     return _jsonSchemas.validateEventPayload(value);
 }
-export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): Promise<UpdateEventRow | undefined> {
+export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isUpdateEventParamsPayloadPublicEventsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventParamsPayloadPublicEventsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventParamsPayloadPublicEventsPayload(jsonInput1Value).issues) };
     }
-    const result = await db.queryText(updateEventSql, [jsonInput1, encodeText(params["note"], "note"), encodeBigint(params["id"], "id")]);
-    const values = result.rows[0];
+    const result = await pgsid.queryResult(db, updateEventSql, [jsonInput1, encodeText(params["note"], "note"), encodeBigint(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "id": decodeBigint(values[0]), "payload": decodeJson(values[1]), "score": decodeText(values[2]), "note": decodeText(values[3]) };
     row["payload"] = checkedJson(row["payload"], (value: unknown) => isUpdateEventPayload(value) ? null : new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventPayload(value).issues));
     if (!isUpdateEventScore(row["score"]))
-        throw new pgsid.QueryValidationError("UpdateEvent", "score", validateUpdateEventScore(row["score"]).issues);
-    return row as UpdateEventRow;
+        return { ok: false, error: new pgsid.QueryValidationError("UpdateEvent", "score", validateUpdateEventScore(row["score"]).issues) };
+    return { ok: true, value: row as UpdateEventRow };
 }

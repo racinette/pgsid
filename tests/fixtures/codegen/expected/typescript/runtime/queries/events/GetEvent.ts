@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { GetEventParams, GetEventRow } from "../../../types/queries/events/GetEvent.js";
 export type { GetEventParams, GetEventRow } from "../../../types/queries/events/GetEvent.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -43,12 +43,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         [Symbol.for("pgsid.json")]: true,
         text,
         value() {
-            const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
             const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
@@ -127,13 +121,15 @@ export function validateGetEventActor(value: unknown): {
 } {
     return _jsonSchemas.validateEventPayloadActor(value);
 }
-export async function getEvent(db: pgsid.Queryable, params: GetEventParams): Promise<GetEventRow | undefined> {
-    const result = await db.queryText(getEventSql, [encodeBigint(params["id"], "id")]);
-    const values = result.rows[0];
+export async function getEvent(db: pgsid.Queryable, params: GetEventParams): Promise<pgsid.Result<GetEventRow | undefined, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, getEventSql, [encodeBigint(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "id": decodeBigint(values[0]), "payload": decodeJson(values[1]), "actor": decodeJson(values[2]), "state": decodeText(values[3]), "created_at": decodeTimestamptz(values[4]), "joined_account_id": decodeBigint(values[5]), "display_name": decodeText(values[6]) };
     row["payload"] = checkedJson(row["payload"], (value: unknown) => isGetEventPayload(value) ? null : new pgsid.QueryValidationError("GetEvent", "payload", validateGetEventPayload(value).issues));
     row["actor"] = checkedJson(row["actor"], (value: unknown) => isGetEventActor(value) ? null : new pgsid.QueryValidationError("GetEvent", "actor", validateGetEventActor(value).issues));
-    return row as GetEventRow;
+    return { ok: true, value: row as GetEventRow };
 }

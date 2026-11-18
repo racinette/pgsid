@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { acceptedNumeric } from './query-results.js'
 
 // zod v4 schemas of table shapes: fields accept what the generated queries send, and CHECKs
 // apply as a refinement on whichever shape the caller picks.
@@ -97,9 +98,13 @@ sql:
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   zod = (await import(join(root, 'generated/schema/public/zod.ts'))) as typeof zod
-  ;({ numeric } = (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
-    numeric: typeof numeric
-  })
+  numeric = acceptedNumeric(
+    (
+      (await import(join(root, 'generated/schema/pgsid/numeric.ts'))) as {
+        numeric: Parameters<typeof acceptedNumeric<ReturnType<typeof numeric>>>[0]
+      }
+    ).numeric,
+  )
   paid = {
     id: 1,
     status: 'open',

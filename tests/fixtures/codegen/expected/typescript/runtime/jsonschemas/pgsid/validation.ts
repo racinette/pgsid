@@ -15,7 +15,8 @@ export type ValidationResult = {
         message: string;
     }[];
 };
-export class QueryValidationError extends TypeError {
+export class QueryValidationError extends Error {
+    readonly kind = "validation";
     constructor(readonly query: string, readonly column: string, readonly issues: readonly ValidationIssue[]) {
         super("Invalid " + query + "." + column + ": " + issues.map(issue => (issue.path.length ? issue.path.join(".") + ": " : "") + issue.message).join("; "));
         this.name = "QueryValidationError";

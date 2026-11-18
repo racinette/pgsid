@@ -1,6 +1,6 @@
 import type { UpdateFlexibleParams } from "../../../types/queries/arrays/UpdateFlexible.js";
 export type { UpdateFlexibleParams } from "../../../types/queries/arrays/UpdateFlexible.js";
-import type * as pgsid from "./pgsid/queryable.js";
+import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
@@ -34,7 +34,9 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     return list(value, depth);
 }
 export const updateFlexibleSql = "UPDATE arrays SET flexible = $1, optional_flexible = $2 WHERE id = $3;";
-export async function updateFlexible(db: pgsid.Queryable, params: UpdateFlexibleParams): Promise<number> {
-    const result = await db.queryText(updateFlexibleSql, [encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible"), encodeArray(params["optional"], encodeInt, ",", [1, 2], "optional"), encodeInt(params["id"], "id")]);
-    return result.rowCount ?? 0;
+export async function updateFlexible(db: pgsid.Queryable, params: UpdateFlexibleParams): Promise<pgsid.Result<number, pgsid.QueryError>> {
+    const result = await pgsid.queryResult(db, updateFlexibleSql, [encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible"), encodeArray(params["optional"], encodeInt, ",", [1, 2], "optional"), encodeInt(params["id"], "id")]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: result.value.rowCount ?? 0 };
 }

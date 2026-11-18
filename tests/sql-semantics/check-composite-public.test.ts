@@ -134,9 +134,15 @@ sql:
     fromPglite: typeof fromPglite
   })
   checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
-  ;({ numeric } = (await import(join(root, 'generated/runtime/notes/pgsid/numeric.ts'))) as {
-    numeric: typeof numeric
-  })
+  const generated = (await import(join(root, 'generated/runtime/notes/pgsid/numeric.ts'))) as {
+    numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
+  }
+  // The suite writes only numeric texts PostgreSQL accepts, so a rejected one is a suite defect.
+  numeric = (value) => {
+    const parsed = generated.numeric(value)
+    if (!parsed.ok) throw parsed.error
+    return parsed.value
+  }
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)
@@ -145,12 +151,23 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-const outcome = (work: () => Promise<unknown>): Promise<string> =>
-  work().then(
-    () => 'accepted',
-    (error: { code?: string; constraint?: string }) =>
-      error.code === '23514' ? `23514 ${error.constraint}` : String(error.code),
-  )
+// A generated query returns a violation, local or from the server, as a failed result; a malformed
+// value is a defect of the caller and still throws.
+const outcome = async (work: () => Promise<unknown>): Promise<string> => {
+  let result:
+    { ok: true } | { ok: false; error: { kind: string; code?: string; constraint?: string } }
+  try {
+    result = (await work()) as typeof result
+  } catch (error) {
+    expect(error).toBeInstanceOf(TypeError)
+    return 'malformed'
+  }
+  if (result.ok) return 'accepted'
+  expect(result.error.kind).toBe('sql')
+  return result.error.code === '23514'
+    ? `23514 ${result.error.constraint}`
+    : String(result.error.code)
+}
 
 describe('CHECKs on public TypeScript composites', () => {
   it('decides each CHECK locally exactly as PostgreSQL does', async () => {

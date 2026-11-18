@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { WriteInCteParams, WriteInCteRow } from "../../../types/queries/items/WriteInCte.js";
 export type { WriteInCteParams, WriteInCteRow } from "../../../types/queries/items/WriteInCte.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -30,12 +30,6 @@ function jsonContainer(text: string, validate?: (value: unknown) => Error | null
         [Symbol.for("pgsid.json")]: true,
         text,
         value() {
-            const result = parsed();
-            if ("error" in result)
-                throw result.error;
-            return result.value;
-        },
-        safeValue() {
             const result = parsed();
             return "error" in result ? { ok: false, error: result.error } : { ok: true, value: result.value };
         },
@@ -90,18 +84,20 @@ export function validateWriteInCteParamsPayloadPublicItemsPayload(value: unknown
 } {
     return _jsonSchemas.validateEvent(value);
 }
-export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams): Promise<WriteInCteRow | undefined> {
+export async function writeInCte(db: pgsid.Queryable, params: WriteInCteParams): Promise<pgsid.Result<WriteInCteRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isWriteInCteParamsPayloadPublicItemsPayload(jsonInput1Value))
-            throw new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCteParamsPayloadPublicItemsPayload(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCteParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await db.queryText(writeInCteSql, [jsonInput1]);
-    const values = result.rows[0];
+    const result = await pgsid.queryResult(db, writeInCteSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    const values = result.value.rows[0];
     if (values === undefined)
-        return undefined;
+        return { ok: true, value: undefined };
     const row = { "payload": decodeJson(values[0]) };
     row["payload"] = checkedJson(row["payload"], (value: unknown) => isWriteInCtePayload(value) ? null : new pgsid.QueryValidationError("WriteInCte", "payload", validateWriteInCtePayload(value).issues));
-    return row as WriteInCteRow;
+    return { ok: true, value: row as WriteInCteRow };
 }

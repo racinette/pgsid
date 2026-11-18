@@ -96,12 +96,14 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+const described = (error: { code?: string; constraint?: string }) =>
+  error.code === '23514' ? `23514 ${error.constraint}` : String(error.code)
+// PGlite throws a server error, while a generated query returns it as a failed result.
 const outcome = (work: () => Promise<unknown>): Promise<string> =>
-  work().then(
-    () => 'accepted',
-    (error: { code?: string; constraint?: string }) =>
-      error.code === '23514' ? `23514 ${error.constraint}` : String(error.code),
-  )
+  work().then((result) => {
+    const failed = result as { ok?: boolean; error?: { code?: string; constraint?: string } }
+    return failed.ok === false ? described(failed.error!) : 'accepted'
+  }, described)
 
 describe('geometric CHECKs on public TypeScript values', () => {
   it('decides geometric CHECKs locally exactly as PostgreSQL does', async () => {

@@ -1,5 +1,5 @@
 type PgsidJsonValue = null | boolean | number | string | PgsidJsonValue[] | { [key: string]: PgsidJsonValue };
-interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): T; safeValue(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
+interface PgsidJson<T = PgsidJsonValue> { readonly text: string; value(): { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error } }
 import type { InsertMaybeParams } from "../../../types/queries/items/InsertMaybe.js";
 export type { InsertMaybeParams } from "../../../types/queries/items/InsertMaybe.js";
 import * as pgsid from "./pgsid/queryable.js";
@@ -36,12 +36,15 @@ export function validateInsertMaybeParamsPayloadPublicItemsMaybe(value: unknown)
 } {
     return _jsonSchemas.validateMaybe(value);
 }
-export async function insertMaybe(db: pgsid.Queryable, params: InsertMaybeParams): Promise<void> {
+export async function insertMaybe(db: pgsid.Queryable, params: InsertMaybeParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = params["payload"] === null ? null : encodeJson(params["payload"], "payload");
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isInsertMaybeParamsPayloadPublicItemsMaybe(jsonInput1Value))
-            throw new pgsid.QueryValidationError("InsertMaybe", "payload", validateInsertMaybeParamsPayloadPublicItemsMaybe(jsonInput1Value).issues);
+            return { ok: false, error: new pgsid.QueryValidationError("InsertMaybe", "payload", validateInsertMaybeParamsPayloadPublicItemsMaybe(jsonInput1Value).issues) };
     }
-    await db.queryText(insertMaybeSql, [jsonInput1]);
+    const result = await pgsid.queryResult(db, insertMaybeSql, [jsonInput1]);
+    if (!result.ok)
+        return result;
+    return { ok: true, value: undefined };
 }

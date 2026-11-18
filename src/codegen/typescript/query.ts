@@ -189,6 +189,13 @@ export function renderTypescriptQueryArtifacts(
     'Queryable',
     'QueryValidationError',
     'ValidationIssue',
+    'Result',
+    'QueryText',
+    'QueryError',
+    'SqlError',
+    'DriverError',
+    'queryResult',
+    'queryFailure',
     'pgsid',
     '_jsonSchemas',
     ...ordered.flatMap((analysis) => [
@@ -330,7 +337,7 @@ export function renderTypescriptQueryArtifacts(
             factory.createImportDeclaration(
               undefined,
               factory.createImportClause(
-                !hasValidators,
+                false,
                 undefined,
                 factory.createNamespaceImport(factory.createIdentifier('pgsid')),
               ),
@@ -338,8 +345,9 @@ export function renderTypescriptQueryArtifacts(
             ),
           ]
         : synthesizedStatements(typescriptQueryableSource)),
-      ...(hasValidators
-        ? options.queryableModuleSpecifier
+      // An inlined runtime names the validation error in every query's error type.
+      ...(options.queryableModuleSpecifier
+        ? hasValidators
           ? [
               factory.createExportDeclaration(
                 undefined,
@@ -350,8 +358,8 @@ export function renderTypescriptQueryArtifacts(
                 factory.createStringLiteral(options.queryableModuleSpecifier),
               ),
             ]
-          : queryValidationErrorDeclarations()
-        : []),
+          : []
+        : queryValidationErrorDeclarations()),
       ...(options.jsonSchemaRuntimeModuleSpecifier &&
       rendered.some((query) => query.usesJsonSchemaRuntime)
         ? [
@@ -380,15 +388,6 @@ export function renderTypescriptQueryArtifacts(
           ]
         : []),
       ...synthesizedStatements(checkRuntime.checks),
-      ...(checkTables.length
-        ? synthesizedStatements(`export class SqlCheckViolationError extends Error {
-  readonly code = '23514'
-  constructor(readonly owner: string, readonly constraint: string) {
-    super('new row violates check constraint "' + constraint + '"')
-    this.name = 'SqlCheckViolationError'
-  }
-}`)
-        : []),
       ...codecs,
       ...zodHelpers,
       ...rendered.flatMap((query) => query.runtimeDeclarations),
@@ -925,17 +924,7 @@ const renderQuery = (
       checkInputs,
       parameterCodecs,
       outputCodecs,
-      options.queryableModuleSpecifier
-        ? factory.createTypeReferenceNode(
-            factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Queryable'),
-          )
-        : factory.createTypeReferenceNode('Queryable'),
-      options.queryableModuleSpecifier
-        ? factory.createPropertyAccessExpression(
-            factory.createIdentifier('pgsid'),
-            'QueryValidationError',
-          )
-        : factory.createIdentifier('QueryValidationError'),
+      options.queryableModuleSpecifier !== undefined,
     ),
     imports,
     typeNames: [
@@ -1058,12 +1047,27 @@ const renderWrapper = (
   checkInputs: readonly CheckInputPlan[],
   parameterCodecs: readonly TypescriptCodec[],
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
-  queryableType: ts.TypeNode,
-  validationError: ts.Expression,
+  importsRuntime: boolean,
 ): ts.FunctionDeclaration => {
+  const runtime = (name: string): ts.Expression =>
+    importsRuntime
+      ? factory.createPropertyAccessExpression(factory.createIdentifier('pgsid'), name)
+      : factory.createIdentifier(name)
+  const runtimeType = (name: string, types?: readonly ts.TypeNode[]): ts.TypeNode =>
+    factory.createTypeReferenceNode(
+      importsRuntime ? factory.createQualifiedName(factory.createIdentifier('pgsid'), name) : name,
+      types,
+    )
+  const validationError = runtime('QueryValidationError')
   const named = analysis.query.definition.parameters
   const parameters = [
-    factory.createParameterDeclaration(undefined, undefined, 'db', undefined, queryableType),
+    factory.createParameterDeclaration(
+      undefined,
+      undefined,
+      'db',
+      undefined,
+      runtimeType('Queryable'),
+    ),
   ]
   if (named.length) {
     parameters.push(
@@ -1188,36 +1192,20 @@ const renderWrapper = (
                 ts.SyntaxKind.InKeyword,
                 factory.createPropertyAccessExpression(result, 'result'),
               ),
-              factory.createThrowStatement(
-                factory.createCallExpression(
+              failure(
+                factory.createNewExpression(runtime('SqlError'), undefined, [
                   factory.createPropertyAccessExpression(
-                    factory.createIdentifier('Object'),
-                    'assign',
+                    factory.createPropertyAccessExpression(result, 'result'),
+                    'error',
                   ),
-                  undefined,
-                  [
-                    factory.createNewExpression(factory.createIdentifier('Error'), undefined, [
-                      factory.createPropertyAccessExpression(result, 'message'),
-                    ]),
-                    factory.createObjectLiteralExpression([
-                      factory.createPropertyAssignment(
-                        'code',
-                        factory.createPropertyAccessExpression(
-                          factory.createPropertyAccessExpression(result, 'result'),
-                          'error',
-                        ),
-                      ),
-                      factory.createPropertyAssignment(
-                        'owner',
-                        factory.createPropertyAccessExpression(result, 'owner'),
-                      ),
-                      factory.createPropertyAssignment(
-                        'constraint',
-                        factory.createPropertyAccessExpression(result, 'constraint'),
-                      ),
-                    ]),
-                  ],
-                ),
+                  factory.createBinaryExpression(
+                    factory.createPropertyAccessExpression(result, 'message'),
+                    ts.SyntaxKind.QuestionQuestionToken,
+                    factory.createStringLiteral('SQL evaluation failed'),
+                  ),
+                  factory.createPropertyAccessExpression(result, 'owner'),
+                  factory.createPropertyAccessExpression(result, 'constraint'),
+                ]),
               ),
             ),
             factory.createIfStatement(
@@ -1236,15 +1224,21 @@ const renderWrapper = (
                   factory.createFalse(),
                 ),
               ),
-              factory.createThrowStatement(
-                factory.createNewExpression(
-                  factory.createIdentifier('SqlCheckViolationError'),
-                  undefined,
-                  [
-                    factory.createPropertyAccessExpression(result, 'owner'),
-                    factory.createPropertyAccessExpression(result, 'constraint'),
-                  ],
-                ),
+              failure(
+                factory.createNewExpression(runtime('SqlError'), undefined, [
+                  factory.createStringLiteral('23514'),
+                  factory.createBinaryExpression(
+                    factory.createStringLiteral('new row violates check constraint "'),
+                    ts.SyntaxKind.PlusToken,
+                    factory.createBinaryExpression(
+                      factory.createPropertyAccessExpression(result, 'constraint'),
+                      ts.SyntaxKind.PlusToken,
+                      factory.createStringLiteral('"'),
+                    ),
+                  ),
+                  factory.createPropertyAccessExpression(result, 'owner'),
+                  factory.createPropertyAccessExpression(result, 'constraint'),
+                ]),
               ),
             ),
           ],
@@ -1278,24 +1272,37 @@ const renderWrapper = (
         ),
       ),
     )
-  const query = factory.createCallExpression(
-    factory.createPropertyAccessExpression(factory.createIdentifier('db'), 'queryText'),
-    undefined,
-    [factory.createIdentifier(sqlName), values],
-  )
+  const query = factory.createCallExpression(runtime('queryResult'), undefined, [
+    factory.createIdentifier('db'),
+    factory.createIdentifier(sqlName),
+    values,
+  ])
+  const result = factory.createIdentifier('result')
+  const text = factory.createPropertyAccessExpression(result, 'value')
+  // A failed statement is returned as it is; its error is already one a query can return.
+  const executed = [
+    resultDeclaration(query),
+    factory.createIfStatement(
+      factory.createPrefixUnaryExpression(
+        ts.SyntaxKind.ExclamationToken,
+        factory.createPropertyAccessExpression(result, 'ok'),
+      ),
+      factory.createReturnStatement(result),
+    ),
+  ]
   const command = analysis.query.definition.command
   let returnType: ts.TypeNode
   let statements: ts.Statement[]
   if (command === 'exec') {
     returnType = factory.createKeywordTypeNode(ts.SyntaxKind.VoidKeyword)
-    statements = [factory.createExpressionStatement(factory.createAwaitExpression(query))]
+    statements = [...executed, success(factory.createIdentifier('undefined'))]
   } else if (command === 'execrows') {
     returnType = factory.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword)
     statements = [
-      resultDeclaration(query),
-      factory.createReturnStatement(
+      ...executed,
+      success(
         factory.createBinaryExpression(
-          factory.createPropertyAccessExpression(factory.createIdentifier('result'), 'rowCount'),
+          factory.createPropertyAccessExpression(text, 'rowCount'),
           factory.createToken(ts.SyntaxKind.QuestionQuestionToken),
           factory.createNumericLiteral(0),
         ),
@@ -1305,7 +1312,7 @@ const renderWrapper = (
     const rowType = factory.createTypeReferenceNode(`${queryName}Row`)
     returnType = unionType([rowType, factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword)])
     statements = [
-      resultDeclaration(query),
+      ...executed,
       factory.createVariableStatement(
         undefined,
         factory.createVariableDeclarationList(
@@ -1315,7 +1322,7 @@ const renderWrapper = (
               undefined,
               undefined,
               factory.createElementAccessExpression(
-                factory.createPropertyAccessExpression(factory.createIdentifier('result'), 'rows'),
+                factory.createPropertyAccessExpression(text, 'rows'),
                 0,
               ),
             ),
@@ -1329,44 +1336,56 @@ const renderWrapper = (
           factory.createToken(ts.SyntaxKind.EqualsEqualsEqualsToken),
           factory.createIdentifier('undefined'),
         ),
-        factory.createReturnStatement(factory.createIdentifier('undefined')),
+        success(factory.createIdentifier('undefined')),
       ),
       rowDeclaration(decodedRow(factory.createIdentifier('values'))),
       ...validatorStatements(validators, analysis.query.name, validationError),
-      factory.createReturnStatement(
-        factory.createAsExpression(factory.createIdentifier('row'), rowType),
-      ),
+      success(factory.createAsExpression(factory.createIdentifier('row'), rowType)),
     ]
   } else {
     const rowType = factory.createTypeReferenceNode(`${queryName}Row`)
     returnType = factory.createArrayTypeNode(rowType)
-    const map = factory.createCallExpression(
-      factory.createPropertyAccessExpression(
-        factory.createPropertyAccessExpression(factory.createIdentifier('result'), 'rows'),
-        'map',
-      ),
-      undefined,
-      [
-        factory.createArrowFunction(
-          undefined,
-          undefined,
-          [factory.createParameterDeclaration(undefined, undefined, 'values')],
-          undefined,
-          factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-          factory.createBlock(
-            [
-              rowDeclaration(decodedRow(factory.createIdentifier('values'))),
-              ...validatorStatements(validators, analysis.query.name, validationError),
-              factory.createReturnStatement(
-                factory.createAsExpression(factory.createIdentifier('row'), rowType),
-              ),
-            ],
-            true,
-          ),
+    const rows = factory.createIdentifier('rows')
+    statements = [
+      ...executed,
+      factory.createVariableStatement(
+        undefined,
+        factory.createVariableDeclarationList(
+          [
+            factory.createVariableDeclaration(
+              rows,
+              undefined,
+              returnType,
+              factory.createArrayLiteralExpression([]),
+            ),
+          ],
+          ts.NodeFlags.Const,
         ),
-      ],
-    )
-    statements = [resultDeclaration(query), factory.createReturnStatement(map)]
+      ),
+      factory.createForOfStatement(
+        undefined,
+        factory.createVariableDeclarationList(
+          [factory.createVariableDeclaration('values')],
+          ts.NodeFlags.Const,
+        ),
+        factory.createPropertyAccessExpression(text, 'rows'),
+        factory.createBlock(
+          [
+            rowDeclaration(decodedRow(factory.createIdentifier('values'))),
+            ...validatorStatements(validators, analysis.query.name, validationError),
+            factory.createExpressionStatement(
+              factory.createCallExpression(
+                factory.createPropertyAccessExpression(rows, 'push'),
+                undefined,
+                [factory.createAsExpression(factory.createIdentifier('row'), rowType)],
+              ),
+            ),
+          ],
+          true,
+        ),
+      ),
+      success(rows),
+    ]
   }
   return factory.createFunctionDeclaration(
     [exportModifier, asyncModifier],
@@ -1374,7 +1393,9 @@ const renderWrapper = (
     functionName,
     undefined,
     parameters,
-    factory.createTypeReferenceNode('Promise', [returnType]),
+    factory.createTypeReferenceNode('Promise', [
+      runtimeType('Result', [returnType, runtimeType('QueryError')]),
+    ]),
     factory.createBlock(
       [
         ...inputStatements,
@@ -1401,6 +1422,16 @@ const renderWrapper = (
     ),
   )
 }
+
+const outcome = (ok: boolean, name: 'value' | 'error', value: ts.Expression): ts.Statement =>
+  factory.createReturnStatement(
+    factory.createObjectLiteralExpression([
+      factory.createPropertyAssignment('ok', ok ? factory.createTrue() : factory.createFalse()),
+      factory.createPropertyAssignment(name, value),
+    ]),
+  )
+const success = (value: ts.Expression): ts.Statement => outcome(true, 'value', value)
+const failure = (error: ts.Expression): ts.Statement => outcome(false, 'error', error)
 
 const rowDeclaration = (row: ts.Expression): ts.Statement =>
   factory.createVariableStatement(
@@ -1546,7 +1577,7 @@ const validatorStatements = (
                 ),
             ]),
           ),
-          factory.createThrowStatement(
+          failure(
             factory.createNewExpression(validationError, undefined, [
               factory.createStringLiteral(queryName),
               factory.createStringLiteral(validator.column),
@@ -1644,6 +1675,9 @@ const resultDeclaration = (query: ts.Expression): ts.VariableStatement =>
 
 export const renderTypescriptQueryHelpers = (validationModuleSpecifier?: string): string =>
   printFile([
+    ...(validationModuleSpecifier
+      ? [namedImport(['QueryValidationError'], validationModuleSpecifier, true)]
+      : []),
     ...synthesizedStatements(typescriptQueryableSource),
     ...(validationModuleSpecifier
       ? [
