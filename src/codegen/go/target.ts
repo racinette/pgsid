@@ -15,6 +15,7 @@ import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { renderGoValidation } from './json-schema-validation.js'
 import { renderGoExecutorBundle, renderGoExecutorInterface } from './executor.js'
 import { renderGoQueryArtifacts } from './query.js'
+import { renderGoExpressionPackage } from './expression.js'
 import {
   goNullsImportPath,
   goNullsOutDir,
@@ -58,6 +59,7 @@ export function createGoCodegenTarget(
   const baseDirectory = resolve(options.baseDirectory)
   const excluded = picomatch(target.queries.exclude, { dot: true })
   const routes = outputRoutes(config)
+  const expressionRoutes = expressionOutputRoutes(config)
   const schemaOutDir = target.schema ? resolve(baseDirectory, target.schema.outDir) : undefined
   const roots = outputRoots(config, baseDirectory)
   const jsonOutDir =
@@ -83,6 +85,8 @@ export function createGoCodegenTarget(
     helpers.set(root, { path: join(root, 'pgsid', 'pgx', 'db.go'), importPath })
   }
 
+  for (const route of expressionRoutes) roots.push(resolve(baseDirectory, route.output))
+
   return {
     id: 'go',
     key: JSON.stringify([options.key, typeContext, [...helpers]]),
@@ -91,6 +95,79 @@ export function createGoCodegenTarget(
       if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
       return output ? { target: 'go', outputs: [output] } : undefined
+    },
+    routeExpression(path) {
+      const output = outputFor(path, expressionRoutes, baseDirectory)
+      return output ? { target: 'go', outputs: [output], expressions: true } : undefined
+    },
+    renderExpressions(analyses, route) {
+      const directory = outputPath(route.outputs)
+      const queryId = analyses[0]?.query.id ?? '<expressions>'
+      try {
+        const configured = expressionRoutes.find(
+          (item) =>
+            item.source === '' ||
+            analyses[0]?.query.path === item.source ||
+            analyses[0]?.query.path.startsWith(`${item.source}/`),
+        )!
+        const root = resolve(baseDirectory, configured.output)
+        const rootImportPath = (configured.importPath ?? discoverGoImportPath(root)).replace(
+          /\/$/u,
+          '',
+        )
+        const tail = relative(root, directory).split(sep).join('/')
+        const importPath = tail ? `${rootImportPath}/${tail}` : rootImportPath
+        // Without a schema output the value package sits under the expressions' own root, as a
+        // query root's does.
+        const valueDirectory = schemaOutDir ? goNullsOutDir(schemaOutDir) : join(root, 'pgsid')
+        const valueImportPath = schemaImportPath
+          ? goNullsImportPath(schemaImportPath)
+          : `${rootImportPath}/pgsid`
+        const localContext = createGoTypeContext(`${rootImportPath}/schema`, config)
+        const rendered = renderGoExpressionPackage(analyses, config, options.catalog, {
+          packageName: goPackageName(basename(directory)),
+          importPath,
+          valueImportPath,
+          context:
+            typeContext ??
+            (usesGoNullStructs(config) ? localContext : localGoTypeContext(localContext)),
+        })
+        return {
+          artifacts: [
+            ...rendered.files.map((file) => ({
+              kind: 'types',
+              path: join(directory, file.path),
+              content: file.content,
+            })),
+            ...(rendered.files.length
+              ? goValueArtifacts(valueDirectory, rendered.values, valueImportPath).map(
+                  (artifact) => ({ kind: 'helpers' as const, ...artifact }),
+                )
+              : []),
+            // The schema writes the null wrappers where it exists; otherwise the value package
+            // beside the expressions holds them.
+            ...(rendered.files.length && !schemaOutDir && usesGoNullStructs(config)
+              ? goNullArtifacts(valueDirectory, valueImportPath).map((artifact) => ({
+                  kind: 'helpers' as const,
+                  ...artifact,
+                }))
+              : []),
+          ],
+          diagnostics: rendered.diagnostics,
+        }
+      } catch (error) {
+        return {
+          artifacts: [],
+          diagnostics: [
+            {
+              code: 'invalid-type-mapping',
+              severity: 'error' as const,
+              queryId,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          ],
+        }
+      }
     },
     ...(helpers.size
       ? {
@@ -431,6 +508,15 @@ export function createGoCodegenTarget(
 
 const outputRoutes = (config: Config): OutputRoute[] =>
   Object.entries(config.sql.codegen?.go?.queries.out ?? {})
+    .map(([source, output]) => ({
+      source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
+      output: typeof output === 'string' ? output : output.outDir,
+      importPath: typeof output === 'string' ? undefined : output.importPath,
+    }))
+    .sort((left, right) => right.source.length - left.source.length)
+
+const expressionOutputRoutes = (config: Config): OutputRoute[] =>
+  Object.entries(config.sql.codegen?.go?.expressions.out ?? {})
     .map(([source, output]) => ({
       source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
       output: typeof output === 'string' ? output : output.outDir,

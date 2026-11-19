@@ -239,6 +239,8 @@ export const goQueriesCodegenSchema = z
   .strict()
   .default({})
 
+export const goExpressionsCodegenSchema = z.object({ out: goOutRoutesSchema }).strict().default({})
+
 const goKeywords = new Set([
   'break',
   'case',
@@ -306,6 +308,7 @@ export const goCodegenSchema = z
       })
       .optional(),
     queries: goQueriesCodegenSchema,
+    expressions: goExpressionsCodegenSchema,
   })
   .strict()
   .default({})

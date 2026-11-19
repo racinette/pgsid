@@ -30,7 +30,8 @@ export const runtimeSource = (
     | 'dimensions.go'
     | 'time.go'
     | 'geometry.go'
-    | 'tsvector.go',
+    | 'tsvector.go'
+    | 'expression.go',
 ): string => {
   const source = new URL(`./assets/${name}`, import.meta.url)
   return readFileSync(existsSync(source) ? source : new URL(`./${name}`, import.meta.url), 'utf8')
@@ -69,6 +70,16 @@ const goValueFiles = [
   { name: 'geometry.go', types: ['Point', 'Line', 'Lseg', 'Box', 'Path', 'Polygon', 'Circle'] },
   { name: 'tsvector.go', types: ['Tsvector'] },
   { name: 'dimensions.go', types: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6'] },
+  {
+    name: 'expression.go',
+    types: [
+      'SQLError',
+      'UndecidedError',
+      'UndecidedReason',
+      'UndecidedDatabase',
+      'UndecidedUnsupported',
+    ],
+  },
 ] as const
 // The pgsid package's value files holding the types generated Go names, each written once, and a
 // file of its own for each set of array dimension counts named, so that renders naming different

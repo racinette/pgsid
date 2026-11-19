@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { writeGoModule } from '../support/go-module.js'
 
 // Every expression is generated twice: as an expression function the generated code evaluates,
 // and as a query PostgreSQL answers. Both return the same public value through the same codecs,
@@ -50,6 +52,9 @@ const expressions: Record<string, string> = {
   Built: 'ROW(@n::integer, @name::text)::pair',
   Positional: '$1::integer - $2::integer',
   Located: 'point(@x::double precision, @y::double precision)',
+  Priced: '@amount::money * 2',
+  Zoned: "@at::timetz + interval '1 hour'",
+  Logged: '@lsn::pg_lsn + 16',
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -64,6 +69,7 @@ let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let queryable: unknown
 let described: Record<string, unknown>
+let oids: Record<string, { parameters: readonly number[]; value: number }>
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-expressions-'))
@@ -86,6 +92,8 @@ sql:
       intervalStyle: postgres
       timeZone: UTC
       byteaOutput: hex
+      moneyLocale: C
+      moneyFractionDigits: 2
     typescript:
       queries:
         out:
@@ -93,8 +101,14 @@ sql:
       expressions:
         out:
           expressions: { types: generated/expressions/types, runtime: generated/expressions/runtime }
+    go:
+      schema: { outDir: generated/go/schema }
+      expressions:
+        out:
+          expressions: generated/go/expressions
 `,
   )
+  await writeGoModule(root, 'example.com/expressions')
   const built = await buildProject({ baseDirectory: root })
   expect(
     built.state.diagnostics.filter(
@@ -105,6 +119,17 @@ sql:
     Object.values(built.state.queryAnalysis.analyses)
       .filter((analysis) => analysis.query.path.startsWith('expressions/'))
       .map((analysis) => [analysis.query.name, analysis.description?.types]),
+  )
+  oids = Object.fromEntries(
+    Object.values(built.state.queryAnalysis.analyses)
+      .filter((analysis) => analysis.query.path.startsWith('expressions/'))
+      .map((analysis) => [
+        analysis.query.name,
+        {
+          parameters: analysis.description?.parameterTypeOids ?? [],
+          value: analysis.description?.columnTypeOids?.[0] ?? 0,
+        },
+      ]),
   )
   expressionsModule = {}
   queriesModule = {}
@@ -242,6 +267,7 @@ describe('expression functions in TypeScript', () => {
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
     ['Built', [{ n: 1, name: 'one' }]],
     ['Located', [{ x: 1.5, y: -2 }]],
+    ['Logged', [{ lsn: '16/B374D848' }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -255,7 +281,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 38, errors: 9 })
+    expect(outcomes).toEqual({ values: 39, errors: 9 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -341,6 +367,309 @@ void numeric
         result: shown({ ok: false, error: { kind: 'undecided' } }),
       })
   })
+})
+
+// The same expressions in Go. A case gives each parameter as the text a client sends; the Go test
+// reads those texts into the generated parameters through the package's own type map, and reads
+// the server's answer into the value's type, so the two are compared as Go values.
+const goCases: [string, (string | null)[]][] = [
+  ['Discounted', ['100', '0.15']],
+  ['Discounted', ['19.99', null]],
+  ['Rounded', ['2.675', '2']],
+  ['Rounded', ['NaN', '0']],
+  ['Sum', ['2', '40']],
+  ['Sum', ['2147483647', '1']],
+  ['Wide', ['3037000500', '3037000500']],
+  ['Quotient', ['7', '2']],
+  ['Quotient', ['7', '0']],
+  ['Quotient', ['-2147483648', '-1']],
+  ['Ratio', ['1', '3']],
+  ['Ratio', ['1', '0']],
+  ['Inferred', ['41']],
+  ['Positive', ['3']],
+  ['Positive', [null]],
+  ['Both', ['t', null]],
+  ['Both', ['f', null]],
+  ['Greeting', ['world']],
+  ['Short', ['abcdef']],
+  ['Length', ['héllo']],
+  ['Parsed', [' 42 ']],
+  ['Parsed', ['forty-two']],
+  ['Parsed', ['99999999999']],
+  ['Label', ['loud']],
+  ['Label', ['quiet']],
+  ['Louder', ['loud']],
+  ['Checked', ['5']],
+  ['Checked', ['-5']],
+  ['Listed', ['1', '2']],
+  ['Appended', ['{1,2}', '3']],
+  ['Appended', ['{}', '3']],
+  ['Counted', ['{}']],
+  ['Overlap', ['[1,5)', '[4,)']],
+  ['Joined', ['[1,5)', '[5,)']],
+  ['Later', ['2024-02-28', '2']],
+  ['Stamp', ['2000-01-01 00:00:00']],
+  ['Doubled', ['1 mon 2 days 00:00:03']],
+  ['Same', ['6f1c2c3e-8c4b-4b55-9f37-3f1d2c3b4a59', '6F1C2C3E-8C4B-4B55-9F37-3F1D2C3B4A59']],
+  ['Field', ['{"a": [1, 2]}']],
+  ['Merged', ['{"a": 1}', '{"b": 2}']],
+  ['Bytes', ['\\x010203']],
+  ['Coalesced', [null, null]],
+  ['Coalesced', [null, '7']],
+  ['Picked', ['1']],
+  ['Picked', [null]],
+  ['Built', ['1', 'one']],
+  ['Located', ['1.5', '-2']],
+  ['Positional', ['5', '7']],
+  // Types pgx registers no codec for, which pass through the Go types' text reading and writing.
+  ['Priced', ['$1.25']],
+  ['Zoned', ['10:00:00+02']],
+  ['Logged', ['16/B374D848']],
+]
+// A NULL element has no place in a slice of values, as reading the query's column would fail.
+const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
+const goUndecided: [string, (string | null)[]][] = [
+  ['Ordered', ['a', 'b']],
+  ['Upper', ['straße']],
+]
+
+describe('expression functions in Go', () => {
+  it('computes what PostgreSQL computes, or the error it raises', async () => {
+    const text: Record<number, (value: string) => string> = {}
+    for (let oid = 1; oid < 65536; oid++) text[oid] = (value) => value
+    const cases = []
+    const outcomes = { values: 0, errors: 0 }
+    for (const [name, params] of goCases) {
+      const sql = queriesModule[`${name[0]!.toLowerCase()}${name.slice(1)}Sql`] as unknown as string
+      let expected: { text: string | null } | { code: string }
+      try {
+        const result = await db.query<unknown[]>(sql, params, {
+          rowMode: 'array',
+          parsers: text,
+          serializers: text as Record<number, (value: unknown) => string>,
+        })
+        expected = { text: (result.rows[0]![0] as string | null) ?? null }
+        outcomes.values++
+      } catch (error) {
+        expected = { code: (error as { code: string }).code }
+        outcomes.errors++
+      }
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        ...expected,
+      })
+    }
+    for (const [name, params] of goUnrepresentable)
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        unrepresentable: true,
+      })
+    for (const [name, params] of goUndecided)
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        undecided: true,
+      })
+    expect(outcomes).toEqual({ values: 42, errors: 9 })
+    const directory = join(root, 'generated/go/expressions/values')
+    await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
+    const names = [...new Set([...goCases, ...goUndecided].map(([name]) => name))]
+    await writeFile(
+      join(directory, 'expressions_test.go'),
+      `package values
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"reflect"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	pgsid "example.com/expressions/generated/go/pgsid"
+)
+
+type expressionCase struct {
+	Name          string
+	Params        []*string
+	ParameterOids []uint32
+	ValueOid      uint32
+	Text          *string
+	Code          string
+	Undecided     bool
+	Unrepresentable bool
+}
+
+var functions = map[string]any{
+${names.map((name) => `\t${JSON.stringify(name)}: ${name},`).join('\n')}
+}
+
+func texts(values []*string) []any {
+	shown := make([]any, len(values))
+	for i, value := range values {
+		if value == nil {
+			shown[i] = nil
+		} else {
+			shown[i] = *value
+		}
+	}
+	return shown
+}
+
+func TestExpressions(t *testing.T) {
+	data, err := os.ReadFile("cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []expressionCase
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		function := reflect.ValueOf(functions[c.Name])
+		params := reflect.New(function.Type().In(0)).Elem()
+		for i := 0; i < params.NumField(); i++ {
+			if c.Params[i] == nil {
+				continue
+			}
+			if err := expressionTypes.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), params.Field(i).Addr().Interface()); err != nil {
+				t.Fatalf("%s: parameter %d: %v", c.Name, i+1, err)
+			}
+		}
+		results := function.Call([]reflect.Value{params})
+		value := results[0].Interface()
+		err, _ := results[1].Interface().(error)
+		switch {
+		case c.Unrepresentable:
+			var sqlError *pgsid.SQLError
+			var undecided *pgsid.UndecidedError
+			if err == nil || errors.As(err, &sqlError) || errors.As(err, &undecided) {
+				t.Errorf("%s %v: got %v, %v; want the scan error", c.Name, texts(c.Params), value, err)
+			}
+		case c.Undecided:
+			var undecided *pgsid.UndecidedError
+			if !errors.As(err, &undecided) || undecided.Reason != pgsid.UndecidedDatabase {
+				t.Errorf("%s %v: got %v, %v; want undecided", c.Name, texts(c.Params), value, err)
+			}
+		case c.Code != "":
+			var sqlError *pgsid.SQLError
+			if !errors.As(err, &sqlError) || sqlError.Code != c.Code {
+				t.Errorf("%s %v: got %v, %v; want SQLSTATE %s", c.Name, texts(c.Params), value, err, c.Code)
+			}
+		default:
+			if err != nil {
+				t.Errorf("%s %v: %v", c.Name, texts(c.Params), err)
+				continue
+			}
+			expected := reflect.New(results[0].Type())
+			if c.Text != nil {
+				if err := expressionTypes.Scan(c.ValueOid, pgtype.TextFormatCode, []byte(*c.Text), expected.Interface()); err != nil {
+					t.Fatalf("%s: server value %q: %v", c.Name, *c.Text, err)
+				}
+			}
+			if !reflect.DeepEqual(value, expected.Elem().Interface()) {
+				t.Errorf("%s %v: got %#v; the server gave %v", c.Name, texts(c.Params), value, texts([]*string{c.Text}))
+			}
+		}
+	}
+}
+`,
+    )
+    await promisify(execFile)(process.env.PGSID_GO_BINARY ?? 'go', ['test', './generated/go/...'], {
+      cwd: root,
+      env: { ...process.env, GOCACHE: join(sharedTempDirectory, 'pgsid-sql-semantics-go-cache') },
+    }).catch((error: { stdout: string; stderr: string }) => {
+      throw new Error(error.stdout + error.stderr, { cause: error })
+    })
+  }, 300_000)
+})
+
+describe('expression functions in Go with null wrappers', () => {
+  it.each([
+    ['with a schema output', '      schema: { outDir: generated/schema }\n', 'generated/pgsid'],
+    ['without a schema output', '', 'generated/expressions/pgsid'],
+  ])(
+    'reads and writes NULL through the wrappers %s',
+    async (_, schemaOutput, values) => {
+      const directory = await mkdtemp(join(tmpdir(), 'pgsid-expression-nulls-'))
+      try {
+        await mkdir(join(directory, 'expressions'), { recursive: true })
+        await writeFile(join(directory, 'schema.sql'), schema)
+        await writeFile(
+          join(directory, 'expressions/nulls.sql'),
+          '-- name: Doubled\nSELECT @n::integer * 2;\n-- name: Present\nSELECT coalesce(@n::integer, 0);\n',
+        )
+        await writeFile(
+          join(directory, 'pgsid.yaml'),
+          `schema: schema.sql
+sql:
+  expressions: [expressions/**/*.sql]
+  codegen:
+    go:
+      nulls: structs
+${schemaOutput}      expressions:
+        out:
+          expressions: generated/expressions
+`,
+        )
+        await writeGoModule(directory, 'example.com/nulls')
+        const built = await buildProject({ baseDirectory: directory })
+        expect(
+          built.state.diagnostics.filter(
+            (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',
+          ),
+        ).toEqual([])
+        await writeFile(
+          join(directory, 'generated/expressions/nulls/nulls_test.go'),
+          `package nulls
+
+import (
+	"testing"
+
+	pgsid "example.com/nulls/${values}"
+)
+
+func TestNulls(t *testing.T) {
+	if value, err := Doubled(DoubledParams{N: pgsid.Null[int32]{V: 21, Valid: true}}); err != nil || value != (pgsid.Null[int32]{V: 42, Valid: true}) {
+		t.Errorf("Doubled(21) = %v, %v", value, err)
+	}
+	if value, err := Doubled(DoubledParams{}); err != nil || value.Valid {
+		t.Errorf("Doubled(NULL) = %v, %v", value, err)
+	}
+	// The analysis proves coalesce present, so its value is no wrapper.
+	if value, err := Present(PresentParams{}); err != nil || value != 0 {
+		t.Errorf("Present(NULL) = %v, %v", value, err)
+	}
+}
+`,
+        )
+        await promisify(execFile)(
+          process.env.PGSID_GO_BINARY ?? 'go',
+          ['test', './generated/...'],
+          {
+            cwd: directory,
+            env: {
+              ...process.env,
+              GOCACHE: join(sharedTempDirectory, 'pgsid-sql-semantics-go-cache'),
+            },
+          },
+        ).catch((error: { stdout: string; stderr: string }) => {
+          throw new Error(error.stdout + error.stderr, { cause: error })
+        })
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+    300_000,
+  )
 })
 
 const project = async (

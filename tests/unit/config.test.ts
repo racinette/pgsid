@@ -387,6 +387,7 @@ describe('config schema', () => {
       jsonSchemas: {},
       mappings: { pgType: {}, column: {} },
       queries: { exclude: [], out: {} },
+      expressions: { out: {} },
     })
   })
 
