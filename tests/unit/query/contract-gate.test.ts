@@ -220,24 +220,42 @@ describe('what a refused gate leaves behind', () => {
   })
 })
 
+describe('unaliased expressions', () => {
+  it('carry the name PostgreSQL figures, so their positions compare', async () => {
+    const sql =
+      'SELECT 1 + 1, lower(p.name)::text, CASE WHEN true THEN 1 END, p.id AS pid FROM products p'
+    const contract = await contractOf(sql)
+    const described: DescribedShape = await describe_(sql)
+    expect(described.columns).toEqual(['?column?', 'lower', 'case', 'pid'])
+    expect(contract.outputs.map((o) => o.name)).toEqual(described.columns)
+    expect((await gateContract(sql, contract, describe_)).gate).toEqual({ kind: 'agreed' })
+    // A wrongly figured name is a disagreement at its own position.
+    const misnamed: QueryContract = {
+      ...contract,
+      outputs: [{ ...contract.outputs[0]!, name: 'sum' }, ...contract.outputs.slice(1)],
+    }
+    const result = await gateContract(sql, misnamed, describe_)
+    expect(result.gate.kind).toBe('column-order')
+    if (result.gate.kind === 'column-order') expect(result.gate.at).toBe(0)
+  })
+})
+
 describe('the empty-name degradation', () => {
-  it('an unaliased expression compares by arity only', async () => {
-    // The walk does not implement `FigureColname` (a standing decision), so
-    // `SELECT 1 + 1` has no name here and `?column?` there. Measured, and the
-    // reason the gate cannot simply compare names at every position: without
-    // this rule it would fire on every unaliased expression in every query.
-    const sql = 'SELECT 1 + 1, p.id AS pid FROM products p'
+  // A scalar subquery over a star is named after the column the star expands
+  // to, which only analysis knows: the walk leaves it empty.
+  const sql = 'SELECT (SELECT * FROM (SELECT 1 AS one) AS s), p.id AS pid FROM products p'
+
+  it('an analysis-named expression compares by arity only', async () => {
     const contract = await contractOf(sql)
     expect(contract.outputs.map((o) => o.name)).toEqual(['', 'pid'])
     const described: DescribedShape = await describe_(sql)
-    expect(described.columns).toEqual(['?column?', 'pid'])
+    expect(described.columns).toEqual(['one', 'pid'])
     expect((await gateContract(sql, contract, describe_)).gate).toEqual({ kind: 'agreed' })
   })
 
   it('...and the position beside it is still compared', async () => {
     // The degradation is per-position, not per-statement: one unnamed column
     // must not switch the whole gate off.
-    const sql = 'SELECT 1 + 1, p.id AS pid FROM products p'
     const base = await contractOf(sql)
     const contract: QueryContract = {
       ...base,

@@ -1013,12 +1013,12 @@ export interface NullabilityCatalog {
  * "id") and rejects any *reference* to an ambiguous name, so a name-keyed map
  * would silently lose columns.
  *
- * `name` is therefore best-effort **diagnostic** metadata, not authoritative.
- * It is empty for expressions whose name we do not infer; PostgreSQL's own
- * labelling rules (`FigureColname`) are not reimplemented here. A consumer that
- * needs names should take them from PREPARE's RowDescription, which it must
- * consult anyway for types — and should verify the two lists agree in length
- * before zipping them.
+ * `name` is therefore **diagnostic** metadata, not a key. An expression with no
+ * alias takes the name PostgreSQL's parser figures for it, and is empty only
+ * where that name depends on analysis, such as a scalar subquery over a star.
+ * A consumer that needs names should take them from PREPARE's RowDescription,
+ * which it must consult anyway for types — and should verify the two lists
+ * agree before zipping them.
  */
 /**
  * Provenance of an output column that is a bare, untransformed pass-through

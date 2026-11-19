@@ -1,3 +1,4 @@
+import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
@@ -14475,25 +14476,8 @@ class NullabilityEngine {
   }
 
   private inferName(val: Node): string {
-    // Infer a column name from the expression node.
-    const node = val as Record<string, unknown>
-    if ('ColumnRef' in node) {
-      const cr = node['ColumnRef'] as ColumnRef
-      const fields = (cr.fields ?? []) as Node[]
-      const last = fields[fields.length - 1]
-      return last ? this.stringVal(last) : ''
-    }
-    if ('FuncCall' in node) {
-      return this.funcName(node['FuncCall'] as FuncCall)
-    }
-    // No name inferred. PostgreSQL would label these "exists", "array",
-    // "coalesce", "?column?" and so on (see FigureColname in
-    // parse_target.c); we deliberately do not reimplement those rules —
-    // see the note on OutputNullability.name. Returning the empty string
-    // says "we did not infer one", which is honest. Returning the internal
-    // subLinkType enum, as this used to, leaked a parser detail that looked
-    // like a real column name to anything downstream.
-    return ''
+    // The name PostgreSQL gives an unnamed output column, as its parser figures it.
+    return figureColumnName(val)
   }
 
   // -------------------------------------------------------------------------

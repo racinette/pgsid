@@ -1,3 +1,4 @@
+import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { ResolvedTable } from './types.js'
 
@@ -1456,13 +1457,8 @@ class ValueLineageAnalyzer {
   }
 
   private inferName(node: Node): string {
-    const fields = (node as { ColumnRef?: { fields?: Node[] } }).ColumnRef?.fields
-    if (fields) return fields.map(stringNode).filter(Boolean).at(-1) ?? ''
-    const call = (node as { FuncCall?: { funcname?: Node[] } }).FuncCall
-    if (call) return qualifiedName(call.funcname).name
-    // PostgreSQL's naming of other expressions is not reimplemented; an empty name tells the
-    // shape gate there is no name to compare, as the walk's does.
-    return ''
+    // The name PostgreSQL gives an unnamed output column, as its parser figures it.
+    return figureColumnName(node)
   }
 }
 

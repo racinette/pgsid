@@ -494,20 +494,16 @@ describe('value lineage', () => {
     })
   }
 
-  it('leaves an unaliased expression unnamed, as the shape gate expects', async () => {
-    // PostgreSQL names these columns by rules the engine does not reimplement, so the gate must
-    // find no name to compare rather than a wrong one.
+  it('names an unaliased expression as PostgreSQL does, so the shape gate compares it', async () => {
     const sql = "SELECT 'x'::text AS kept, ARRAY[1], 1 + 1, 'calm'::text"
     const statement = (await parseSql(sql)).stmts![0]!.stmt!
     const names = traceValueLineage(statement, catalog).map((output) => output.name)
-    expect(names).toEqual(['kept', '', '', ''])
     const described = await pg.describeQuery(sql)
-    expect(
-      compareShapes(
-        { columns: names, params: 0 },
-        { columns: described.resultFields.map((field) => field.name), params: 0 },
-      ),
-    ).toEqual({ kind: 'agreed' })
+    expect(names).toEqual(described.resultFields.map((field) => field.name))
+    expect(names).toEqual(['kept', 'array', '?column?', 'text'])
+    expect(compareShapes({ columns: names, params: 0 }, { columns: names, params: 0 })).toEqual({
+      kind: 'agreed',
+    })
   })
 
   it('does not call a same-spelled user operator JSON access', async () => {

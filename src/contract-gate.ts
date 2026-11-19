@@ -19,12 +19,11 @@
 // passes all four. Only the ORDERED NAME SEQUENCE catches them.
 //
 // It verifies a POSITIONAL join and never joins by name — names are not
-// unique (`SELECT a, a FROM t` is legal, and the corpus contains it). Where
-// the engine reports an EMPTY name it compares nothing at that position:
-// `FigureColname` stays unimplemented by decision, so `SELECT 1 + 1` is `""`
-// here and `?column?` there, and a name comparison would fire on every
-// unaliased expression (measured — `SELECT CASE WHEN true THEN 1 END` is
-// `""` vs `case`, `SELECT ARRAY[1,2]` is `""` vs `array`).
+// unique (`SELECT a, a FROM t` is legal, and the corpus contains it). An
+// unaliased expression carries the name PostgreSQL's parser figures for it,
+// so every position compares. The engine reports an EMPTY name only where that
+// name depends on analysis, such as a scalar subquery over a star, and
+// compares nothing there.
 //
 // On any mismatch the contract DEGRADES rather than being repaired: every
 // column nullable, no presence groups, no rejection sets, and the outcome
@@ -133,9 +132,9 @@ export function compareShapes(
     return { kind: 'column-arity', engine: engine.columns, database: database.columns }
   }
   for (let i = 0; i < engine.columns.length; i++) {
-    // An empty engine name compares as nothing: see the header — the walk
-    // does not implement FigureColname, so an unaliased expression has no
-    // name to compare and the position degrades to the arity check above.
+    // An empty engine name compares as nothing: see the header — only
+    // analysis could name it, so the position degrades to the arity check
+    // above.
     const name = engine.columns[i]!
     if (name !== '' && name !== database.columns[i]) {
       return { kind: 'column-order', at: i, engine: engine.columns, database: database.columns }

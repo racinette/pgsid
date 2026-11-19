@@ -1,3 +1,4 @@
+import { figureColumnName } from './column-names.js'
 import type { Node } from 'libpg-query'
 import type { DepCatalog, EntityId, ResolvedTable } from './types.js'
 
@@ -972,16 +973,14 @@ interface GroupingSet {
  * The names a statement's output columns carry, or NULL when they cannot all
  * be named confidently.
  *
- * Deliberately PARTIAL, and the partiality is the safety argument. This is
- * not `FigureColname`, which PostgreSQL uses to name every expression and
- * which this project has decided against implementing: an expression with no
- * `AS` gets a name here only when the name is READ OFF THE SYNTAX, never
- * derived. `SELECT lower(x)` is named `lower` by PostgreSQL and refused here.
+ * An expression with no `AS` takes the name PostgreSQL's parser figures for
+ * it. A star stands for columns only analysis can list, so a list holding one
+ * is refused, as is a scalar subquery over one, whose name is unknown.
  *
  * Refusing costs nothing but precision, because the caller treats null as
- * "unknown" and falls through to the over-reporting path. Guessing a name
- * would end the search on a column the relation may not have, and that drops
- * a real dependency.
+ * "unknown" and falls through to the over-reporting path. A wrong name would
+ * end the search on a column the relation may not have, and that drops a
+ * real dependency.
  */
 function outputColumnNames(stmt: Node | undefined): string[] | null {
   if (!stmt) return null
@@ -1016,15 +1015,14 @@ function namesOfTargetList(items: Node[]): string[] | null {
       names.push(rt.name)
       continue
     }
-    // A bare column reference keeps its own last name — `SELECT t.email`
-    // yields `email`. A star yields an unknown number of unknown names, so
-    // the whole list is refused.
+    // A star yields an unknown number of unknown names, so the whole list is
+    // refused.
     const fields = (rt.val as Record<string, unknown> | undefined)?.['ColumnRef'] as
       { fields?: Node[] } | undefined
-    const last = fields?.fields?.[fields.fields.length - 1] as
-      { String?: { sval?: string } } | undefined
-    if (!last?.String?.sval) return null
-    names.push(last.String.sval)
+    if (fields?.fields?.some((field) => 'A_Star' in (field as object))) return null
+    const name = figureColumnName(rt.val)
+    if (!name) return null
+    names.push(name)
   }
   return names.length > 0 ? names : null
 }

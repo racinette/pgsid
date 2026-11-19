@@ -490,6 +490,22 @@ describe('extractDeps: nested CTEs', () => {
     expect(d).not.toContain('public.b')
   })
 
+  it('CTE naming an unaliased expression as PostgreSQL does', async () => {
+    // PostgreSQL names the CTE's column `lower`. Known, the name stops the search at
+    // the CTE; unknown, the reference would land on the joined table's column.
+    const shadowing = mockCatalog([
+      { schema: 'public', name: 'users', columns: ['id', 'email'] },
+      { schema: 'public', name: 'labels', columns: ['id', 'lower'] },
+    ])
+    const d = await deps(
+      'WITH c AS (SELECT lower(email) FROM users) SELECT lower FROM c, labels',
+      shadowing,
+    )
+    expect(d).toContain('public.users.email')
+    expect(d).toContain('public.labels')
+    expect(d).not.toContain('public.labels.lower')
+  })
+
   it('CTE with explicit column names', async () => {
     const d = await deps(
       'WITH au(uid, mail) AS (SELECT id, email FROM users) SELECT uid, mail FROM au',
