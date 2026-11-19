@@ -223,6 +223,25 @@ export const go = {
   }),
 }
 
+// The names declarations select from the pgsid value package, which decide the package's files.
+export function goValueNames(declarations: readonly GoDeclaration[]): Set<string> {
+  const names = new Set<string>()
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) return node.forEach(visit)
+    const expression = node as Partial<Extract<GoExpression, { kind: 'selector' }>>
+    if (
+      expression.kind === 'selector' &&
+      expression.left?.kind === 'ident' &&
+      expression.left.name === 'pgsid'
+    )
+      names.add(expression.name!)
+    Object.values(node).forEach(visit)
+  }
+  visit(declarations)
+  return names
+}
+
 export function printGoFile(file: GoFile): string {
   const runtime = loadBridge()
   const input = Buffer.from(JSON.stringify(file))

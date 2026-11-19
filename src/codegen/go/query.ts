@@ -14,7 +14,14 @@ import {
   planArrayDimensionInputs,
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
-import { go, printGoFile, type GoDeclaration, type GoExpression, type GoField } from './ast.js'
+import {
+  go,
+  goValueNames,
+  printGoFile,
+  type GoDeclaration,
+  type GoExpression,
+  type GoField,
+} from './ast.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
@@ -30,6 +37,8 @@ import {
 
 export interface GoQueryArtifacts {
   types: string | null
+  // The pgsid value package's types the file names.
+  values: ReadonlySet<string>
   diagnostics: readonly {
     code:
       | 'duplicate-output-name'
@@ -78,7 +87,7 @@ export function renderGoQueryArtifacts(
       queryId: ordered[0]?.query.id ?? '<queries>',
       message: error instanceof Error ? error.message : String(error),
     })
-    return { types: null, diagnostics }
+    return { types: null, values: new Set(), diagnostics }
   }
 
   for (const analysis of ordered) {
@@ -108,7 +117,8 @@ export function renderGoQueryArtifacts(
       })
     }
   }
-  if (diagnostics.some((item) => item.severity === 'error')) return { types: null, diagnostics }
+  if (diagnostics.some((item) => item.severity === 'error'))
+    return { types: null, values: new Set(), diagnostics }
   try {
     return {
       types: printGoFile({
@@ -116,11 +126,13 @@ export function renderGoQueryArtifacts(
         imports: normalizeGoImports(imports),
         declarations,
       }),
+      values: goValueNames(declarations),
       diagnostics,
     }
   } catch (error) {
     return {
       types: null,
+      values: new Set(),
       diagnostics: [
         {
           code: 'invalid-type-mapping',

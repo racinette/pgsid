@@ -347,6 +347,7 @@ export function createGoCodegenTarget(
           { executor: true, helperImportPath: helper?.importPath, checkCatalog: options.catalog },
         )
         return {
+          values: rendered.values,
           artifacts: rendered.types
             ? [
                 {
@@ -368,7 +369,7 @@ export function createGoCodegenTarget(
           ...(valueDirectory
             ? goValueArtifacts(
                 valueDirectory,
-                results.flatMap((result) => result.artifacts.map((item) => item.content)),
+                new Set(results.flatMap((result) => [...result.values])),
                 schemaImportPath
                   ? goNullsImportPath(schemaImportPath)
                   : helper!.importPath.replace(/\/pgx$/u, ''),

@@ -1,5 +1,6 @@
 import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
+import { builtinCast } from '../postgres/builtins/inventory.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import {
   callsAreImmutable,
@@ -22,10 +23,15 @@ export interface ExpressionFunction {
 export type ExpressionFunctionBinding =
   { kind: 'bound'; function: ExpressionFunction } | { kind: 'refused'; reason: string }
 
-// A cast to text runs these types' own cast functions, whose text differs from what the server
-// sends for a value of the type: a boolean reads true rather than t, a blank-padded string loses
-// its padding and a network address gains its mask.
-const textCastDiffers = new Set(['pg_catalog.bpchar', 'pg_catalog.inet', 'pg_catalog.cidr'])
+// The server sends a value as its type's output function writes it. A cast to text writes the
+// same text unless the catalog casts the type through a function of its own, which may write
+// another: a boolean's reads true where its output reads t, and a blank-padded string's drops the
+// padding its output keeps. A boolean is rendered as its output writes it; any other type cast
+// through a function is refused.
+const castThroughFunction = (type: string): string | null => {
+  const cast = builtinCast(type, 'pg_catalog.text')
+  return cast?.method === 'f' ? (cast.implementation ?? 'a function') : null
+}
 
 export async function bindExpressionFunction(
   stmt: Node,
@@ -74,10 +80,11 @@ export async function bindExpressionFunction(
       reason:
         'it calls a routine that is not immutable, so its value depends on the database or the session',
     }
-  if (textCastDiffers.has(value.type))
+  const castFunction = value.type === 'pg_catalog.bool' ? null : castThroughFunction(value.type)
+  if (castFunction)
     return {
       kind: 'refused',
-      reason: `a ${value.type} result cannot yet be rendered as the server renders it`,
+      reason: `a ${value.type} value's cast to text runs ${castFunction}, whose text can differ from what the server sends`,
     }
   const rendered = await renderedAsText(typed, value.type === 'pg_catalog.bool')
   let text: ReturnType<typeof bind>
@@ -124,7 +131,7 @@ const typeNameNode = async (spelled: string): Promise<unknown> =>
   ((await selectedExpression(`NULL::${spelled}`)) as { TypeCast: { typeName: unknown } }).TypeCast
     .typeName
 
-// A boolean is rendered by its output function, t or f, rather than by its cast to text.
+// A boolean is rendered as its output function writes it, t or f.
 const renderedAsText = async (node: unknown, boolean: boolean): Promise<unknown> => {
   if (!boolean) {
     const cast = (await selectedExpression('CAST(NULL AS pg_catalog.text)')) as {

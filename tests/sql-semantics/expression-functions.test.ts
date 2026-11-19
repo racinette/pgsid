@@ -49,6 +49,7 @@ const expressions: Record<string, string> = {
   Picked: "CASE WHEN @n::integer > 0 THEN 'positive' ELSE 'other' END",
   Built: 'ROW(@n::integer, @name::text)::pair',
   Positional: '$1::integer - $2::integer',
+  Located: 'point(@x::double precision, @y::double precision)',
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -62,6 +63,7 @@ let expressionsModule: Record<string, (...args: unknown[]) => Outcome>
 let queriesModule: Record<string, (...args: unknown[]) => Promise<Outcome>>
 let numeric: (text: string) => unknown
 let queryable: unknown
+let described: Record<string, unknown>
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-expressions-'))
@@ -99,6 +101,11 @@ sql:
       (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',
     ),
   ).toEqual([])
+  described = Object.fromEntries(
+    Object.values(built.state.queryAnalysis.analyses)
+      .filter((analysis) => analysis.query.path.startsWith('expressions/'))
+      .map((analysis) => [analysis.query.name, analysis.description?.types]),
+  )
   expressionsModule = {}
   queriesModule = {}
   for (const name of Object.keys(expressions)) {
@@ -234,6 +241,7 @@ describe('expression functions in TypeScript', () => {
     ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
     ['Built', [{ n: 1, name: 'one' }]],
+    ['Located', [{ x: 1.5, y: -2 }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -247,7 +255,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 37, errors: 9 })
+    expect(outcomes).toEqual({ values: 38, errors: 9 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -291,6 +299,36 @@ void numeric
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
   }, 120_000)
+
+  it('describes every type an expression reaches by its catalog row', () => {
+    const base = (oid: number, name: string) => ({ oid, name, kind: 'base' })
+    expect(described['Built']).toEqual([
+      base(23, 'pg_catalog.int4'),
+      base(25, 'pg_catalog.text'),
+      {
+        oid: expect.any(Number),
+        name: 'public.pair',
+        kind: 'composite',
+        fields: [
+          { name: 'left_side', type: 23 },
+          { name: 'right_side', type: 25 },
+        ],
+      },
+    ])
+    expect(described['Listed']).toEqual([
+      base(23, 'pg_catalog.int4'),
+      { oid: 1007, name: 'pg_catalog._int4', kind: 'array', element: 23 },
+    ])
+    // A point has an element type, its coordinates, yet is no array.
+    expect(described['Located']).toEqual([
+      base(600, 'pg_catalog.point'),
+      base(701, 'pg_catalog.float8'),
+    ])
+    expect(described['Checked']).toEqual([
+      base(23, 'pg_catalog.int4'),
+      { oid: expect.any(Number), name: 'public.positive', kind: 'domain', base: 23 },
+    ])
+  })
 
   it('leaves a value that depends on the database undecided', () => {
     // The database's collation orders texts and its character type maps their case.
@@ -339,13 +377,22 @@ const reported = (update: Awaited<ReturnType<typeof buildProject>>) =>
 describe('expression files', () => {
   it('refuses at generation what the generated code could never decide', async () => {
     const { root: directory, build } = await project({
-      'schema.sql': `${schema}CREATE FUNCTION twice(integer) RETURNS integer IMMUTABLE LANGUAGE sql AS 'SELECT $1 * 2';`,
+      'schema.sql': `${schema}CREATE FUNCTION twice(integer) RETURNS integer IMMUTABLE LANGUAGE sql AS 'SELECT $1 * 2';
+CREATE DOMAIN padded_code AS char(3);`,
       'expressions/refused.sql': `-- name: Clock
 SELECT now();
 -- name: Zoned
 SELECT @at::timestamptz + interval '1 day';
 -- name: Padded
 SELECT @code::char(3);
+-- name: Address
+SELECT @address::inet;
+-- name: Letter
+SELECT @letter::"char";
+-- name: Named
+SELECT @name::name;
+-- name: PaddedCode
+SELECT @code::padded_code;
 -- name: Twice
 SELECT twice(@n::integer);
 `,
@@ -353,9 +400,15 @@ SELECT twice(@n::integer);
     try {
       const update = await build()
       expect(reported(update).filter((item) => item.code === 'expression-unsupported')).toEqual(
+        // The types whose casts to text run functions of their own, as the cast catalog lists
+        // them, a domain over one included; a boolean is the one rendered as its output writes it.
         [
+          ['Address', "a pg_catalog.inet value's cast to text runs"],
           ['Clock', 'it calls a routine that is not immutable'],
-          ['Padded', 'a pg_catalog.bpchar result cannot yet be rendered'],
+          ['Letter', 'a pg_catalog."char" value\'s cast to text runs'],
+          ['Named', "a pg_catalog.name value's cast to text runs"],
+          ['Padded', "a pg_catalog.bpchar value's cast to text runs"],
+          ['PaddedCode', "a pg_catalog.bpchar value's cast to text runs"],
           ['Twice', 'it calls a routine or operator the search path resolves outside pg_catalog'],
           ['Zoned', 'it calls a routine that is not immutable'],
         ].map(([name, reason]) => ({

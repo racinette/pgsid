@@ -4,6 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import { snapshotCatalog } from './catalog/snapshot.js'
+import type { DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
@@ -74,6 +75,7 @@ interface SchemaGeneration {
   relationAnalyses?: SchemaRelationAnalyses
   domainLiterals?: SchemaDomainLiterals
   typeNames: Map<number, string>
+  types: Map<number, DescribedType>
   delegateCounter: number
 }
 
@@ -234,7 +236,7 @@ export class ProjectRuntime {
           : undefined,
         analysis: {
           schemaKey,
-          analysisKey: 'query-analysis-v5',
+          analysisKey: 'query-analysis-v6',
           catalog: generation.catalog!,
           searchPath: config.sql.searchPath,
           describe: (sql) => describe(generation, sql),
@@ -359,6 +361,7 @@ const buildGeneration = async (
       snapshot: await snapshotCatalog(pg),
       diagnostics,
       typeNames: new Map(),
+      types: new Map(),
       delegateCounter: 0,
     }
   } catch (error) {
@@ -369,17 +372,100 @@ const buildGeneration = async (
 
 const describe = async (generation: SchemaGeneration, sql: string) => {
   const described = await generation.pg.describeQuery(sql)
+  const columnTypeOids = described.resultFields.map((field) => field.dataTypeID)
+  const parameterTypeOids = described.queryParams.map((parameter) => parameter.dataTypeID)
   return {
     columns: described.resultFields.map((field) => field.name),
-    columnTypes: await Promise.all(
-      described.resultFields.map((field) => typeName(generation, field.dataTypeID)),
-    ),
+    columnTypes: await Promise.all(columnTypeOids.map((oid) => typeName(generation, oid))),
     params: described.queryParams.length,
-    parameterTypes: await Promise.all(
-      described.queryParams.map((parameter) => typeName(generation, parameter.dataTypeID)),
-    ),
+    parameterTypes: await Promise.all(parameterTypeOids.map((oid) => typeName(generation, oid))),
+    columnTypeOids,
+    parameterTypeOids,
+    types: await reachedTypes(generation, [...columnTypeOids, ...parameterTypeOids]),
   }
 }
+
+// Every type the OIDs reach through elements, domain bases, fields, subtypes and multiranges'
+// ranges, each after the types it is built from.
+const reachedTypes = async (
+  generation: SchemaGeneration,
+  oids: readonly number[],
+): Promise<DescribedType[]> => {
+  const missing = [...new Set(oids)].filter((oid) => !generation.types.has(oid))
+  while (missing.length) {
+    const result = await generation.pg.query<{
+      oid: number
+      name: string
+      typtype: string
+      element: number
+      base: number
+      subtype: number | null
+      range: number | null
+      fields: { name: string; type: number }[] | null
+    }>(
+      `SELECT t.oid::int AS oid, format('%I.%I', n.nspname, t.typname) AS name, t.typtype::text AS typtype,
+         CASE WHEN t.typcategory = 'A' THEN t.typelem::int ELSE 0 END AS element,
+         t.typbasetype::int AS base,
+         (SELECT r.rngsubtype::int FROM pg_catalog.pg_range r WHERE r.rngtypid = t.oid) AS subtype,
+         (SELECT r.rngtypid::int FROM pg_catalog.pg_range r WHERE r.rngmultitypid = t.oid) AS range,
+         (SELECT json_agg(json_build_object('name', a.attname, 'type', a.atttypid::int) ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+            WHERE t.typtype = 'c' AND a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped) AS fields
+       FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+       WHERE t.oid = ANY($1::oid[])`,
+      [missing.splice(0)],
+    )
+    for (const row of result.rows) {
+      const identity = { oid: row.oid, name: row.name }
+      // An array is the type of category A with an element; other types with an element, such as
+      // point over its coordinates, are base types.
+      const described: DescribedType =
+        row.element !== 0
+          ? { ...identity, kind: 'array', element: row.element }
+          : row.typtype === 'e'
+            ? { ...identity, kind: 'enum' }
+            : row.typtype === 'd'
+              ? { ...identity, kind: 'domain', base: row.base }
+              : row.typtype === 'c'
+                ? { ...identity, kind: 'composite', fields: row.fields ?? [] }
+                : row.typtype === 'r' && row.subtype !== null
+                  ? { ...identity, kind: 'range', subtype: row.subtype }
+                  : row.typtype === 'm' && row.range !== null
+                    ? { ...identity, kind: 'multirange', range: row.range }
+                    : row.typtype === 'b'
+                      ? { ...identity, kind: 'base' }
+                      : { ...identity, kind: 'pseudo' }
+      generation.types.set(row.oid, described)
+      for (const next of dependencies(described))
+        if (!generation.types.has(next) && !missing.includes(next)) missing.push(next)
+    }
+  }
+  const ordered: DescribedType[] = []
+  const placed = new Set<number>()
+  const place = (oid: number): void => {
+    if (placed.has(oid)) return
+    placed.add(oid)
+    const described = generation.types.get(oid)
+    if (!described) return
+    for (const next of dependencies(described)) place(next)
+    ordered.push(described)
+  }
+  for (const oid of oids) place(oid)
+  return ordered
+}
+
+const dependencies = (type: DescribedType): number[] =>
+  type.kind === 'array'
+    ? [type.element]
+    : type.kind === 'domain'
+      ? [type.base]
+      : type.kind === 'composite'
+        ? type.fields.map((field) => field.type)
+        : type.kind === 'range'
+          ? [type.subtype]
+          : type.kind === 'multirange'
+            ? [type.range]
+            : []
 
 const typeName = async (generation: SchemaGeneration, oid: number): Promise<string> => {
   const cached = generation.typeNames.get(oid)

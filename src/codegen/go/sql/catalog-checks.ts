@@ -59,7 +59,14 @@ import { checkRustValueType } from '../../shared/check-rust-evaluator.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
 import { transpileCheckRustGoFiles } from '../../shared/check-rust-transpile.js'
-import { go, printGoFile, type GoExpression, type GoField } from '../ast.js'
+import {
+  go,
+  goValueNames,
+  printGoFile,
+  type GoDeclaration,
+  type GoExpression,
+  type GoField,
+} from '../ast.js'
 import { normalizeGoImports } from '../imports.js'
 import { goName } from '../names.js'
 import {
@@ -170,6 +177,8 @@ export function renderGoSchemaCheckArtifacts(
   callables: readonly string[] = [],
 ): {
   checks: string
+  // The pgsid value package's types the checks name.
+  values: ReadonlySet<string>
   rust: string | null
   rustFiles: {
     regex: string
@@ -244,7 +253,7 @@ export function renderGoSchemaCheckArtifacts(
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
   )
-  if (!groups.length) return { checks: '', rust: null, rustFiles: null }
+  if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
   const rustGroup = prepareCheckRustGroup(
     groups.flatMap((group) =>
       group.checks.map(({ plan, source }) => ({
@@ -1155,6 +1164,138 @@ export function renderGoSchemaCheckArtifacts(
         ]),
       ) as { regex: string; operations: string; runtime: string; language: string; checks: string })
     : null
+  const checkDeclarations: GoDeclaration[] = [
+    ...containerDeclarations,
+    ...readFunctions,
+    ...emitted.flatMap(({ inputType, fields }) => [
+      go.type(
+        internalName(inputType),
+        go.struct([
+          ...fields.map((field) => field.internal),
+          ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
+        ]),
+      ),
+      go.type(inputType, go.struct(fields.map((field) => field.exposed))),
+    ]),
+    go.type(
+      'CheckEvaluation',
+      go.struct([
+        { names: ['Owner'], type: go.ident('string') },
+        { names: ['Constraint'], type: go.ident('string') },
+        { names: ['Result'], type: go.ident('EvalBool') },
+        { names: ['Message'], type: go.ident('string') },
+      ]),
+    ),
+    ...emitted.flatMap(({ name, kind, fields, inputType }) => {
+      const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
+      // Callers supply public values, each converted to the value the evaluator reads.
+      const value = (field: GoCheckInputField): GoExpression => {
+        const supplied = go.selector(go.ident('input'), goName(field.name))
+        if (!field.conversion) return supplied
+        const set =
+          !field.notNull && config.sql.codegen?.go?.nulls === 'structs'
+            ? go.call(go.ident('checkPublicNull'), [supplied])
+            : field.type!.kind === 'pointer'
+              ? go.call(go.ident('checkPublicPointer'), [supplied])
+              : containerTypes.has(field.portable!)
+                ? go.call(go.ident('checkPublicNilable'), [supplied])
+                : supplied
+        const converted = go.index(
+          go.ident('CheckOptional'),
+          go.selector(go.ident('checkruntime'), field.portable!),
+        )
+        return go.call(go.ident('checkPublicAt'), [
+          go.address(go.ident('at')),
+          go.string(field.name),
+          {
+            kind: 'function-literal',
+            parameters: [],
+            results: [{ type: converted }],
+            body: [go.return(go.call(go.ident('checkPublic'), [set, field.conversion.convert]))],
+          },
+        ])
+      }
+      return [
+        go.function(
+          entry,
+          [{ names: ['input'], type: go.ident(inputType) }],
+          [
+            { names: ['results'], type: go.slice(resultType) },
+            { names: ['err'], type: go.ident('error') },
+          ],
+          [
+            ...(fields.some((field) => field.conversion)
+              ? [
+                  go.assign([go.ident('at')], [go.string('')]),
+                  go.defer(
+                    go.call(go.ident('checkInputRecover'), [
+                      go.address(go.ident('at')),
+                      go.address(go.ident('results')),
+                      go.address(go.ident('err')),
+                    ]),
+                  ),
+                ]
+              : []),
+            go.return(
+              go.call(go.ident(internalName(entry)), [
+                go.composite(go.ident(internalName(inputType)), [
+                  ...fields.flatMap((field) =>
+                    field.unread ? [] : [go.keyValue(goName(field.name), value(field))],
+                  ),
+                  ...(rustGroup.source ? [go.keyValue('eager', go.ident('true'))] : []),
+                ]),
+              ]),
+            ),
+          ],
+        ),
+      ]
+    }),
+    ...emitted.map(({ name, kind, checks, results, inputType }) =>
+      go.function(
+        internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
+        [{ names: ['row'], type: go.ident(internalName(inputType)) }],
+        [
+          { names: ['results'], type: go.slice(resultType) },
+          { names: ['err'], type: go.ident('error') },
+        ],
+        [
+          ...(rustGroup.source
+            ? [
+                go.assign([go.ident('at')], [go.string('')]),
+                go.defer(
+                  go.call(go.ident('checkInputRecover'), [
+                    go.address(go.ident('at')),
+                    go.address(go.ident('results')),
+                    go.address(go.ident('err')),
+                  ]),
+                ),
+              ]
+            : []),
+          go.return(
+            go.composite(
+              go.slice(resultType),
+              results.map((result, index) =>
+                'diagnosticEvaluation' in result && result.diagnosticEvaluation
+                  ? go.call(go.ident('checkRustEvaluation'), [
+                      go.string(checks[index]!.owner),
+                      go.string(checks[index]!.plan.name),
+                      result.diagnosticEvaluation,
+                      go.string(result.unknownMessage),
+                    ])
+                  : go.call(go.ident('checkEvaluation'), [
+                      go.string(checks[index]!.owner),
+                      go.string(checks[index]!.plan.name),
+                      result.value.expression,
+                      go.string(result.unknownMessage),
+                    ]),
+              ),
+            ),
+            go.ident('nil'),
+          ),
+        ],
+      ),
+    ),
+  ]
   return {
     checks: printGoFile({
       package: packageName,
@@ -1280,143 +1421,11 @@ func checkEvaluation(owner, constraint string, result EvalBool, unknownMessage s
   }
   return evaluation
 }`,
-      declarations: [
-        ...containerDeclarations,
-        ...readFunctions,
-        ...emitted.flatMap(({ inputType, fields }) => [
-          go.type(
-            internalName(inputType),
-            go.struct([
-              ...fields.map((field) => field.internal),
-              ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
-            ]),
-          ),
-          go.type(inputType, go.struct(fields.map((field) => field.exposed))),
-        ]),
-        go.type(
-          'CheckEvaluation',
-          go.struct([
-            { names: ['Owner'], type: go.ident('string') },
-            { names: ['Constraint'], type: go.ident('string') },
-            { names: ['Result'], type: go.ident('EvalBool') },
-            { names: ['Message'], type: go.ident('string') },
-          ]),
-        ),
-        ...emitted.flatMap(({ name, kind, fields, inputType }) => {
-          const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
-          // Callers supply public values, each converted to the value the evaluator reads.
-          const value = (field: GoCheckInputField): GoExpression => {
-            const supplied = go.selector(go.ident('input'), goName(field.name))
-            if (!field.conversion) return supplied
-            const set =
-              !field.notNull && config.sql.codegen?.go?.nulls === 'structs'
-                ? go.call(go.ident('checkPublicNull'), [supplied])
-                : field.type!.kind === 'pointer'
-                  ? go.call(go.ident('checkPublicPointer'), [supplied])
-                  : containerTypes.has(field.portable!)
-                    ? go.call(go.ident('checkPublicNilable'), [supplied])
-                    : supplied
-            const converted = go.index(
-              go.ident('CheckOptional'),
-              go.selector(go.ident('checkruntime'), field.portable!),
-            )
-            return go.call(go.ident('checkPublicAt'), [
-              go.address(go.ident('at')),
-              go.string(field.name),
-              {
-                kind: 'function-literal',
-                parameters: [],
-                results: [{ type: converted }],
-                body: [
-                  go.return(go.call(go.ident('checkPublic'), [set, field.conversion.convert])),
-                ],
-              },
-            ])
-          }
-          return [
-            go.function(
-              entry,
-              [{ names: ['input'], type: go.ident(inputType) }],
-              [
-                { names: ['results'], type: go.slice(resultType) },
-                { names: ['err'], type: go.ident('error') },
-              ],
-              [
-                ...(fields.some((field) => field.conversion)
-                  ? [
-                      go.assign([go.ident('at')], [go.string('')]),
-                      go.defer(
-                        go.call(go.ident('checkInputRecover'), [
-                          go.address(go.ident('at')),
-                          go.address(go.ident('results')),
-                          go.address(go.ident('err')),
-                        ]),
-                      ),
-                    ]
-                  : []),
-                go.return(
-                  go.call(go.ident(internalName(entry)), [
-                    go.composite(go.ident(internalName(inputType)), [
-                      ...fields.flatMap((field) =>
-                        field.unread ? [] : [go.keyValue(goName(field.name), value(field))],
-                      ),
-                      ...(rustGroup.source ? [go.keyValue('eager', go.ident('true'))] : []),
-                    ]),
-                  ]),
-                ),
-              ],
-            ),
-          ]
-        }),
-        ...emitted.map(({ name, kind, checks, results, inputType }) =>
-          go.function(
-            internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
-            [{ names: ['row'], type: go.ident(internalName(inputType)) }],
-            [
-              { names: ['results'], type: go.slice(resultType) },
-              { names: ['err'], type: go.ident('error') },
-            ],
-            [
-              ...(rustGroup.source
-                ? [
-                    go.assign([go.ident('at')], [go.string('')]),
-                    go.defer(
-                      go.call(go.ident('checkInputRecover'), [
-                        go.address(go.ident('at')),
-                        go.address(go.ident('results')),
-                        go.address(go.ident('err')),
-                      ]),
-                    ),
-                  ]
-                : []),
-              go.return(
-                go.composite(
-                  go.slice(resultType),
-                  results.map((result, index) =>
-                    'diagnosticEvaluation' in result && result.diagnosticEvaluation
-                      ? go.call(go.ident('checkRustEvaluation'), [
-                          go.string(checks[index]!.owner),
-                          go.string(checks[index]!.plan.name),
-                          result.diagnosticEvaluation,
-                          go.string(result.unknownMessage),
-                        ])
-                      : go.call(go.ident('checkEvaluation'), [
-                          go.string(checks[index]!.owner),
-                          go.string(checks[index]!.plan.name),
-                          result.value.expression,
-                          go.string(result.unknownMessage),
-                        ]),
-                  ),
-                ),
-                go.ident('nil'),
-              ),
-            ],
-          ),
-        ),
-      ],
+      declarations: checkDeclarations,
     }),
     rust: rustFiles?.checks ?? null,
     rustFiles,
+    values: goValueNames(checkDeclarations),
   }
 }
 

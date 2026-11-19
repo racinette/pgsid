@@ -3,6 +3,7 @@ import { dirname, join, posix } from 'node:path'
 import type { Config } from '../../config/schema.js'
 import { go, printGoFile, type GoDeclaration, type GoExpression } from './ast.js'
 import { goNumericArtifacts } from './numeric.js'
+import { goArrayUnionDimensions } from './type-mapping.js'
 
 export type GoNulls = 'pointers' | 'structs'
 export const goJsonNulls = (config: Config): GoNulls =>
@@ -61,45 +62,41 @@ export const goNullArtifacts = (
   },
 ]
 const goValueFiles = [
-  { name: 'temporal.go', names: /\bpgsid\.(?:Timestamptz|Timestamp|Date|Interval)\b/u },
-  { name: 'range.go', names: /\bpgsid\.(?:Range|Multirange|Bound)\b/u },
-  { name: 'json.go', names: /\bpgsid\.JSON\b/u },
-  { name: 'time.go', names: /\bpgsid\.(?:Time|Timetz)\b/u },
-  { name: 'geometry.go', names: /\bpgsid\.(?:Point|Line|Lseg|Box|Path|Polygon|Circle)\b/u },
-  { name: 'tsvector.go', names: /\bpgsid\.Tsvector\b/u },
-  { name: 'dimensions.go', names: /\bpgsid\.(?:D[1-6]|Array\d(?:Or\d)*)\b/u },
+  { name: 'temporal.go', types: ['Timestamptz', 'Timestamp', 'Date', 'Interval'] },
+  { name: 'range.go', types: ['Range', 'Multirange', 'Bound'] },
+  { name: 'json.go', types: ['JSON'] },
+  { name: 'time.go', types: ['Time', 'Timetz'] },
+  { name: 'geometry.go', types: ['Point', 'Line', 'Lseg', 'Box', 'Path', 'Polygon', 'Circle'] },
+  { name: 'tsvector.go', types: ['Tsvector'] },
+  { name: 'dimensions.go', types: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6'] },
 ] as const
-// The pgsid package's value files that generated Go names a type of, each written once, and a
+// The pgsid package's value files holding the types generated Go names, each written once, and a
 // file of its own for each set of array dimension counts named, so that renders naming different
-// sets never write one file differently.
+// sets never write one file differently. An array interface is built from the dimension types.
 export const goValueArtifacts = (
   directory: string,
-  contents: readonly string[],
+  names: ReadonlySet<string>,
   importPath: string,
-): { path: string; content: string }[] => [
-  ...(contents.some((content) => /\bpgsid\.Numeric\b/u.test(content))
-    ? goNumericArtifacts(directory, importPath)
-    : []),
-  ...goValueFiles
-    .filter((file) => contents.some((content) => file.names.test(content)))
-    .map((file) => ({
-      path: join(directory, file.name),
-      content: printGoFile({
-        package: 'pgsid',
-        imports: [],
-        declarations: [],
-        source: runtimeSource(file.name),
-      }),
-    })),
-  ...[
-    ...new Set(
-      contents.flatMap((content) =>
-        [...content.matchAll(/\bpgsid\.(Array\d(?:Or\d)*)\[/gu)].map((match) => match[1]!),
-      ),
-    ),
-  ]
-    .sort()
-    .map((name) => ({
+): { path: string; content: string }[] => {
+  const unions = [...names].filter((name) => goArrayUnionDimensions(name) !== null).sort()
+  return [
+    ...(names.has('Numeric') ? goNumericArtifacts(directory, importPath) : []),
+    ...goValueFiles
+      .filter(
+        (file) =>
+          file.types.some((type) => names.has(type)) ||
+          (file.name === 'dimensions.go' && unions.length > 0),
+      )
+      .map((file) => ({
+        path: join(directory, file.name),
+        content: printGoFile({
+          package: 'pgsid',
+          imports: [],
+          declarations: [],
+          source: runtimeSource(file.name),
+        }),
+      })),
+    ...unions.map((name) => ({
       path: join(directory, `${name.toLowerCase()}.go`),
       content: printGoFile({
         package: 'pgsid',
@@ -107,7 +104,8 @@ export const goValueArtifacts = (
         declarations: goArrayUnionDeclarations(name),
       }),
     })),
-]
+  ]
+}
 
 // An array of one of several dimension counts: a sealed interface over its element type that the
 // array of each count implements. Its method takes the element type, so that an array of other

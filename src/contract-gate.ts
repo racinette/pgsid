@@ -60,7 +60,26 @@ export interface DescribedShape {
   columnTypes?: readonly string[]
   /** Canonical PostgreSQL parameter type names, when the adapter provides them. */
   parameterTypes?: readonly string[]
+  /** Type OIDs, positional against `columns` and the parameters, when the adapter provides them. */
+  columnTypeOids?: readonly number[]
+  parameterTypeOids?: readonly number[]
+  /**
+   * Every type those OIDs reach, each after the types it is built from, as its catalog row
+   * classifies it, for a target that rebuilds the server's type map without a connection.
+   */
+  types?: readonly DescribedType[]
 }
+
+export type DescribedType = { oid: number; name: string } & (
+  | { kind: 'base' }
+  | { kind: 'pseudo' }
+  | { kind: 'enum' }
+  | { kind: 'domain'; base: number }
+  | { kind: 'array'; element: number }
+  | { kind: 'composite'; fields: readonly { name: string; type: number }[] }
+  | { kind: 'range'; subtype: number }
+  | { kind: 'multirange'; range: number }
+)
 
 export type DescribeStatement = (sql: string) => Promise<DescribedShape>
 

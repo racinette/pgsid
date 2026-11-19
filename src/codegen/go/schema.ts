@@ -10,7 +10,7 @@ import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/sche
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
-import { go, printGoFile, type GoDeclaration, type GoField } from './ast.js'
+import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from './ast.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import {
   usesGoNullStructs,
@@ -82,6 +82,8 @@ export function renderGoSchemaArtifacts(
       },
     )
     const artifacts: { path: string; content: string }[] = []
+    // The pgsid value package's types the schema's files name.
+    const values = new Set<string>()
     const dependencies = new Map<string, string[]>()
     const scopes: string[] = [
       ...new Set(
@@ -218,6 +220,7 @@ export function renderGoSchemaArtifacts(
         currentPath,
         normalizedImports.map((item) => item.path),
       )
+      for (const name of goValueNames(declarations)) values.add(name)
       if (declarations.length)
         artifacts.push({
           path: join(outDir, directory, 'schema.go'),
@@ -237,6 +240,7 @@ export function renderGoSchemaArtifacts(
         context,
         currentPath,
       )
+      for (const name of checks.values) values.add(name)
       if (checks.checks)
         artifacts.push({ path: join(outDir, directory, 'checks.go'), content: checks.checks })
       if (checks.rust)
@@ -279,7 +283,10 @@ export function renderGoSchemaArtifacts(
           : []),
         ...goValueArtifacts(
           goNullsOutDir(outDir),
-          [...artifacts, ...jsonArtifacts].map((artifact) => artifact.content),
+          new Set([
+            ...values,
+            ...jsonArtifacts.flatMap((artifact) => [...(artifact.values ?? [])]),
+          ]),
           goNullsImportPath(importPath),
         ),
       ],
