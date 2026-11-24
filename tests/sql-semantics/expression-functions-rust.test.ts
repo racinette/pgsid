@@ -16,6 +16,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // writes the Rust value itself; so both sides send identical bytes and read the value into the
 // same Rust type.
 const schema = `CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
+CREATE TYPE pair AS (left_side integer, right_side text);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -61,6 +62,10 @@ const expressions: Record<string, string> = {
   Existing: 'EXISTS (SELECT 1 WHERE @n::integer > 0)',
   Scalar: '(SELECT x * @n::integer FROM (VALUES (1), (2)) v(x) WHERE x > @m::integer)',
   Bounded: '@n::integer > ALL (VALUES (@a::integer), (@b::integer))',
+  Gathered: 'ARRAY(SELECT x FROM (VALUES (@a::integer), (@b::integer)) v(x) WHERE x IS NOT NULL)',
+  Listed: 'array[@a::integer, @b::integer]',
+  Grid: 'array[[@a::integer, 2], [3, 4]]',
+  Built: 'ROW(@n::integer, @name::text)::pair',
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -139,6 +144,13 @@ const cases: [string, Parameter[]][] = [
   ['Scalar', ['2147483647', '1']],
   ['Bounded', ['3', '1', '2']],
   ['Bounded', ['2', '1', null]],
+  ['Gathered', ['1', null]],
+  ['Gathered', [null, null]],
+  ['Listed', ['1', '2']],
+  ['Listed', ['1', null]],
+  ['Grid', ['1']],
+  ['Built', ['1', 'one']],
+  ['Built', [null, 'one']],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -274,7 +286,7 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
     params: &[&(dyn ToSql + Sync)],
     ours: Result<V, ExpressionError>,
     failures: &mut Vec<String>,
-    outcomes: &mut [u32; 2],
+    outcomes: &mut [u32; 3],
 ) {
     let theirs = client.query_one(sql, params).await;
     match (ours, theirs) {
@@ -291,6 +303,14 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
             outcomes[1] += 1;
             let _ = message;
         }
+        // A value its Rust type cannot hold fails as reading the server's value into that type fails.
+        (Err(ExpressionError::Conversion(error)), Ok(row))
+            if row.try_get::<_, V>(0).err().and_then(|theirs| {
+                std::error::Error::source(&theirs).map(|cause| cause.to_string())
+            }) == Some(error.to_string()) =>
+        {
+            outcomes[2] += 1;
+        }
         (ours, theirs) => failures.push(format!("{name}: got {ours:?}, the server gave {theirs:?}")),
     }
 }
@@ -301,13 +321,13 @@ async fn main() {
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
     let mut failures = Vec::new();
-    let mut outcomes = [0u32; 2];
+    let mut outcomes = [0u32; 3];
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Database))) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
     for failure in &failures {
         eprintln!("{failure}");
     }
-    println!("outcomes {} {}", outcomes[0], outcomes[1]);
+    println!("outcomes {} {} {}", outcomes[0], outcomes[1], outcomes[2]);
     if !failures.is_empty() {
         std::process::exit(1);
     }
@@ -327,7 +347,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 54 14')
+    expect(result.stdout).toContain('outcomes 60 14 1')
   },
   1_000_000,
 )

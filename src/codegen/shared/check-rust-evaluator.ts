@@ -69,7 +69,7 @@ import {
   canRelabelAnonymousRecords,
   commonAnonymousRecordType,
 } from '../../sql-semantics/anonymous-records.js'
-import type { ArrayElementType, ScalarType } from '../../sql-semantics/expressions.js'
+import type { ArrayElementType, BinaryTypes, ScalarType } from '../../sql-semantics/expressions.js'
 import { arrayType } from '../../sql-semantics/expressions.js'
 import {
   rangeTypeProfile,
@@ -4261,12 +4261,15 @@ export function emitCheckRustEvaluator(
           }
           return builtinTypeIO(type)?.send
         }
+        // The types the call's bytes name, where its caller knows them.
+        const binaryTypes = call.kind === 'cast' ? undefined : call.binaryTypes
         const sendChild = (
           cell: string,
           type: string | null,
           lines: string[],
           selected?: string | null,
           definition?: EnumDefinition,
+          named?: BinaryTypes,
         ): string => {
           if (!type)
             return bindBinary(`container_binary_missing(${cell}.clone(),false,true)`, lines)
@@ -4337,7 +4340,12 @@ export function emitCheckRustEvaluator(
               ? { ...argument, type: parameter }
               : emitCallInner({ kind: 'cast', signature: null, type: parameter }, [argument], lines)
           const result = emitCallInner(
-            { kind: 'function', signature: signature!, type: 'pg_catalog.bytea' },
+            {
+              kind: 'function',
+              signature: signature!,
+              type: 'pg_catalog.bytea',
+              ...(named ? { binaryTypes: named } : {}),
+            },
             [argument],
             lines,
           )
@@ -4354,7 +4362,7 @@ export function emitCheckRustEvaluator(
             signature = sendSignature(elementType)
           const payload = bindBinary(`prepare_array_output(${ownedOperand(operand)})`)
           const initial = bindBinary(
-            `array_binary_initial(&${payload},${signature === null ? 0 : signature === undefined ? -1 : 1})`,
+            `array_binary_header(&${payload},${signature === null ? 0 : signature === undefined ? -1 : 1},${binaryTypes?.element?.oid ?? -1}i64)`,
           )
           const index = fresh('array_binary_index')
           result = fresh('array_binary_result')
@@ -4364,9 +4372,16 @@ export function emitCheckRustEvaluator(
           )
           const body: string[] = []
           const cell = bindBinary(`array_output_element_at(&${payload},${index})`, body)
-          const bytes = sendChild(cell, elementType, body)
+          const bytes = sendChild(
+            cell,
+            elementType,
+            body,
+            undefined,
+            undefined,
+            binaryTypes?.element,
+          )
           body.push(
-            `${result}=container_binary_append(${result},${bytes},4);`,
+            `${result}=container_binary_frame(${result},${bytes},-2i64);`,
             `${index}=array_text_next_index(${index});`,
           )
           destination.push(
@@ -4392,7 +4407,7 @@ export function emitCheckRustEvaluator(
                   values: node.enumLabels,
                 })
             const lines: string[] = [],
-              start = bindBinary('record_binary_start()', lines),
+              start = bindBinary(`record_binary_count(${layout.fields.length})`, lines),
               current = fresh('record_binary_fields')
             lines.push(`let mut ${current}:ByteaValue=${start};`)
             const fields = layout.profile?.graph.definitions.find(
@@ -4417,8 +4432,11 @@ export function emitCheckRustEvaluator(
                       values: physical.enumLabels ?? [],
                     }
                   : undefined
-              const bytes = sendChild(cell, field.type, body, physical?.send, definition)
-              body.push(`${current}=container_binary_append(${current},${bytes},8);`)
+              const named = binaryTypes?.fields?.[index]
+              const bytes = sendChild(cell, field.type, body, physical?.send, definition, named)
+              body.push(
+                `${current}=container_binary_frame(${current},${bytes},${named?.oid ?? -1}i64);`,
+              )
               lines.push(
                 `if container_binary_continues(${current}.clone()) {`,
                 ...indent(body),

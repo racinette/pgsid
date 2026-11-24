@@ -59,9 +59,11 @@ The value is written by its type's send function, and the generated code reads
 those bytes through the Rust type's own conversion. Types whose Rust values the
 driver sends as text are read through their input functions instead. The
 types the conversions are given are built from the catalog rows the generator
-read, as a connection's statement would describe them. A computed NaN's bits
-depend on the server's floating-point hardware, so a floating-point value that
-is such a NaN is undecided in bytes, though its text is not.
+read, as a connection's statement would describe them. An array's or a
+record's bytes name its element or field types by OID, and those come from the
+same rows, a domain named by its own OID as the server names it. A computed
+NaN's bits depend on the server's floating-point hardware, so a floating-point
+value that is such a NaN is undecided in bytes, though its text is not.
 
 TypeScript converts through the codecs its queries use. Go converts through
 the driver's own type map in text format, the way the driver would send a

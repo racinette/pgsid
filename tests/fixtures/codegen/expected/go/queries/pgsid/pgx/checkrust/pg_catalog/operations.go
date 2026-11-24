@@ -1495,6 +1495,63 @@ func ArraySendG245(input checkruntime.ArrayValue, output checkruntime.ByteaValue
 	}
 	return checkruntime.ByteaUnresolved(unresolvedFlavor)
 }
+func containerBinaryWord(value int64) checkruntime.ByteaValue {
+	return binarySendBits(checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: value}, 4)
+}
+func ArrayBinaryHeader(input *checkruntime.ArrayOutputPayload, support int, elementOid int64) checkruntime.ByteaValue {
+	initial := ArrayBinaryInitial(input, support)
+	if elementOid < int64(0) || input.State != 1 || support <= 0 {
+		return initial
+	}
+	count := 0
+	index := 0
+	for index < len(input.Dimensions) {
+		count = langruntime.CheckedI32(langruntime.CheckedSignedAdd(count, 1))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	flag := checkruntime.ByteaValue{Kind: checkruntime.ByteaValueUnspecified, Unspecified: 4}
+	bitmapState := input.NullBitmap
+	if bitmapState.Kind == checkruntime.BoolValueValue {
+		bitmap := bitmapState.Value
+		bit := int64(0)
+		if bitmap {
+			bit = int64(1)
+		}
+		flag = containerBinaryWord(bit)
+	}
+	result := ByteacatZitv(containerBinaryWord(int64(langruntime.CheckedI32(count))), flag)
+	result = ByteacatZitv(result, containerBinaryWord(elementOid))
+	index = langruntime.CheckedIndex(0)
+	for index < len(input.Dimensions) {
+		dimension := input.Dimensions[index]
+		result = ByteacatZitv(result, containerBinaryWord(int64(langruntime.CheckedI32(dimension.Length))))
+		result = ByteacatZitv(result, containerBinaryWord(int64(langruntime.CheckedI32(dimension.Lower))))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return result
+}
+func ContainerBinaryFrame(input checkruntime.ByteaValue, output checkruntime.ByteaValue, oid int64) checkruntime.ByteaValue {
+	framed := input
+	if oid >= int64(0) {
+		framed = ByteacatZitv(framed, containerBinaryWord(oid))
+	}
+	if oid == int64(-1) {
+		framed = ByteacatZitv(framed, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueUnspecified, Unspecified: 4})
+	}
+	if output == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return ByteacatZitv(framed, containerBinaryWord(int64(-1)))
+	}
+	length := byteaLength(output)
+	if length.Kind == checkruntime.Int4ValueValue {
+		count := langruntime.CheckedI32(length.Value)
+		framed = ByteacatZitv(framed, containerBinaryWord(int64(langruntime.CheckedI32(count))))
+		return ByteacatZitv(framed, output)
+	}
+	return ContainerBinaryAppend(framed, output, 4)
+}
+func RecordBinaryCount(count int) checkruntime.ByteaValue {
+	return containerBinaryWord(int64(langruntime.CheckedI32(count)))
+}
 func arrayComparisonBoolean(input checkruntime.Int4Value, strategy int) checkruntime.BoolValue {
 	strategy = langruntime.CheckedI32(strategy)
 	unresolvedFlavor := 0
@@ -18801,9 +18858,6 @@ func RecordBinaryInitial(input checkruntime.CompositeValue) checkruntime.ByteaVa
 		}
 	}
 	return checkruntime.ByteaUnresolved(unresolvedFlavor)
-}
-func RecordBinaryStart() checkruntime.ByteaValue {
-	return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: "00000000"}
 }
 func RecordSendYv22(input checkruntime.CompositeValue, output checkruntime.ByteaValue) checkruntime.ByteaValue {
 	input = checkruntime.CopyCompositeValue(input)

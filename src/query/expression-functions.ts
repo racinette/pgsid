@@ -3,6 +3,7 @@ import { parseSql } from '../ast.js'
 import type { DescribedShape, DescribedType } from '../contract-gate.js'
 import { builtinCast } from '../postgres/builtins/inventory.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { BinaryTypes } from '../sql-semantics/expressions.js'
 import {
   callsAreImmutable,
   namesReachBuiltins,
@@ -217,10 +218,41 @@ export async function bindBinaryExpressionFunction(
   }
   if (bytes.expression.kind === 'uncertain' || bytes.type !== 'pg_catalog.bytea')
     return { kind: 'refused', reason: `the evaluator cannot write a ${value.type} value's bytes` }
+  const written = bytes.expression.kind === 'eval-scalar' ? bytes.expression.expression : null
+  const named = binaryTypes(described.oid, types)
+  const expression: EvalBoolExpression =
+    written?.kind === 'call' && written.call.kind !== 'cast' && named
+      ? {
+          kind: 'eval-scalar',
+          expression: { ...written, call: { ...written.call, binaryTypes: named } },
+        }
+      : bytes.expression
   return {
     kind: 'bound',
-    function: { expression: bytes.expression, inputs: bytes.inputs, type: value.type, parameters },
+    function: { expression, inputs: bytes.inputs, type: value.type, parameters },
   }
+}
+
+// The types a value's bytes name: an array's element type and a record's field types, by the
+// OIDs of the catalog rows the statement reaches. A domain is named by its own OID, as the server
+// names an element or a field's declared type, and its base type's elements or fields follow.
+const binaryTypes = (
+  oid: number,
+  types: ReadonlyMap<number, DescribedType>,
+  seen: ReadonlySet<number> = new Set(),
+): BinaryTypes | undefined => {
+  let type = types.get(oid)
+  const visited = new Set(seen)
+  while (type?.kind === 'domain' && !visited.has(type.oid)) {
+    visited.add(type.oid)
+    type = types.get(type.base)
+  }
+  if (!type || visited.has(type.oid)) return undefined
+  visited.add(type.oid)
+  if (type.kind === 'array') return { oid, element: binaryTypes(type.element, types, visited) }
+  if (type.kind === 'composite')
+    return { oid, fields: type.fields.map((field) => binaryTypes(field.type, types, visited)) }
+  return { oid }
 }
 
 // The schema and name of a callable an inventory key names.

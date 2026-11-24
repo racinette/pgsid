@@ -17,10 +17,6 @@ pub(crate) fn record_binary_initial(input: CompositeValue) -> ByteaValue {
     bytea_unresolved(unresolved_flavor)
 }
 
-pub(crate) fn record_binary_start() -> ByteaValue {
-    ByteaValue::Value("00000000".to_owned())
-}
-
 pub fn sql__pg_catalog__record_send__yv22(input: CompositeValue, output: ByteaValue) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let CompositeValue::Unknown = input { unresolved_flavor = 1; };

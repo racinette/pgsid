@@ -698,5 +698,15 @@ export type SqlCallableExpression =
       variadic?: true
       enum?: EnumDefinition
       inputEnums?: readonly EnumDefinition[]
+      // For array_send and record_send: the types their bytes name, where the caller knows them.
+      binaryTypes?: BinaryTypes
     }
   | { kind: 'cast'; signature: string | null; type: string }
+
+// The type a value's binary form names by OID, with the types an array's elements or a record's
+// fields name in theirs.
+export type BinaryTypes = {
+  oid: number
+  element?: BinaryTypes
+  fields?: readonly (BinaryTypes | undefined)[]
+}

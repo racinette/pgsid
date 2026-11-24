@@ -106,3 +106,68 @@ pub fn sql__pg_catalog__array_send__g245(input: ArrayValue, output: ByteaValue) 
     };
     bytea_unresolved(unresolved_flavor)
 }
+
+fn container_binary_word(value: i64) -> ByteaValue {
+    binary_send_bits(Int8Value::Value(value), 4)
+}
+
+// array_send's header once the element type's OID is known: the dimension count, whether the
+// array carries a null bitmap, the element type, and each dimension's length and lower bound.
+pub(crate) fn array_binary_header(input: &ArrayOutputPayload, support: i32, element_oid: i64) -> ByteaValue {
+    let initial = array_binary_initial(input, support);
+    if element_oid < 0i64 || input.state != 1 || support <= 0 {
+        return initial;
+    };
+    let mut count: i32 = 0;
+    let mut index: usize = 0;
+    while index < input.dimensions.len() {
+        count = count + 1;
+        index += 1;
+    }
+    let mut flag = ByteaValue::Unspecified(4);
+    let bitmap_state = input.null_bitmap;
+    if let BoolValue::Value(bitmap) = bitmap_state {
+        let mut bit: i64 = 0i64;
+        if bitmap {
+            bit = 1i64;
+        };
+        flag = container_binary_word(bit);
+    };
+    let mut result = sql__pg_catalog__byteacat__zitv(container_binary_word(count as i64), flag);
+    result = sql__pg_catalog__byteacat__zitv(result, container_binary_word(element_oid));
+    index = 0;
+    while index < input.dimensions.len() {
+        let dimension = input.dimensions[index];
+        result = sql__pg_catalog__byteacat__zitv(result, container_binary_word(dimension.length as i64));
+        result = sql__pg_catalog__byteacat__zitv(result, container_binary_word(dimension.lower as i64));
+        index += 1;
+    }
+    result
+}
+
+// One element or field framed as array_send and record_send frame it: a field's type OID where
+// the frame has one (an unknown OID being -1, an element's frame having none, -2), then the
+// byte count, or -1 for NULL, then the bytes.
+pub(crate) fn container_binary_frame(input: ByteaValue, output: ByteaValue, oid: i64) -> ByteaValue {
+    let mut framed = input;
+    if oid >= 0i64 {
+        framed = sql__pg_catalog__byteacat__zitv(framed, container_binary_word(oid));
+    };
+    if oid == -1i64 {
+        framed = sql__pg_catalog__byteacat__zitv(framed, ByteaValue::Unspecified(4));
+    };
+    if output == ByteaValue::Null {
+        return sql__pg_catalog__byteacat__zitv(framed, container_binary_word(-1i64));
+    };
+    let length = bytea_length(output.clone());
+    if let Int4Value::Value(count) = length {
+        framed = sql__pg_catalog__byteacat__zitv(framed, container_binary_word(count as i64));
+        return sql__pg_catalog__byteacat__zitv(framed, output);
+    };
+    container_binary_append(framed, output, 4)
+}
+
+// record_send's leading count of the columns it writes.
+pub(crate) fn record_binary_count(count: i32) -> ByteaValue {
+    container_binary_word(count as i64)
+}
