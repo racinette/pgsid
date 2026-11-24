@@ -2,7 +2,7 @@
 
 An expression file holds named SQL expressions that the generated code
 evaluates itself, without a database. Each entry becomes a function in the
-generated TypeScript and Go. It takes the expression's parameters as the
+generated TypeScript, Go and Rust. It takes the expression's parameters as the
 target's public values and returns the value PostgreSQL would compute, the error PostgreSQL
 would raise, or an undecided outcome.
 
@@ -17,8 +17,11 @@ An entry is named like a query and carries no command, because it is a value
 rather than a statement. Its body is a single SELECT of one expression. A
 clause that reads rows, such as FROM, WHERE or a set operation, is refused when
 the file is read, since nothing the expression names may come from the
-database. Parameters are written as in queries, by name or by position, and
-take the types PostgreSQL resolves for them.
+database. A subquery inside the expression is allowed where its rows are
+written out in the text: a VALUES list, or a SELECT over no relation or over one
+VALUES list, filtered by WHERE and by nothing else. Parameters are written as
+in queries, by name or by position, and take the types PostgreSQL resolves for
+them.
 
 The generator refuses an entry it could never decide locally, with the reason:
 a call to a routine that is not immutable, whose value depends on the database
@@ -71,6 +74,13 @@ text, as the driver registers its own text-only types, and its value passes
 through the Go type's own text reading and writing. A value its Go type cannot
 hold, such as an array with a NULL element read into a slice of values, fails
 with the driver's error, as reading the query's column would.
+
+The expression is computed as written, the way the executor runs it: a CASE
+branch, a COALESCE argument or a subquery row that is never reached raises
+nothing. Before running a statement the server's planner may compute the parts
+it can already compute, and an error there is raised even from a branch the
+executor would never reach. That depends on the plan the server chooses, not on
+the expression, and the evaluator does not reproduce it.
 
 The server settings the project declares for CHECK evaluation apply here too.
 A value that depends on a setting the project does not declare, such as the

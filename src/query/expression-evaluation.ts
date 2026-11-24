@@ -48,6 +48,11 @@ const openTags = new Set([
   'CurrentOfExpr',
 ])
 
+// Inside a subquery's body, its own rows' columns and the VALUES lists that write them out are
+// names the binder resolves in the body's scope, refusing any that reaches outside it; whatever
+// else holds a relation, a parameter or session state keeps the subquery open.
+const bodyScopedTags = new Set(['ColumnRef', 'RangeSubselect', 'SubLink'])
+
 const tagOf = (node: object): string | undefined => {
   const keys = Object.keys(node)
   return keys.length === 1 && /^[A-Z]/u.test(keys[0]!) ? keys[0] : undefined
@@ -270,6 +275,14 @@ export function namesReachBuiltins(
             if (!pair([operator], left, bound)) return false
       } else if (!routine('operator', name, null)) return false
     }
+    // IN and op ANY/ALL over a subquery compare through an operator the body's column types
+    // select, so the name alone is checked.
+    const subLink = fields['SubLink']
+    if (
+      (subLink?.['subLinkType'] === 'ANY_SUBLINK' || subLink?.['subLinkType'] === 'ALL_SUBLINK') &&
+      !routine('operator', nameOf(subLink['operName']) ?? ['='], null)
+    )
+      return false
     const conditional = fields['CaseExpr']
     if (conditional?.['arg']) {
       const whens = (conditional['args'] as { CaseWhen?: { expr?: unknown } }[] | undefined) ?? []
@@ -399,13 +412,26 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
         const known = open.get(value)
         if (known !== undefined) return known
         const tag = Array.isArray(value) ? undefined : tagOf(value)
-        const result =
-          (tag !== undefined && openTags.has(tag)) ||
-          Object.entries(Array.isArray(value) ? { ...value } : value).some(
-            ([key, child]) => key !== 'typeName' && holdsOpen(child),
-          )
+        const subLink =
+          tag === 'SubLink' ? (value as { SubLink: Record<string, unknown> }).SubLink : undefined
+        const result = subLink
+          ? holdsOpen(subLink['testexpr']) || bodyHoldsOpen(subLink['subselect'])
+          : (tag !== undefined && openTags.has(tag)) ||
+            Object.entries(Array.isArray(value) ? { ...value } : value).some(
+              ([key, child]) => key !== 'typeName' && holdsOpen(child),
+            )
         open.set(value, result)
         return result
+      }
+      const bodyHoldsOpen = (value: unknown): boolean => {
+        if (!value || typeof value !== 'object') return false
+        const tag = Array.isArray(value) ? undefined : tagOf(value)
+        return (
+          (tag !== undefined && openTags.has(tag) && !bodyScopedTags.has(tag)) ||
+          Object.entries(Array.isArray(value) ? { ...value } : value).some(
+            ([key, child]) => key !== 'typeName' && bodyHoldsOpen(child),
+          )
+        )
       }
       const candidates: Candidate[] = []
       // A bare literal restates what the text already says, so it is never collected alone; a

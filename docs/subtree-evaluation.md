@@ -24,11 +24,14 @@ application.
 ## What makes a subtree closed
 
 A subtree is a candidate when it names nothing: no column, no parameter, no
-relation, no query. Every node kind the evaluator has never met keeps its
-subtree open. **That is what makes the evaluator scope-blind: it never resolves
-a name in the query's scope, it only detects one.** Joins, aliases, correlation
-and lateral references are therefore somebody else's problem by construction
-rather than by care.
+relation, no query beyond rows its own text writes out. Every node kind the
+evaluator has never met keeps its subtree open. **That is what makes the
+evaluator scope-blind: it never resolves a name in the query's scope, it only
+detects one.** The one scope it resolves names in is a subquery's own, over the
+rows the subquery writes out; a name found nowhere in it reaches the query's
+scope and keeps the subtree open. Joins, aliases, correlation and lateral
+references are therefore somebody else's problem by construction rather than
+by care.
 
 A candidate yields an answer only when all of these hold:
 
@@ -206,12 +209,30 @@ means the same thing under every possible setting needs no assumption at all,
 and the evaluator decides that from the spelling, the way PostgreSQL's input
 routine does.
 
+## Subqueries
+
+A subquery whose rows are written out in its text — a VALUES list, or a SELECT
+over no relation or over one VALUES list, filtered by WHERE — is evaluated the
+way the executor scans a subplan. Rows are produced in the order written. Each
+row's values are computed before its filter reads them, and a row that passes
+yields its outputs. The consumer stops where the executor stops: EXISTS at the
+first row, IN and ANY at the first true comparison, ALL at the first false one,
+and a scalar subquery raises on a second row. A NULL comparison decides ANY or
+ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
+subquery NULL and ARRAY empty. EXISTS reads no outputs, because whether a row
+exists is its whole value; PostgreSQL drops them before running it.
+
+The rows are evaluated as written. The planner may compute a subquery's
+constant parts before the first row, and so raise an error from a row the scan
+never reaches or from outputs a filter rejects. That is the behaviour of a
+plan, not of the expression, and it is not reproduced.
+
 ## Not evaluated
 
-**Sublinks.** A subquery whose body references no tables, columns or
-parameters still has a row set's value, and the evaluator computes
-expressions, not query bodies. Every sublink keeps its subtree open, however
-constant its body.
+**Subqueries over anything but written rows.** A subquery that reads a
+relation, a set-returning call or another statement's name, or that groups,
+orders, limits or combines its rows, has a row set's value the evaluator does
+not compute, and keeps its subtree open.
 
 **Row counts of set-returning calls.** How many rows a closed set-returning
 call emits is a row set's property too. The walk counts the shapes it can

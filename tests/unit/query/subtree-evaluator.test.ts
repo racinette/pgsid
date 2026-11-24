@@ -82,8 +82,25 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
     category: 'closed',
     why: 'renders xml the evaluator built, which reads no setting',
   },
+  SubLink: {
+    category: 'closed',
+    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out — VALUES, or a SELECT over no relation or one VALUES list filtered by WHERE alone — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, function, parameter or another statement's name stays open",
+  },
+  SelectStmt: {
+    category: 'structural',
+    why: "a closed sublink's body, or the VALUES list its FROM reads",
+  },
+  ResTarget: { category: 'structural', why: "one output of a closed sublink's body" },
+  RangeSubselect: {
+    category: 'structural',
+    why: "the one VALUES list a closed sublink's body reads",
+  },
+  ColumnRef: {
+    category: 'structural',
+    why: "a column of the rows a closed sublink's body writes out, resolved in the body's own scope; a name that reaches outside it leaves the subtree open",
+  },
   CaseWhen: { category: 'structural', why: 'one CASE branch, consumed by CaseExpr' },
-  List: { category: 'structural', why: 'IN-list wrapper inside A_Expr' },
+  List: { category: 'structural', why: 'IN-list wrapper inside A_Expr, or one VALUES row' },
   String: { category: 'structural', why: 'operator/function name parts' },
   Integer: {
     category: 'structural',
@@ -103,7 +120,6 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
  */
 const OPEN_BY_DESIGN: Record<string, string> = {
   // --- a NAME, or something that stands for one -----------------------------
-  ColumnRef: 'any name of any kind opens the subtree',
   ParamRef: 'a bind value is not known at analysis time',
   A_Star: "`*` is a name list; star expansion is the walk's business",
   SQLValueFunction: 'CURRENT_DATE / CURRENT_SCHEMA are session state',
@@ -112,16 +128,9 @@ const OPEN_BY_DESIGN: Record<string, string> = {
   MultiAssignRef:
     'the source of `SET (a, b) = (SELECT …)`; the written-value map skips it and it is never dispatched as an expression',
 
-  // --- a QUERY, and what arrives inside one --------------------------------
-  // A sublink's value is a row set's, and the evaluator computes expressions,
-  // not query bodies; these arrive inside a sublink the corpus writes in a
-  // target list.
-  SubLink: 'a sublink body is a query, which the evaluator does not compute',
-  SelectStmt: "a sublink's body",
-  ResTarget: "one target of a sublink's body",
-  SortBy: "one ORDER BY key of a sublink's body",
+  // --- what a sublink body reads beyond its own rows -------------------------
+  SortBy: 'an ORDER BY key: the evaluator does not order rows',
   RangeVar: 'a relation is context',
-  RangeSubselect: 'a subquery in FROM is a FROM',
   JoinExpr: 'a join is a FROM',
   CommonTableExpr: 'a WITH clause inside a sublink body',
 
@@ -173,6 +182,9 @@ const CLOSED_SEEDS = [
   `SELECT 'a'::text COLLATE "C"`,
   "SELECT xmlelement(name foo, 'bar')",
   'SELECT xmlserialize(content xmlelement(name foo) AS text)',
+  // SubLink and the body it holds: rows filtered, read by name, and compared.
+  'SELECT (SELECT x FROM (VALUES (1), (2)) v(x) WHERE x > 1)',
+  'SELECT 5 IN (VALUES (1), (5))',
 ]
 
 function collectTags(node: unknown, out: Set<string>): void {
@@ -252,6 +264,7 @@ async function answers(sql: string) {
 // An answer that knows the value is never NULL and nothing more: a setting
 // decides the text.
 const nonNull = (type: string) => ({ isNull: false, value: undefined, type })
+const bool = (value: boolean) => ({ isNull: false, value, type: 'pg_catalog.bool' })
 
 // ---------------------------------------------------------------------------
 
@@ -383,7 +396,6 @@ describe('allowlist census', () => {
 
 describe('what the evaluator answers', () => {
   const open = async (sql: string) => (await subtreesOf(sql)).roots.length === 0
-  const bool = (value: boolean) => ({ isNull: false, value, type: 'pg_catalog.bool' })
 
   it('answers the canonical folds', async () => {
     expect(await answers('SELECT 5::integer <= 1 AS g')).toEqual([bool(false)])
@@ -504,10 +516,14 @@ describe('what the evaluator answers', () => {
     expect(await open('SELECT current_schema AS g')).toBe(true)
   })
 
-  it('a table-free sublink is open: its body is a query', async () => {
-    expect(await open('SELECT (SELECT 7) = 7 AS g')).toBe(true)
+  it('a sublink reading anything beyond its own rows is open', async () => {
+    // A column of the outer query, unqualified or under the outer alias, whatever the body's
+    // own rows are called.
+    expect(await open('SELECT (SELECT qty FROM (VALUES (1)) v(x)) AS g FROM orders o')).toBe(true)
+    expect(await open('SELECT (SELECT o.id FROM (VALUES (1)) v(id)) AS g FROM orders o')).toBe(true)
     expect(await open('SELECT 5 IN (SELECT generate_series(1, 8)) AS g')).toBe(true)
-    expect(await open('SELECT EXISTS (SELECT 1) AS g')).toBe(true)
+    expect(await open('SELECT EXISTS (SELECT 1 FROM orders) AS g')).toBe(true)
+    expect(await open('SELECT (SELECT $1::int) AS g')).toBe(true)
   })
 })
 
@@ -609,18 +625,27 @@ describe('evaluation protocol', () => {
     }
   })
 
-  it('no sublink type is evaluated, set operations included', async () => {
-    for (const sql of [
-      'SELECT (SELECT 1 UNION ALL SELECT 2) AS a',
-      'SELECT (SELECT 7) = 7 AS r',
-      'SELECT 5 IN (SELECT 6) AS r',
-      'SELECT 5 = ANY (SELECT 6) AS r',
-      'SELECT 5 < ALL (SELECT 6) AS r',
-      'SELECT EXISTS (SELECT 1) AS r',
-    ]) {
-      const { map } = await subtreesOf(sql)
-      expect(map.size, sql).toBe(0)
-    }
+  it('a set operation in a sublink body is not evaluated', async () => {
+    const { map } = await subtreesOf('SELECT (SELECT 1 UNION ALL SELECT 2) AS a')
+    expect(map.size).toBe(0)
+  })
+
+  it('every sublink type over rows the text writes out answers as PostgreSQL does', async () => {
+    expect(await answers('SELECT (SELECT 7) = 7 AS r')).toEqual([bool(true)])
+    expect(await answers('SELECT 5 IN (SELECT 6) AS r')).toEqual([bool(false)])
+    expect(await answers('SELECT 5 = ANY (SELECT 6) AS r')).toEqual([bool(false)])
+    expect(await answers('SELECT 5 < ALL (SELECT 6) AS r')).toEqual([bool(true)])
+    expect(await answers('SELECT EXISTS (SELECT 1) AS r')).toEqual([bool(true)])
+    expect(await answers('SELECT 5 IN (VALUES (1), (5)) AS r')).toEqual([bool(true)])
+    expect(await answers('SELECT (SELECT x FROM (VALUES (1), (2)) v(x) WHERE x > 1) AS r')).toEqual(
+      [{ isNull: false, value: 2, type: 'pg_catalog.int4' }],
+    )
+  })
+
+  it('a sublink that raises contributes nothing', async () => {
+    // A second row for a scalar subquery, and an error in the one row there is.
+    expect(await answers('SELECT (VALUES (1), (2)) AS r')).toEqual([])
+    expect(await answers('SELECT (SELECT 1 / 0) AS r')).toEqual([])
   })
 })
 

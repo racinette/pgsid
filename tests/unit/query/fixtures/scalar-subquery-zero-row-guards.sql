@@ -68,8 +68,7 @@ SELECT
   )                                         AS grouped_count,     -- @nullable
 
   -- A FROM-less SELECT is one row only when nothing can filter it out. This
-  -- one is always NULL, and is not claimed so: its body is a query, which the
-  -- expression evaluator does not compute.
-  (SELECT 1 WHERE false)                    AS filtered_constant, -- @nullable
+  -- one's filter keeps no row, so it is always NULL.
+  (SELECT 1 WHERE false)                    AS filtered_constant, -- @alwaysNull
   (SELECT 1)                                AS bare_constant      -- @notNull
 FROM products p

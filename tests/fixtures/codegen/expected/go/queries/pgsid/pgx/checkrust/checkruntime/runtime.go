@@ -26346,6 +26346,9 @@ func RowCompareFinish(value Int4Value, strategy int) BoolValue {
 	}
 	return BoolUnresolved(unresolvedFlavor)
 }
+func SublinkCardinalityViolation() CheckOutcome {
+	return CheckOutcome{Kind: CheckOutcomeError, Error: MakeSqlError(sqlErrorCardinalityViolation)}
+}
 func ConstantFinish(left CheckOutcome, right CheckOutcome) CheckOutcome {
 	unresolvedFlavor := 0
 	if left.Kind == CheckOutcomeUnknown {

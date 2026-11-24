@@ -100,7 +100,7 @@ import {
 } from '../postgres/builtins/inventory.js'
 import { builtinDefaultArguments } from '../postgres/builtins/default-arguments.js'
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
-import type { EvalExpression } from './eval-expressions.js'
+import type { EvalExpression, RowSet } from './eval-expressions.js'
 import type { EvalBoolExpression } from './check-expressions.js'
 import { validTemporalConstantStorage } from '../catalog/temporal-constant-storage.js'
 import { validBinaryConstantStorage } from '../catalog/binary-constant-storage.js'
@@ -3259,6 +3259,357 @@ export function bindCatalogCheck(
       },
     }
   }
+  // PostgreSQL's common type of expressions resolved together in order, as COALESCE and the
+  // columns of VALUES resolve them, with each expression coerced to it.
+  const unifyInOrder = (
+    nodes: readonly unknown[],
+    args: readonly Bound[],
+  ): { type: ScalarType; values: EvalExpression[]; bound: Omit<Bound, 'value'> } | null => {
+    if (args.some((arg) => arg.unknownField)) return null
+    if (args.some((arg) => !arg.value && !arg.literal)) return null
+    const coercedType = args.some(
+      (arg) =>
+        arg.type?.startsWith('array:') ||
+        anonymousRecordProfile(arg.type ?? '') !== null ||
+        compositeProfile(arg.type ?? '') !== null ||
+        arg.type === 'pg_catalog.float4' ||
+        arg.type === 'pg_catalog.float8' ||
+        arg.type === 'pg_catalog."numeric"' ||
+        isOidType(arg.type),
+    )
+      ? (commonType(args) ?? undefined)
+      : undefined
+    const integerType = integerCommonType(args)
+    const typed = args.flatMap((arg) => (arg.type ? [arg.type] : []))
+    const textTypes = ['pg_catalog.text', 'pg_catalog."varchar"']
+    const networkType = networkCommonType(args)
+    const bitType = bitCommonType(args)
+    const macType = macCommonType(args)
+    const type =
+      coercedType ??
+      integerType ??
+      networkType ??
+      macType ??
+      bitType ??
+      typed[0] ??
+      'pg_catalog.text'
+    if (
+      coercedType === undefined &&
+      integerType === undefined &&
+      networkType === undefined &&
+      macType === undefined &&
+      bitType === undefined &&
+      typed.some(
+        (other) => other !== type && !(textTypes.includes(type) && textTypes.includes(other)),
+      )
+    )
+      return null
+    const definition = resultEnum(type, args)
+    const operands = args.map((arg, index): EvalExpression | null =>
+      type === 'pg_catalog.bool' && arg.type === 'pg_catalog.bool'
+        ? { kind: 'check', type, expression: lower(nodes[index]) }
+        : coercedType !== undefined
+          ? coerceBound(arg, type, nodes[index], definition)
+          : integerType === undefined
+            ? materialize(arg, type, definition)
+            : materializeInteger(arg, type),
+    )
+    if (!operands.every((value): value is EvalExpression => value !== null)) return null
+    const bound = {
+      type,
+      ...(definition && type.startsWith('enum:') ? { enum: definition } : {}),
+      enumDomain: commonEnumDomain(args),
+      nominalDomain: commonNominalDomain(args),
+      ...(type.startsWith('array:')
+        ? { collation: arrayCollations(args.map((arg) => arg.collation)) }
+        : [
+              'pg_catalog.name',
+              'pg_catalog.text',
+              'pg_catalog."varchar"',
+              'pg_catalog.bpchar',
+            ].includes(type)
+          ? { collation: combineCollations(args.map((arg) => arg.collation)) }
+          : {}),
+    }
+    return { type, values: operands, bound }
+  }
+
+  // The columns of the table-free rows a subquery reads, innermost last. A name resolves in the
+  // innermost scope holding it before any outer column, as PostgreSQL resolves a subquery's names.
+  const rowScopes: { alias: string | null; columns: ReadonlyMap<string, Bound> }[] = []
+  let nextRowColumn = 0
+  const rowColumnName = (): string => {
+    let name: string
+    do name = `__pgsid_row_${nextRowColumn++}`
+    while (columns.some((column) => column.name === name))
+    return name
+  }
+  const scopedRowColumn = (names: readonly string[]): Bound | undefined => {
+    for (const scope of [...rowScopes].reverse()) {
+      if (names.length === 1 && scope.columns.has(names[0]!)) return scope.columns.get(names[0]!)
+      if (names.length === 2 && scope.alias === names[0])
+        return scope.columns.get(names[1]!) ?? unbound()
+    }
+    return undefined
+  }
+  const withRowScope = <T>(
+    alias: string | null,
+    scoped: ReadonlyMap<string, Bound>,
+    read: () => T,
+  ): T => {
+    rowScopes.push({ alias, columns: scoped })
+    try {
+      return read()
+    } finally {
+      rowScopes.pop()
+    }
+  }
+  // What a value read back out of a row still says about it. The literal it was written as is
+  // not among that: whoever reads the row reads a value of its resolved type.
+  const rowDescription = ({
+    literal: _literal,
+    unknownField: _unknown,
+    value: _value,
+    ...rest
+  }: Partial<Bound>): Omit<Bound, 'type' | 'value'> => rest
+  // A row's column as the input its consumer reads, keeping what the bound value says about it.
+  const rowColumn = (bound: Partial<Bound>, type: ScalarType): Bound => ({
+    ...rowDescription(bound),
+    type,
+    value: {
+      kind: 'input',
+      type,
+      name: rowColumnName(),
+      ...(bound.enum && type.startsWith('enum:') ? { enum: bound.enum } : {}),
+    },
+  })
+  // A literal a query yields takes its type: an integer one is int4 (larger ones are already
+  // typed), and an unknown one becomes text, as PostgreSQL resolves an output column.
+  const resolvedOutput = (bound: Bound): Bound | null => {
+    if (bound.unknownField) return null
+    if (bound.type && bound.value) return bound
+    const type =
+      bound.type ??
+      (bound.literal?.kind === 'integer'
+        ? 'pg_catalog.int4'
+        : bound.literal
+          ? 'pg_catalog.text'
+          : null)
+    const value = type && materialize(bound, type, bound.enum)
+    return type && value ? { ...bound, type, value } : null
+  }
+  // The rows of VALUES, each column resolved to one type over every row.
+  const bindValuesRows = (
+    lists: unknown,
+  ): { columns: { name: string; bound: Bound }[]; rows: EvalExpression[][] } | null => {
+    if (!Array.isArray(lists) || !lists.length) return null
+    const rows = lists.map((list) => fields(fields(list)?.['List'])?.['items'])
+    if (!rows.every((row): row is unknown[] => Array.isArray(row) && row.length > 0)) return null
+    const width = rows[0]!.length
+    if (rows.some((row) => row.length !== width)) return null
+    const columnsOut: { name: string; bound: Bound }[] = []
+    const values: EvalExpression[][] = rows.map(() => [])
+    for (let index = 0; index < width; index++) {
+      const nodes = rows.map((row) => row[index])
+      const unified = unifyInOrder(
+        nodes,
+        nodes.map((item) => bind(item)),
+      )
+      if (!unified) return null
+      columnsOut.push({
+        name: `column${index + 1}`,
+        bound: rowColumn(unified.bound, unified.type),
+      })
+      unified.values.forEach((value, row) => values[row]!.push(value))
+    }
+    return { columns: columnsOut, rows: values }
+  }
+  // A query whose rows the text writes out: VALUES, or a SELECT over no relation or over one
+  // VALUES list, with no clause that groups, orders, limits or combines rows.
+  const bindRowSet = (
+    select: Fields,
+  ): { rows: RowSet; outputs: { node: unknown; bound: Bound }[] } | null => {
+    const shaping = [
+      'distinctClause',
+      'intoClause',
+      'groupClause',
+      'havingClause',
+      'windowClause',
+      'sortClause',
+      'limitOffset',
+      'limitCount',
+      'lockingClause',
+      'withClause',
+    ]
+    if (shaping.some((key) => select[key] !== undefined) || select['groupDistinct'] === true)
+      return null
+    if (select['op'] !== 'SETOP_NONE' || select['limitOption'] !== 'LIMIT_OPTION_DEFAULT')
+      return null
+    if (select['valuesLists'] !== undefined) {
+      if (select['targetList'] || select['fromClause'] || select['whereClause']) return null
+      const values = bindValuesRows(select['valuesLists'])
+      if (!values) return null
+      return {
+        rows: {
+          columns: values.columns.map((column) => ({
+            name: (column.bound.value as { name: string }).name,
+            type: column.bound.type!,
+          })),
+          rows: values.rows,
+          filter: null,
+          targets: values.columns.map((column) => column.bound.value!),
+        },
+        outputs: values.columns.map((column) => ({ node: null, bound: column.bound })),
+      }
+    }
+    const targets = select['targetList']
+    if (!Array.isArray(targets) || !targets.length) return null
+    const from = select['fromClause']
+    let alias: string | null = null
+    let source: { columns: { name: string; bound: Bound }[]; rows: EvalExpression[][] } = {
+      columns: [],
+      rows: [[]],
+    }
+    if (from !== undefined) {
+      if (!Array.isArray(from) || from.length !== 1) return null
+      const subselect = fields(fields(from[0])?.['RangeSubselect'])
+      const body = fields(fields(subselect?.['subquery'])?.['SelectStmt'])
+      if (!subselect || subselect['lateral'] === true || !body) return null
+      const values = bindRowSet(body)
+      if (!values || values.rows.filter !== null || values.rows.columns.length === 0) return null
+      if (body['valuesLists'] === undefined) return null
+      const aliasNode = fields(subselect['alias'])
+      const renamed = aliasNode ? (strings(aliasNode['colnames']) ?? []) : []
+      if (aliasNode && aliasNode['colnames'] !== undefined && !strings(aliasNode['colnames']))
+        return null
+      if (renamed.length > values.outputs.length) return null
+      alias = typeof aliasNode?.['aliasname'] === 'string' ? aliasNode['aliasname'] : null
+      source = {
+        columns: values.outputs.map((output, index) => ({
+          name: renamed[index] ?? `column${index + 1}`,
+          bound: output.bound,
+        })),
+        rows: values.rows.rows.map((row) => [...row]),
+      }
+    }
+    const names = source.columns.map((column) => column.name)
+    // A name two columns share is ambiguous to PostgreSQL wherever it is read.
+    const scoped = new Map(
+      source.columns
+        .filter((column) => names.indexOf(column.name) === names.lastIndexOf(column.name))
+        .map((column) => [column.name, column.bound]),
+    )
+    return withRowScope(alias, scoped, () => {
+      const outputs: { node: unknown; bound: Bound }[] = []
+      for (const target of targets) {
+        const result = fields(fields(target)?.['ResTarget'])
+        const value = result?.['val']
+        const star = fields(value)?.['ColumnRef']
+        const starFields = Array.isArray(fields(star)?.['fields'])
+          ? (fields(star)!['fields'] as unknown[])
+          : null
+        if (starFields && fields(starFields.at(-1))?.['A_Star'] !== undefined) {
+          const qualifier = strings(starFields.slice(0, -1))
+          if (
+            !qualifier ||
+            qualifier.length > 1 ||
+            (qualifier.length === 1 && qualifier[0] !== alias)
+          )
+            return null
+          if (!source.columns.length || scoped.size !== source.columns.length) return null
+          for (const column of source.columns) outputs.push({ node: null, bound: column.bound })
+          continue
+        }
+        const bound = resolvedOutput(bind(value))
+        if (!bound) return null
+        outputs.push({ node: value, bound })
+      }
+      let filter: EvalExpression | null = null
+      if (select['whereClause'] !== undefined) {
+        const condition = lower(select['whereClause'])
+        if (condition.kind === 'uncertain') return null
+        filter = { kind: 'check', type: 'pg_catalog.bool', expression: condition }
+      }
+      return {
+        rows: {
+          columns: source.columns.map((column) => ({
+            name: (column.bound.value as { name: string }).name,
+            type: column.bound.type!,
+          })),
+          rows: source.rows,
+          filter,
+          targets: outputs.map((output) => output.bound.value!),
+        },
+        outputs,
+      }
+    })
+  }
+  const subLinkKinds = {
+    EXISTS_SUBLINK: 'exists',
+    EXPR_SUBLINK: 'expr',
+    ARRAY_SUBLINK: 'array',
+    ANY_SUBLINK: 'any',
+    ALL_SUBLINK: 'all',
+  } as const
+  const bindSubLink = (subLink: Fields): Bound => {
+    const sublink = subLinkKinds[subLink['subLinkType'] as keyof typeof subLinkKinds]
+    const select = fields(fields(subLink['subselect'])?.['SelectStmt'])
+    if (!sublink || !select) return unbound()
+    const bound = bindRowSet(select)
+    if (!bound) return unbound()
+    const { rows, outputs } = bound
+    if (sublink === 'exists')
+      return {
+        type: 'pg_catalog.bool',
+        value: {
+          kind: 'sublink',
+          type: 'pg_catalog.bool',
+          sublink,
+          rows: { ...rows, targets: [] },
+        },
+      }
+    // Every other form reads exactly one column, which PostgreSQL requires of it.
+    if (outputs.length !== 1) return unbound()
+    const output = outputs[0]!.bound
+    const type = output.type!
+    if (sublink === 'expr')
+      return { ...rowDescription(output), type, value: { kind: 'sublink', type, sublink, rows } }
+    if (sublink === 'array') {
+      // An array column accumulates into a deeper array, which PostgreSQL checks row by row.
+      if (type.startsWith('array:')) return unbound()
+      const arrayType = `array:${type}` as ScalarType
+      return {
+        type: arrayType,
+        ...(output.enum ? { enum: output.enum } : {}),
+        collation: arrayCollations([output.collation]),
+        value: { kind: 'sublink', type: arrayType, sublink, rows },
+      }
+    }
+    // The combining comparison is the operator applied to the outer operand and the row's column.
+    const column = rowColumn(output, type)
+    const name = (column.value as { name: string }).name
+    const comparison = withRowScope(null, new Map([[name, column]]), () =>
+      bind({
+        A_Expr: {
+          kind: 'AEXPR_OP',
+          name: subLink['operName'] ?? [{ String: { sval: '=' } }],
+          lexpr: subLink['testexpr'],
+          rexpr: { ColumnRef: { fields: [{ String: { sval: name } }] } },
+        },
+      }),
+    )
+    if (comparison.type !== 'pg_catalog.bool' || !comparison.value) return unbound()
+    return {
+      type: 'pg_catalog.bool',
+      value: {
+        kind: 'sublink',
+        type: 'pg_catalog.bool',
+        sublink,
+        rows,
+        combine: { inputs: [name], comparison: comparison.value },
+      },
+    }
+  }
   const bind = (
     node: unknown,
     expectedType?: ScalarType,
@@ -4902,75 +5253,19 @@ export function bindCatalogCheck(
     if (coalesce) {
       const nodes = coalesce['args']
       if (!Array.isArray(nodes) || !nodes.length) return unbound()
-      const args = nodes.map((arg) => bind(arg))
-      if (args.some((arg) => arg.unknownField)) return unbound()
-      if (args.some((arg) => !arg.value && !arg.literal)) return unbound()
-      const coercedType = args.some(
-        (arg) =>
-          arg.type?.startsWith('array:') ||
-          anonymousRecordProfile(arg.type ?? '') !== null ||
-          compositeProfile(arg.type ?? '') !== null ||
-          arg.type === 'pg_catalog.float4' ||
-          arg.type === 'pg_catalog.float8' ||
-          arg.type === 'pg_catalog."numeric"' ||
-          isOidType(arg.type),
+      const unified = unifyInOrder(
+        nodes,
+        nodes.map((arg) => bind(arg)),
       )
-        ? (commonType(args) ?? undefined)
-        : undefined
-      const integerType = integerCommonType(args)
-      const typed = args.flatMap((arg) => (arg.type ? [arg.type] : []))
-      const textTypes = ['pg_catalog.text', 'pg_catalog."varchar"']
-      const networkType = networkCommonType(args)
-      const bitType = bitCommonType(args)
-      const macType = macCommonType(args)
-      const type =
-        coercedType ??
-        integerType ??
-        networkType ??
-        macType ??
-        bitType ??
-        typed[0] ??
-        'pg_catalog.text'
-      if (
-        coercedType === undefined &&
-        integerType === undefined &&
-        networkType === undefined &&
-        macType === undefined &&
-        bitType === undefined &&
-        typed.some(
-          (other) => other !== type && !(textTypes.includes(type) && textTypes.includes(other)),
-        )
-      )
-        return unbound()
-      const definition = resultEnum(type, args)
-      const operands = args.map((arg, index): EvalExpression | null =>
-        type === 'pg_catalog.bool' && arg.type === 'pg_catalog.bool'
-          ? { kind: 'check', type, expression: lower(nodes[index]) }
-          : coercedType !== undefined
-            ? coerceBound(arg, type, nodes[index], definition)
-            : integerType === undefined
-              ? materialize(arg, type, definition)
-              : materializeInteger(arg, type),
-      )
-      if (!operands.every((value): value is EvalExpression => value !== null)) return unbound()
-      return {
-        type,
-        ...(definition && type.startsWith('enum:') ? { enum: definition } : {}),
-        enumDomain: commonEnumDomain(args),
-        nominalDomain: commonNominalDomain(args),
-        ...(type.startsWith('array:')
-          ? { collation: arrayCollations(args.map((arg) => arg.collation)) }
-          : [
-                'pg_catalog.name',
-                'pg_catalog.text',
-                'pg_catalog."varchar"',
-                'pg_catalog.bpchar',
-              ].includes(type)
-            ? { collation: combineCollations(args.map((arg) => arg.collation)) }
-            : {}),
-        value: { kind: 'coalesce', type, operands },
-      }
+      return unified
+        ? {
+            ...unified.bound,
+            value: { kind: 'coalesce', type: unified.type, operands: unified.values },
+          }
+        : unbound()
     }
+    const subLink = fields(wrapper['SubLink'])
+    if (subLink) return bindSubLink(subLink)
     const caseExpression = fields(wrapper['CaseExpr'])
     if (caseExpression) {
       const args = caseExpression['args']
@@ -7573,6 +7868,8 @@ export function bindCatalogCheck(
     }
     const reference = fields(wrapper['ColumnRef']),
       names = strings(reference?.['fields'])
+    const scoped = names ? scopedRowColumn(names) : undefined
+    if (scoped) return scoped
     if (ownerRowReference(node)) return bindOwnerRow()
     if (names && names.length > 1 && ownerMatches(names.slice(0, -1))) {
       const name = names.at(-1)!

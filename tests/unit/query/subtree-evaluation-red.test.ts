@@ -922,20 +922,20 @@ describe('always-raises (flipped 2026-08-16 — the rung landed)', () => {
 })
 
 // --- Closed sublinks. --------------------------------------------------------
-// A sublink whose body references no tables, columns or parameters is
-// still a query: its value is a row set's, and the expression evaluator
-// computes expressions, not query bodies. Every target below is TRUE in
-// PostgreSQL over orders' rows (1,1) and (2,5), so no NULL is returned, and
-// the engine claims nothing; each guard's own data fires the NULL a claim
-// would reject, and must keep refusing whatever reaches these shapes.
+// A sublink whose rows are written out in its text is evaluated; one whose
+// body reads a set-returning call is a row set the evaluator does not
+// compute. Every target below is TRUE in PostgreSQL over orders' rows (1,1)
+// and (2,5), so no NULL is returned: the evaluated ones claim it, the others
+// claim nothing, and each guard's own data fires the NULL a claim would
+// reject, and must keep refusing whatever reaches these shapes.
 
-describe('closed sublinks are not evaluated', () => {
+describe('closed sublinks', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a closed EXPR sublink claims nothing', async () => {
+  it('a closed EXPR sublink claims its guard', async () => {
     expect(
       await notNullOf('SELECT CASE WHEN (SELECT 7) = 7 THEN o.id ELSE NULL END AS c FROM orders o'),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('an IN over a small generated series claims nothing', async () => {
@@ -1114,23 +1114,23 @@ describe('sublink LIMIT/OFFSET bodies are not evaluated', () => {
   })
 })
 
-describe('sublink VALUES bodies are not evaluated', () => {
+describe('sublink VALUES bodies', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a membership test over a VALUES body claims nothing', async () => {
+  it('a membership test over a VALUES body claims its guard', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (VALUES (1),(2)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('a single-row VALUES body claims nothing, sliced or not', async () => {
+  it('a single-row VALUES body claims its guard, and a sliced one nothing', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7)) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7),(8) LIMIT 1) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
@@ -1178,20 +1178,20 @@ describe('sublink VALUES bodies are not evaluated', () => {
   })
 })
 
-describe('sublink free body clauses are not evaluated', () => {
+describe('sublink free body clauses', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a WHERE with no FROM claims nothing either way', async () => {
+  it('a WHERE with no FROM claims its guard either way', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 WHERE true) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 WHERE false) IS NULL THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('DISTINCT and ORDER BY bodies claim nothing', async () => {

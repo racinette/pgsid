@@ -55,6 +55,11 @@ const expressions: Record<string, string> = {
   Priced: '@amount::money * 2',
   Zoned: "@at::timetz + interval '1 hour'",
   Logged: '@lsn::pg_lsn + 16',
+  Member: '@n::integer IN (VALUES (1), (2), (@m::integer))',
+  Existing: 'EXISTS (SELECT 1 WHERE @n::integer > 0)',
+  Single: '(SELECT x * @n::integer FROM (VALUES (1), (2)) v(x) WHERE x > @m::integer)',
+  Gathered: 'ARRAY(SELECT x FROM (VALUES (@a::integer), (@b::integer)) v(x) WHERE x IS NOT NULL)',
+  Bounded: '@n::integer > ALL (VALUES (@a::integer), (@b::integer))',
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -268,6 +273,21 @@ describe('expression functions in TypeScript', () => {
     ['Built', [{ n: 1, name: 'one' }]],
     ['Located', [{ x: 1.5, y: -2 }]],
     ['Logged', [{ lsn: '16/B374D848' }]],
+    ['Member', [{ n: 2, m: 5 }]],
+    ['Member', [{ n: 5, m: null }]],
+    ['Member', [{ n: 3, m: 3 }]],
+    ['Existing', [{ n: 1 }]],
+    ['Existing', [{ n: -1 }]],
+    ['Existing', [{ n: null }]],
+    ['Single', [{ n: 3, m: 1 }]],
+    ['Single', [{ n: 3, m: 0 }]],
+    ['Single', [{ n: 3, m: 5 }]],
+    ['Single', [{ n: 2147483647, m: 1 }]],
+    ['Gathered', [{ a: 1, b: null }]],
+    ['Gathered', [{ a: null, b: null }]],
+    ['Bounded', [{ n: 3, a: 1, b: 2 }]],
+    ['Bounded', [{ n: 2, a: 1, b: null }]],
+    ['Bounded', [{ n: 1, a: 1, b: null }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -281,7 +301,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 39, errors: 9 })
+    expect(outcomes).toEqual({ values: 52, errors: 11 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -466,6 +486,18 @@ const goCases: [string, (string | null)[]][] = [
   ['Priced', ['$1.25']],
   ['Zoned', ['10:00:00+02']],
   ['Logged', ['16/B374D848']],
+  ['Member', ['2', '5']],
+  ['Member', ['5', null]],
+  ['Existing', ['1']],
+  ['Existing', [null]],
+  ['Single', ['3', '1']],
+  ['Single', ['3', '0']],
+  ['Single', ['3', '5']],
+  ['Single', ['2147483647', '1']],
+  ['Gathered', ['1', null]],
+  ['Gathered', [null, null]],
+  ['Bounded', ['3', '1', '2']],
+  ['Bounded', ['2', '1', null]],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -519,7 +551,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 42, errors: 9 })
+    expect(outcomes).toEqual({ values: 52, errors: 11 })
     const directory = join(root, 'generated/go/expressions/values')
     await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
     const names = [...new Set([...goCases, ...goUndecided].map(([name]) => name))]

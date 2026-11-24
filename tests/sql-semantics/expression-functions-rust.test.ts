@@ -57,6 +57,10 @@ const expressions: Record<string, string> = {
   Coalesced: 'coalesce(@a::integer, @b::integer, 0)',
   Picked: "CASE WHEN @n::integer > 0 THEN 'positive' ELSE 'other' END",
   Positional: '$1::integer - $2::integer',
+  Member: '@n::integer IN (VALUES (1), (2), (@m::integer))',
+  Existing: 'EXISTS (SELECT 1 WHERE @n::integer > 0)',
+  Scalar: '(SELECT x * @n::integer FROM (VALUES (1), (2)) v(x) WHERE x > @m::integer)',
+  Bounded: '@n::integer > ALL (VALUES (@a::integer), (@b::integer))',
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -125,6 +129,16 @@ const cases: [string, Parameter[]][] = [
   ['Picked', ['1']],
   ['Picked', [null]],
   ['Positional', ['5', '7']],
+  ['Member', ['2', '5']],
+  ['Member', ['5', null]],
+  ['Existing', ['1']],
+  ['Existing', [null]],
+  ['Scalar', ['3', '1']],
+  ['Scalar', ['3', '0']],
+  ['Scalar', ['3', '5']],
+  ['Scalar', ['2147483647', '1']],
+  ['Bounded', ['3', '1', '2']],
+  ['Bounded', ['2', '1', null]],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -313,7 +327,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 46 12')
+    expect(result.stdout).toContain('outcomes 54 14')
   },
   1_000_000,
 )

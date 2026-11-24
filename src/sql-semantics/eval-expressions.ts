@@ -397,9 +397,30 @@ export type EvalExpression =
       otherwise: EvalExpression
     }
   | {
+      // A subquery over rows the query's text writes out, consumed as the executor consumes a
+      // subplan: rows are produced in order, each reading only its own columns, and the consumer
+      // stops where PostgreSQL stops scanning.
+      kind: 'sublink'
+      type: ScalarType
+      sublink: 'exists' | 'expr' | 'array' | 'any' | 'all'
+      rows: RowSet
+      // ANY and ALL: the combining comparison, reading each row's targets as these inputs.
+      combine?: { inputs: readonly string[]; comparison: EvalExpression }
+    }
+  | {
       kind: 'call'
       call: SqlCallableExpression
       operands: readonly EvalExpression[]
       inputConversion?: EvalExpression
       strictNull?: true
     }
+
+// The rows of a table-free query. Each row's values are bound to the column inputs, in order,
+// before the filter reads them; the targets are what each row that passes the filter yields. An
+// EXISTS sublink has none, since PostgreSQL drops them before planning it.
+export type RowSet = {
+  columns: readonly { name: string; type: ScalarType }[]
+  rows: readonly (readonly EvalExpression[])[]
+  filter: EvalExpression | null
+  targets: readonly EvalExpression[]
+}

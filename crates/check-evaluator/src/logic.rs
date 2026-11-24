@@ -197,3 +197,8 @@ pub fn row_compare_finish(value: Int4Value, strategy: i32) -> BoolValue {
     }
     bool_unresolved(unresolved_flavor)
 }
+
+// ExecScanSubPlan raises this when a subquery used as an expression yields a second row.
+pub fn sublink_cardinality_violation() -> CheckOutcome {
+    CheckOutcome::Error(make_sql_error(SQL_ERROR_CARDINALITY_VIOLATION))
+}

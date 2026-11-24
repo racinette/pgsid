@@ -106,17 +106,19 @@ gate is what makes positional joining safe.
 The planner deleting a unique, unreferenced side is a row-count fact, not a
 nullability fact, and it is detectable from the plan itself.
 
-**Evaluating sublink bodies, set-returning row counts and user routines.**
-Dropped when subtree evaluation moved inside the generator. The evaluator
-computes expressions: a sublink's value and a set-returning call's row count
-are a row set's, and a user routine's body is the user's. Answering any of them
-means teaching the evaluator to run queries or user code. Reopens on demand
-measured over real queries, not over the fixture corpus that was written to
-exercise them. Two arguments stand if sublinks are ever ported: ordering beside
-a limit cannot be answered, because two numerically equal literals with
-different renderings sort ambiguously and the same body written two ways
-answers two ways; and consuming a common table expression means resolving a
-NAME in the query's scope, which the evaluator is defined by not doing.
+**Evaluating user routines.** Dropped when subtree evaluation moved inside the
+generator. A user routine's body is the user's, and the evaluator carries only
+pg_catalog's; answering it means teaching the evaluator to run user code.
+Reopens on demand measured over real queries, not over the fixture corpus that
+was written to exercise them.
+
+**Subqueries over the query's own names, and ordering beside a limit.** A
+subquery is evaluated only over rows its own text writes out. Consuming a
+common table expression of the query around it means resolving a NAME in the
+query's scope, which the evaluator is defined by not doing. Ordering beside a
+limit cannot be answered where two numerically equal values render
+differently, because they sort ambiguously and the same body written two ways
+answers two ways.
 
 **Claims about a user function's arguments beyond its declared parameter
 types.** A body is not an interface. The channel a schema author uses to GET
