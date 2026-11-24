@@ -268,7 +268,7 @@ func TestQueryDeclarations(t *testing.T) {
       await cp(join(fixtureRoot, 'project'), root, { recursive: true })
       const update = await buildProject({ baseDirectory: root })
       expect(update.state.diagnostics).toEqual([])
-      await writeRustCrate(root)
+      await writeRustCrate(root, 'pgsid-rust-goldens')
       await writeFile(
         join(root, 'src/main.rs'),
         `#[path = "../generated/rust/schema/mod.rs"]

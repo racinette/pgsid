@@ -251,7 +251,7 @@ afterAll(async () => {
 it.skipIf(!cargoAvailable)(
   'evaluates table and domain CHECKs in Rust as the server does on insert',
   async () => {
-    await writeRustCrate(root)
+    await writeRustCrate(root, 'pgsid-rust-checks')
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),

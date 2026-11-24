@@ -198,7 +198,7 @@ afterAll(async () => {
 it.skipIf(!cargoAvailable)(
   'writes and reads the generated Rust types through tokio-postgres as the server stores them',
   async () => {
-    await writeRustCrate(root)
+    await writeRustCrate(root, 'pgsid-rust-values')
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),

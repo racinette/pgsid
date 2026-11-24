@@ -153,7 +153,7 @@ afterAll(async () => {
 it.skipIf(!cargoAvailable)(
   'computes, sends and reads Rust numerics as PostgreSQL does',
   async () => {
-    await writeRustCrate(root)
+    await writeRustCrate(root, 'pgsid-rust-numeric')
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),

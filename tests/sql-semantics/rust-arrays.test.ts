@@ -117,7 +117,7 @@ afterAll(async () => {
 it.skipIf(!cargoAvailable)(
   'writes and reads Rust arrays of their declared dimension counts',
   async () => {
-    await writeRustCrate(root)
+    await writeRustCrate(root, 'pgsid-rust-arrays')
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),

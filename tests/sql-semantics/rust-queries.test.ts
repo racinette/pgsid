@@ -226,7 +226,7 @@ afterAll(async () => {
 it.skipIf(!cargoAvailable)(
   'runs generated queries through tokio-postgres and reads each row group as its variant',
   async () => {
-    await writeRustCrate(root)
+    await writeRustCrate(root, 'pgsid-rust-queries')
     await mkdir(join(root, 'queries'))
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(join(root, 'queries/groups.sql'), queries)
