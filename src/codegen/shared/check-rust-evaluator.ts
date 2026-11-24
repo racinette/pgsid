@@ -802,6 +802,16 @@ export const checkRustValueType = (type: string): string => rustType(type)
 // The input function a parameter of a type sent as text goes through, with the server settings
 // it reads, as array input calls it for each element: the runtime module holding it, its name and
 // its arguments after the text. Types whose input needs more than these settings have none.
+// A jsonpath parameter's input, which also reads the default collation, since it compiles the
+// path's regular expressions.
+export const checkRustJsonpathTextInput = (
+  context: CheckExecutionContext = {},
+): { module: 'operations'; callable: string; args: boolean[] } => ({
+  module: 'operations',
+  callable: 'jsonpath_from_text',
+  args: [context.defaultCollation === 'C', context.serverEncoding === 'UTF8'],
+})
+
 export function checkRustTextInput(
   type: string,
   context: CheckExecutionContext = {},

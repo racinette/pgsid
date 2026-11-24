@@ -1,0 +1,319 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { PGlite } from '@electric-sql/pglite'
+import { buildProject } from '../../src/project-runtime.js'
+import { servePglite } from '../support/pglite-server.js'
+import { writeRustCrate } from '../support/rust-crate.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+
+// Every expression is generated twice: as an expression function, and as a query tokio-postgres
+// runs on the server with the same Rust values. Each parameter is made by the server, casting the
+// case's text to the parameter's type and reading it into the field's Rust type, unless the case
+// writes the Rust value itself; so both sides send identical bytes and read the value into the
+// same Rust type.
+const schema = `CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
+`
+const expressions: Record<string, string> = {
+  Discounted: '@price::numeric * (1 - @rate::numeric)',
+  Rounded: 'round(@amount::numeric, @places::integer)',
+  Sum: '@a::integer + @b::integer',
+  Small: '@a::smallint * @b::smallint',
+  Wide: '@a::bigint * @b::bigint',
+  Quotient: '@a::integer / @b::integer',
+  Ratio: '@a::double precision / @b::double precision',
+  Single: '@a::real * 2',
+  Inferred: '@a + 1',
+  Positive: '@n::integer > 0',
+  Both: '@a::boolean AND @b::boolean',
+  Greeting: "'hello, ' || @name::text",
+  Short: '@name::varchar(3)',
+  Padded: '@code::char(3)',
+  Named: '@name::name',
+  Letter: '@letter::"char"',
+  Length: 'length(@name::text)',
+  Upper: 'upper(@name::text)',
+  Ordered: '@a::text < @b::text',
+  Parsed: '@text::text::integer',
+  Checked: '@n::positive',
+  Later: '@day::date + @days::integer',
+  Clock: "@at::time + interval '90 minutes'",
+  Zoned: "@at::timetz + interval '1 hour'",
+  Stamp: "@at::timestamp + interval '1 hour'",
+  Instant: '@at::timestamptz',
+  Doubled: '@span::interval * 2',
+  Same: '@id::uuid = @other::uuid',
+  Document: '@doc::json',
+  Field: "@doc::jsonb -> 'a'",
+  Merged: '@doc::jsonb || @more::jsonb',
+  Path: '@path::jsonpath',
+  Matched: '@doc::jsonb @? @path::jsonpath',
+  Bytes: 'length(@data::bytea)',
+  Echoed: '@data::bytea',
+  Identified: '@id::oid',
+  Coalesced: 'coalesce(@a::integer, @b::integer, 0)',
+  Picked: "CASE WHEN @n::integer > 0 THEN 'positive' ELSE 'other' END",
+  Positional: '$1::integer - $2::integer',
+}
+const source = (command: string) =>
+  Object.entries(expressions)
+    .map(([name, expression]) => `-- name: ${name}${command}\nSELECT ${expression} AS value;`)
+    .join('\n')
+
+// A parameter as the server casts it from text, or as Rust source when the server would refuse
+// the cast, such as a domain value its CHECK rejects.
+type Parameter = string | null | { rust: string }
+const cases: [string, Parameter[]][] = [
+  ['Discounted', ['100', '0.15']],
+  ['Discounted', ['19.99', null]],
+  ['Rounded', ['2.675', '2']],
+  ['Rounded', ['NaN', '0']],
+  ['Rounded', ['-Infinity', '0']],
+  ['Sum', ['2', '40']],
+  ['Sum', ['2147483647', '1']],
+  ['Small', ['200', '200']],
+  ['Wide', ['3037000500', '3037000500']],
+  ['Quotient', ['7', '2']],
+  ['Quotient', ['7', '0']],
+  ['Quotient', ['-2147483648', '-1']],
+  ['Ratio', ['1', '3']],
+  ['Ratio', ['1', '0']],
+  ['Single', ['1.5']],
+  ['Single', ['3e38']],
+  ['Inferred', ['41']],
+  ['Positive', ['3']],
+  ['Positive', ['-3']],
+  ['Positive', [null]],
+  ['Both', ['t', null]],
+  ['Both', ['f', null]],
+  ['Greeting', ['world']],
+  ['Greeting', [{ rust: 'Some("nul\\0byte".to_owned())' }]],
+  ['Short', ['abcdef']],
+  ['Padded', ['ab']],
+  ['Named', ['relation']],
+  ['Named', ['x'.repeat(63)]],
+  ['Named', [{ rust: `Some("${'x'.repeat(64)}".to_owned())` }]],
+  ['Letter', ['q']],
+  ['Length', ['héllo']],
+  ['Parsed', [' 42 ']],
+  ['Parsed', ['forty-two']],
+  ['Parsed', ['99999999999']],
+  ['Checked', ['5']],
+  ['Checked', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['Later', ['2024-02-28', '2']],
+  ['Later', ['infinity', '2']],
+  ['Clock', ['23:00:00']],
+  ['Zoned', ['10:00:00+02']],
+  ['Stamp', ['2000-01-01 00:00:00']],
+  ['Instant', ['2024-06-01 12:00:00+00']],
+  ['Doubled', ['1 mon 2 days 00:00:03']],
+  ['Same', ['6f1c2c3e-8c4b-4b55-9f37-3f1d2c3b4a59', '6F1C2C3E-8C4B-4B55-9F37-3F1D2C3B4A59']],
+  ['Document', ['{"b": 1,  "a": [true]}']],
+  ['Field', ['{"a": [1, 2]}']],
+  ['Merged', ['{"a": 1}', '{"b": 2}']],
+  ['Path', ['$.a[*] ? (@ > 1)']],
+  ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a[".to_owned()))' }]],
+  ['Matched', ['{"a": [1, 2]}', '$.a[*] ? (@ > 1)']],
+  ['Bytes', ['\\x010203']],
+  ['Echoed', ['\\x00ff']],
+  ['Identified', ['4294967295']],
+  ['Coalesced', [null, null]],
+  ['Coalesced', [null, '7']],
+  ['Picked', ['1']],
+  ['Picked', [null]],
+  ['Positional', ['5', '7']],
+]
+// Values that depend on the database: the default collation's order and case mapping, and the
+// bits of a NaN the server's floating-point hardware computes, which its binary form carries.
+const undecided: [string, Parameter[]][] = [
+  ['Ordered', ['a', 'b']],
+  ['Upper', ['straße']],
+  ['Ratio', ['NaN', '1']],
+]
+
+const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
+const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
+
+let root: string
+let db: PGlite
+let server: Awaited<ReturnType<typeof servePglite>>
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), 'pgsid-rust-expressions-'))
+  db = await PGlite.create()
+  await db.exec(schema)
+  server = await servePglite(db)
+}, 120_000)
+
+afterAll(async () => {
+  await server?.close()
+  await db?.close()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+const rustString = (text: string): string => JSON.stringify(text)
+
+it.skipIf(!cargoAvailable)(
+  'computes in Rust what PostgreSQL computes from the bytes tokio-postgres sends, or its error',
+  async () => {
+    await writeRustCrate(root, 'pgsid-rust-expressions')
+    await mkdir(join(root, 'queries'))
+    await mkdir(join(root, 'expressions'))
+    await writeFile(join(root, 'schema.sql'), schema)
+    await writeFile(join(root, 'expressions/values.sql'), source(''))
+    await writeFile(join(root, 'queries/values.sql'), source(' :one'))
+    await writeFile(
+      join(root, 'pgsid.yaml'),
+      `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    # The settings of the session tokio-postgres opens on the server.
+    checks:
+      serverEncoding: UTF8
+      maxIdentifierBytes: 63
+      timeZone: UTC
+    rust:
+      schema: { outDir: src/db }
+      queries:
+        out:
+          queries: src/queries
+      expressions:
+        out:
+          expressions: src/expressions
+`,
+    )
+    const built = await buildProject({ baseDirectory: root })
+    expect(
+      built.state.diagnostics.filter(
+        (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',
+      ),
+    ).toEqual([])
+    const analyses = Object.values(built.state.queryAnalysis.analyses).filter((analysis) =>
+      analysis.query.path.startsWith('expressions/'),
+    )
+    const shapes = new Map(
+      analyses.map((analysis) => [
+        analysis.query.name,
+        {
+          types: analysis.description?.parameterTypes ?? [],
+          fields: analysis.contract.params.map(
+            (_, index) =>
+              analysis.query.definition.parameters.find((item) => item.index === index + 1)?.name ??
+              `param_${index + 1}`,
+          ),
+        },
+      ]),
+    )
+    const snake = (name: string) => name.replace(/(?<!^)([A-Z])/gu, '_$1').toLowerCase()
+    const block = (name: string, parameters: Parameter[], check: string): string => {
+      const shape = shapes.get(name)!
+      const fields = shape.fields.map((field, index) => {
+        const parameter = parameters[index]!
+        const value =
+          typeof parameter === 'object' && parameter !== null
+            ? parameter.rust
+            : `param(&client, ${parameter === null ? 'None' : `Some(${rustString(parameter)})`}, ${rustString(shape.types[index]!)}).await`
+        return `${snake(field)}: ${value}`
+      })
+      const params = fields.length ? `e::${name}Params { ${fields.join(', ')} }` : null
+      const call = params ? `e::${snake(name)}(&params)` : `e::${snake(name)}()`
+      const sent = shape.fields.map((field) => `&params.${snake(field)}`).join(', ')
+      return `    {
+${params ? `        let params = ${params};\n` : ''}        ${check}
+    }`
+        .replace('CALL', call)
+        .replace('SQL', `q::${snake(name).toUpperCase()}_SQL`)
+        .replace('SENT', sent)
+        .replace('NAME', rustString(`${name} ${JSON.stringify(parameters)}`))
+    }
+    const main = `mod db;
+mod expressions {
+    pub mod values;
+}
+mod queries {
+    pub mod values;
+}
+
+use db::pgsid::{ExpressionError, Undecided};
+use expressions::values as e;
+use postgres_types::{FromSqlOwned, ToSql};
+use queries::values as q;
+
+async fn param<T: FromSqlOwned>(client: &tokio_postgres::Client, text: Option<&str>, ty: &str) -> T {
+    let row = client
+        .query_one(&format!("SELECT CAST($1::text AS {ty})"), &[&text])
+        .await
+        .unwrap_or_else(|error| panic!("{ty} {text:?}: {error}"));
+    row.try_get(0).unwrap_or_else(|error| panic!("{ty} {text:?}: {error:?}"))
+}
+
+async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
+    client: &tokio_postgres::Client,
+    name: &str,
+    sql: &str,
+    params: &[&(dyn ToSql + Sync)],
+    ours: Result<V, ExpressionError>,
+    failures: &mut Vec<String>,
+    outcomes: &mut [u32; 2],
+) {
+    let theirs = client.query_one(sql, params).await;
+    match (ours, theirs) {
+        (Ok(value), Ok(row)) => {
+            outcomes[0] += 1;
+            match row.try_get::<_, V>(0) {
+                Ok(expected) if expected == value => {}
+                expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
+            }
+        }
+        (Err(ExpressionError::Sql { code, message }), Err(error))
+            if error.code().map(|state| state.code()) == Some(code.as_str()) =>
+        {
+            outcomes[1] += 1;
+            let _ = message;
+        }
+        (ours, theirs) => failures.push(format!("{name}: got {ours:?}, the server gave {theirs:?}")),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
+    let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
+    tokio::spawn(connection);
+    let mut failures = Vec::new();
+    let mut outcomes = [0u32; 2];
+${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
+${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Database))) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
+    for failure in &failures {
+        eprintln!("{failure}");
+    }
+    println!("outcomes {} {}", outcomes[0], outcomes[1]);
+    if !failures.is_empty() {
+        std::process::exit(1);
+    }
+}
+`
+    await writeFile(join(root, 'src', 'main.rs'), main)
+    const result = await promisify(execFile)(cargo, ['run', '--offline', '--quiet'], {
+      cwd: root,
+      env: {
+        ...process.env,
+        CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target'),
+        PGSID_RUST_TEST_DATABASE_URL: `postgres://postgres@127.0.0.1:${server.port}/postgres?sslmode=disable`,
+      },
+      timeout: 900_000,
+      maxBuffer: 64 * 1024 * 1024,
+    }).catch((error: { stdout?: string; stderr?: string }) => {
+      throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+    })
+    // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
+    expect(result.stdout).toContain('outcomes 46 12')
+  },
+  1_000_000,
+)

@@ -66,8 +66,13 @@ export function renderTypescriptExpressionArtifacts(
     usesNumeric: false,
     diagnostics: [{ code: 'expression-unsupported', severity: 'error', queryId, message }],
   })
-  const bound = analysis.expressionFunction
-  if (!bound) return failed(`Expression ${JSON.stringify(analysis.query.name)} did not bind`)
+  const binding = analysis.expressionBindings?.text
+  if (!binding) return failed(`Expression ${JSON.stringify(analysis.query.name)} did not bind`)
+  if (binding.kind === 'refused')
+    return failed(
+      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${binding.reason}`,
+    )
+  const bound = binding.function
   const name = pascalCase(analysis.query.name)
   const functionName = camelCase(analysis.query.name)
   const group = prepareCheckRustValueGroup(

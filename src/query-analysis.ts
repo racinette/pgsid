@@ -17,7 +17,11 @@ import {
 } from './query/nullability-walk.js'
 import { extractDeps } from './query/resolver.js'
 import type { DepCatalog, NullabilityCatalog, SubtreeEvaluationCatalog } from './query/types.js'
-import { bindExpressionFunction, type ExpressionFunction } from './query/expression-functions.js'
+import {
+  bindBinaryExpressionFunction,
+  bindExpressionFunction,
+  type ExpressionFunctionBindings,
+} from './query/expression-functions.js'
 import {
   traceStatementValueLineage,
   UnsupportedValueLineageError,
@@ -56,7 +60,7 @@ export interface QueryAnalysisResult {
   lineageGate: GateOutcome | null
   dependencies: readonly EntityId[]
   // The bound form of an expression file's entry, which its generated function evaluates.
-  expressionFunction?: ExpressionFunction
+  expressionBindings?: ExpressionFunctionBindings
   diagnostics: readonly QueryAnalysisDiagnostic[]
 }
 
@@ -240,20 +244,13 @@ const analyzeQuery = async (
     )
   }
 
-  let expressionFunction: ExpressionFunction | undefined
+  let expressionBindings: ExpressionFunctionBindings | undefined
   if (query.definition.command === 'value' && description) {
-    const binding = await bindExpressionFunction(
-      query.definition.stmt,
-      parameterTypes,
-      options.catalog as QueryAnalysisCatalog & SubtreeEvaluationCatalog,
-    )
-    if (binding.kind === 'bound') expressionFunction = binding.function
-    else
-      diagnostics.push({
-        code: 'expression-unsupported',
-        severity: 'error',
-        message: `Expression ${JSON.stringify(query.name)} cannot be evaluated outside the database: ${binding.reason}`,
-      })
+    const names = options.catalog as QueryAnalysisCatalog & SubtreeEvaluationCatalog
+    expressionBindings = {
+      text: await bindExpressionFunction(query.definition.stmt, parameterTypes, names),
+      binary: await bindBinaryExpressionFunction(query.definition.stmt, description, names),
+    }
   }
 
   return {
@@ -264,7 +261,7 @@ const analyzeQuery = async (
     ...(writeLineage.length ? { writeLineage } : {}),
     lineageGate,
     dependencies,
-    ...(expressionFunction ? { expressionFunction } : {}),
+    ...(expressionBindings ? { expressionBindings } : {}),
     diagnostics,
   }
 }
@@ -352,7 +349,7 @@ const semanticResult = (result: QueryAnalysisResult): unknown => ({
   writeLineage: result.writeLineage,
   lineageGate: result.lineageGate,
   dependencies: result.dependencies,
-  expressionFunction: result.expressionFunction,
+  expressionBindings: result.expressionBindings,
 })
 
 const diffAnalysis = (

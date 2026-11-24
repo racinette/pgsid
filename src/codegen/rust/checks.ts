@@ -4,6 +4,7 @@ import type { Config } from '../../config/schema.js'
 import { catalogCheckGroups, type CatalogCheckGroup } from '../../sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../shared/check-atom-support.js'
 import {
+  checkRustJsonpathTextInput,
   checkRustTextInput,
   checkRustValueType,
   type CheckExecutionContext,
@@ -199,7 +200,6 @@ export function payload(
           ...call.args.map((arg) => (typeof arg === 'boolean' ? rust.bool(arg) : rust.number(arg))),
         )
       : null
-  const utf8 = context.serverEncoding === 'UTF8'
   switch (rustType) {
     case 'BoolValue':
       return checks('boolean', reference)
@@ -290,12 +290,7 @@ export function payload(
         rust.method(base, 'text'),
       )
     case 'JsonpathValue':
-      return rust.call(
-        evaluator('pg_catalog', 'jsonpath_from_text'),
-        text(shown),
-        rust.bool(context.defaultCollation === 'C'),
-        rust.bool(utf8),
-      )
+      return textInput(checkRustJsonpathTextInput(context), shown)
     case 'XmlValue':
       return textInput(checkRustTextInput('pg_catalog.xml', context), shown)
     case 'TsvectorValue':

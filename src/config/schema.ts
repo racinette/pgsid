@@ -348,6 +348,11 @@ export const rustCodegenSchema = z
       })
       .strict()
       .default({}),
+    // Expression files routed to Rust module files, as queries are.
+    expressions: z
+      .object({ out: z.record(z.string(), z.string()).default({}) })
+      .strict()
+      .default({}),
     mappings: z
       .object({ column: z.record(z.string(), arrayDimensionsMappingSchema).default({}) })
       .strict()

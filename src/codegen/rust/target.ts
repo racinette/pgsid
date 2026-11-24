@@ -5,6 +5,7 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
 import { normalizeQueryName } from '../../query-file.js'
+import { renderRustExpressionModule } from './expression.js'
 import { renderRustQueryModule, rustDimensionUnions } from './query.js'
 import { renderRustSchemaArtifacts } from './schema.js'
 
@@ -34,7 +35,13 @@ export function createRustCodegenTarget(
       output,
     }))
     .sort((left, right) => right.source.length - left.source.length)
-  const queries = routes.length > 0
+  const expressionRoutes = Object.entries(target.expressions.out)
+    .map(([source, output]) => ({
+      source: normalizePath(source).replace(/^\.$|\/$/gu, ''),
+      output,
+    }))
+    .sort((left, right) => right.source.length - left.source.length)
+  const queries = routes.length > 0 || expressionRoutes.length > 0
   const error = (queryId: string, message: string): CodegenRenderResult => ({
     artifacts: [],
     diagnostics: [{ code: 'rust-codegen', severity: 'error', queryId, message }],
@@ -52,12 +59,42 @@ export function createRustCodegenTarget(
     key: JSON.stringify([options.key, schemaOutDir, root instanceof Error ? root.message : root]),
     outputRoots: [
       ...(schemaOutDir ? [schemaOutDir] : []),
-      ...routes.map((route) => resolve(baseDirectory, route.output)),
+      ...[...routes, ...expressionRoutes].map((route) => resolve(baseDirectory, route.output)),
     ],
     routeQuery(path) {
       if (excluded(path)) return undefined
       const output = outputFor(path, routes, baseDirectory)
       return output ? { target: 'rust', outputs: [output] } : undefined
+    },
+    routeExpression(path) {
+      const output = outputFor(path, expressionRoutes, baseDirectory)
+      return output ? { target: 'rust', outputs: [output], expressions: true } : undefined
+    },
+    renderExpressions(analyses, route): CodegenRenderResult {
+      const queryId = analyses[0]?.query.id ?? '<expressions>'
+      if (!options.catalog || !root)
+        return error(
+          queryId,
+          'Rust expressions name the generated schema tree, so they need sql.codegen.rust.schema',
+        )
+      if (root instanceof Error) return error(queryId, root.message)
+      const path = route.outputs.find((output) => output.kind === 'types')!.path
+      const rendered = renderRustExpressionModule(analyses, options.catalog, config, root)
+      // The module's own directory, where Rust looks for the modules it declares.
+      const directory = path.replace(/\.rs$/u, '')
+      return {
+        artifacts: rendered.content
+          ? [
+              { kind: 'types', path, content: rendered.content },
+              ...rendered.files.map((file) => ({
+                kind: 'types' as const,
+                path: join(directory, file.path),
+                content: file.content,
+              })),
+            ]
+          : [],
+        diagnostics: rendered.diagnostics,
+      }
     },
     renderQueries(analyses, route): CodegenRenderResult {
       const queryId = analyses[0]?.query.id ?? '<queries>'

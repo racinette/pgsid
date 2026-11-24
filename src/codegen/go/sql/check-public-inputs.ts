@@ -1,6 +1,9 @@
 import type { DomainInfo } from '../../../catalog/types.js'
 import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
-import { checkRustTextInput } from '../../shared/check-rust-evaluator.js'
+import {
+  checkRustJsonpathTextInput,
+  checkRustTextInput,
+} from '../../shared/check-rust-evaluator.js'
 import { go, type GoExpression } from '../ast.js'
 
 // The generated Go CHECK API takes public values: the types rows and parameters hold. Each
@@ -725,11 +728,7 @@ export function goCheckPublicConversion(
         checkRustTextInput(baseType!, context)!,
       )
     case 'JsonpathValue':
-      return text(asString, {
-        module: 'operations',
-        callable: 'jsonpath_from_text',
-        args: [context.defaultCollation === 'C', utf8],
-      })
+      return text(asString, checkRustJsonpathTextInput(context))
   }
   const input = baseType ? checkRustTextInput(baseType, context) : null
   if (input) return text(asString, input)

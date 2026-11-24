@@ -23,22 +23,42 @@ take the types PostgreSQL resolves for them.
 The generator refuses an entry it could never decide locally, with the reason:
 a call to a routine that is not immutable, whose value depends on the database
 or the session; a routine or operator the search path resolves outside the
-built-in catalog; a construct the evaluator does not support; or a result type
-whose cast to text runs a function of its own, as the cast catalog records,
-since that text can differ from what the server sends. A boolean, whose cast
-writes true where its output writes t, is rendered as its output writes it.
+built-in catalog; a construct the evaluator does not support; or a type the
+target's exchange with the evaluator cannot carry. A target exchanging text
+refuses a result type whose cast to text runs a function of its own, as the
+cast catalog records, since that text can differ from what the server sends;
+a boolean, whose cast writes true where its output writes t, is rendered as its
+output writes it. A target exchanging bytes refuses a type whose binary input
+or output function the evaluator does not implement, or which has none.
 Nothing is generated for a file with a refused entry.
 
 ## Evaluation
 
-A parameter reaches the evaluator as the text a query would send for it, and
-the evaluator converts that text to the parameter's type as the server converts
-a parameter sent as text: through the type's input function, with domain checks
-applied. The evaluator renders the expression's value as the text the server
-would send for it, and the generated code reads that text as its queries read
-the server's. An expression function therefore takes and returns the same
-public types as a query of the same expression, and the two agree on every
-value both can compute.
+A parameter reaches the evaluator in the form the target's driver would send
+it, and the evaluator reads it as the server reads a parameter in that form;
+the value comes back in the form the server would send, and the generated code
+reads it as its queries read the server's. An expression function therefore
+takes and returns the same public types as a query of the same expression, and
+the two agree on every value both can compute.
+
+TypeScript and Go exchange text. A parameter is converted to the parameter's
+type through the type's input function, with domain checks applied, and the
+value is rendered as the text the server would send.
+
+Rust exchanges bytes, because its driver sends parameters and reads values in
+binary. A parameter's bytes are read by the receive function the catalog names
+for its type, a port of the server's own, which fails as the server fails a
+bind parameter: on bytes that run out, on bytes left unread, or on a value the
+function rejects, such as text that is not valid in the server encoding. A
+domain's receive function reads its base type's bytes and then checks the
+domain, so a domain parameter is read as its base type and cast to the domain.
+The value is written by its type's send function, and the generated code reads
+those bytes through the Rust type's own conversion. Types whose Rust values the
+driver sends as text are read through their input functions instead. The
+types the conversions are given are built from the catalog rows the generator
+read, as a connection's statement would describe them. A computed NaN's bits
+depend on the server's floating-point hardware, so a floating-point value that
+is such a NaN is undecided in bytes, though its text is not.
 
 TypeScript converts through the codecs its queries use. Go converts through
 the driver's own type map in text format, the way the driver would send a
@@ -62,7 +82,8 @@ error in the expression.
 ## Results
 
 The function returns the three outcomes as a value: a result in TypeScript,
-the value and an error in Go. A computed value may be
+the value and an error in Go, and a result in Rust whose error also carries a
+parameter or value its Rust type cannot hold, failing as the driver would. A computed value may be
 NULL where the expression can be; the nullability analysis of the expression
 types it, as it types a query's column. A SQL error carries the SQLSTATE and
 message the server would raise. An undecided result says whether the database

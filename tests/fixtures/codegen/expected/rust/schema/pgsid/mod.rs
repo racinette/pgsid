@@ -5,6 +5,7 @@ mod check;
 mod clock;
 mod dims;
 mod error;
+mod expression;
 mod geometry;
 mod identifiers;
 mod json;
@@ -17,6 +18,7 @@ pub use check::{validate_checks, CheckError, CheckEvaluation, CheckResult, Check
 pub use clock::{Time, Timetz};
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::QueryError;
+pub use expression::{ExpressionError, Undecided};
 pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
 pub use json::Json;

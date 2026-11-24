@@ -1,0 +1,547 @@
+import type { CatalogSnapshot } from '../../catalog/types.js'
+import type { Config } from '../../config/schema.js'
+import type { DescribedType } from '../../contract-gate.js'
+import { builtinMetadata } from '../../postgres/builtins/inventory.js'
+import type { QueryAnalysisItem } from '../../query-analysis.js'
+import type { BinaryExpressionFunction } from '../../query/expression-functions.js'
+import { checkRustValueEntryName } from '../shared/check-rust-names.js'
+import {
+  checkRustJsonpathTextInput,
+  checkRustTextInput,
+  type CheckExecutionContext,
+} from '../shared/check-rust-evaluator.js'
+import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import {
+  printRustFile,
+  rust,
+  type RustExpression,
+  type RustItem,
+  type RustStatement,
+  type RustType,
+} from './ast.js'
+import { rustEvaluatorArtifacts, rustEvaluatorModules, splitRustItems } from './evaluator.js'
+import { assertUniqueRustNames, rustFieldName, rustTypeName } from './names.js'
+import { nullableRustType, resolveRustType, type RustTypeContext } from './type-mapping.js'
+
+export interface RustExpressionDiagnostic {
+  code: 'expression-unsupported' | 'generated-name-collision' | 'invalid-type-mapping'
+  severity: 'error'
+  queryId: string
+  message: string
+}
+
+// The values module's types a parameter sends as its text rather than in binary, as their ToSql
+// implementations choose; any other type is sent in binary.
+export const rustTextParameterValues: ReadonlySet<string> = new Set([
+  'Xml',
+  'Jsonpath',
+  'Tsvector',
+  'Tsquery',
+  'Aclitem',
+])
+
+// tokio-postgres opens every session with client_encoding UTF8, and nothing it sends changes it.
+const driverClientEncoding = 'UTF8'
+
+// A parameter reaches the evaluator as the bytes tokio-postgres sends for it, read by the
+// function the server would read them with, and the value comes back as the bytes the server
+// would send, read by the Rust type's FromSql as a query's row is. The types are built as a
+// connection's statement would describe them; their OIDs only label them.
+const supportSource = `fn expression_type(oid: u32, name: &str, schema: &str, kind: postgres_types::Kind) -> postgres_types::Type {
+    postgres_types::Type::from_oid(oid).unwrap_or_else(|| postgres_types::Type::new(name.to_owned(), oid, kind, schema.to_owned()))
+}
+
+fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::ByteaValue, ExpressionError> {
+    if !matches!(value.encode_format(ty), postgres_types::Format::Binary) {
+        return Err(ExpressionError::Undecided(Undecided::Unsupported));
+    }
+    let mut out = bytes::BytesMut::new();
+    match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
+        postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::ByteaValue::Null),
+        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(
+            out.iter().map(|byte| format!("{byte:02x}")).collect(),
+        )),
+    }
+}
+
+fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::TextValue, ExpressionError> {
+    if !matches!(value.encode_format(ty), postgres_types::Format::Text) {
+        return Err(ExpressionError::Undecided(Undecided::Unsupported));
+    }
+    let mut out = bytes::BytesMut::new();
+    match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
+        postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::TextValue::Null),
+        postgres_types::IsNull::No => Ok(evaluator::checkruntime::TextValue::Value(
+            String::from_utf8(out.to_vec()).map_err(|error| ExpressionError::Conversion(Box::new(error)))?,
+        )),
+    }
+}
+
+fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, value: evaluator::checkruntime::ByteaValue) -> Result<V, ExpressionError> {
+    let raw: Option<Vec<u8>> = match value {
+        evaluator::checkruntime::ByteaValue::Value(hex) => Some(
+            (0..hex.len() / 2)
+                .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap_or(0))
+                .collect(),
+        ),
+        evaluator::checkruntime::ByteaValue::Null => None,
+        evaluator::checkruntime::ByteaValue::Error(error) => {
+            let mut code = String::new();
+            let mut state = error.state;
+            for _ in 0..5 {
+                code.insert(0, char::from_digit(state % 36, 36).unwrap_or('0').to_ascii_uppercase());
+                state /= 36;
+            }
+            let message = evaluator::checkruntime::sql_error_message(error).message.to_owned();
+            return Err(ExpressionError::Sql { code, message });
+        }
+        evaluator::checkruntime::ByteaValue::Unimplemented => {
+            return Err(ExpressionError::Undecided(Undecided::Unsupported))
+        }
+        _ => return Err(ExpressionError::Undecided(Undecided::Database)),
+    };
+    V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
+}
+`
+
+// The evaluator items the support source calls, besides the entries and receive functions.
+const supportRoots = [
+  'checkruntime::ByteaValue',
+  'checkruntime::TextValue',
+  'checkruntime::sql_error_message',
+]
+
+/**
+ * The module of one expression file, with the evaluator it carries in a directory beside it: for
+ * each expression a struct of its parameters and a function computing its value. `root` is the
+ * generated schema tree's path in the crate; `stem` is the module's file name without `.rs`.
+ */
+export function renderRustExpressionModule(
+  analyses: readonly QueryAnalysisItem[],
+  catalog: CatalogSnapshot,
+  config: Config,
+  root: readonly string[],
+): {
+  content: string | null
+  // Files under the module's own directory.
+  files: readonly { path: string; content: string }[]
+  diagnostics: RustExpressionDiagnostic[]
+} {
+  const ordered = [...analyses].sort(
+    (left, right) => left.query.definition.sourceStart - right.query.definition.sourceStart,
+  )
+  const failure = (
+    code: RustExpressionDiagnostic['code'],
+    message: string,
+    queryId: string,
+  ): ReturnType<typeof renderRustExpressionModule> => ({
+    content: null,
+    files: [],
+    diagnostics: [{ code, severity: 'error', queryId, message }],
+  })
+  try {
+    assertUniqueRustNames(
+      ordered.map((item) => ({
+        source: item.query.name,
+        generated: rustFieldName(item.query.name),
+      })),
+      'expression',
+    )
+  } catch (error) {
+    return failure(
+      'generated-name-collision',
+      error instanceof Error ? error.message : String(error),
+      ordered[0]?.query.id ?? '<expressions>',
+    )
+  }
+  const bound: BinaryExpressionFunction[] = []
+  for (const analysis of ordered) {
+    const binding = analysis.expressionBindings?.binary
+    if (binding?.kind !== 'bound')
+      return failure(
+        'expression-unsupported',
+        `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${binding?.reason ?? 'it did not bind'}`,
+        analysis.query.id,
+      )
+    bound.push(binding.function)
+  }
+  const checks = config.sql.codegen?.checks ?? {}
+  const executionContext: CheckExecutionContext = {
+    ...checks,
+    clientEncoding: driverClientEncoding,
+  }
+  const group = prepareCheckRustValueGroup(
+    ordered.map((analysis, index) => ({
+      expression: bound[index]!.expression,
+      type: 'pg_catalog.bytea',
+      entryName: checkRustValueEntryName('expression', analysis.query.name),
+    })),
+    executionContext,
+  )
+  for (const [index, entry] of group.values.entries())
+    if (entry.kind === 'unsupported')
+      return failure(
+        'expression-unsupported',
+        `Expression ${JSON.stringify(ordered[index]!.query.name)} cannot be evaluated outside the database: ${entry.reason}`,
+        ordered[index]!.query.id,
+      )
+  if (!group.parts) return { content: null, files: [], diagnostics: [] }
+
+  const context: RustTypeContext = {
+    depth: 0,
+    root,
+    modules: config.sql.codegen?.rust?.schema?.names ?? {},
+    searchPath: config.sql.searchPath,
+  }
+  const described = new Map<number, DescribedType>()
+  const roots = new Set<string>(supportRoots)
+  const items: RustItem[] = [
+    { kind: 'use', path: [...root, 'pgsid', 'ExpressionError'].join('::') },
+    { kind: 'use', path: [...root, 'pgsid', 'Undecided'].join('::') },
+    {
+      kind: 'mod',
+      name: 'evaluator',
+      attributes: [
+        {
+          path: 'allow',
+          arguments: [
+            'dead_code',
+            'unused_imports',
+            'unused_variables',
+            'unused_mut',
+            'unused_assignments',
+            'irrefutable_let_patterns',
+            'non_snake_case',
+            'non_camel_case_types',
+            'clippy::all',
+          ],
+        },
+      ],
+    },
+  ]
+  const typeFunction = (oid: number): string => `expression_type_${oid}`
+  for (const [index, analysis] of ordered.entries()) {
+    const entry = group.values[index]!
+    if (entry.kind !== 'supported') continue
+    const expression = bound[index]!
+    const queryId = analysis.query.id
+    const name = analysis.query.name
+    for (const type of analysis.description?.types ?? []) described.set(type.oid, type)
+    const parameterTypes = analysis.description?.parameterTypes ?? []
+    const parameterOids = analysis.description?.parameterTypeOids ?? []
+    const valueOid = analysis.description?.columnTypeOids?.[0]
+    if (valueOid === undefined || parameterOids.length !== analysis.contract.params.length)
+      return failure(
+        'invalid-type-mapping',
+        `Expression ${JSON.stringify(name)} has no described type OIDs`,
+        queryId,
+      )
+    const named = new Map(
+      analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
+    )
+    let parameters: { field: string; source: string; type: RustType; oid: number }[]
+    let value: RustType
+    try {
+      parameters = analysis.contract.params.map((parameter, position) => {
+        const source = named.get(position + 1) ?? `param_${position + 1}`
+        return {
+          field: rustFieldName(source),
+          source,
+          oid: parameterOids[position]!,
+          type: nullableRustType(
+            resolveRustType(
+              parameterTypes[position] ?? 'unknown',
+              catalog,
+              context,
+              parameterOids[position],
+            ),
+            parameter.notNull,
+          ),
+        }
+      })
+      assertUniqueRustNames(
+        parameters.map((item) => ({ source: item.source, generated: item.field })),
+        `parameter in expression ${name}`,
+      )
+      value = nullableRustType(
+        resolveRustType(
+          analysis.description?.columnTypes?.[0] ?? 'unknown',
+          catalog,
+          context,
+          valueOid,
+        ),
+        analysis.contract.outputs[0]?.notNull ?? false,
+      )
+    } catch (error) {
+      return failure(
+        'invalid-type-mapping',
+        error instanceof Error ? error.message : String(error),
+        queryId,
+      )
+    }
+
+    const statements: RustStatement[] = []
+    const inputs: RustExpression[] = []
+    for (const [position, input] of entry.inputs.entries()) {
+      const number = Number(input.name.slice(1))
+      const parameter = parameters[number - 1]
+      const received = expression.parameters.find((item) => item.number === number)
+      if (!parameter || !received)
+        return failure(
+          'invalid-type-mapping',
+          `Expression input ${input.name} names no parameter`,
+          queryId,
+        )
+      const variable = `input_${position + 1}`
+      const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
+      const ty = rust.ref_(rust.call(rust.ident(typeFunction(parameter.oid))))
+      const reading = receiving(received.type, parameter.type, executionContext)
+      if (typeof reading === 'string')
+        return failure(
+          'expression-unsupported',
+          `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
+          queryId,
+        )
+      roots.add(reading.root)
+      for (const item of reading.roots) roots.add(item)
+      statements.push(
+        rust.let(
+          variable,
+          rust.call(
+            rust.expressionPath('evaluator', ...reading.root.split('::')),
+            rust.try(rust.call(rust.ident(reading.carrier), sent, ty)),
+            ...reading.arguments,
+          ),
+        ),
+      )
+      inputs.push(rust.ident(variable))
+    }
+    roots.add(`checks::${entry.entryName}`)
+    statements.push(
+      rust.return(
+        rust.call(
+          { kind: 'path', path: ['expression_value'], generics: [value] },
+          rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
+          rust.call(rust.expressionPath('evaluator', 'checks', entry.entryName), ...inputs),
+        ),
+      ),
+    )
+    const paramsName = `${rustTypeName(name)}Params`
+    if (parameters.length)
+      items.push({
+        kind: 'struct',
+        name: paramsName,
+        visibility: 'pub',
+        attributes: [rust.derive('Debug', 'Clone', 'PartialEq')],
+        doc: `The parameters of ${name}.`,
+        fields: {
+          kind: 'struct',
+          items: parameters.map((item) => ({
+            name: item.field,
+            type: item.type,
+            visibility: 'pub',
+          })),
+        },
+      })
+    items.push({
+      kind: 'fn',
+      name: rustFieldName(name),
+      visibility: 'pub',
+      doc: `The value of ${name}, computed as the server would compute it.`,
+      parameters: parameters.length
+        ? [{ pattern: rust.binding('params'), type: rust.ref(rust.path(paramsName)) }]
+        : [],
+      result: rust.generic('Result', value, rust.path('ExpressionError')),
+      body: statements,
+    })
+  }
+
+  // A function building each type, after the types it is built from.
+  for (const type of described.values()) {
+    const [schema, typname] = qualifiedParts(type.name)
+    const kind = (variant: string, ...rest: RustExpression[]): RustExpression =>
+      rest.length
+        ? rust.call(rust.expressionPath('postgres_types', 'Kind', variant), ...rest)
+        : rust.expressionPath('postgres_types', 'Kind', variant)
+    const built = (oid: number): RustExpression => rust.call(rust.ident(typeFunction(oid)))
+    const owned = (text: string): RustExpression => rust.method(rust.string(text), 'to_owned')
+    const kindOf: RustExpression =
+      type.kind === 'enum'
+        ? kind('Enum', rust.macro('vec', ...type.labels.map(owned)))
+        : type.kind === 'domain'
+          ? kind('Domain', built(type.base))
+          : type.kind === 'array'
+            ? kind('Array', built(type.element))
+            : type.kind === 'range'
+              ? kind('Range', built(type.subtype))
+              : type.kind === 'multirange'
+                ? kind('Multirange', built(type.range))
+                : type.kind === 'composite'
+                  ? kind(
+                      'Composite',
+                      rust.macro(
+                        'vec',
+                        ...type.fields.map((field) =>
+                          rust.call(
+                            rust.expressionPath('postgres_types', 'Field', 'new'),
+                            owned(field.name),
+                            built(field.type),
+                          ),
+                        ),
+                      ),
+                    )
+                  : type.kind === 'pseudo'
+                    ? kind('Pseudo')
+                    : kind('Simple')
+    items.push({
+      kind: 'fn',
+      name: typeFunction(type.oid),
+      parameters: [],
+      result: rust.path('postgres_types', 'Type'),
+      body: [
+        rust.return(
+          rust.call(
+            rust.ident('expression_type'),
+            rust.number(type.oid),
+            rust.string(typname),
+            rust.string(schema),
+            kindOf,
+          ),
+        ),
+      ],
+    })
+  }
+
+  const checksModule = {
+    name: 'checks',
+    dependencies: ['checkruntime', 'pg_catalog'],
+    items: splitRustItems(
+      [
+        group.parts.evaluatorSource,
+        ...group.parts.sharedDeclarations.map((item) => item.source),
+      ].join('\n'),
+    ),
+  }
+  return {
+    content: `${printRustFile(items)}\n${supportSource}`,
+    files: rustEvaluatorArtifacts('evaluator', [...roots], [checksModule]).map((file) => ({
+      path: file.path,
+      content: file.content,
+    })),
+    diagnostics: [],
+  }
+}
+
+// How a parameter's value reaches the evaluator: the support function carrying it, as bytes or
+// as text, and the evaluator function reading it with its arguments after the carried value; or
+// why it cannot.
+function receiving(
+  type: DescribedType,
+  rustType: RustType,
+  context: CheckExecutionContext,
+): { carrier: string; root: string; arguments: RustExpression[]; roots: string[] } | string {
+  const valueName = rustValueName(rustType)
+  if (valueName && rustTextParameterValues.has(valueName)) {
+    const input =
+      type.name === 'pg_catalog.jsonpath'
+        ? checkRustJsonpathTextInput(context)
+        : checkRustTextInput(type.name, context)
+    if (!input) return `the evaluator cannot read a ${type.name} parameter's text`
+    return {
+      roots: [],
+      carrier: 'expression_text',
+      root: `${input.module === 'operations' ? 'pg_catalog' : 'checkruntime'}::${input.callable}`,
+      arguments: input.args.map((argument) =>
+        typeof argument === 'boolean' ? rust.bool(argument) : rust.number(argument),
+      ),
+    }
+  }
+  if (!type.receive) return `a ${type.name} parameter has no binary input`
+  let callable: ReturnType<typeof builtinMetadata>
+  try {
+    callable = builtinMetadata(type.receive)
+  } catch {
+    return `a ${type.name} parameter is read by a function outside pg_catalog`
+  }
+  if (callable.kind !== 'function' || callable.schema !== 'pg_catalog')
+    return `a ${type.name} parameter is read by a function outside pg_catalog`
+  const parameters = evaluatorParameters(callable.rustName)
+  if (!parameters) return `the evaluator has no ${callable.name} to read a ${type.name} parameter`
+  const arguments_: RustExpression[] = []
+  const roots: string[] = []
+  const runtime = (name: string, value: RustExpression): RustExpression => {
+    roots.push(`checkruntime::${name}`)
+    return rust.call(rust.expressionPath('evaluator', 'checkruntime', name), value)
+  }
+  for (const parameter of parameters.slice(1)) {
+    // A parameter is received with no type modifier, and with its type's OID, as the server
+    // passes a type without an element type.
+    if (parameter === 'modifier') arguments_.push(runtime('make_int4_value', rust.number(-1)))
+    else if (parameter === '_element')
+      arguments_.push(runtime('make_oid_value', rust.number(`${type.oid}i64`)))
+    else if (parameter === 'client_utf8')
+      arguments_.push(rust.bool(context.clientEncoding === 'UTF8'))
+    else if (parameter === 'server_utf8')
+      arguments_.push(rust.bool(context.serverEncoding === 'UTF8'))
+    else if (parameter === 'identifier_limit')
+      arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
+    else return `the evaluator's ${callable.name} takes ${parameter}, which no setting gives`
+  }
+  return {
+    carrier: 'expression_bytes',
+    root: `pg_catalog::${callable.rustName}`,
+    arguments: arguments_,
+    roots,
+  }
+}
+
+// The parameter names of a pg_catalog function the evaluator implements, or null.
+function evaluatorParameters(name: string): string[] | null {
+  const module = rustEvaluatorModules().find((item) => item.name === 'pg_catalog')
+  const item = module?.items.find((candidate) => candidate.name === name)
+  if (!item) return null
+  const open = item.text.indexOf('(', item.text.indexOf(`fn ${name}`))
+  const names: string[] = []
+  let depth = 0
+  let start = open + 1
+  for (let index = open + 1; index < item.text.length; index++) {
+    const char = item.text[index]
+    if (char === '(' || char === '<') depth++
+    else if ((char === ')' || char === '>') && depth > 0) depth--
+    else if ((char === ',' || char === ')') && depth === 0) {
+      const parameter = item.text.slice(start, index).trim()
+      if (parameter) names.push(parameter.slice(0, parameter.indexOf(':')).trim())
+      if (char === ')') break
+      start = index + 1
+    }
+  }
+  return names
+}
+
+const rustValueName = (type: RustType): string | null => {
+  let inner = type
+  while (inner.kind === 'path' && inner.path.length === 1 && inner.path[0] === 'Option')
+    inner = inner.generics![0]!
+  return inner.kind === 'path' && inner.path.at(-2) === 'pgsid' ? inner.path.at(-1)! : null
+}
+
+// A described name's schema and name, unquoted.
+const qualifiedParts = (name: string): [string, string] => {
+  const parts: string[] = []
+  let current = ''
+  let quoted = false
+  for (let index = 0; index < name.length; index++) {
+    const char = name[index]!
+    if (char === '"') {
+      if (quoted && name[index + 1] === '"') {
+        current += '"'
+        index++
+      } else quoted = !quoted
+    } else if (char === '.' && !quoted) {
+      parts.push(current)
+      current = ''
+    } else current += char
+  }
+  parts.push(current)
+  return [parts[0]!, parts.slice(1).join('.')]
+}

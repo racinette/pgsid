@@ -327,10 +327,25 @@ void numeric
   }, 120_000)
 
   it('describes every type an expression reaches by its catalog row', () => {
-    const base = (oid: number, name: string) => ({ oid, name, kind: 'base' })
+    // A type's binary input and output functions, as the catalog names them: a composite's are
+    // the record's, an array's the generic array's, and a domain reads through its own and
+    // writes through its base type's.
+    const io = (receive: string, receiveArgs: string, send: string, sendArg: string) => ({
+      receive: `function:["pg_catalog","${receive}"](${receiveArgs})`,
+      send: `function:["pg_catalog","${send}"](${sendArg})`,
+    })
+    const scalar = (name: string, type: string) =>
+      io(`${name}recv`, 'pg_catalog.internal', `${name}send`, type)
+    const base = (oid: number, name: string, functions: object) => ({
+      oid,
+      name,
+      kind: 'base',
+      ...functions,
+    })
+    const typed = 'pg_catalog.internal,pg_catalog.oid,pg_catalog.int4'
     expect(described['Built']).toEqual([
-      base(23, 'pg_catalog.int4'),
-      base(25, 'pg_catalog.text'),
+      base(23, 'pg_catalog.int4', scalar('int4', 'pg_catalog.int4')),
+      base(25, 'pg_catalog.text', scalar('text', 'pg_catalog.text')),
       {
         oid: expect.any(Number),
         name: 'public.pair',
@@ -339,20 +354,46 @@ void numeric
           { name: 'left_side', type: 23 },
           { name: 'right_side', type: 25 },
         ],
+        ...io('record_recv', typed, 'record_send', 'pg_catalog.record'),
       },
     ])
     expect(described['Listed']).toEqual([
-      base(23, 'pg_catalog.int4'),
-      { oid: 1007, name: 'pg_catalog._int4', kind: 'array', element: 23 },
+      base(23, 'pg_catalog.int4', scalar('int4', 'pg_catalog.int4')),
+      {
+        oid: 1007,
+        name: 'pg_catalog._int4',
+        kind: 'array',
+        element: 23,
+        ...io('array_recv', typed, 'array_send', 'pg_catalog.anyarray'),
+      },
     ])
     // A point has an element type, its coordinates, yet is no array.
     expect(described['Located']).toEqual([
-      base(600, 'pg_catalog.point'),
-      base(701, 'pg_catalog.float8'),
+      base(
+        600,
+        'pg_catalog.point',
+        io('point_recv', 'pg_catalog.internal', 'point_send', 'pg_catalog.point'),
+      ),
+      base(701, 'pg_catalog.float8', scalar('float8', 'pg_catalog.float8')),
     ])
     expect(described['Checked']).toEqual([
-      base(23, 'pg_catalog.int4'),
-      { oid: expect.any(Number), name: 'public.positive', kind: 'domain', base: 23 },
+      base(23, 'pg_catalog.int4', scalar('int4', 'pg_catalog.int4')),
+      {
+        oid: expect.any(Number),
+        name: 'public.positive',
+        kind: 'domain',
+        base: 23,
+        ...io('domain_recv', typed, 'int4send', 'pg_catalog.int4'),
+      },
+    ])
+    expect(described['Label']).toEqual([
+      {
+        oid: expect.any(Number),
+        name: 'public.mood',
+        kind: 'enum',
+        labels: ['calm', 'loud'],
+        ...io('enum_recv', 'pg_catalog.internal,pg_catalog.oid', 'enum_send', 'pg_catalog.anyenum'),
+      },
     ])
   })
 

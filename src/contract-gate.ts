@@ -69,10 +69,17 @@ export interface DescribedShape {
   types?: readonly DescribedType[]
 }
 
-export type DescribedType = { oid: number; name: string } & (
+// A type the statement reaches, with the functions the server reads and writes its binary form
+// through, as the inventory identifies them, or null where the type has none.
+export type DescribedType = {
+  oid: number
+  name: string
+  receive: string | null
+  send: string | null
+} & (
   | { kind: 'base' }
   | { kind: 'pseudo' }
-  | { kind: 'enum' }
+  | { kind: 'enum'; labels: readonly string[] }
   | { kind: 'domain'; base: number }
   | { kind: 'array'; element: number }
   | { kind: 'composite'; fields: readonly { name: string; type: number }[] }

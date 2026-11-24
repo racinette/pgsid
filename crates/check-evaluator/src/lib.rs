@@ -344,6 +344,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/uuid_timestamp.rs");
     include!("operations/pg_catalog/network_output.rs");
     include!("operations/pg_catalog/binary.rs");
+    include!("operations/pg_catalog/binary_receive.rs");
     include!("operations/pg_catalog/bytea_core.rs");
     include!("operations/pg_catalog/bytea_edit.rs");
     include!("operations/pg_catalog/bytea_concat.rs");

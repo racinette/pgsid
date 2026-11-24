@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { functionIdentity } from './postgres/composite-types.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
@@ -236,7 +237,7 @@ export class ProjectRuntime {
           : undefined,
         analysis: {
           schemaKey,
-          analysisKey: 'query-analysis-v6',
+          analysisKey: 'query-analysis-v7',
           catalog: generation.catalog!,
           searchPath: config.sql.searchPath,
           describe: (sql) => describe(generation, sql),
@@ -402,6 +403,9 @@ const reachedTypes = async (
       subtype: number | null
       range: number | null
       fields: { name: string; type: number }[] | null
+      labels: string[] | null
+      receive: string | null
+      send: string | null
     }>(
       `SELECT t.oid::int AS oid, format('%I.%I', n.nspname, t.typname) AS name, t.typtype::text AS typtype,
          CASE WHEN t.typcategory = 'A' THEN t.typelem::int ELSE 0 END AS element,
@@ -410,20 +414,23 @@ const reachedTypes = async (
          (SELECT r.rngtypid::int FROM pg_catalog.pg_range r WHERE r.rngmultitypid = t.oid) AS range,
          (SELECT json_agg(json_build_object('name', a.attname, 'type', a.atttypid::int) ORDER BY a.attnum)
             FROM pg_catalog.pg_attribute a
-            WHERE t.typtype = 'c' AND a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped) AS fields
+            WHERE t.typtype = 'c' AND a.attrelid = t.typrelid AND a.attnum > 0 AND NOT a.attisdropped) AS fields,
+         CASE WHEN t.typtype = 'e' THEN ARRAY(SELECT e.enumlabel FROM pg_catalog.pg_enum e
+           WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder) END AS labels,
+         ${functionIdentity('t.typreceive')} AS receive, ${functionIdentity('t.typsend')} AS send
        FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
        WHERE t.oid = ANY($1::oid[])`,
       [missing.splice(0)],
     )
     for (const row of result.rows) {
-      const identity = { oid: row.oid, name: row.name }
+      const identity = { oid: row.oid, name: row.name, receive: row.receive, send: row.send }
       // An array is the type of category A with an element; other types with an element, such as
       // point over its coordinates, are base types.
       const described: DescribedType =
         row.element !== 0
           ? { ...identity, kind: 'array', element: row.element }
           : row.typtype === 'e'
-            ? { ...identity, kind: 'enum' }
+            ? { ...identity, kind: 'enum', labels: row.labels ?? [] }
             : row.typtype === 'd'
               ? { ...identity, kind: 'domain', base: row.base }
               : row.typtype === 'c'

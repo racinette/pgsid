@@ -16,6 +16,7 @@ const files = [
   'check.rs',
   'dims.rs',
   'error.rs',
+  'expression.rs',
   'clock.rs',
   'geometry.rs',
   'identifiers.rs',

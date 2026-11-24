@@ -2,6 +2,7 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
+import type { ExpressionFunction } from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
 import { checkRustValueEntryName } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
@@ -167,6 +168,17 @@ export function renderGoExpressionPackage(
       ordered[0]?.query.id ?? '<expressions>',
     )
   }
+  const bound: ExpressionFunction[] = []
+  for (const analysis of ordered) {
+    const binding = analysis.expressionBindings?.text
+    if (binding?.kind !== 'bound')
+      return failure(
+        'expression-unsupported',
+        `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${binding?.reason ?? 'it did not bind'}`,
+        analysis.query.id,
+      )
+    bound.push(binding.function)
+  }
   const types = new Map<number, DescribedType>()
   for (const analysis of ordered) {
     for (const type of analysis.description?.types ?? []) {
@@ -180,8 +192,8 @@ export function renderGoExpressionPackage(
     }
   }
   const group = prepareCheckRustValueGroup(
-    ordered.map((analysis) => ({
-      expression: analysis.expressionFunction!.expression,
+    ordered.map((analysis, index) => ({
+      expression: bound[index]!.expression,
       type: 'pg_catalog.text',
       entryName: checkRustValueEntryName('expression', analysis.query.name),
     })),

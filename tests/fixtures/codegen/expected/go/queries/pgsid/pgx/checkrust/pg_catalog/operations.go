@@ -7148,6 +7148,770 @@ func VarcharsendJov8(input checkruntime.TextValue) checkruntime.ByteaValue {
 func BpcharsendH9zn(input checkruntime.TextValue) checkruntime.ByteaValue {
 	return textWireWithoutContext(input)
 }
+
+const receiveProtocolViolation = 405649
+const receiveInvalidBinaryRepresentation = 3484947
+const receiveDatetimeValueOutOfRange = 3452552
+const receiveInvalidTimeZoneDisplacement = 3452553
+const receiveNameTooLong = 6819626
+const receiveCharacterNotInRepertoire = 3452617
+const receiveInternalError = 56966976
+const receiveUsecsPerDay = int64(86400000000)
+const receivePostgresEpochJdate = int64(2451545)
+const receiveDateEndJulian = 2147483494
+const receiveMinTimestamp = int64(-211813488000000000)
+const receiveEndTimestamp = int64(9223371331200000000)
+const receiveTzdispLimit = 57600
+const receiveNbase = 10000
+
+type receiveMessage struct {
+	bytes  []int
+	cursor int
+	failed bool
+}
+
+func copyreceiveMessage(value receiveMessage) receiveMessage {
+	return receiveMessage{bytes: langruntime.CheckedIndices(value.bytes), cursor: langruntime.CheckedIndex(value.cursor), failed: value.failed}
+}
+func receiveBuffer(data string) receiveMessage {
+	data = langruntime.CheckedString(data)
+	chars := []rune(data)
+	bytes := []int{}
+	index := 0
+	for langruntime.CheckedAdd(index, 1) < len(chars) {
+		byte := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(checkruntime.HexDigit(chars[index]), 16), checkruntime.HexDigit(chars[langruntime.CheckedAdd(index, 1)]))
+		langruntime.CheckedAdd(len(bytes), 1)
+		bytes = append(bytes, langruntime.CheckedIndex(langruntime.IndexFromI32(byte, 0)))
+		index = langruntime.CheckedIndex(langruntime.CheckedAdd(index, 2))
+	}
+	return receiveMessage{bytes: bytes, cursor: 0, failed: false}
+}
+func receiveTake(message receiveMessage, count int) receiveMessage {
+	message = copyreceiveMessage(message)
+	count = langruntime.CheckedIndex(count)
+	if message.failed || count > langruntime.CheckedSubtract(len(message.bytes), message.cursor) {
+		return receiveMessage{bytes: message.bytes, cursor: message.cursor, failed: true}
+	}
+	return receiveMessage{bytes: message.bytes, cursor: langruntime.CheckedAdd(message.cursor, count), failed: false}
+}
+func receiveUnsigned(message *receiveMessage, count int) int64 {
+	count = langruntime.CheckedIndex(count)
+	result := int64(0)
+	index := langruntime.CheckedSubtract(message.cursor, count)
+	for index < message.cursor {
+		narrowByte := int(int32(message.bytes[index]))
+		wideByte := int64(langruntime.CheckedI32(narrowByte))
+		result = langruntime.CheckedI64Add(langruntime.CheckedI64Multiply(result, int64(256)), wideByte)
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return result
+}
+func receiveSigned(message *receiveMessage, count int) int64 {
+	count = langruntime.CheckedIndex(count)
+	result := int64(0)
+	index := langruntime.CheckedSubtract(message.cursor, count)
+	for index < message.cursor {
+		byte := int(int32(message.bytes[index]))
+		if langruntime.CheckedAdd(index, count) == message.cursor && byte >= 128 {
+			byte = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(byte, 256))
+		}
+		wideByte := int64(langruntime.CheckedI32(byte))
+		result = langruntime.CheckedI64Add(langruntime.CheckedI64Multiply(result, int64(256)), wideByte)
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return result
+}
+func receiveUnread(message *receiveMessage) bool {
+	return message.cursor != len(message.bytes)
+}
+func receiveFlavor(input checkruntime.ByteaValue) int {
+	if input.Kind == checkruntime.ByteaValueUnimplemented {
+		return 2
+	}
+	return 1
+}
+func receiveUtf8Character(message *receiveMessage, index int) int {
+	index = langruntime.CheckedIndex(index)
+	lead := int(int32(message.bytes[index]))
+	if lead < 128 {
+		if lead == 0 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+		return 1
+	}
+	length := 1
+	if langruntime.CheckedSignedDivide(lead, 32) == 6 {
+		length = langruntime.CheckedI32(2)
+	} else if langruntime.CheckedSignedDivide(lead, 16) == 14 {
+		length = langruntime.CheckedI32(3)
+	} else if langruntime.CheckedSignedDivide(lead, 8) == 30 {
+		length = langruntime.CheckedI32(4)
+	}
+	available := int(int32((langruntime.CheckedSubtract(len(message.bytes), index))))
+	if length > available {
+		return langruntime.CheckedSignedNegate(1)
+	}
+	if length == 1 {
+		return langruntime.CheckedSignedNegate(1)
+	}
+	if length == 4 {
+		fourth := int(int32(message.bytes[langruntime.CheckedAdd(index, 3)]))
+		if fourth < 128 || fourth > 191 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	}
+	if length >= 3 {
+		third := int(int32(message.bytes[langruntime.CheckedAdd(index, 2)]))
+		if third < 128 || third > 191 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	}
+	second := int(int32(message.bytes[langruntime.CheckedAdd(index, 1)]))
+	if lead == 224 {
+		if second < 160 || second > 191 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	} else if lead == 237 {
+		if second < 128 || second > 159 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	} else if lead == 240 {
+		if second < 144 || second > 191 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	} else if lead == 244 {
+		if second < 128 || second > 143 {
+			return langruntime.CheckedSignedNegate(1)
+		}
+	} else if second < 128 || second > 191 {
+		return langruntime.CheckedSignedNegate(1)
+	}
+	if lead >= 128 && lead < 194 {
+		return langruntime.CheckedSignedNegate(1)
+	}
+	if lead > 244 {
+		return langruntime.CheckedSignedNegate(1)
+	}
+	return length
+}
+func textReceiveContext(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.TextValue{Kind: checkruntime.TextValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveBuffer(data)
+		output := langruntime.NewTextBuffer("")
+		index := message.cursor
+		for index < len(message.bytes) {
+			lead := int(int32(message.bytes[index]))
+			if (clientUtf8 == false || serverUtf8 == false) && (lead == 0 || lead >= 128) {
+				return checkruntime.TextUnresolved(checkruntime.ResolutionContext(0))
+			}
+			length := receiveUtf8Character(&message, index)
+			if length < 0 {
+				return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(receiveCharacterNotInRepertoire)}
+			}
+			code := lead
+			if length == 2 {
+				code = langruntime.CheckedI32(langruntime.CheckedSignedRemainder(lead, 32))
+			} else if length == 3 {
+				code = langruntime.CheckedI32(langruntime.CheckedSignedRemainder(lead, 16))
+			} else if length == 4 {
+				code = langruntime.CheckedI32(langruntime.CheckedSignedRemainder(lead, 8))
+			}
+			position := 1
+			width := langruntime.IndexFromI32(length, 0)
+			for position < width {
+				code = langruntime.CheckedI32(langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(code, 64), langruntime.CheckedSignedRemainder((int(int32(message.bytes[langruntime.CheckedAdd(index, position)]))), 64)))
+				position = langruntime.CheckedAdd(position, 1)
+			}
+			output = append(output, string(langruntime.CheckedChar(langruntime.CharacterFromI32(code, ' ')))...)
+			index = langruntime.CheckedIndex(langruntime.CheckedAdd(index, width))
+		}
+		return checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: string(output)}
+	}
+	return checkruntime.TextUnresolved(flavor)
+}
+func receiveUtf8Length(value string) int {
+	value = langruntime.CheckedString(value)
+	characters := []rune(value)
+	length := 0
+	index := 0
+	for index < len(characters) {
+		code := int(langruntime.CheckedChar(characters[index]))
+		if code < 128 {
+			length = langruntime.CheckedI32(langruntime.CheckedSignedAdd(length, 1))
+		} else if code < 2048 {
+			length = langruntime.CheckedI32(langruntime.CheckedSignedAdd(length, 2))
+		} else if code < 65536 {
+			length = langruntime.CheckedI32(langruntime.CheckedSignedAdd(length, 3))
+		} else {
+			length = langruntime.CheckedI32(langruntime.CheckedSignedAdd(length, 4))
+		}
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return length
+}
+func TextrecvDf5v(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
+	return textReceiveContext(input, clientUtf8, serverUtf8)
+}
+func Varcharrecv5twv(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TextValue{Kind: checkruntime.TextValueUnimplemented}
+	}
+	return textReceiveContext(input, clientUtf8, serverUtf8)
+}
+func BpcharrecvOmb9(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TextValue{Kind: checkruntime.TextValueUnimplemented}
+	}
+	return textReceiveContext(input, clientUtf8, serverUtf8)
+}
+func NamerecvEm4s(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool, identifierLimit int) checkruntime.TextValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	limit := identifierLimit
+	text := textReceiveContext(input, clientUtf8, serverUtf8)
+	if text.Kind == checkruntime.TextValueValue {
+		value := langruntime.CheckedString(text.Value)
+		if limit < 0 {
+			return checkruntime.TextUnresolved(checkruntime.ResolutionContext(0))
+		}
+		if receiveUtf8Length(value) >= langruntime.CheckedSignedAdd(limit, 1) {
+			return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(receiveNameTooLong)}
+		}
+		return checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: value}
+	}
+	return text
+}
+func JsonRecvAcs2(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool) checkruntime.JsonValue {
+	return JsonFromText(textReceiveContext(input, clientUtf8, serverUtf8))
+}
+func JsonbRecvBkep(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool) checkruntime.JsonbValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.JsonbValue{Kind: checkruntime.JsonbValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.JsonbValue{Kind: checkruntime.JsonbValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 1)
+		if message.failed {
+			return checkruntime.JsonbValue{Kind: checkruntime.JsonbValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnsigned(&message, 1) != int64(1) {
+			return checkruntime.JsonbValue{Kind: checkruntime.JsonbValueError, Error: checkruntime.MakeSqlError(receiveInternalError)}
+		}
+		rest := langruntime.NewTextBuffer("")
+		index := message.cursor
+		for index < len(message.bytes) {
+			rest = langruntime.NewTextBuffer(checkruntime.ByteaAppendByte(string(rest), int(int32(message.bytes[index]))))
+			index = langruntime.CheckedAdd(index, 1)
+		}
+		text := textReceiveContext(checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: string(rest)}, clientUtf8, serverUtf8)
+		return checkruntime.JsonbFromTextContext(text, serverUtf8)
+	}
+	return checkruntime.JsonbUnresolved(flavor)
+}
+func BoolrecvKjbs(input checkruntime.ByteaValue) checkruntime.BoolValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.BoolValue{Kind: checkruntime.BoolValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 1)
+		if message.failed {
+			return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.BoolValue{Kind: checkruntime.BoolValueValue, Value: receiveUnsigned(&message, 1) != int64(0)}
+	}
+	return checkruntime.BoolUnresolved(flavor)
+}
+func CharrecvA7nt(input checkruntime.ByteaValue) checkruntime.InternalCharValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.InternalCharValue{Kind: checkruntime.InternalCharValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.InternalCharValue{Kind: checkruntime.InternalCharValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 1)
+		if message.failed {
+			return checkruntime.InternalCharValue{Kind: checkruntime.InternalCharValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.InternalCharValue{Kind: checkruntime.InternalCharValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.InternalCharValue{Kind: checkruntime.InternalCharValueValue, Value: int(int32(receiveUnsigned(&message, 1)))}
+	}
+	return checkruntime.InternalCharUnresolved(flavor)
+}
+func Int2recvExrz(input checkruntime.ByteaValue) checkruntime.Int2Value {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.Int2Value{Kind: checkruntime.Int2ValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.Int2Value{Kind: checkruntime.Int2ValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 2)
+		if message.failed {
+			return checkruntime.Int2Value{Kind: checkruntime.Int2ValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.Int2Value{Kind: checkruntime.Int2ValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.Int2Value{Kind: checkruntime.Int2ValueValue, Value: int(int32(receiveSigned(&message, 2)))}
+	}
+	return checkruntime.Int2Unresolved(flavor)
+}
+func Int4recvHhzk(input checkruntime.ByteaValue) checkruntime.Int4Value {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: int(int32(receiveSigned(&message, 4)))}
+	}
+	return checkruntime.Int4Unresolved(flavor)
+}
+func Int8recvMgdy(input checkruntime.ByteaValue) checkruntime.Int8Value {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 8)
+		if message.failed {
+			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: receiveSigned(&message, 8)}
+	}
+	return checkruntime.Int8Unresolved(flavor)
+}
+func OidrecvAga1(input checkruntime.ByteaValue) checkruntime.OidValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.OidValue{Kind: checkruntime.OidValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.OidValue{Kind: checkruntime.OidValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return checkruntime.OidValue{Kind: checkruntime.OidValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.OidValue{Kind: checkruntime.OidValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.OidValue{Kind: checkruntime.OidValueValue, Value: receiveUnsigned(&message, 4)}
+	}
+	return checkruntime.OidUnresolved(flavor)
+}
+func Float4recvAdho(input checkruntime.ByteaValue) checkruntime.Float4Value {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.Float4Value{Kind: checkruntime.Float4ValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.Float4Value{Kind: checkruntime.Float4ValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return checkruntime.Float4Value{Kind: checkruntime.Float4ValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.Float4Value{Kind: checkruntime.Float4ValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.Float4Value{Kind: checkruntime.Float4ValueValue, Value: int(int32(receiveSigned(&message, 4)))}
+	}
+	return checkruntime.Float4Unresolved(flavor)
+}
+func Float8recv2eo6(input checkruntime.ByteaValue) checkruntime.Float8Value {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 8)
+		if message.failed {
+			return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueValue, Value: receiveSigned(&message, 8)}
+	}
+	return checkruntime.Float8Unresolved(flavor)
+}
+func BytearecvQx1c(input checkruntime.ByteaValue) checkruntime.ByteaValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveBuffer(data)
+		output := langruntime.NewTextBuffer("")
+		index := 0
+		for index < len(message.bytes) {
+			output = langruntime.NewTextBuffer(checkruntime.ByteaAppendByte(string(output), int(int32(message.bytes[index]))))
+			index = langruntime.CheckedAdd(index, 1)
+		}
+		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: string(output)}
+	}
+	return checkruntime.ByteaUnresolved(flavor)
+}
+func UuidRecvAac1(input checkruntime.ByteaValue) checkruntime.UuidValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.UuidValue{Kind: checkruntime.UuidValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.UuidValue{Kind: checkruntime.UuidValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 16)
+		if message.failed {
+			return checkruntime.UuidValue{Kind: checkruntime.UuidValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.UuidValue{Kind: checkruntime.UuidValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		bytes := message.bytes
+		return checkruntime.UuidValue{Kind: checkruntime.UuidValueValue, Value: checkruntime.Uuid{Word0: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[0]))), 256), (int(int32(bytes[1])))), Word1: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[2]))), 256), (int(int32(bytes[3])))), Word2: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[4]))), 256), (int(int32(bytes[5])))), Word3: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[6]))), 256), (int(int32(bytes[7])))), Word4: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[8]))), 256), (int(int32(bytes[9])))), Word5: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[10]))), 256), (int(int32(bytes[11])))), Word6: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[12]))), 256), (int(int32(bytes[13])))), Word7: langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(bytes[14]))), 256), (int(int32(bytes[15]))))}}
+	}
+	return checkruntime.UuidUnresolved(flavor)
+}
+func DateRecv43qn(input checkruntime.ByteaValue) checkruntime.DateValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.DateValue{Kind: checkruntime.DateValueNull}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		result := int(int32(receiveSigned(&message, 4)))
+		finite := result != langruntime.CheckedSignedSubtract(langruntime.CheckedSignedNegate(2147483647), 1) && result != 2147483647
+		epoch := int(int32(receivePostgresEpochJdate))
+		if finite && (result < langruntime.CheckedSignedSubtract(0, epoch) || result >= langruntime.CheckedSignedSubtract(receiveDateEndJulian, epoch)) {
+			return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlError(receiveDatetimeValueOutOfRange)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.DateValue{Kind: checkruntime.DateValueValue, Value: result}
+	}
+	return checkruntime.DateUnresolved(flavor)
+}
+func TimeRecvFzv4(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.TimeValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.TimeValue{Kind: checkruntime.TimeValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.TimeValue{Kind: checkruntime.TimeValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TimeValue{Kind: checkruntime.TimeValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 8)
+		if message.failed {
+			return checkruntime.TimeValue{Kind: checkruntime.TimeValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		result := receiveSigned(&message, 8)
+		if result < int64(0) || result > receiveUsecsPerDay {
+			return checkruntime.TimeValue{Kind: checkruntime.TimeValueError, Error: checkruntime.MakeSqlError(receiveDatetimeValueOutOfRange)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.TimeValue{Kind: checkruntime.TimeValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.TimeValue{Kind: checkruntime.TimeValueValue, Value: result}
+	}
+	return checkruntime.TimeUnresolved(flavor)
+}
+func TimetzRecvMq0y(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.TimetzValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		clock := receiveTake(receiveBuffer(data), 8)
+		if clock.failed {
+			return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		time := receiveSigned(&clock, 8)
+		if time < int64(0) || time > receiveUsecsPerDay {
+			return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: checkruntime.MakeSqlError(receiveDatetimeValueOutOfRange)}
+		}
+		message := receiveTake(clock, 4)
+		if message.failed {
+			return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		zone := int(int32(receiveSigned(&message, 4)))
+		if zone <= langruntime.CheckedSignedSubtract(0, receiveTzdispLimit) || zone >= receiveTzdispLimit {
+			return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: checkruntime.MakeSqlError(receiveInvalidTimeZoneDisplacement)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.TimetzValue{Kind: checkruntime.TimetzValueValue, Value: checkruntime.TimetzPayload{Time: time, Zone: zone}}
+	}
+	return checkruntime.TimetzUnresolved(flavor)
+}
+func receiveTimestampValid(timestamp int64) bool {
+	if timestamp == langruntime.CheckedI64Subtract(int64(-9223372036854775807), int64(1)) || timestamp == int64(9223372036854775807) {
+		return true
+	}
+	time := timestamp
+	date := langruntime.CheckedI64Divide(time, receiveUsecsPerDay)
+	if date != int64(0) {
+		time = langruntime.CheckedI64Subtract(time, langruntime.CheckedI64Multiply(date, receiveUsecsPerDay))
+	}
+	if time < int64(0) {
+		date = langruntime.CheckedI64Subtract(date, int64(1))
+	}
+	date = langruntime.CheckedI64Add(date, receivePostgresEpochJdate)
+	if date < int64(0) || date > int64(2147483647) {
+		return false
+	}
+	return receiveMinTimestamp <= timestamp && timestamp < receiveEndTimestamp
+}
+func TimestampRecv5r64(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.TimestampValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 8)
+		if message.failed {
+			return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		result := receiveSigned(&message, 8)
+		if receiveTimestampValid(result) == false {
+			return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlError(receiveDatetimeValueOutOfRange)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueValue, Value: result}
+	}
+	return checkruntime.TimestampUnresolved(flavor)
+}
+func TimestamptzRecvEa7x(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.TimestamptzValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 8)
+		if message.failed {
+			return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		result := receiveSigned(&message, 8)
+		if receiveTimestampValid(result) == false {
+			return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlError(receiveDatetimeValueOutOfRange)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueValue, Value: result}
+	}
+	return checkruntime.TimestamptzUnresolved(flavor)
+}
+func IntervalRecvNkkk(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.IntervalValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		clock := receiveTake(receiveBuffer(data), 8)
+		days := receiveTake(copyreceiveMessage(clock), 4)
+		message := receiveTake(copyreceiveMessage(days), 4)
+		if message.failed {
+			return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		if receiveUnread(&message) {
+			return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueValue, Value: checkruntime.IntervalPayload{Months: int(int32(receiveSigned(&message, 4))), Days: int(int32(receiveSigned(&days, 4))), Time: receiveSigned(&clock, 8)}}
+	}
+	return checkruntime.IntervalUnresolved(flavor)
+}
+func NumericRecvHyf6(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value) checkruntime.NumericValue {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueUnimplemented}
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		length := receiveTake(receiveBuffer(data), 2)
+		weight := receiveTake(copyreceiveMessage(length), 2)
+		sign := receiveTake(copyreceiveMessage(weight), 2)
+		if sign.failed {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		wireSign := int(int32(receiveUnsigned(&sign, 2)))
+		if wireSign != 0 && wireSign != 16384 && wireSign != 49152 && wireSign != 53248 && wireSign != 61440 {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		scale := receiveTake(sign, 2)
+		if scale.failed {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+		}
+		dscale := int(int32(receiveUnsigned(&scale, 2)))
+		if langruntime.CheckedSignedRemainder(dscale, 16384) != dscale {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		narrowCount := int(int32(receiveUnsigned(&length, 2)))
+		count := langruntime.IndexFromI32(narrowCount, 0)
+		digits := []int{}
+		message := scale
+		index := 0
+		for index < count {
+			message = copyreceiveMessage(receiveTake(message, 2))
+			if message.failed {
+				return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveProtocolViolation)}
+			}
+			digit := int(int32(receiveSigned(&message, 2)))
+			if digit < 0 || digit >= receiveNbase {
+				return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+			}
+			langruntime.CheckedAdd(len(digits), 1)
+			digits = append(digits, langruntime.CheckedIndex(langruntime.IndexFromI32(digit, 0)))
+			index = langruntime.CheckedAdd(index, 1)
+		}
+		result := checkruntime.NumericValue{Kind: checkruntime.NumericValueValue, Value: checkruntime.NumericVarSpecial(checkruntime.NumericSignNan)}
+		if wireSign == 53248 {
+			result = checkruntime.CopyNumericValue(checkruntime.NumericValue{Kind: checkruntime.NumericValueValue, Value: checkruntime.NumericVarSpecial(checkruntime.NumericSignPinf)})
+		} else if wireSign == 61440 {
+			result = checkruntime.CopyNumericValue(checkruntime.NumericValue{Kind: checkruntime.NumericValueValue, Value: checkruntime.NumericVarSpecial(checkruntime.NumericSignNinf)})
+		} else if wireSign != 49152 {
+			varSign := 1
+			if wireSign == 16384 {
+				varSign = langruntime.CheckedI32(langruntime.CheckedSignedNegate(1))
+			}
+			value := checkruntime.NumericVar{Sign: varSign, Weight: int(int32(receiveSigned(&weight, 2))), Dscale: dscale, Digits: digits}
+			result = checkruntime.CopyNumericValue(numericVarResult(numericVarTrunc(value, dscale)))
+		}
+		if result.Kind == checkruntime.NumericValueError {
+			return result
+		}
+		if receiveUnread(&message) {
+			return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+		}
+		return result
+	}
+	return checkruntime.NumericUnresolved(flavor)
+}
 func binarySendBits(input checkruntime.Int8Value, width int) checkruntime.ByteaValue {
 	width = langruntime.CheckedI32(width)
 	unresolvedFlavor := 0

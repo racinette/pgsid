@@ -7,7 +7,8 @@ const typeIdentity = (
   value: string,
 ) => `(SELECT ${identifier('identity_namespace.nspname')}||'.'||${identifier('identity_type.typname')}
   FROM pg_catalog.pg_type identity_type JOIN pg_catalog.pg_namespace identity_namespace ON identity_namespace.oid=identity_type.typnamespace WHERE identity_type.oid=${value})`
-const functionIdentity = (
+// The inventory's identity of the function whose OID `value` holds, as SQL.
+export const functionIdentity = (
   value: string,
 ) => `(SELECT 'function:['||pg_catalog.to_json(ns.nspname)::text||','||pg_catalog.to_json(p.proname)::text||']('||COALESCE((
   SELECT pg_catalog.string_agg(${typeIdentity('a.type')},',' ORDER BY a.position)
