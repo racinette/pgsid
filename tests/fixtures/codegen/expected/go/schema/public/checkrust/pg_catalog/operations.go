@@ -4266,6 +4266,235 @@ func FinishArrayOutput(input checkruntime.ArrayOutputPayload, rendered checkrunt
 	return checkruntime.TextUnresolved(unresolvedFlavor)
 }
 
+const arrayReceiveDatatypeMismatch = 6822148
+const arrayReceiveProgramLimit = 8584704
+const arrayReceiveMaxDimensions = int64(6)
+const arrayReceivePortableItems = int64(134217727)
+const arrayReceiveMaxItems = int64(268435455)
+const arrayReceiveFirstGenbkiOid = int64(10000)
+
+type ArrayReceivePlan struct {
+	Cells      []checkruntime.ByteaValue
+	Dimensions []checkruntime.ArrayDimension
+	State      int
+	Flavor     int
+	Error      checkruntime.SqlError
+	Leftover   bool
+}
+
+func CopyArrayReceivePlan(value ArrayReceivePlan) ArrayReceivePlan {
+	return ArrayReceivePlan{Cells: langruntime.CheckedStructs(value.Cells, checkruntime.CopyByteaValue), Dimensions: langruntime.CheckedStructs(value.Dimensions, checkruntime.CopyArrayDimension), State: langruntime.CheckedI32(value.State), Flavor: langruntime.CheckedI32(value.Flavor), Error: value.Error, Leftover: value.Leftover}
+}
+func arrayReceiveStopped(state int, flavor int, error checkruntime.SqlError) ArrayReceivePlan {
+	state = langruntime.CheckedI32(state)
+	flavor = langruntime.CheckedI32(flavor)
+	cells := []checkruntime.ByteaValue{}
+	dimensions := []checkruntime.ArrayDimension{}
+	return ArrayReceivePlan{Cells: cells, Dimensions: dimensions, State: state, Flavor: flavor, Error: error, Leftover: false}
+}
+func arrayReceiveFailed(state int, error int) ArrayReceivePlan {
+	state = langruntime.CheckedI32(state)
+	error = langruntime.CheckedIndex(error)
+	return arrayReceiveStopped(state, 0, checkruntime.MakeSqlError(error))
+}
+func arrayReceiveCut(cells []checkruntime.ByteaValue, dimensions []checkruntime.ArrayDimension, error int) ArrayReceivePlan {
+	cells = langruntime.CheckedStructs(cells, checkruntime.CopyByteaValue)
+	dimensions = langruntime.CheckedStructs(dimensions, checkruntime.CopyArrayDimension)
+	error = langruntime.CheckedIndex(error)
+	return ArrayReceivePlan{Cells: cells, Dimensions: dimensions, State: langruntime.CheckedSignedNegate(3), Flavor: 0, Error: checkruntime.MakeSqlError(error), Leftover: false}
+}
+func ArrayReceiveStart(input checkruntime.ByteaValue, elementOid int64) ArrayReceivePlan {
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return arrayReceiveStopped(langruntime.CheckedSignedNegate(2), 0, error)
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return arrayReceiveFailed(0, 0)
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+		}
+		count := receiveSigned(&message, 4)
+		if count < int64(0) {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveInvalidBinaryRepresentation)
+		}
+		if count > arrayReceiveMaxDimensions {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveProgramLimit)
+		}
+		message = copyreceiveMessage(receiveTake(message, 4))
+		if message.failed {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+		}
+		flags := receiveSigned(&message, 4)
+		if flags != int64(0) && flags != int64(1) {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveInvalidBinaryRepresentation)
+		}
+		message = copyreceiveMessage(receiveTake(message, 4))
+		if message.failed {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+		}
+		sent := receiveUnsigned(&message, 4)
+		if sent != elementOid && sent < arrayReceiveFirstGenbkiOid && elementOid < arrayReceiveFirstGenbkiOid {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveDatatypeMismatch)
+		}
+		dimensions := []checkruntime.ArrayDimension{}
+		level := int64(0)
+		for level < count {
+			message = copyreceiveMessage(receiveTake(message, 4))
+			if message.failed {
+				return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+			}
+			length := int(int32(receiveSigned(&message, 4)))
+			message = copyreceiveMessage(receiveTake(message, 4))
+			if message.failed {
+				return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+			}
+			lower := int(int32(receiveSigned(&message, 4)))
+			langruntime.CheckedAdd(len(dimensions), 1)
+			dimensions = append(dimensions, checkruntime.ArrayDimension{Lower: lower, Length: length})
+			level = langruntime.CheckedI64Add(level, int64(1))
+		}
+		items := int64(0)
+		if len(dimensions) > 0 {
+			items = int64(1)
+		}
+		index := 0
+		for index < len(dimensions) {
+			dimension := dimensions[index]
+			if dimension.Length < 0 {
+				return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveProgramLimit)
+			}
+			items = langruntime.CheckedI64Multiply(items, (int64(langruntime.CheckedI32(dimension.Length))))
+			if items > int64(2147483647) {
+				return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveProgramLimit)
+			}
+			index = langruntime.CheckedAdd(index, 1)
+		}
+		if items > arrayReceiveMaxItems {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveProgramLimit)
+		}
+		if items > arrayReceivePortableItems {
+			return arrayReceiveStopped(langruntime.CheckedSignedNegate(1), 1, checkruntime.MakeSqlError(0))
+		}
+		index = langruntime.CheckedIndex(0)
+		for index < len(dimensions) {
+			dimension := dimensions[index]
+			if langruntime.CheckedI64Add((int64(langruntime.CheckedI32(dimension.Length))), (int64(langruntime.CheckedI32(dimension.Lower)))) > int64(2147483647) {
+				return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveProgramLimit)
+			}
+			index = langruntime.CheckedAdd(index, 1)
+		}
+		cells := []checkruntime.ByteaValue{}
+		kept := []checkruntime.ArrayDimension{}
+		if items > int64(0) {
+			index = langruntime.CheckedIndex(0)
+			for index < len(dimensions) {
+				langruntime.CheckedAdd(len(kept), 1)
+				kept = append(kept, dimensions[index])
+				index = langruntime.CheckedAdd(index, 1)
+			}
+		}
+		read := int64(0)
+		for read < items {
+			message = copyreceiveMessage(receiveTake(message, 4))
+			if message.failed {
+				return arrayReceiveCut(cells, kept, receiveProtocolViolation)
+			}
+			length := receiveSigned(&message, 4)
+			narrowRemaining := int(int32((langruntime.CheckedSubtract(len(message.bytes), message.cursor))))
+			remaining := int64(langruntime.CheckedI32(narrowRemaining))
+			if length < int64(-1) || length > remaining {
+				return arrayReceiveCut(cells, kept, receiveInvalidBinaryRepresentation)
+			}
+			if length == int64(-1) {
+				langruntime.CheckedAdd(len(cells), 1)
+				cells = append(cells, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull})
+			} else {
+				start := message.cursor
+				narrowLength := int(int32(length))
+				message = copyreceiveMessage(receiveTake(message, langruntime.IndexFromI32(narrowLength, 0)))
+				bytes := langruntime.NewTextBuffer("")
+				position := start
+				for position < message.cursor {
+					byte := int(int32(message.bytes[position]))
+					bytes = langruntime.NewTextBuffer(checkruntime.ByteaAppendByte(string(bytes), byte))
+					position = langruntime.CheckedAdd(position, 1)
+				}
+				langruntime.CheckedAdd(len(cells), 1)
+				cells = append(cells, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: string(bytes)})
+			}
+			read = langruntime.CheckedI64Add(read, int64(1))
+		}
+		leftover := receiveUnread(&message)
+		return ArrayReceivePlan{Cells: cells, Dimensions: kept, State: 1, Flavor: 0, Error: checkruntime.MakeSqlError(0), Leftover: leftover}
+	}
+	return arrayReceiveStopped(langruntime.CheckedSignedNegate(1), flavor, checkruntime.MakeSqlError(0))
+}
+func ArrayReceiveCells(plan *ArrayReceivePlan) []checkruntime.ByteaValue {
+	plan = langruntime.CheckedBorrowed(plan, CopyArrayReceivePlan)
+	cells := []checkruntime.ByteaValue{}
+	index := 0
+	for index < len(plan.Cells) {
+		langruntime.CheckedAdd(len(cells), 1)
+		cells = append(cells, plan.Cells[index])
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return cells
+}
+func ArrayReceiveFinish(plan ArrayReceivePlan, elements []checkruntime.ArrayElement, elementType string, elementKind int) checkruntime.ArrayValue {
+	plan = CopyArrayReceivePlan(plan)
+	elements = langruntime.CheckedStructs(elements, checkruntime.CopyArrayElement)
+	elementType = langruntime.CheckedString(elementType)
+	elementKind = langruntime.CheckedI32(elementKind)
+	if plan.State == 0 {
+		return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueNull}
+	}
+	if plan.State == langruntime.CheckedSignedNegate(2) {
+		return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: plan.Error}
+	}
+	if plan.State == langruntime.CheckedSignedNegate(1) {
+		return checkruntime.ArrayUnresolved(plan.Flavor)
+	}
+	index := 0
+	for index < len(elements) {
+		element := checkruntime.CopyArrayElement(elements[index])
+		if element.Kind == checkruntime.ArrayElementError {
+			error := element.Error
+			return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: error}
+		}
+		if element.Kind == checkruntime.ArrayElementUnknown {
+			return checkruntime.ArrayUnresolved(1)
+		}
+		if element.Kind == checkruntime.ArrayElementUnimplemented {
+			return checkruntime.ArrayUnresolved(2)
+		}
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	if plan.State == langruntime.CheckedSignedNegate(3) {
+		return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: plan.Error}
+	}
+	if plan.Leftover {
+		return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+	}
+	builder := checkruntime.MakeArrayArguments(elementType, elementKind)
+	index = langruntime.CheckedIndex(0)
+	for index < len(plan.Dimensions) {
+		dimension := plan.Dimensions[index]
+		builder = checkruntime.CopyArrayArguments(checkruntime.AppendArrayDimension(builder, dimension.Lower, dimension.Length))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	index = langruntime.CheckedIndex(0)
+	for index < len(elements) {
+		builder = checkruntime.CopyArrayArguments(checkruntime.AppendArrayArgument(builder, checkruntime.CopyArrayElement(elements[index])))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return checkruntime.FinishArrayArguments(builder)
+}
+
 const arrayReverseLimit = 8584704
 
 func ArrayReverseIwk0(input checkruntime.ArrayValue) checkruntime.ArrayValue {

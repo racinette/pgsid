@@ -66,14 +66,17 @@ const expressions: Record<string, string> = {
   Listed: 'array[@a::integer, @b::integer]',
   Flat: 'array[[@a::integer, 2], [3, 4]]',
   Grid: 'array[[@a::integer, 2], [3, 4]]',
-  // Array parameters wait for the evaluator's array receive function, so the union is a value's.
-  Either: 'CASE WHEN @two::boolean THEN ARRAY[[1], [2]] ELSE ARRAY[1, 2] END',
+  Either: '@items::integer[]',
+  Appended: '@items::integer[] || @item::integer',
+  Counted: 'cardinality(@items::integer[])',
+  Picked3: '(@words::text[])[3]',
+  Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
   Grid: ['value 2'],
-  Either: ['value [1, 2]'],
+  Either: ['@items [1, 2]', 'value [1, 2]'],
 }
 const source = (command: string) =>
   Object.entries(expressions)
@@ -161,8 +164,14 @@ const cases: [string, Parameter[]][] = [
   ['Listed', ['1', null]],
   ['Flat', ['1']],
   ['Grid', ['1']],
-  ['Either', ['f']],
-  ['Either', ['t']],
+  ['Either', ['{1,2}']],
+  ['Either', ['{{1},{2}}']],
+  ['Appended', ['{1,2}', '3']],
+  ['Appended', ['{}', '3']],
+  ['Appended', [null, '3']],
+  ['Counted', ['{1,NULL,3}']],
+  ['Picked3', ['{a,NULL,héllo}']],
+  ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
   ['Built', [null, 'one']],
 ]
@@ -361,7 +370,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 63 14 1')
+    expect(result.stdout).toContain('outcomes 69 14 1')
   },
   1_000_000,
 )

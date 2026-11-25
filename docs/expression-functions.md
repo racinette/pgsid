@@ -56,6 +56,9 @@ bind parameter: on bytes that run out, on bytes left unread, or on a value the
 function rejects, such as text that is not valid in the server encoding. A
 domain's receive function reads its base type's bytes and then checks the
 domain, so a domain parameter is read as its base type and cast to the domain.
+An array parameter is read as the server reads one: its header and each
+element's bytes first, then each element through its type's receive function,
+in order, the first failure in that order deciding the error.
 The value is written by its type's send function, and the generated code reads
 those bytes through the Rust type's own conversion. Types whose Rust values the
 driver sends as text are read through their input functions instead. The

@@ -7,6 +7,7 @@ import type { BinaryExpressionFunction } from '../../query/expression-functions.
 import { checkRustValueEntryName } from '../shared/check-rust-names.js'
 import {
   checkRustJsonpathTextInput,
+  checkRustValuePrefix,
   checkRustTextInput,
   type CheckExecutionContext,
 } from '../shared/check-rust-evaluator.js'
@@ -21,7 +22,13 @@ import {
 } from './ast.js'
 import { rustEvaluatorArtifacts, rustEvaluatorModules, splitRustItems } from './evaluator.js'
 import { assertUniqueRustNames, rustFieldName, rustTypeName } from './names.js'
-import { nullableRustType, resolveRustColumnType, type RustTypeContext } from './type-mapping.js'
+import {
+  nullableRustType,
+  resolveRustColumnType,
+  resolveRustType,
+  type RustTypeContext,
+} from './type-mapping.js'
+import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
 
 export interface RustExpressionDiagnostic {
@@ -305,6 +312,30 @@ export function renderRustExpressionModule(
       const variable = `input_${position + 1}`
       const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
       const ty = rust.ref_(rust.call(rust.ident(typeFunction(parameter.oid))))
+      if (received.type.kind === 'array') {
+        const element = described.get(received.type.element)
+        const reading = element
+          ? arrayReceiving(element, input.type, executionContext, (type) =>
+              resolveRustType(type.name, catalog, context, type.oid),
+            )
+          : `the element type of a ${received.type.name} parameter is not described`
+        if (typeof reading === 'string')
+          return failure(
+            'expression-unsupported',
+            `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
+            queryId,
+          )
+        for (const item of reading.roots) roots.add(item)
+        statements.push(
+          ...reading.statements(
+            variable,
+            rust.try(rust.call(rust.ident('expression_bytes'), sent, ty)),
+            received.type.element,
+          ),
+        )
+        inputs.push(rust.ident(variable))
+        continue
+      }
       const reading = receiving(received.type, parameter.type, executionContext)
       if (typeof reading === 'string')
         return failure(
@@ -502,6 +533,92 @@ function receiving(
     root: `pg_catalog::${callable.rustName}`,
     arguments: arguments_,
     roots,
+  }
+}
+
+// An array parameter, read as array_recv reads one: its header and each element's bytes, then
+// each element through its type's own receive function, in order, then the array assembled from
+// them, tagged with the element type the evaluator's input expects.
+function arrayReceiving(
+  element: DescribedType,
+  inputType: string,
+  context: CheckExecutionContext,
+  elementRustType: (type: DescribedType) => RustType,
+):
+  | {
+      roots: string[]
+      statements: (variable: string, bytes: RustExpression, elementOid: number) => RustStatement[]
+    }
+  | string {
+  if (!inputType.startsWith('array:'))
+    return `the evaluator does not read a ${element.name} array as an array`
+  const elementType = inputType.slice(6)
+  const family = arrayElementFamily(elementType)
+  if (family === null || element.kind === 'domain' || elementType.startsWith('domain:'))
+    return `the evaluator does not read an array of ${element.name}`
+  const valueName = rustValueName(elementRustType(element))
+  if (valueName && rustTextParameterValues.has(valueName))
+    return `an array of ${element.name} holds values its driver sends as text`
+  const reading = receiving(element, elementRustType(element), context)
+  if (typeof reading === 'string') return reading
+  if (reading.carrier !== 'expression_bytes')
+    return `the evaluator does not read an array of ${element.name}`
+  const prefix = checkRustValuePrefix(elementType)
+  const runtime = (name: string) => rust.expressionPath('evaluator', ...name.split('::'))
+  return {
+    roots: [
+      reading.root,
+      ...reading.roots,
+      'pg_catalog::array_receive_start',
+      'pg_catalog::array_receive_cells',
+      'pg_catalog::array_receive_finish',
+      `checkruntime::array_element_from_${prefix}`,
+    ],
+    statements: (variable, bytes, elementOid) => {
+      const plan = `${variable}_plan`,
+        elements = `${variable}_elements`
+      return [
+        rust.let(
+          plan,
+          rust.call(
+            runtime('pg_catalog::array_receive_start'),
+            bytes,
+            rust.number(`${elementOid}i64`),
+          ),
+        ),
+        rust.let(elements, rust.call(rust.expressionPath('Vec', 'new')), undefined, true),
+        {
+          kind: 'for',
+          pattern: rust.binding('cell'),
+          iterable: rust.call(
+            runtime('pg_catalog::array_receive_cells'),
+            rust.ref_(rust.ident(plan)),
+          ),
+          body: [
+            rust.expression(
+              rust.method(
+                rust.ident(elements),
+                'push',
+                rust.call(
+                  runtime(`checkruntime::array_element_from_${prefix}`),
+                  rust.call(runtime(reading.root), rust.ident('cell'), ...reading.arguments),
+                ),
+              ),
+            ),
+          ],
+        },
+        rust.let(
+          variable,
+          rust.call(
+            runtime('pg_catalog::array_receive_finish'),
+            rust.ident(plan),
+            rust.ident(elements),
+            rust.string(arrayElementIdentity(elementType)),
+            rust.number(family),
+          ),
+        ),
+      ]
+    },
   }
 }
 

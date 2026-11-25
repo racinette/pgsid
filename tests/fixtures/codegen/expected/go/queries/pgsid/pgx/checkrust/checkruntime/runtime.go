@@ -2416,6 +2416,23 @@ type ByteaValue struct {
 	Unspecified int
 }
 
+func CopyByteaValue(value ByteaValue) ByteaValue {
+	switch value.Kind {
+	case ByteaValueUnknown:
+		return ByteaValue{Kind: ByteaValueUnknown}
+	case ByteaValueUnimplemented:
+		return ByteaValue{Kind: ByteaValueUnimplemented}
+	case ByteaValueNull:
+		return ByteaValue{Kind: ByteaValueNull}
+	case ByteaValueValue:
+		return ByteaValue{Kind: ByteaValueValue, Value: langruntime.CheckedString(value.Value)}
+	case ByteaValueError:
+		return ByteaValue{Kind: ByteaValueError, Error: value.Error}
+	case ByteaValueUnspecified:
+		return ByteaValue{Kind: ByteaValueUnspecified, Unspecified: langruntime.CheckedI32(value.Unspecified)}
+	}
+	panic("unknown enum variant")
+}
 func ByteaUnknown() ByteaValue {
 	return ByteaValue{Kind: ByteaValueUnknown}
 }

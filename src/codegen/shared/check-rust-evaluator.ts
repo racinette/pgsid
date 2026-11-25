@@ -798,6 +798,7 @@ export const isJsonpathTimezoneCallable = (
 
 // The runtime value type that holds a SQL type's values.
 export const checkRustValueType = (type: string): string => rustType(type)
+export const checkRustValuePrefix = (type: string): string => rustValuePrefix(rustType(type))
 
 // The input function a parameter of a type sent as text goes through, with the server settings
 // it reads, as array input calls it for each element: the runtime module holding it, its name and
