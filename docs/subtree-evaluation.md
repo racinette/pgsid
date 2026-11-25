@@ -220,13 +220,20 @@ the first fetch, and the scan fetches no row after the consumer stops, so a
 series of any length costs only the rows it is read for. Each row's values are
 computed before its filter reads them, and a row that passes yields its
 outputs. One set-returning call among the outputs expands each row that passes
-the filter into a row per value it returns, as the executor projects a set. The consumer stops where the executor stops: EXISTS at the
+the filter into a row per value it returns, as the executor projects a set.
+Aggregates among the outputs make the subquery one row instead: each row that
+passes the filter advances every aggregate through the transition function its
+catalog row names, a strict one skipping a NULL argument and taking the first
+argument as a state that has none yet, and the outputs are computed once from
+the final values. An aggregate whose state is internal to the server is not
+evaluated. The consumer stops where the executor stops: EXISTS at the
 first row, IN and ANY at the first true comparison, ALL at the first false one,
 and a scalar subquery raises on a second row. A NULL comparison decides ANY or
 ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
 subquery NULL and ARRAY empty. EXISTS reads no outputs, because whether a row
 exists is its whole value; PostgreSQL drops them before running it, unless they
-hold a set-returning call, whose rows decide whether any exists.
+hold a set-returning call, whose rows decide whether any exists, or the body
+aggregates.
 
 The rows are evaluated as written. The planner may compute a subquery's
 constant parts before the first row, and so raise an error from a row the scan

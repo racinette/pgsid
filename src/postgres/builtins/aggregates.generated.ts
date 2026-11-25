@@ -13,6 +13,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","any_value_transfn"](pg_catalog.anyelement,pg_catalog.anyelement)',
+      transitionType: 'pg_catalog.anyelement',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","array_agg"](pg_catalog.anyarray)': {
     kind: 'aggregate',
@@ -28,6 +36,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","array_agg_array_transfn"](pg_catalog.internal,pg_catalog.anyarray)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","array_agg_array_finalfn"](pg_catalog.internal,pg_catalog.anyarray)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","array_agg"](pg_catalog.anynonarray)': {
     kind: 'aggregate',
@@ -43,6 +60,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","array_agg_transfn"](pg_catalog.internal,pg_catalog.anynonarray)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","array_agg_finalfn"](pg_catalog.internal,pg_catalog.anynonarray)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog."interval")': {
     kind: 'aggregate',
@@ -58,6 +84,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","interval_avg_accum"](pg_catalog.internal,pg_catalog."interval")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","interval_avg"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -73,6 +107,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_avg_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_avg"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -88,6 +130,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_avg"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -103,6 +152,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_avg"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -118,6 +174,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_avg_accum"](pg_catalog._int8,pg_catalog.int2)',
+      transitionType: 'pg_catalog._int8',
+      initialValue: '{0,0}',
+      final: 'function:["pg_catalog","int8_avg"](pg_catalog._int8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -133,6 +196,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_avg_accum"](pg_catalog._int8,pg_catalog.int4)',
+      transitionType: 'pg_catalog._int8',
+      initialValue: '{0,0}',
+      final: 'function:["pg_catalog","int8_avg"](pg_catalog._int8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","avg"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -148,6 +218,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_avg_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_avg"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_and"](pg_catalog."bit")': {
     kind: 'aggregate',
@@ -163,6 +240,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bitand"](pg_catalog."bit",pg_catalog."bit")',
+      transitionType: 'pg_catalog."bit"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_and"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -178,6 +262,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2and"](pg_catalog.int2,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int2',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_and"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -193,6 +284,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4and"](pg_catalog.int4,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_and"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -208,6 +306,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8and"](pg_catalog.int8,pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_or"](pg_catalog."bit")': {
     kind: 'aggregate',
@@ -223,6 +328,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bitor"](pg_catalog."bit",pg_catalog."bit")',
+      transitionType: 'pg_catalog."bit"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_or"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -238,6 +350,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2or"](pg_catalog.int2,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int2',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_or"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -253,6 +372,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4or"](pg_catalog.int4,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_or"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -268,6 +394,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8or"](pg_catalog.int8,pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_xor"](pg_catalog."bit")': {
     kind: 'aggregate',
@@ -283,6 +416,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bitxor"](pg_catalog."bit",pg_catalog."bit")',
+      transitionType: 'pg_catalog."bit"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_xor"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -298,6 +438,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2xor"](pg_catalog.int2,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int2',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_xor"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -313,6 +460,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4xor"](pg_catalog.int4,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bit_xor"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -328,6 +482,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8xor"](pg_catalog.int8,pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bool_and"](pg_catalog.bool)': {
     kind: 'aggregate',
@@ -343,6 +504,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","booland_statefunc"](pg_catalog.bool,pg_catalog.bool)',
+      transitionType: 'pg_catalog.bool',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","bool_or"](pg_catalog.bool)': {
     kind: 'aggregate',
@@ -358,6 +526,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","boolor_statefunc"](pg_catalog.bool,pg_catalog.bool)',
+      transitionType: 'pg_catalog.bool',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","corr"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -373,6 +548,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_corr"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","count"]()': {
     kind: 'aggregate',
@@ -388,6 +571,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8inc"](pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: '0',
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","count"](pg_catalog."any")': {
     kind: 'aggregate',
@@ -403,6 +593,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8inc_any"](pg_catalog.int8,pg_catalog."any")',
+      transitionType: 'pg_catalog.int8',
+      initialValue: '0',
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","covar_pop"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -418,6 +615,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_covar_pop"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","covar_samp"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -433,6 +638,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_covar_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","cume_dist"](pg_catalog."any")': {
     kind: 'aggregate',
@@ -448,6 +661,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'h',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition_multi"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","cume_dist_final"](pg_catalog.internal,pg_catalog."any")',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","dense_rank"](pg_catalog."any")': {
     kind: 'aggregate',
@@ -463,6 +684,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'h',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition_multi"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","dense_rank_final"](pg_catalog.internal,pg_catalog."any")',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","every"](pg_catalog.bool)': {
     kind: 'aggregate',
@@ -478,6 +707,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","booland_statefunc"](pg_catalog.bool,pg_catalog.bool)',
+      transitionType: 'pg_catalog.bool',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_agg"](pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -493,6 +729,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_agg_transfn"](pg_catalog.internal,pg_catalog.anyelement)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_agg_strict"](pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -508,6 +752,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_agg_strict_transfn"](pg_catalog.internal,pg_catalog.anyelement)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_object_agg"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -523,6 +775,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_object_agg_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_object_agg_strict"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -538,6 +798,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_object_agg_strict_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_object_agg_unique"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -553,6 +821,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_object_agg_unique_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","json_object_agg_unique_strict"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -568,6 +844,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","json_object_agg_unique_strict_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","json_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_agg"](pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -583,6 +867,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_agg_transfn"](pg_catalog.internal,pg_catalog.anyelement)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_agg_strict"](pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -598,6 +890,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_agg_strict_transfn"](pg_catalog.internal,pg_catalog.anyelement)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_object_agg"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -613,6 +913,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_object_agg_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_object_agg_strict"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -628,6 +936,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_object_agg_strict_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_object_agg_unique"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -643,6 +959,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_object_agg_unique_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","jsonb_object_agg_unique_strict"](pg_catalog."any",pg_catalog."any")': {
     kind: 'aggregate',
@@ -658,6 +982,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","jsonb_object_agg_unique_strict_transfn"](pg_catalog.internal,pg_catalog."any",pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","jsonb_object_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog."interval")': {
     kind: 'aggregate',
@@ -673,6 +1005,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","interval_larger"](pg_catalog."interval",pg_catalog."interval")',
+      transitionType: 'pg_catalog."interval"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -688,6 +1028,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_larger"](pg_catalog."numeric",pg_catalog."numeric")',
+      transitionType: 'pg_catalog."numeric"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog."time")': {
     kind: 'aggregate',
@@ -703,6 +1051,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","time_larger"](pg_catalog."time",pg_catalog."time")',
+      transitionType: 'pg_catalog."time"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog."timestamp")': {
     kind: 'aggregate',
@@ -718,6 +1073,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","timestamp_larger"](pg_catalog."timestamp",pg_catalog."timestamp")',
+      transitionType: 'pg_catalog."timestamp"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.anyarray)': {
     kind: 'aggregate',
@@ -733,6 +1096,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","array_larger"](pg_catalog.anyarray,pg_catalog.anyarray)',
+      transitionType: 'pg_catalog.anyarray',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.anyenum)': {
     kind: 'aggregate',
@@ -748,6 +1118,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","enum_larger"](pg_catalog.anyenum,pg_catalog.anyenum)',
+      transitionType: 'pg_catalog.anyenum',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.bpchar)': {
     kind: 'aggregate',
@@ -763,6 +1140,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bpchar_larger"](pg_catalog.bpchar,pg_catalog.bpchar)',
+      transitionType: 'pg_catalog.bpchar',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.bytea)': {
     kind: 'aggregate',
@@ -778,6 +1162,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bytea_larger"](pg_catalog.bytea,pg_catalog.bytea)',
+      transitionType: 'pg_catalog.bytea',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.date)': {
     kind: 'aggregate',
@@ -793,6 +1184,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","date_larger"](pg_catalog.date,pg_catalog.date)',
+      transitionType: 'pg_catalog.date',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -808,6 +1206,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4larger"](pg_catalog.float4,pg_catalog.float4)',
+      transitionType: 'pg_catalog.float4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -823,6 +1228,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8larger"](pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog.float8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.inet)': {
     kind: 'aggregate',
@@ -838,6 +1250,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","network_larger"](pg_catalog.inet,pg_catalog.inet)',
+      transitionType: 'pg_catalog.inet',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -853,6 +1272,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2larger"](pg_catalog.int2,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int2',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -868,6 +1294,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4larger"](pg_catalog.int4,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -883,6 +1316,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8larger"](pg_catalog.int8,pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.money)': {
     kind: 'aggregate',
@@ -898,6 +1338,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","cashlarger"](pg_catalog.money,pg_catalog.money)',
+      transitionType: 'pg_catalog.money',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.oid)': {
     kind: 'aggregate',
@@ -913,6 +1360,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","oidlarger"](pg_catalog.oid,pg_catalog.oid)',
+      transitionType: 'pg_catalog.oid',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.pg_lsn)': {
     kind: 'aggregate',
@@ -928,6 +1382,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","pg_lsn_larger"](pg_catalog.pg_lsn,pg_catalog.pg_lsn)',
+      transitionType: 'pg_catalog.pg_lsn',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.record)': {
     kind: 'aggregate',
@@ -943,6 +1404,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","record_larger"](pg_catalog.record,pg_catalog.record)',
+      transitionType: 'pg_catalog.record',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.text)': {
     kind: 'aggregate',
@@ -958,6 +1426,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","text_larger"](pg_catalog.text,pg_catalog.text)',
+      transitionType: 'pg_catalog.text',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.tid)': {
     kind: 'aggregate',
@@ -973,6 +1448,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","tidlarger"](pg_catalog.tid,pg_catalog.tid)',
+      transitionType: 'pg_catalog.tid',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.timestamptz)': {
     kind: 'aggregate',
@@ -988,6 +1470,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","timestamptz_larger"](pg_catalog.timestamptz,pg_catalog.timestamptz)',
+      transitionType: 'pg_catalog.timestamptz',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.timetz)': {
     kind: 'aggregate',
@@ -1003,6 +1493,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","timetz_larger"](pg_catalog.timetz,pg_catalog.timetz)',
+      transitionType: 'pg_catalog.timetz',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","max"](pg_catalog.xid8)': {
     kind: 'aggregate',
@@ -1018,6 +1515,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","xid8_larger"](pg_catalog.xid8,pg_catalog.xid8)',
+      transitionType: 'pg_catalog.xid8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog."interval")': {
     kind: 'aggregate',
@@ -1033,6 +1537,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","interval_smaller"](pg_catalog."interval",pg_catalog."interval")',
+      transitionType: 'pg_catalog."interval"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -1048,6 +1560,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_smaller"](pg_catalog."numeric",pg_catalog."numeric")',
+      transitionType: 'pg_catalog."numeric"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog."time")': {
     kind: 'aggregate',
@@ -1063,6 +1583,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","time_smaller"](pg_catalog."time",pg_catalog."time")',
+      transitionType: 'pg_catalog."time"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog."timestamp")': {
     kind: 'aggregate',
@@ -1078,6 +1605,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","timestamp_smaller"](pg_catalog."timestamp",pg_catalog."timestamp")',
+      transitionType: 'pg_catalog."timestamp"',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.anyarray)': {
     kind: 'aggregate',
@@ -1093,6 +1628,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","array_smaller"](pg_catalog.anyarray,pg_catalog.anyarray)',
+      transitionType: 'pg_catalog.anyarray',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.anyenum)': {
     kind: 'aggregate',
@@ -1108,6 +1651,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","enum_smaller"](pg_catalog.anyenum,pg_catalog.anyenum)',
+      transitionType: 'pg_catalog.anyenum',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.bpchar)': {
     kind: 'aggregate',
@@ -1123,6 +1673,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bpchar_smaller"](pg_catalog.bpchar,pg_catalog.bpchar)',
+      transitionType: 'pg_catalog.bpchar',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.bytea)': {
     kind: 'aggregate',
@@ -1138,6 +1695,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","bytea_smaller"](pg_catalog.bytea,pg_catalog.bytea)',
+      transitionType: 'pg_catalog.bytea',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.date)': {
     kind: 'aggregate',
@@ -1153,6 +1717,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","date_smaller"](pg_catalog.date,pg_catalog.date)',
+      transitionType: 'pg_catalog.date',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -1168,6 +1739,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4smaller"](pg_catalog.float4,pg_catalog.float4)',
+      transitionType: 'pg_catalog.float4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1183,6 +1761,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8smaller"](pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog.float8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.inet)': {
     kind: 'aggregate',
@@ -1198,6 +1783,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","network_smaller"](pg_catalog.inet,pg_catalog.inet)',
+      transitionType: 'pg_catalog.inet',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -1213,6 +1805,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2smaller"](pg_catalog.int2,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int2',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -1228,6 +1827,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4smaller"](pg_catalog.int4,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -1243,6 +1849,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8smaller"](pg_catalog.int8,pg_catalog.int8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.money)': {
     kind: 'aggregate',
@@ -1258,6 +1871,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","cashsmaller"](pg_catalog.money,pg_catalog.money)',
+      transitionType: 'pg_catalog.money',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.oid)': {
     kind: 'aggregate',
@@ -1273,6 +1893,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","oidsmaller"](pg_catalog.oid,pg_catalog.oid)',
+      transitionType: 'pg_catalog.oid',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.pg_lsn)': {
     kind: 'aggregate',
@@ -1288,6 +1915,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","pg_lsn_smaller"](pg_catalog.pg_lsn,pg_catalog.pg_lsn)',
+      transitionType: 'pg_catalog.pg_lsn',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.record)': {
     kind: 'aggregate',
@@ -1303,6 +1937,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","record_smaller"](pg_catalog.record,pg_catalog.record)',
+      transitionType: 'pg_catalog.record',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.text)': {
     kind: 'aggregate',
@@ -1318,6 +1959,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","text_smaller"](pg_catalog.text,pg_catalog.text)',
+      transitionType: 'pg_catalog.text',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.tid)': {
     kind: 'aggregate',
@@ -1333,6 +1981,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","tidsmaller"](pg_catalog.tid,pg_catalog.tid)',
+      transitionType: 'pg_catalog.tid',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.timestamptz)': {
     kind: 'aggregate',
@@ -1348,6 +2003,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","timestamptz_smaller"](pg_catalog.timestamptz,pg_catalog.timestamptz)',
+      transitionType: 'pg_catalog.timestamptz',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.timetz)': {
     kind: 'aggregate',
@@ -1363,6 +2026,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","timetz_smaller"](pg_catalog.timetz,pg_catalog.timetz)',
+      transitionType: 'pg_catalog.timetz',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","min"](pg_catalog.xid8)': {
     kind: 'aggregate',
@@ -1378,6 +2048,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","xid8_smaller"](pg_catalog.xid8,pg_catalog.xid8)',
+      transitionType: 'pg_catalog.xid8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","mode"](pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -1393,6 +2070,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","mode_final"](pg_catalog.internal,pg_catalog.anyelement)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","percent_rank"](pg_catalog."any")': {
     kind: 'aggregate',
@@ -1408,6 +2093,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'h',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition_multi"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","percent_rank_final"](pg_catalog.internal,pg_catalog."any")',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","percentile_cont"](pg_catalog._float8,pg_catalog."interval")': {
     kind: 'aggregate',
@@ -1423,6 +2116,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_cont_interval_multi_final"](pg_catalog.internal,pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","percentile_cont"](pg_catalog._float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1438,6 +2140,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_cont_float8_multi_final"](pg_catalog.internal,pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","percentile_cont"](pg_catalog.float8,pg_catalog."interval")': {
     kind: 'aggregate',
@@ -1453,6 +2164,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_cont_interval_final"](pg_catalog.internal,pg_catalog.float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","percentile_cont"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1468,6 +2188,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_cont_float8_final"](pg_catalog.internal,pg_catalog.float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","percentile_disc"](pg_catalog._float8,pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -1483,6 +2212,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_disc_multi_final"](pg_catalog.internal,pg_catalog._float8,pg_catalog.anyelement)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","percentile_disc"](pg_catalog.float8,pg_catalog.anyelement)': {
     kind: 'aggregate',
@@ -1498,6 +2236,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'o',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","percentile_disc_final"](pg_catalog.internal,pg_catalog.float8,pg_catalog.anyelement)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","range_agg"](pg_catalog.anymultirange)': {
     kind: 'aggregate',
@@ -1513,6 +2260,15 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","multirange_agg_transfn"](pg_catalog.internal,pg_catalog.anymultirange)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final:
+        'function:["pg_catalog","multirange_agg_finalfn"](pg_catalog.internal,pg_catalog.anymultirange)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","range_agg"](pg_catalog.anyrange)': {
     kind: 'aggregate',
@@ -1528,6 +2284,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","range_agg_transfn"](pg_catalog.internal,pg_catalog.anyrange)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","range_agg_finalfn"](pg_catalog.internal,pg_catalog.anyrange)',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","range_intersect_agg"](pg_catalog.anymultirange)': {
     kind: 'aggregate',
@@ -1543,6 +2307,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","multirange_intersect_agg_transfn"](pg_catalog.anymultirange,pg_catalog.anymultirange)',
+      transitionType: 'pg_catalog.anymultirange',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","range_intersect_agg"](pg_catalog.anyrange)': {
     kind: 'aggregate',
@@ -1558,6 +2330,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","range_intersect_agg_transfn"](pg_catalog.anyrange,pg_catalog.anyrange)',
+      transitionType: 'pg_catalog.anyrange',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","rank"](pg_catalog."any")': {
     kind: 'aggregate',
@@ -1573,6 +2353,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'h',
     numDirectArgs: 1,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","ordered_set_transition_multi"](pg_catalog.internal,pg_catalog."any")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","rank_final"](pg_catalog.internal,pg_catalog."any")',
+      finalExtra: true,
+    },
   },
   'aggregate:["pg_catalog","regr_avgx"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1588,6 +2376,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_avgx"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_avgy"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1603,6 +2399,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_avgy"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_count"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1618,6 +2422,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","int8inc_float8_float8"](pg_catalog.int8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: '0',
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_intercept"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1633,6 +2445,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_intercept"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_r2"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1648,6 +2468,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_r2"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_slope"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1663,6 +2491,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_slope"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_sxx"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1678,6 +2514,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_sxx"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_sxy"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1693,6 +2537,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_sxy"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","regr_syy"](pg_catalog.float8,pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1708,6 +2560,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","float8_regr_accum"](pg_catalog._float8,pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0,0,0,0}',
+      final: 'function:["pg_catalog","float8_regr_syy"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -1723,6 +2583,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -1738,6 +2606,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1753,6 +2628,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -1768,6 +2650,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -1783,6 +2672,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -1798,6 +2694,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -1813,6 +2716,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -1828,6 +2739,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_pop"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1843,6 +2761,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_pop"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -1858,6 +2783,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -1873,6 +2805,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_pop"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -1888,6 +2827,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -1903,6 +2849,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -1918,6 +2872,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -1933,6 +2894,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_stddev_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -1948,6 +2916,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -1963,6 +2938,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","stddev_samp"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -1978,6 +2960,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_stddev_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","string_agg"](pg_catalog.bytea,pg_catalog.bytea)': {
     kind: 'aggregate',
@@ -1993,6 +2982,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","bytea_string_agg_transfn"](pg_catalog.internal,pg_catalog.bytea,pg_catalog.bytea)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","bytea_string_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","string_agg"](pg_catalog.text,pg_catalog.text)': {
     kind: 'aggregate',
@@ -2008,6 +3005,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","string_agg_transfn"](pg_catalog.internal,pg_catalog.text,pg_catalog.text)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","string_agg_finalfn"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog."interval")': {
     kind: 'aggregate',
@@ -2023,6 +3028,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","interval_avg_accum"](pg_catalog.internal,pg_catalog."interval")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","interval_sum"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -2038,6 +3051,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_avg_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_sum"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -2053,6 +3074,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4pl"](pg_catalog.float4,pg_catalog.float4)',
+      transitionType: 'pg_catalog.float4',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -2068,6 +3096,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8pl"](pg_catalog.float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog.float8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -2083,6 +3118,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_sum"](pg_catalog.int8,pg_catalog.int2)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -2098,6 +3140,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_sum"](pg_catalog.int8,pg_catalog.int4)',
+      transitionType: 'pg_catalog.int8',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -2113,6 +3162,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_avg_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_sum"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","sum"](pg_catalog.money)': {
     kind: 'aggregate',
@@ -2128,6 +3184,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","cash_pl"](pg_catalog.money,pg_catalog.money)',
+      transitionType: 'pg_catalog.money',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -2143,6 +3206,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -2158,6 +3229,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_pop"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -2173,6 +3251,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_pop"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -2188,6 +3273,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -2203,6 +3295,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_pop"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -2218,6 +3317,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_pop"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -2233,6 +3339,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -2248,6 +3362,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -2263,6 +3384,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -2278,6 +3406,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -2293,6 +3428,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","var_samp"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -2308,6 +3450,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog."numeric")': {
     kind: 'aggregate',
@@ -2323,6 +3472,14 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition:
+        'function:["pg_catalog","numeric_accum"](pg_catalog.internal,pg_catalog."numeric")',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog.float4)': {
     kind: 'aggregate',
@@ -2338,6 +3495,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float4_accum"](pg_catalog._float8,pg_catalog.float4)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog.float8)': {
     kind: 'aggregate',
@@ -2353,6 +3517,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","float8_accum"](pg_catalog._float8,pg_catalog.float8)',
+      transitionType: 'pg_catalog._float8',
+      initialValue: '{0,0,0}',
+      final: 'function:["pg_catalog","float8_var_samp"](pg_catalog._float8)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog.int2)': {
     kind: 'aggregate',
@@ -2368,6 +3539,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int2_accum"](pg_catalog.internal,pg_catalog.int2)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog.int4)': {
     kind: 'aggregate',
@@ -2383,6 +3561,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int4_accum"](pg_catalog.internal,pg_catalog.int4)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_poly_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","variance"](pg_catalog.int8)': {
     kind: 'aggregate',
@@ -2398,6 +3583,13 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","int8_accum"](pg_catalog.internal,pg_catalog.int8)',
+      transitionType: 'pg_catalog.internal',
+      initialValue: null,
+      final: 'function:["pg_catalog","numeric_var_samp"](pg_catalog.internal)',
+      finalExtra: false,
+    },
   },
   'aggregate:["pg_catalog","xmlagg"](pg_catalog.xml)': {
     kind: 'aggregate',
@@ -2413,5 +3605,12 @@ export const PG18_AGGREGATES = {
     numArgDefaults: 0,
     aggKind: 'n',
     numDirectArgs: 0,
+    aggregate: {
+      transition: 'function:["pg_catalog","xmlconcat2"](pg_catalog.xml,pg_catalog.xml)',
+      transitionType: 'pg_catalog.xml',
+      initialValue: null,
+      final: null,
+      finalExtra: false,
+    },
   },
 } as const

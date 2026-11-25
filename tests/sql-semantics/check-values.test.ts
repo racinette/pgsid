@@ -114,6 +114,21 @@ const expressions = [
   'EXISTS (SELECT unnest(ARRAY[]::int[]))',
   'EXISTS (SELECT unnest(NULL::int[]))',
   '2 = ALL (SELECT generate_series(2, 2))',
+  // Aggregates over such rows, advanced through their catalog rows' transition functions.
+  '(SELECT count(*) FROM generate_series(1, 3))',
+  '(SELECT count(*) FROM generate_series(1, 0))',
+  '(SELECT sum(x) FROM (VALUES (1), (2), (NULL)) v(x))',
+  '(SELECT sum(x) FROM generate_series(1, 0) x)',
+  '(SELECT sum(x) FROM generate_series(2147483646, 2147483647) x)',
+  '(SELECT max(x) FROM unnest(ARRAY[3, NULL, 9, 2]) x)',
+  '(SELECT min(x) FROM unnest(ARRAY[NULL, NULL]::int[]) x)',
+  '(SELECT avg(x) FROM generate_series(1, 4) x)',
+  '(SELECT bool_and(x > 0) FROM generate_series(1, 3) x)',
+  '(SELECT bool_or(x > 2) FROM generate_series(1, 2) x)',
+  '(SELECT max(x) + min(x) FROM generate_series(4, 9) x WHERE x % 2 = 0)',
+  'EXISTS (SELECT count(*) FROM generate_series(1, 0))',
+  '(SELECT sum(10 / x) FROM generate_series(-1, 1) x)',
+  '(SELECT max(x::float8) FROM generate_series(1, 3) x)',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.

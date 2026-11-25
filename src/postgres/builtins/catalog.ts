@@ -23,6 +23,16 @@ export interface FunctionMetadata extends CallableMetadata {
   defaultArguments?: string
   aggKind: 'n' | 'o' | 'h' | null
   numDirectArgs: number | null
+  // An aggregate's pg_aggregate row: how its state starts, advances and ends.
+  aggregate?: AggregateSupport
+}
+
+export interface AggregateSupport {
+  transition: string
+  transitionType: string
+  initialValue: string | null
+  final: string | null
+  finalExtra: boolean
 }
 
 export interface OperatorMetadata extends CallableMetadata {
@@ -116,6 +126,15 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         argument_defaults: string | null
         agg_kind: 'n' | 'o' | 'h' | null
         num_direct_args: number | null
+        transition_schema: string | null
+        transition_name: string | null
+        transition_args: string[] | null
+        transition_type: string | null
+        initial_value: string | null
+        final_schema: string | null
+        final_name: string | null
+        final_args: string[] | null
+        final_extra: boolean | null
       }>(`SELECT n.nspname AS schema, p.proname AS name,
       (SELECT array_agg(format_type(t, null) ORDER BY o)
         FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, o)) AS args,
@@ -130,10 +149,22 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
       (${typeIdentity} p.provariadic) AS canonical_variadic,
       p.pronargdefaults::int AS num_arg_defaults,
       pg_get_expr(p.proargdefaults, 0) AS argument_defaults,
-      a.aggkind AS agg_kind, a.aggnumdirectargs::int AS num_direct_args
+      a.aggkind AS agg_kind, a.aggnumdirectargs::int AS num_direct_args,
+      tn.nspname AS transition_schema, tp.proname AS transition_name,
+      (SELECT array_agg((${typeIdentity} u.t) ORDER BY o)
+        FROM unnest(tp.proargtypes) WITH ORDINALITY AS u(t, o)) AS transition_args,
+      (${typeIdentity} a.aggtranstype) AS transition_type, a.agginitval AS initial_value,
+      fn.nspname AS final_schema, fp.proname AS final_name,
+      (SELECT array_agg((${typeIdentity} u.t) ORDER BY o)
+        FROM unnest(fp.proargtypes) WITH ORDINALITY AS u(t, o)) AS final_args,
+      a.aggfinalextra AS final_extra
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_language l ON l.oid = p.prolang
       LEFT JOIN pg_aggregate a ON a.aggfnoid = p.oid
+      LEFT JOIN pg_proc tp ON tp.oid = a.aggtransfn
+      LEFT JOIN pg_namespace tn ON tn.oid = tp.pronamespace
+      LEFT JOIN pg_proc fp ON fp.oid = a.aggfinalfn
+      LEFT JOIN pg_namespace fn ON fn.oid = fp.pronamespace
       WHERE n.nspname = 'pg_catalog' AND p.prokind IN ('f', 'a', 'w')
       ORDER BY p.proname, 3`),
       pg.query<{
@@ -348,6 +379,20 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         ...(r.argument_defaults === null ? {} : { defaultArguments: r.argument_defaults }),
         aggKind: r.agg_kind,
         numDirectArgs: r.num_direct_args,
+        ...(r.transition_schema !== null && r.transition_name !== null && r.transition_type !== null
+          ? {
+              aggregate: {
+                transition: `function:${JSON.stringify([r.transition_schema, r.transition_name])}(${(r.transition_args ?? []).join(',')})`,
+                transitionType: r.transition_type,
+                initialValue: r.initial_value,
+                final:
+                  r.final_schema !== null && r.final_name !== null
+                    ? `function:${JSON.stringify([r.final_schema, r.final_name])}(${(r.final_args ?? []).join(',')})`
+                    : null,
+                finalExtra: r.final_extra === true,
+              },
+            }
+          : {}),
       },
       signature: {
         name: r.name,

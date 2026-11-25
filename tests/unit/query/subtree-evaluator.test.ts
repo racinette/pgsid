@@ -72,7 +72,7 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   },
   FuncCall: {
     category: 'closed',
-    why: 'plain immutable scalar call, selected the way PostgreSQL selects it with the user routines on the path among the candidates; aggregate, window, set-returning and user routines are open',
+    why: 'plain immutable scalar call, selected the way PostgreSQL selects it with the user routines on the path among the candidates; aggregate, window, set-returning and user routines are open, except that a closed subquery body reads the aggregates and set-returning calls it models as its rows',
   },
   XmlExpr: {
     category: 'closed',
@@ -84,7 +84,7 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   },
   SubLink: {
     category: 'closed',
-    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE alone, with at most one such call among its outputs — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, another function, a parameter or another statement's name stays open",
+    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE alone, with at most one such call among its outputs, or aggregating them through aggregates whose state is not internal — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, another function, a parameter or another statement's name stays open",
   },
   SelectStmt: {
     category: 'structural',

@@ -100,7 +100,13 @@ import {
 } from '../postgres/builtins/inventory.js'
 import { builtinDefaultArguments } from '../postgres/builtins/default-arguments.js'
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
-import type { EvalExpression, FunctionRows, RowSet, RowSource } from './eval-expressions.js'
+import type {
+  Aggregation,
+  EvalExpression,
+  FunctionRows,
+  RowSet,
+  RowSource,
+} from './eval-expressions.js'
 import type { EvalBoolExpression } from './check-expressions.js'
 import { validTemporalConstantStorage } from '../catalog/temporal-constant-storage.js'
 import { validBinaryConstantStorage } from '../catalog/binary-constant-storage.js'
@@ -1269,7 +1275,7 @@ const integerCommonType = (arms: readonly Bound[]): ScalarType | undefined => {
 }
 
 const integerCandidate = (
-  kind: 'operator' | 'function',
+  kind: 'operator' | 'function' | 'aggregate',
   name: string,
   args: readonly Bound[],
   pool: typeof callables = callables,
@@ -1322,7 +1328,7 @@ const integerCandidate = (
 }
 
 const candidate = (
-  kind: 'operator' | 'function',
+  kind: 'operator' | 'function' | 'aggregate',
   name: string,
   args: readonly Bound[],
   bindDefault?: (node: unknown) => Bound,
@@ -1337,6 +1343,7 @@ const candidate = (
 ): ResolvedCallable | null => {
   const choices = selectedSignature ? pool.filter((c) => c.signature === selectedSignature) : pool
   if (
+    kind !== 'aggregate' &&
     !selectedSignature &&
     args.length === 2 &&
     args.some((arg) => compositeProfile(boundType(arg) ?? '')) &&
@@ -1391,6 +1398,7 @@ const candidate = (
         item.variadic !== 'pg_catalog."any"',
     )
   if (
+    kind !== 'aggregate' &&
     !selectedSignature &&
     !hasAnyElement &&
     !hasVariadicAny &&
@@ -2294,6 +2302,15 @@ const arrayElementCollation = (
     operand?.type !== null || operand?.collation?.explicit ? operand?.collation : undefined
   if (inherited) return inherited
   return collation === 'pg_catalog."C"' ? { kind: 'C', identity: 'C' } : defaultCollation
+}
+
+const containsSubLink = (node: unknown): boolean => {
+  if (Array.isArray(node)) return node.some(containsSubLink)
+  const wrapper = fields(node)
+  return (
+    wrapper !== null &&
+    (wrapper['SubLink'] !== undefined || Object.values(wrapper).some(containsSubLink))
+  )
 }
 
 const containsColumn = (node: unknown): boolean => {
@@ -3430,6 +3447,124 @@ export function bindCatalogCheck(
     }
     return { columns: columnsOut, rows: values }
   }
+  // An output's aggregate calls, each replaced by a column its result is read through; null when an
+  // aggregate is one this does not model, such as one with DISTINCT, ORDER BY, FILTER or a window.
+  const aggregateOutputs = (
+    targets: readonly unknown[],
+  ): { targets: unknown[]; calls: { name: string; call: Fields }[] } | null => {
+    const calls: { name: string; call: Fields }[] = []
+    let refused = false
+    const aggregateName = (node: unknown): Fields | null => {
+      const call = fields(fields(node)?.['FuncCall'])
+      const names = strings(call?.['funcname'])
+      if (!call || !names || names.length > 2 || (names.length === 2 && names[0] !== 'pg_catalog'))
+        return null
+      return callables.some(
+        ({ item }) =>
+          item.kind === 'aggregate' && item.schema === 'pg_catalog' && item.name === names.at(-1),
+      )
+        ? call
+        : null
+    }
+    const holdsAggregate = (node: unknown): boolean =>
+      Array.isArray(node)
+        ? node.some(holdsAggregate)
+        : !!node &&
+          typeof node === 'object' &&
+          fields(node)?.['SubLink'] === undefined &&
+          (aggregateName(node) !== null || Object.values(node).some(holdsAggregate))
+    const replace = (node: unknown): unknown => {
+      if (Array.isArray(node)) return node.map(replace)
+      if (!node || typeof node !== 'object' || fields(node)?.['SubLink'] !== undefined) return node
+      const call = aggregateName(node)
+      if (call) {
+        if (
+          call['agg_distinct'] === true ||
+          call['agg_order'] !== undefined ||
+          call['agg_filter'] !== undefined ||
+          call['agg_within_group'] === true ||
+          call['over'] !== undefined ||
+          call['func_variadic'] === true ||
+          holdsAggregate(call['args'])
+        )
+          refused = true
+        const name = rowColumnName()
+        calls.push({ name, call })
+        return { ColumnRef: { fields: [{ String: { sval: name } }] } }
+      }
+      return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, replace(value)]))
+    }
+    const rewritten = targets.map(replace)
+    return refused ? null : { targets: rewritten, calls }
+  }
+  // An aggregate as its catalog row advances it, with arguments bound over the query's rows.
+  const bindAggregation = (call: Fields): Omit<Aggregation, 'name'> | null => {
+    const name = strings(call['funcname'])!.at(-1)!
+    const nodes = call['agg_star'] === true ? [] : Array.isArray(call['args']) ? call['args'] : []
+    if (nodes.some((item) => fields(item)?.['NamedArgExpr'] !== undefined)) return null
+    const args = nodes.map((item) => bind(item))
+    if (args.some((arg) => arg.unknownField || (!arg.value && !arg.literal))) return null
+    const resolved = candidate('aggregate', name, args, bind, false, (arg, target, definition) =>
+      coerceBound(arg, target, nodes[args.indexOf(arg)], definition),
+    )
+    const item = resolved?.item
+    if (!resolved || !item || item.kind !== 'aggregate' || item.schema !== 'pg_catalog') return null
+    const support = item.aggregate
+    // An internal state lives in memory the server alone describes, and a final function taking
+    // the arguments too reads more than the state.
+    if (
+      item.aggKind !== 'n' ||
+      !support ||
+      support.transitionType === 'pg_catalog.internal' ||
+      support.finalExtra
+    )
+      return null
+    const state = catalogScalarType(support.transitionType)
+    const type = resolved.resultType ?? catalogScalarType(item.result)
+    if (!state || !type) return null
+    const transition = builtinMetadata(support.transition)
+    const final = support.final ? builtinMetadata(support.final) : null
+    if (transition.kind !== 'function' || (final && final.kind !== 'function')) return null
+    let initial: EvalExpression | null = null
+    if (support.initialValue !== null) {
+      const parts = support.transitionType.match(/(?:"(?:[^"]|"")*"|[^."])+/gu) ?? []
+      const bound = bind({
+        TypeCast: {
+          arg: { A_Const: { sval: { sval: support.initialValue } } },
+          typeName: {
+            names: parts.map((part) => ({
+              String: {
+                sval: part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part,
+              },
+            })),
+          },
+        },
+      })
+      if (bound.type !== state || !bound.value) return null
+      initial = bound.value
+    }
+    // A strict transition starting from no value takes the first argument as its state.
+    if (
+      transition.strict &&
+      initial === null &&
+      (resolved.operands.length !== 1 || boundType(args[0]!) === null)
+    )
+      return null
+    return {
+      type,
+      state,
+      initial,
+      arguments: resolved.operands,
+      transition: {
+        call: { kind: 'function', signature: support.transition, type: state },
+        strict: transition.strict,
+      },
+      final:
+        final && support.final
+          ? { call: { kind: 'function', signature: support.final, type }, strict: final.strict }
+          : null,
+    }
+  }
   // The rows of a set-returning call, selected among the set-returning builtins as PostgreSQL
   // selects a function: an integer generate_series, or unnest of one array.
   const bindFunctionRows = (
@@ -3605,6 +3740,54 @@ export function bindCatalogCheck(
         .filter((column) => names.indexOf(column.name) === names.lastIndexOf(column.name))
         .map((column) => [column.name, column.bound]),
     )
+    // An output calling an aggregate makes the query one row, read once all rows that pass the
+    // filter have advanced the aggregates.
+    const aggregated = aggregateOutputs(targets)
+    if (aggregated === null) return null
+    if (aggregated.calls.length) {
+      const inner = withRowScope(alias, scoped, () => {
+        let filter: EvalExpression | null = null
+        if (select['whereClause'] !== undefined) {
+          const condition = lower(select['whereClause'])
+          if (condition.kind === 'uncertain') return null
+          filter = { kind: 'check', type: 'pg_catalog.bool', expression: condition }
+        }
+        const aggregations: Aggregation[] = []
+        const results = new Map<string, Bound>()
+        for (const { name, call } of aggregated.calls) {
+          const aggregation = bindAggregation(call)
+          if (!aggregation) return null
+          const column = rowColumn({ type: aggregation.type }, aggregation.type)
+          aggregations.push({ ...aggregation, name: (column.value as { name: string }).name })
+          results.set(name, column)
+        }
+        return { filter, aggregations, results }
+      })
+      if (!inner) return null
+      // The outputs read the aggregates' results, and no row's column, which PostgreSQL rejects
+      // outside an aggregate.
+      const outputs = withRowScope(null, inner.results, () => {
+        const bound: { node: unknown; bound: Bound }[] = []
+        for (const target of aggregated.targets) {
+          const value = fields(fields(target)?.['ResTarget'])?.['val']
+          const output = resolvedOutput(bind(value))
+          if (!output) return null
+          bound.push({ node: value, bound: output })
+        }
+        return bound
+      })
+      if (!outputs) return null
+      return {
+        rows: {
+          columns: columnsOf(columns),
+          source,
+          filter: inner.filter,
+          aggregates: inner.aggregations,
+          targets: outputs.map((output) => output.bound.value!),
+        },
+        outputs,
+      }
+    }
     return withRowScope(alias, scoped, () => {
       const outputs: { node: unknown; bound: Bound }[] = []
       let expand: RowSet['expand']
@@ -3676,7 +3859,7 @@ export function bindCatalogCheck(
     if (!bound) return unbound()
     const { rows, outputs } = bound
     // PostgreSQL drops an EXISTS body's outputs before planning it, unless they hold a
-    // set-returning call.
+    // set-returning call or the body aggregates.
     if (sublink === 'exists')
       return {
         type: 'pg_catalog.bool',
@@ -3684,7 +3867,7 @@ export function bindCatalogCheck(
           kind: 'sublink',
           type: 'pg_catalog.bool',
           sublink,
-          rows: rows.expand ? rows : { ...rows, targets: [] },
+          rows: rows.expand || rows.aggregates ? rows : { ...rows, targets: [] },
         },
       }
     // Every other form reads exactly one column, which PostgreSQL requires of it.
@@ -8888,7 +9071,9 @@ export function bindCatalogCheck(
           Array.isArray(targets) && targets.length === 1
             ? fields(fields(targets[0])?.['ResTarget'])?.['val']
             : undefined
-        if (parsed.stmts?.length !== 1 || !node || containsColumn(node)) return unavailableDefault
+        // PostgreSQL refuses a subquery in a default, so one there is no default it holds.
+        if (parsed.stmts?.length !== 1 || !node || containsColumn(node) || containsSubLink(node))
+          return unavailableDefault
         restoreStoredArrayConstants(
           node,
           expression,

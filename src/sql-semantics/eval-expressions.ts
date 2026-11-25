@@ -425,7 +425,24 @@ export type RowSet = {
   source: RowSource
   filter: EvalExpression | null
   expand?: { column: { name: string; type: ScalarType }; source: FunctionRows }
+  // Aggregates over the rows that pass the filter: the query then yields one row, whose targets
+  // read the aggregates' results as these inputs.
+  aggregates?: readonly Aggregation[]
   targets: readonly EvalExpression[]
+}
+
+// One aggregate as the executor advances it: its state starts from the initial value, or NULL
+// with no value yet, and each row's arguments advance it through the transition function; a
+// strict one skips a row with a NULL argument and takes the first argument as a state that has
+// no value yet. The final function, if any, turns the last state into the result.
+export type Aggregation = {
+  name: string
+  type: ScalarType
+  state: ScalarType
+  initial: EvalExpression | null
+  arguments: readonly EvalExpression[]
+  transition: { call: SqlCallableExpression; strict: boolean }
+  final: { call: SqlCallableExpression; strict: boolean } | null
 }
 
 export type RowSource =

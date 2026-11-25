@@ -10290,12 +10290,122 @@ export function emitCheckRustEvaluator(
             '}',
           )
         }
-      // A source row that passes the filter is expanded, when an output returns a set, and
-      // consumed.
+      // Each aggregate's state, and whether it has a value yet, as the executor keeps them.
+      const aggregates = (node.rows.aggregates ?? []).map((aggregation) => {
+        const state = fresh('sublink_state'),
+          empty = fresh('sublink_empty')
+        const stateType = rustType(aggregation.state)
+        const initial = aggregation.initial
+          ? ownedOperand(emitScalar(aggregation.initial, bindings, used))
+          : `${rustValuePrefix(stateType)}_null()`
+        bindings.push(`let mut ${state}: ${stateType} = ${initial};`)
+        if (aggregation.transition.strict && !aggregation.initial)
+          bindings.push(`let mut ${empty}: CheckOutcome = ${proceeds};`)
+        return { aggregation, state, empty }
+      })
+      // One row advances every aggregate in turn: a strict transition skips a NULL argument and
+      // takes the first argument as a state with no value yet, and keeps a NULL state.
+      const advance = (): Step[] =>
+        aggregates.map(({ aggregation, state, empty }) => (lines) => {
+          const values = aggregation.arguments.map((argument) => {
+            const value = emitScalar(argument, lines, used)
+            stopOn(value, lines)
+            return value
+          })
+          const stateInput = fresh('sublink_state_input')
+          const argumentInputs = values.map(() => fresh('sublink_argument'))
+          bindLocal(stateInput, { name: state, type: aggregation.state })
+          values.forEach((value, index) => bindLocal(argumentInputs[index]!, value))
+          const step: string[] = []
+          const next = emitScalar(
+            {
+              kind: 'call',
+              call: aggregation.transition.call,
+              operands: [
+                { kind: 'input', name: stateInput, type: aggregation.state },
+                ...values.map((value, index): EvalExpression => ({
+                  kind: 'input',
+                  name: argumentInputs[index]!,
+                  type: value.type as ScalarType,
+                })),
+              ],
+            },
+            step,
+            used,
+          )
+          step.push(`${state} = ${ownedOperand(next)};`)
+          if (!aggregation.transition.strict) {
+            lines.push(...step)
+            stopOn({ name: state, type: aggregation.state }, lines)
+            return
+          }
+          const stateNull = fresh('sublink_state_null'),
+            stateNullness = fresh('sublink_state_nullness')
+          const advanced = [
+            `let ${stateNullness} = ${rustValuePrefix(rustType(aggregation.state))}_is_null(${state}.clone());`,
+            `let ${stateNull} = check_from_bool(${stateNullness});`,
+            `if case_guard_takes(${stateNull}) == false {`,
+            ...indent(step),
+            '};',
+          ]
+          let body = aggregation.initial
+            ? advanced
+            : [
+                `if case_guard_takes(${empty}) {`,
+                `    ${state} = ${ownedOperand(values[0]!)};`,
+                `    ${empty} = ${stopped};`,
+                '} else {',
+                ...indent(advanced),
+                '};',
+              ]
+          for (const value of [...values].reverse()) {
+            const absent = fresh('sublink_argument_null'),
+              nullness = fresh('sublink_argument_nullness')
+            body = [
+              `let ${nullness} = ${rustValuePrefix(rustType(value.type))}_is_null(${ownedOperand(value)});`,
+              `let ${absent} = check_from_bool(${nullness});`,
+              `if case_guard_takes(${absent}) == false {`,
+              ...indent(body),
+              '};',
+            ]
+          }
+          lines.push(...body)
+          stopOn({ name: state, type: aggregation.state }, lines)
+        })
+      // A source row that passes the filter advances the aggregates, or is expanded, when an
+      // output returns a set, and consumed.
       const passing = (): Step[] =>
-        node.rows.expand
-          ? [functionRows(node.rows.expand.source, node.rows.expand.column, consume)]
-          : consume()
+        aggregates.length
+          ? advance()
+          : node.rows.expand
+            ? [functionRows(node.rows.expand.source, node.rows.expand.column, consume)]
+            : consume()
+      // An aggregating query's one row: each aggregate's final value, then the outputs over them.
+      const finish = (): Step[] => [
+        (lines) => {
+          for (const { aggregation, state } of aggregates) {
+            let value = { name: state, type: aggregation.state as string }
+            if (aggregation.final) {
+              const stateInput = fresh('sublink_final_input')
+              bindLocal(stateInput, value)
+              value = emitScalar(
+                {
+                  kind: 'call',
+                  call: aggregation.final.call,
+                  operands: [{ kind: 'input', name: stateInput, type: aggregation.state }],
+                },
+                lines,
+                used,
+              )
+            }
+            if (value.type !== aggregation.type)
+              throw new UnsupportedCheckRustExpression('Aggregate result type mismatch')
+            stopOn(value, lines)
+            bindLocal(aggregation.name, value)
+          }
+        },
+        ...consume(),
+      ]
       const rowBody = (): Step[] => {
         if (!node.rows.filter) return passing()
         const filter = node.rows.filter
@@ -10335,6 +10445,8 @@ export function emitCheckRustEvaluator(
           functionRows(source, node.rows.columns[0]!, rowBody)(lines)
           bindings.push(...lines)
         }
+        if (aggregates.length)
+          bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(finish())), '};')
       } finally {
         arrayValidityScope = outerValidity
         scoped.forEach((key, index) => {
