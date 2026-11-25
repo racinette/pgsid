@@ -92,7 +92,9 @@ export function renderTypescriptExpressionArtifacts(
         entryName: checkRustValueEntryName('expression', analysis.query.name),
       },
     ],
-    config.sql.codegen?.checks,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    { ...config.sql.codegen?.checks, rowOrder: 'sorted' },
   )
   const entry = group.values[0]
   if (!entry || entry.kind !== 'supported' || !group.parts)

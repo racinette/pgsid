@@ -221,7 +221,9 @@ export function renderGoExpressionPackage(
       type: 'pg_catalog.text',
       entryName: checkRustValueEntryName('expression', analysis.query.name),
     })),
-    config.sql.codegen?.checks,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    { ...config.sql.codegen?.checks, rowOrder: 'sorted' },
   )
   for (const [index, entry] of group.values.entries())
     if (entry.kind === 'unsupported')

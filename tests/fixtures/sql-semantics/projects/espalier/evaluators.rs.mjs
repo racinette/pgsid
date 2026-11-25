@@ -87,6 +87,7 @@ const localTypes = new Set([
   'i32',
   'ArrayArguments',
   'ArraySortPayload',
+  'RowSortPayload',
   'JsonbArrayInputPayload',
   'JsonRecordInputPayload',
   'ArrayOutputPayload',

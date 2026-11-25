@@ -2,8 +2,8 @@
 -- @param-rejections none
 -- A closed sublink is evaluated when its rows are written out in its text or
 -- yielded by a set-returning call: a SELECT over no relation, a VALUES list,
--- a WHERE without FROM, a generated series however long, any of them limited.
--- One whose body combines, orders or deduplicates is not, so every guard below over
+-- a WHERE without FROM, a generated series however long, any of them limited
+-- or sorted. One whose body deduplicates is not, so every guard below over
 -- such a body that PostgreSQL answers TRUE stays nullable without a NULL to
 -- witness it, and each is recorded so. The
 -- `_kept` columns are nullable on their own data: their NULL arm fires on
@@ -12,7 +12,6 @@
 -- @unwitnessable 1: the UNION body is the one row 1, so the NULL arm never
 --   fires.
 -- @unwitnessable 2: 5 is in the UNION body, so the NULL arm never fires.
--- @unwitnessable 9: 1 is in the ordered series, so the NULL arm never fires.
 SELECT
   CASE WHEN (SELECT 7) = 7 THEN t.id ELSE NULL END AS closed_expr,     -- @notNull
   CASE WHEN (SELECT 1 UNION SELECT 1) = 1
@@ -32,7 +31,7 @@ SELECT
   CASE WHEN (SELECT 7 WHERE true) = 7
        THEN t.id ELSE NULL END AS where_filtered,                      -- @notNull
   CASE WHEN 1 IN (SELECT generate_series(1,3) ORDER BY 1)
-       THEN t.id ELSE NULL END AS ordered_membership,                  -- @nullable
+       THEN t.id ELSE NULL END AS ordered_membership,                  -- @notNull
   CASE WHEN (SELECT DISTINCT generate_series(1,3) LIMIT 1) = 1
        THEN NULL ELSE 5 END AS distinct_sliced_kept,                   -- @nullable
   CASE WHEN (VALUES (2),(1) ORDER BY 1 USING > LIMIT 1) = 2

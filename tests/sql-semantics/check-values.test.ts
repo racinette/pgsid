@@ -157,6 +157,28 @@ const expressions = [
   'ARRAY(SELECT true UNION ALL VALUES (false), (NULL))',
   '2 = ANY (SELECT 1 / 0 UNION ALL SELECT 2)',
   'EXISTS (SELECT 1 WHERE false UNION ALL SELECT 10 / x FROM generate_series(0, 1) x)',
+  // ORDER BY: every row is read, then sorted by each key in turn.
+  'ARRAY(SELECT x FROM generate_series(1, 5) x ORDER BY x DESC)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[3, NULL, 1, 2]) x ORDER BY x)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[3, NULL, 1]) x ORDER BY x NULLS FIRST)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[3, NULL, 1]) x ORDER BY x DESC)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[3, NULL, 1]) x ORDER BY x DESC NULLS LAST)',
+  'ARRAY(SELECT x FROM generate_series(1, 6) x ORDER BY x % 3, x DESC)',
+  'ARRAY(SELECT x * 10 AS y FROM generate_series(1, 3) x ORDER BY y DESC)',
+  'ARRAY(SELECT x * 10 AS x FROM generate_series(1, 3) x ORDER BY -x)',
+  'ARRAY(SELECT 2 UNION ALL SELECT 1 UNION ALL SELECT 3 ORDER BY 1 DESC)',
+  'ARRAY(VALUES (2), (1), (3) ORDER BY column1)',
+  'ARRAY(SELECT x % 2 FROM generate_series(1, 4) x ORDER BY 1)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[1.0, 0.5, 1.00]) x ORDER BY x)',
+  "ARRAY(SELECT x FROM unnest(ARRAY['b', 'a', 'B']) x ORDER BY x COLLATE \"C\")",
+  '(SELECT x FROM generate_series(1, 5) x ORDER BY x DESC LIMIT 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 9) x ORDER BY x DESC LIMIT 2 OFFSET 3)',
+  'ARRAY(SELECT 10 / x FROM generate_series(-1, 1) x ORDER BY 1)',
+  '(SELECT 10 / x FROM generate_series(-1, 1) x ORDER BY x DESC LIMIT 1)',
+  'EXISTS (SELECT 10 / x FROM generate_series(0, 2) x ORDER BY 1)',
+  'EXISTS (SELECT 10 / x FROM generate_series(0, 2) x ORDER BY 1 OFFSET 1)',
+  '3 = ANY (SELECT x FROM generate_series(1, 5) x ORDER BY x DESC)',
+  'ARRAY(SELECT generate_series(1, x) FROM generate_series(1, 3) x ORDER BY 1 DESC)',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.
@@ -168,6 +190,7 @@ const context = {
   extraFloatDigits: 1,
   byteaOutput: 'hex',
   timeZone: 'UTC',
+  rowOrder: 'sorted',
 } as const
 
 const expressionOf = (sql: string): unknown =>

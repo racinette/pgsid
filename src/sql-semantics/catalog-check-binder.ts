@@ -99,6 +99,7 @@ import {
   builtinTypeComparison,
 } from '../postgres/builtins/inventory.js'
 import { builtinDefaultArguments } from '../postgres/builtins/default-arguments.js'
+import { figureColumnName } from '../query/column-names.js'
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
 import type {
   Aggregation,
@@ -3643,19 +3644,121 @@ export function bindCatalogCheck(
       type: elementType,
     }
   }
+  // ORDER BY. A bare name or a position names an output, as findTargetlistEntrySQL92 resolves
+  // them; any other key is an expression over the row, where the query has one row source to
+  // read. A key sorts by its type's default btree comparison, ascending with NULLs last unless
+  // written otherwise; descending puts NULLs first unless written otherwise.
+  const bindOrder = (
+    clause: unknown,
+    outputs: readonly { bound: Bound; name: string | null }[],
+    expressions: boolean,
+  ): RowSet['order'] | null => {
+    if (!Array.isArray(clause) || !clause.length) return null
+    const extras: EvalExpression[] = []
+    const keys: NonNullable<RowSet['order']>['keys'][number][] = []
+    for (const item of clause) {
+      const sortBy = fields(fields(item)?.['SortBy'])
+      if (!sortBy || sortBy['useOp'] !== undefined) return null
+      const direction = sortBy['sortby_dir'],
+        nulls = sortBy['sortby_nulls']
+      if (
+        !['SORTBY_DEFAULT', 'SORTBY_ASC', 'SORTBY_DESC'].includes(String(direction)) ||
+        !['SORTBY_NULLS_DEFAULT', 'SORTBY_NULLS_FIRST', 'SORTBY_NULLS_LAST'].includes(String(nulls))
+      )
+        return null
+      const descending = direction === 'SORTBY_DESC'
+      const nullsFirst =
+        nulls === 'SORTBY_NULLS_DEFAULT' ? descending : nulls === 'SORTBY_NULLS_FIRST'
+      const node = sortBy['node']
+      let cell: number | null = null
+      // A constant must be an integer naming an output's position; PostgreSQL rejects any other.
+      const constant = fields(fields(node)?.['A_Const'])
+      if (constant) {
+        const integer = fields(constant['ival'])
+        if (!integer) return null
+        const position = Number(integer['ival'] ?? 0)
+        if (!Number.isInteger(position) || position < 1 || position > outputs.length) return null
+        cell = position - 1
+      }
+      const names = strings(fields(fields(node)?.['ColumnRef'])?.['fields'])
+      if (cell === null && names?.length === 1) {
+        // An output whose name is not known might be the one named.
+        if (outputs.some((output) => output.name === null)) return null
+        const matches = outputs.flatMap((output, index) =>
+          output.name === names[0] ? [index] : [],
+        )
+        if (matches.length > 1) return null
+        if (matches.length === 1) cell = matches[0]!
+      }
+      let key: Bound
+      if (cell !== null) key = outputs[cell]!.bound
+      else {
+        if (!expressions) return null
+        // An aggregate here would make the query aggregate its rows.
+        const aggregated = aggregateOutputs([{ ResTarget: { val: node } }])
+        if (!aggregated || aggregated.calls.length) return null
+        const bound = resolvedOutput(bind(node))
+        if (!bound) return null
+        cell = outputs.length + extras.length
+        extras.push(bound.value!)
+        key = bound
+      }
+      const type = key.type!
+      const comparator = builtinTypeComparison(
+        type.startsWith('array:')
+          ? 'pg_catalog.anyarray'
+          : type.startsWith('enum:')
+            ? 'pg_catalog.anyenum'
+            : type,
+      )?.comparator
+      if (!comparator?.startsWith('function:')) return null
+      const [schema, name] = JSON.parse(
+        comparator.slice('function:'.length, comparator.indexOf('](') + 1),
+      ) as [string, string]
+      const left = rowColumn(key, type),
+        right = rowColumn(key, type)
+      const inputs = [left, right].map((column) => (column.value as { name: string }).name) as [
+        string,
+        string,
+      ]
+      const comparison = withRowScope(
+        null,
+        new Map([
+          [inputs[0], left],
+          [inputs[1], right],
+        ]),
+        () =>
+          bind({
+            FuncCall: {
+              funcname: [{ String: { sval: schema } }, { String: { sval: name } }],
+              args: inputs.map((input) => ({
+                ColumnRef: { fields: [{ String: { sval: input } }] },
+              })),
+              funcformat: 'COERCE_EXPLICIT_CALL',
+            },
+          }),
+      )
+      if (comparison.type !== 'pg_catalog.int4' || !comparison.value) return null
+      keys.push({ cell, type, descending, nullsFirst, inputs, comparison: comparison.value })
+    }
+    return { extras, keys }
+  }
   // A query whose rows the text writes out or a set-returning call yields: VALUES, or a SELECT
   // over no relation, one VALUES list or one such call, whose outputs may hold one such call, with
-  // no clause that groups, orders, limits or combines rows.
+  // no clause that groups or deduplicates rows. Each output carries the name PostgreSQL gives
+  // its column, or null where that is not known.
   const bindRowSet = (
     select: Fields,
-  ): { rows: RowSet; outputs: { node: unknown; bound: Bound }[] } | null => {
+  ): {
+    rows: RowSet
+    outputs: { node: unknown; bound: Bound; name: string | null }[]
+  } | null => {
     const shaping = [
       'distinctClause',
       'intoClause',
       'groupClause',
       'havingClause',
       'windowClause',
-      'sortClause',
       'lockingClause',
       'withClause',
     ]
@@ -3707,8 +3810,9 @@ export function bindCatalogCheck(
       }
       if (!collect(fields(select['larg'])) || !collect(fields(select['rarg']))) return null
       const arms = leaves.map((leaf) => bindRowSet(leaf))
-      if (arms.some((arm) => !arm || arm.rows.limit || arm.rows.aggregates)) return null
-      const bound = arms as { rows: RowSet; outputs: { node: unknown; bound: Bound }[] }[]
+      if (arms.some((arm) => !arm || arm.rows.limit || arm.rows.aggregates || arm.rows.order))
+        return null
+      const bound = arms as NonNullable<(typeof arms)[number]>[]
       const width = bound[0]!.outputs.length
       if (bound.some((arm) => arm.outputs.length !== width)) return null
       let current = bound[0]!.outputs.map((output) => output.bound)
@@ -3737,6 +3841,17 @@ export function bindCatalogCheck(
         }
         union.push({ ...arm.rows, targets })
       }
+      // The result's columns take the first arm's names, which ORDER BY reads.
+      const outputs = current.map((output, index) => ({
+        node: null,
+        bound: output,
+        name: bound[0]!.outputs[index]!.name,
+      }))
+      const order =
+        select['sortClause'] === undefined
+          ? undefined
+          : bindOrder(select['sortClause'], outputs, false)
+      if (order === null) return null
       return {
         rows: {
           columns: [],
@@ -3744,9 +3859,10 @@ export function bindCatalogCheck(
           filter: null,
           union,
           ...(limit ? { limit } : {}),
+          ...(order ? { order } : {}),
           targets: [],
         },
-        outputs: current.map((output) => ({ node: null, bound: output })),
+        outputs,
       }
     }
     if (select['op'] !== 'SETOP_NONE') return null
@@ -3759,15 +3875,26 @@ export function bindCatalogCheck(
       if (select['targetList'] || select['fromClause'] || select['whereClause']) return null
       const values = bindValuesRows(select['valuesLists'])
       if (!values) return null
+      const outputs = values.columns.map((column, index) => ({
+        node: null,
+        bound: column.bound,
+        name: `column${index + 1}`,
+      }))
+      const order =
+        select['sortClause'] === undefined
+          ? undefined
+          : bindOrder(select['sortClause'], outputs, false)
+      if (order === null) return null
       return {
         rows: {
           columns: columnsOf(values.columns),
           source: { kind: 'rows', rows: values.rows },
           filter: null,
           ...(limit ? { limit } : {}),
+          ...(order ? { order } : {}),
           targets: values.columns.map((column) => column.bound.value!),
         },
-        outputs: values.columns.map((column) => ({ node: null, bound: column.bound })),
+        outputs,
       }
     }
     const targets = select['targetList']
@@ -3812,7 +3939,13 @@ export function bindCatalogCheck(
         if (!subselect || subselect['lateral'] === true || !body) return null
         if (body['valuesLists'] === undefined) return null
         const values = bindRowSet(body)
-        if (!values || values.rows.filter !== null || values.rows.source.kind !== 'rows')
+        if (
+          !values ||
+          values.rows.filter !== null ||
+          values.rows.limit ||
+          values.rows.order ||
+          values.rows.source.kind !== 'rows'
+        )
           return null
         if (renamed.length > values.outputs.length) return null
         columns = values.outputs.map((output, index) => ({
@@ -3834,7 +3967,7 @@ export function bindCatalogCheck(
     const aggregated = aggregateOutputs(targets)
     if (aggregated === null) return null
     if (aggregated.calls.length) {
-      if (limit) return null
+      if (limit || select['sortClause'] !== undefined) return null
       const inner = withRowScope(alias, scoped, () => {
         let filter: EvalExpression | null = null
         if (select['whereClause'] !== undefined) {
@@ -3857,12 +3990,12 @@ export function bindCatalogCheck(
       // The outputs read the aggregates' results, and no row's column, which PostgreSQL rejects
       // outside an aggregate.
       const outputs = withRowScope(null, inner.results, () => {
-        const bound: { node: unknown; bound: Bound }[] = []
+        const bound: { node: unknown; bound: Bound; name: string | null }[] = []
         for (const target of aggregated.targets) {
           const value = fields(fields(target)?.['ResTarget'])?.['val']
           const output = resolvedOutput(bind(value))
           if (!output) return null
-          bound.push({ node: value, bound: output })
+          bound.push({ node: value, bound: output, name: null })
         }
         return bound
       })
@@ -3879,11 +4012,15 @@ export function bindCatalogCheck(
       }
     }
     return withRowScope(alias, scoped, () => {
-      const outputs: { node: unknown; bound: Bound }[] = []
+      const outputs: { node: unknown; bound: Bound; name: string | null }[] = []
       let expand: RowSet['expand']
       for (const target of targets) {
         const result = fields(fields(target)?.['ResTarget'])
         const value = result?.['val']
+        const written = typeof result?.['name'] === 'string' ? result['name'] : null
+        // A name figured from a subquery's star is not known before analysis.
+        const figured = written ?? figureColumnName(value)
+        const name = figured === '' ? null : figured
         const star = fields(value)?.['ColumnRef']
         const starFields = Array.isArray(fields(star)?.['fields'])
           ? (fields(star)!['fields'] as unknown[])
@@ -3897,7 +4034,8 @@ export function bindCatalogCheck(
           )
             return null
           if (!columns.length || scoped.size !== columns.length) return null
-          for (const column of columns) outputs.push({ node: null, bound: column.bound })
+          for (const column of columns)
+            outputs.push({ node: null, bound: column.bound, name: column.name })
           continue
         }
         // A set-returning call as a whole output expands each row; one is all this models.
@@ -3909,12 +4047,12 @@ export function bindCatalogCheck(
             column: { name: (column.value as { name: string }).name, type: rows.type },
             source: rows.source,
           }
-          outputs.push({ node: value, bound: column })
+          outputs.push({ node: value, bound: column, name })
           continue
         }
         const bound = resolvedOutput(bind(value))
         if (!bound) return null
-        outputs.push({ node: value, bound })
+        outputs.push({ node: value, bound, name })
       }
       let filter: EvalExpression | null = null
       if (select['whereClause'] !== undefined) {
@@ -3922,6 +4060,11 @@ export function bindCatalogCheck(
         if (condition.kind === 'uncertain') return null
         filter = { kind: 'check', type: 'pg_catalog.bool', expression: condition }
       }
+      const order =
+        select['sortClause'] === undefined
+          ? undefined
+          : bindOrder(select['sortClause'], outputs, true)
+      if (order === null) return null
       return {
         rows: {
           columns: columnsOf(columns),
@@ -3929,6 +4072,7 @@ export function bindCatalogCheck(
           filter,
           ...(expand ? { expand } : {}),
           ...(limit ? { limit } : {}),
+          ...(order ? { order } : {}),
           targets: outputs.map((output) => output.bound.value!),
         },
         outputs,
@@ -3949,9 +4093,9 @@ export function bindCatalogCheck(
     const bound = bindRowSet(select)
     if (!bound) return unbound()
     const { rows, outputs } = bound
-    // PostgreSQL drops an EXISTS body's outputs before planning it, with a LIMIT of a positive
-    // or NULL constant, unless they hold a set-returning call, the body aggregates or combines
-    // rows, or it has an OFFSET or another LIMIT.
+    // PostgreSQL drops an EXISTS body's outputs and ORDER BY before planning it, with a LIMIT of
+    // a positive or NULL constant, unless they hold a set-returning call, the body aggregates or
+    // combines rows, or it has an OFFSET or another LIMIT.
     if (sublink === 'exists') {
       // A LIMIT a literal writes, positive or NULL; the planner would fold a computed one first,
       // which this does not.
@@ -3964,7 +4108,7 @@ export function bindCatalogCheck(
         (rows.limit.offset === null &&
           (literal?.['isnull'] === true || (/^\d+$/u.test(digits) && BigInt(digits) > 0n)))
       const simplified = !rows.expand && !rows.aggregates && !rows.union && droppable
-      const { limit: _limit, ...unlimited } = rows
+      const { limit: _limit, order: _order, ...unlimited } = rows
       return {
         type: 'pg_catalog.bool',
         value: {

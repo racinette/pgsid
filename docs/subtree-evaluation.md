@@ -230,14 +230,24 @@ evaluated. LIMIT and OFFSET, computed once on the first fetch, pass on the rows
 after the offset until the count, and the scan fetches no more; a row before
 the offset is still computed, as the executor computes it before discarding
 it. UNION ALL appends its arms' rows in order, each column resolved to the type
-PostgreSQL resolves a set operation's columns to. The consumer stops where the executor stops: EXISTS at the
-first row, IN and ANY at the first true comparison, ALL at the first false one,
+PostgreSQL resolves a set operation's columns to. ORDER BY reads every row
+before any reaches the limit or the consumer, then sorts them by each key in
+turn with the btree comparison the key's type defaults to, ascending with NULLs
+last unless written otherwise. A key that names an output, by its name or its
+position, reads that output; any other key is computed for each row after its
+outputs. The consumer stops where the executor stops: EXISTS at the first row, IN and ANY at the first true comparison, ALL at the first false one,
 and a scalar subquery raises on a second row. A NULL comparison decides ANY or
 ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
 subquery NULL and ARRAY empty. EXISTS reads no outputs, because whether a row
-exists is its whole value; PostgreSQL drops them before running it, unless they
-hold a set-returning call, whose rows decide whether any exists, or the body
-aggregates.
+exists is its whole value; PostgreSQL drops them and the ORDER BY before running
+it, unless they hold a set-returning call, whose rows decide whether any exists,
+or the body aggregates.
+
+Rows that tie under ORDER BY keep the order they were read in. The server's sort
+need not keep them so, so where rows that tie differ and the consumer reads
+their order — ARRAY, IN, ANY and ALL, or a limit — the subtree has no one value
+and stays open. A generated expression function returns one answer, and takes
+the evaluator's order.
 
 The rows are evaluated as written. The planner may compute a subquery's
 constant parts before the first row, and so raise an error from a row the scan
@@ -247,8 +257,8 @@ plan, not of the expression, and it is not reproduced.
 ## Not evaluated
 
 **Subqueries over other rows.** A subquery that reads a relation, another
-set-returning call or another statement's name, or that groups, orders or
-deduplicates its rows, including by a set operation other than UNION ALL, has a
+set-returning call or another statement's name, or that groups or deduplicates
+its rows, including by a set operation other than UNION ALL, has a
 row set's value the evaluator does not compute, and keeps its subtree open.
 
 **Row counts of set-returning calls.** How many rows a closed set-returning

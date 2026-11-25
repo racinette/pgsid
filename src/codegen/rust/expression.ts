@@ -178,6 +178,9 @@ export function renderRustExpressionModule(
   const executionContext: CheckExecutionContext = {
     ...checks,
     clientEncoding: driverClientEncoding,
+    // An expression function returns one answer, so rows whose order SQL leaves open take the
+    // evaluator's.
+    rowOrder: 'sorted',
   }
   const group = prepareCheckRustValueGroup(
     ordered.map((analysis, index) => ({

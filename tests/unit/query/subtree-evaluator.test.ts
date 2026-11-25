@@ -84,13 +84,17 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   },
   SubLink: {
     category: 'closed',
-    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE alone, with at most one such call among its outputs, or aggregating them through aggregates whose state is not internal — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, another function, a parameter or another statement's name stays open",
+    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE, with at most one such call among its outputs or aggregating them through aggregates whose state is not internal, sorted by ORDER BY, limited by LIMIT and OFFSET, or such SELECTs joined by UNION ALL — consumed the way the executor scans a subplan; a body that groups, deduplicates or reads a relation, another function, a parameter or another statement's name stays open",
   },
   SelectStmt: {
     category: 'structural',
     why: "a closed sublink's body, or the VALUES list its FROM reads",
   },
   ResTarget: { category: 'structural', why: "one output of a closed sublink's body" },
+  SortBy: {
+    category: 'structural',
+    why: "one ORDER BY key of a closed sublink's body: an output it names, or an expression over the body's own row",
+  },
   RangeSubselect: {
     category: 'structural',
     why: "the one VALUES list a closed sublink's body reads",
@@ -133,7 +137,6 @@ const OPEN_BY_DESIGN: Record<string, string> = {
     'the source of `SET (a, b) = (SELECT …)`; the written-value map skips it and it is never dispatched as an expression',
 
   // --- what a sublink body reads beyond its own rows -------------------------
-  SortBy: 'an ORDER BY key: the evaluator does not order rows',
   RangeVar: 'a relation is context',
   JoinExpr: 'a join is a FROM',
   CommonTableExpr: 'a WITH clause inside a sublink body',
@@ -650,6 +653,32 @@ describe('evaluation protocol', () => {
     expect(await answers('SELECT (SELECT x FROM (VALUES (1), (2)) v(x) WHERE x > 1) AS r')).toEqual(
       [{ isNull: false, value: 2, type: 'pg_catalog.int4' }],
     )
+  })
+
+  it('rows that tie under ORDER BY yet differ decide nothing that reads their order', async () => {
+    // The server's sort may put such rows either way round, so a limit or ARRAY over them has
+    // no one answer; rows that tie and are the same, or a consumer that reads no order, do.
+    expect(
+      await answers('SELECT (SELECT x FROM unnest(ARRAY[2, 1]) x ORDER BY x LIMIT 1) AS g'),
+    ).toEqual([{ isNull: false, value: 1, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT (SELECT x FROM unnest(ARRAY[1.0, 1.00]) x ORDER BY x LIMIT 1) IS NULL AS g',
+      ),
+    ).toEqual([])
+    expect(
+      await answers('SELECT ARRAY(SELECT x % 2 FROM generate_series(1, 4) x ORDER BY 1) AS g'),
+    ).toEqual([{ isNull: false, value: [true, true, true, true], type: 'array:pg_catalog.int4' }])
+    expect(
+      await answers('SELECT ARRAY(SELECT x FROM unnest(ARRAY[1.0, 1.00]) x ORDER BY x) AS g'),
+    ).toEqual([])
+    // A set-returning output keeps EXISTS from dropping the sort, and it still reads no order.
+    expect(
+      await answers('SELECT EXISTS (SELECT unnest(ARRAY[1.0, 1.00]) ORDER BY 1) AS g'),
+    ).toEqual([bool(true)])
+    expect(
+      await answers('SELECT 5 IN (SELECT x FROM generate_series(1, 8) x ORDER BY x DESC) AS g'),
+    ).toEqual([bool(true)])
   })
 
   it('a sublink that raises contributes nothing', async () => {

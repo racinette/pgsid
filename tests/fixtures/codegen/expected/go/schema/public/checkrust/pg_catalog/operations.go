@@ -66435,6 +66435,293 @@ func TstzrangeSubdiffOyoc(left checkruntime.TimestamptzValue, right checkruntime
 	return rangeSubdiffInteger(rangeSubdiffTimestamptz(left), rangeSubdiffTimestamptz(right), true)
 }
 
+type RowSortPayload struct {
+	Cells   []checkruntime.ArrayElement
+	Order   []int
+	Buffer  []int
+	Ties    []int
+	Rows    int
+	Width   int
+	Run     int
+	Segment int
+	Left    int
+	Right   int
+	Output  int
+	Phase   int
+	Tie     int
+	State   int
+	Error   checkruntime.SqlError
+}
+
+func CopyRowSortPayload(value RowSortPayload) RowSortPayload {
+	return RowSortPayload{Cells: langruntime.CheckedStructs(value.Cells, checkruntime.CopyArrayElement), Order: langruntime.CheckedIndices(value.Order), Buffer: langruntime.CheckedIndices(value.Buffer), Ties: langruntime.CheckedIndices(value.Ties), Rows: langruntime.CheckedI32(value.Rows), Width: langruntime.CheckedI32(value.Width), Run: langruntime.CheckedI32(value.Run), Segment: langruntime.CheckedI32(value.Segment), Left: langruntime.CheckedI32(value.Left), Right: langruntime.CheckedI32(value.Right), Output: langruntime.CheckedI32(value.Output), Phase: langruntime.CheckedI32(value.Phase), Tie: langruntime.CheckedI32(value.Tie), State: langruntime.CheckedI32(value.State), Error: value.Error}
+}
+func RowBufferStart(width int) RowSortPayload {
+	cells := []checkruntime.ArrayElement{}
+	order := []int{}
+	buffer := []int{}
+	ties := []int{}
+	return RowSortPayload{Cells: cells, Order: order, Buffer: buffer, Ties: ties, Rows: 0, Width: width, Run: 1, Segment: 0, Left: 0, Right: 0, Output: 0, Phase: 1, Tie: 1, State: 0, Error: checkruntime.MakeSqlError(0)}
+}
+func RowBufferPush(input RowSortPayload, cell checkruntime.ArrayElement) RowSortPayload {
+	cells := input.Cells
+	langruntime.CheckedAdd(len(cells), 1)
+	cells = append(cells, checkruntime.CopyArrayElement(cell))
+	return RowSortPayload{Cells: cells, Order: input.Order, Buffer: input.Buffer, Ties: input.Ties, Rows: input.Rows, Width: input.Width, Run: input.Run, Segment: input.Segment, Left: input.Left, Right: input.Right, Output: input.Output, Phase: input.Phase, Tie: input.Tie, State: input.State, Error: input.Error}
+}
+func RowSortBegin(input RowSortPayload) RowSortPayload {
+	rows := 0
+	if input.Width > 0 {
+		rows = langruntime.CheckedI32(langruntime.CheckedSignedDivide((int(int32(len(input.Cells)))), input.Width))
+	}
+	order := []int{}
+	buffer := []int{}
+	ties := []int{}
+	index := 0
+	for index < rows {
+		position := langruntime.IndexFromI32(index, 0)
+		langruntime.CheckedAdd(len(order), 1)
+		order = append(order, langruntime.CheckedIndex(position))
+		langruntime.CheckedAdd(len(buffer), 1)
+		buffer = append(buffer, langruntime.CheckedIndex(position))
+		langruntime.CheckedAdd(len(ties), 1)
+		ties = append(ties, langruntime.CheckedIndex(0))
+		index = langruntime.CheckedI32(langruntime.CheckedSignedAdd(index, 1))
+	}
+	state := 1
+	if rows < 2 {
+		state = langruntime.CheckedI32(4)
+	}
+	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Rows: rows, Width: input.Width, Run: 1, Segment: 0, Left: 0, Right: 1, Output: 0, Phase: 1, Tie: 1, State: state, Error: input.Error}
+}
+func RowSortContinues(input *RowSortPayload) bool {
+	return input.State == 1
+}
+func rowSortMiddle(input *RowSortPayload) int {
+	value := langruntime.CheckedI64Add((int64(langruntime.CheckedI32(input.Segment))), (int64(langruntime.CheckedI32(input.Run))))
+	if value > (int64(langruntime.CheckedI32(input.Rows))) {
+		return input.Rows
+	}
+	return int(int32(value))
+}
+func rowSortEnd(input *RowSortPayload) int {
+	value := langruntime.CheckedI64Add((int64(langruntime.CheckedI32(input.Segment))), langruntime.CheckedI64Multiply(int64(2), (int64(langruntime.CheckedI32(input.Run)))))
+	if value > (int64(langruntime.CheckedI32(input.Rows))) {
+		return input.Rows
+	}
+	return int(int32(value))
+}
+func RowSortNeedsPair(input *RowSortPayload) bool {
+	if input.State != 1 {
+		return false
+	}
+	if input.Phase == 2 {
+		return input.Tie < input.Rows
+	}
+	return input.Left < rowSortMiddle(input) && input.Right < rowSortEnd(input)
+}
+func RowSortCell(input *RowSortPayload, column int, right bool) checkruntime.ArrayElement {
+	row := input.Left
+	if right {
+		row = langruntime.CheckedI32(input.Right)
+	}
+	if input.Phase == 2 {
+		row = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(input.Tie, 1))
+		if right {
+			row = langruntime.CheckedI32(input.Tie)
+		}
+	}
+	rowIndex := langruntime.IndexFromI32(row, len(input.Order))
+	if rowIndex >= len(input.Order) || column < 0 || column >= input.Width {
+		return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}
+	}
+	offset := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(input.Order[rowIndex]))), input.Width), column)
+	position := langruntime.IndexFromI32(offset, len(input.Cells))
+	if position >= len(input.Cells) {
+		return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}
+	}
+	return checkruntime.CopyArrayElement(input.Cells[position])
+}
+func RowSortNullPair(left checkruntime.ArrayElement, right checkruntime.ArrayElement, nullsFirst bool) checkruntime.Int4Value {
+	compared := checkruntime.ArrayComparisonPair(left, right, false)
+	if nullsFirst {
+		if compared.Kind == checkruntime.Int4ValueValue {
+			value := langruntime.CheckedI32(compared.Value)
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedSubtract(0, value)}
+		}
+	}
+	return compared
+}
+func RowSortReverse(input checkruntime.Int4Value) checkruntime.Int4Value {
+	if input.Kind == checkruntime.Int4ValueValue {
+		value := langruntime.CheckedI32(input.Value)
+		if value > 0 {
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}
+		}
+		if value < 0 {
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 1}
+		}
+	}
+	return input
+}
+func RowSortEqual(input checkruntime.Int4Value) bool {
+	return input == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 0})
+}
+func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value) RowSortPayload {
+	state := input.State
+	error := input.Error
+	run := input.Run
+	segment := input.Segment
+	left := input.Left
+	right := input.Right
+	output := input.Output
+	phase := input.Phase
+	tie := input.Tie
+	middle := rowSortMiddle(&input)
+	end := rowSortEnd(&input)
+	required := RowSortNeedsPair(&input)
+	order := input.Order
+	buffer := input.Buffer
+	ties := input.Ties
+	if state == 1 {
+		comparison := 0
+		if required {
+			if compared.Kind == checkruntime.Int4ValueError {
+				failed := compared.Error
+				state = langruntime.CheckedI32(langruntime.CheckedSignedNegate(2))
+				error = failed
+			}
+			if compared == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueUnknown}) {
+				state = langruntime.CheckedI32(3)
+			}
+			if compared == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueUnimplemented}) || compared == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}) {
+				state = langruntime.CheckedI32(5)
+			}
+			if compared.Kind == checkruntime.Int4ValueValue {
+				value := langruntime.CheckedI32(compared.Value)
+				comparison = langruntime.CheckedI32(value)
+			}
+		}
+		if state == 1 {
+			if phase == 2 {
+				position := langruntime.IndexFromI32(tie, len(ties))
+				if comparison == 0 {
+					ties[position] = langruntime.CheckedIndex(1)
+				}
+				tie = langruntime.CheckedI32(langruntime.CheckedSignedAdd(tie, 1))
+				if tie >= input.Rows {
+					state = langruntime.CheckedI32(4)
+				}
+			} else {
+				chosen := left
+				if left >= middle || (right < end && comparison > 0) {
+					chosen = langruntime.CheckedI32(right)
+					right = langruntime.CheckedI32(langruntime.CheckedSignedAdd(right, 1))
+				} else {
+					left = langruntime.CheckedI32(langruntime.CheckedSignedAdd(left, 1))
+				}
+				destination := langruntime.IndexFromI32(output, len(buffer))
+				origin := langruntime.IndexFromI32(chosen, len(order))
+				buffer[destination] = langruntime.CheckedIndex(order[origin])
+				output = langruntime.CheckedI32(langruntime.CheckedSignedAdd(output, 1))
+				if output >= end {
+					segment = langruntime.CheckedI32(end)
+					left = langruntime.CheckedI32(segment)
+					next := langruntime.CheckedI64Add((int64(langruntime.CheckedI32(segment))), (int64(langruntime.CheckedI32(run))))
+					right = langruntime.CheckedI32(input.Rows)
+					if next < (int64(langruntime.CheckedI32(input.Rows))) {
+						right = langruntime.CheckedI32(int(int32(next)))
+					}
+					if segment >= input.Rows {
+						nextRun := langruntime.CheckedI64Multiply(int64(2), (int64(langruntime.CheckedI32(run))))
+						run = langruntime.CheckedI32(input.Rows)
+						if nextRun < (int64(langruntime.CheckedI32(input.Rows))) {
+							run = langruntime.CheckedI32(int(int32(nextRun)))
+						}
+						segment = langruntime.CheckedI32(0)
+						left = langruntime.CheckedI32(0)
+						right = langruntime.CheckedI32(run)
+						output = langruntime.CheckedI32(0)
+						if run >= input.Rows {
+							phase = langruntime.CheckedI32(2)
+						}
+						return RowSortPayload{Cells: input.Cells, Order: buffer, Buffer: order, Ties: ties, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
+					}
+				}
+			}
+		}
+	}
+	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
+}
+func RowSortStatus(input *RowSortPayload) checkruntime.Int4Value {
+	if input.State == langruntime.CheckedSignedNegate(2) {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: input.Error}
+	}
+	if input.State == 3 {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueUnknown}
+	}
+	if input.State == 5 {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueUnimplemented}
+	}
+	return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 0}
+}
+func RowSortedMore(running checkruntime.CheckOutcome, position checkruntime.Int4Value, input *RowSortPayload) bool {
+	if running != (checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeTrue}) || input.State != 4 {
+		return false
+	}
+	if position.Kind == checkruntime.Int4ValueValue {
+		index := langruntime.CheckedI32(position.Value)
+		return index >= 0 && index < input.Rows
+	}
+	return false
+}
+func RowSortedCell(input *RowSortPayload, position checkruntime.Int4Value, column int) checkruntime.ArrayElement {
+	if position.Kind == checkruntime.Int4ValueValue {
+		index := langruntime.CheckedI32(position.Value)
+		rowIndex := langruntime.IndexFromI32(index, len(input.Order))
+		if rowIndex < len(input.Order) && column >= 0 && column < input.Width {
+			offset := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(input.Order[rowIndex]))), input.Width), column)
+			cell := langruntime.IndexFromI32(offset, len(input.Cells))
+			if cell < len(input.Cells) {
+				return checkruntime.CopyArrayElement(input.Cells[cell])
+			}
+		}
+	}
+	return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}
+}
+func RowSortedTie(input *RowSortPayload, position checkruntime.Int4Value) bool {
+	if position.Kind == checkruntime.Int4ValueValue {
+		index := langruntime.CheckedI32(position.Value)
+		rowIndex := langruntime.IndexFromI32(index, len(input.Ties))
+		if rowIndex < len(input.Ties) {
+			return input.Ties[rowIndex] == 1
+		}
+	}
+	return false
+}
+func RowSortAmbiguous(input *RowSortPayload, columns int) bool {
+	index := 1
+	for index < input.Rows {
+		rowIndex := langruntime.IndexFromI32(index, 0)
+		before := langruntime.IndexFromI32(langruntime.CheckedSignedSubtract(index, 1), 0)
+		if input.Ties[rowIndex] == 1 {
+			column := 0
+			for column < columns {
+				previous := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(input.Order[before]))), input.Width), column)
+				current := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply((int(int32(input.Order[rowIndex]))), input.Width), column)
+				first := langruntime.IndexFromI32(previous, 0)
+				second := langruntime.IndexFromI32(current, 0)
+				if arraySortSameElement(checkruntime.CopyArrayElement(input.Cells[first]), checkruntime.CopyArrayElement(input.Cells[second])) == false {
+					return true
+				}
+				column = langruntime.CheckedI32(langruntime.CheckedSignedAdd(column, 1))
+			}
+		}
+		index = langruntime.CheckedI32(langruntime.CheckedSignedAdd(index, 1))
+	}
+	return false
+}
+
 const seriesInvalidParameter = 3452619
 
 func SeriesInt4Start(start checkruntime.Int4Value, finish checkruntime.Int4Value, step checkruntime.Int4Value) checkruntime.Int4Value {

@@ -432,6 +432,21 @@ export type RowSet = {
   limit?: { offset: EvalExpression | null; count: EvalExpression | null }
   // UNION ALL: the rows of each arm in turn, whose targets yield this set's rows.
   union?: readonly RowSet[]
+  // ORDER BY: every row is read before any reaches the limit or the consumer, sorted by each key
+  // in turn. A key reads one of the row's cells: its targets, then the extra values computed
+  // after them for keys no target yields. Two rows' keys are compared by reading them as the
+  // two inputs of the key type's btree comparison.
+  order?: {
+    extras: readonly EvalExpression[]
+    keys: readonly {
+      cell: number
+      type: ScalarType
+      descending: boolean
+      nullsFirst: boolean
+      inputs: readonly [string, string]
+      comparison: EvalExpression
+    }[]
+  }
   targets: readonly EvalExpression[]
 }
 

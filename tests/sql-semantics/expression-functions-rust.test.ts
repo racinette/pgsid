@@ -77,6 +77,8 @@ const expressions: Record<string, string> = {
   Ranged: '@n::integer IN (SELECT generate_series(1, @m::integer))',
   Doubles: 'ARRAY(SELECT x * 2 FROM unnest(@items::integer[]) x WHERE x IS NOT NULL)',
   Totaled: '(SELECT sum(x) FROM unnest(@items::integer[]) x)',
+  // Rows that tie under ORDER BY yet differ take the evaluator's order, which keeps them as read.
+  Sorted: 'ARRAY(SELECT x FROM unnest(@items::integer[]) x ORDER BY x % 2)',
   Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
 }
@@ -190,6 +192,7 @@ const cases: [string, Parameter[]][] = [
   ['Doubles', ['{}']],
   ['Totaled', ['{1,NULL,3}']],
   ['Totaled', ['{}']],
+  ['Sorted', ['{3,1,2,4}']],
   ['Coded', [{ rust: 'Some(db::public::Tagged { code: Some("abcd".to_owned()), n: Some(1) })' }]],
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
@@ -390,7 +393,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 81 15 1')
+    expect(result.stdout).toContain('outcomes 82 15 1')
   },
   1_000_000,
 )

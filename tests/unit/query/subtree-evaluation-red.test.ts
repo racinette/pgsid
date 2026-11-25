@@ -1193,18 +1193,19 @@ describe('sublink free body clauses', () => {
     ).toBe(true)
   })
 
-  it('DISTINCT and ORDER BY bodies claim nothing', async () => {
+  it('a DISTINCT body claims nothing; an ORDER BY body without ties is decided', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT DISTINCT 1) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
     ).toBe(false)
+    // The sorted series has no two rows that tie, so its order is the server's too.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT generate_series(1,3) ORDER BY 1)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('an ORDER BY on the set operation claims nothing', async () => {

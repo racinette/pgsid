@@ -935,6 +935,10 @@ export type CheckExecutionContext = {
   trigonometry?: 'fdlibm'
   mathLibrary?: 'musl'
   arrayNulls?: boolean
+  // Rows whose order SQL leaves open, such as rows that tie under ORDER BY, follow the order the
+  // evaluator sorts them in. The server's plan may order them otherwise, so where this is not
+  // declared a result that depends on that order is not known.
+  rowOrder?: 'sorted'
   quoteAllIdentifiers?: boolean
   byteaOutput?: 'hex' | 'escape'
   timeZone?: string
@@ -10179,6 +10183,7 @@ export function emitCheckRustEvaluator(
         ...set.columns.map((column) => column.name),
         ...(set.expand ? [set.expand.column.name] : []),
         ...(set.union ?? []).flatMap(bound),
+        ...(set.order?.keys.flatMap((key) => key.inputs) ?? []),
       ]
       const scoped = [...bound(node.rows), ...(node.combine?.inputs ?? [])].map((name) =>
         JSON.stringify([name, false]),
@@ -10213,32 +10218,64 @@ export function emitCheckRustEvaluator(
         )
         limit = { offset: offsetValue, count: countValue, position }
       }
-      // What a row that passes the filter does: compute the targets, then feed the consumer.
+      // How many values each row of a set yields: a union's arms all yield as many.
+      const outputWidth = (set: RowSet): number =>
+        set.union ? outputWidth(set.union[0]!) : set.targets.length
+      // A sorted set holds every row, its targets and then its keys' extra values, until the
+      // scan ends.
+      const order = node.rows.order
+      const sorter = order ? fresh('sublink_sort') : null
+      const cellTypes: string[] = []
+      if (sorter) {
+        const empty = fresh('sublink_sort_empty')
+        bindings.push(
+          `let ${empty} = row_buffer_start(${outputWidth(node.rows) + order!.extras.length});`,
+          `let mut ${sorter}: RowSortPayload = ${empty};`,
+        )
+      }
+      const hold = (lines: string[], values: readonly { name: string; type: string }[]): void => {
+        values.forEach((value, index) => {
+          if (arrayElementFamily(value.type as ArrayElementType) === null)
+            throw new UnsupportedCheckRustExpression('Missing row cell carrier: ' + value.type)
+          if (cellTypes[index] === undefined) cellTypes[index] = value.type
+          else if (cellTypes[index] !== value.type)
+            throw new UnsupportedCheckRustExpression('Row cell type mismatch')
+          const cell = fresh('sublink_held')
+          lines.push(
+            `let ${cell} = array_element_from_${rustValuePrefix(rustType(value.type))}(${ownedOperand(value)});`,
+            `${sorter} = row_buffer_push(${sorter}, ${cell});`,
+          )
+        })
+      }
+      // Below a limit, a row past the offset reaches the consumer, and the scan ends once the rows
+      // reaching it make the count.
+      const deliver = (lines: string[], targets: readonly { name: string; type: string }[]) => {
+        if (!limit) return consumeRow(lines, targets)
+        const row: string[] = []
+        consumeRow(row, targets)
+        lines.push(
+          `${limit.position} = limit_position_next(${limit.position});`,
+          `if limit_reached(${limit.position}, ${limit.offset}, ${limit.count}) {`,
+          `    ${scanning} = ${stopped};`,
+          '};',
+          `if limit_passes(${limit.position}, ${limit.offset}) {`,
+          ...indent(row),
+          '};',
+        )
+      }
+      // What a row that passes the filter does: compute the targets, then feed the consumer, or
+      // hold them with the keys' extra values for the sort.
       const consume = (set: RowSet): Step[] => {
         const steps: Step[] = []
         const targets: { name: string; type: string }[] = []
-        for (const target of set.targets)
+        const extras = set === node.rows ? (order?.extras ?? []) : []
+        for (const target of [...set.targets, ...extras])
           steps.push((lines) => {
             const value = emitScalar(target, lines, used)
             targets.push(value)
             stopOn(value, lines)
           })
-        steps.push((lines) => {
-          // Below a limit, a row past the offset reaches the consumer, and the scan ends once
-          // the rows reaching it make the count.
-          if (!limit) return consumeRow(lines, targets)
-          const row: string[] = []
-          consumeRow(row, targets)
-          lines.push(
-            `${limit.position} = limit_position_next(${limit.position});`,
-            `if limit_reached(${limit.position}, ${limit.offset}, ${limit.count}) {`,
-            `    ${scanning} = ${stopped};`,
-            '};',
-            `if limit_passes(${limit.position}, ${limit.offset}) {`,
-            ...indent(row),
-            '};',
-          )
-        })
+        steps.push((lines) => (sorter ? hold(lines, targets) : deliver(lines, targets)))
         return steps
       }
       const consumeRow = (
@@ -10517,8 +10554,106 @@ export function emitCheckRustEvaluator(
           bindings.push(...lines)
         }
       }
+      // The held rows sorted, each comparison computed key by key until one orders the two rows,
+      // then fed to the consumer in that order.
+      const sortRows = (): void => {
+        const keys = order!.keys
+        const width = outputWidth(node.rows)
+        if (cellTypes.length !== width + order!.extras.length)
+          throw new UnsupportedCheckRustExpression('Missing sorted row cells')
+        const zero = fresh('sublink_sort_zero'),
+          compared = fresh('sublink_sort_compared')
+        const chain = (index: number): string[] => {
+          const key = keys[index]!
+          if (cellTypes[key.cell] !== key.type)
+            throw new UnsupportedCheckRustExpression('Sort key type mismatch')
+          const left = fresh('sublink_sort_left'),
+            right = fresh('sublink_sort_right'),
+            pair = fresh('sublink_sort_pair'),
+            outcome = fresh('sublink_sort_key')
+          const leftValue = fresh('sublink_sort_left_value'),
+            rightValue = fresh('sublink_sort_right_value')
+          const prefix = rustValuePrefix(rustType(key.type))
+          const scalar = [
+            `let ${leftValue} = array_element_to_${prefix}(${left});`,
+            `let ${rightValue} = array_element_to_${prefix}(${right});`,
+          ]
+          bindLocal(key.inputs[0], { name: leftValue, type: key.type })
+          bindLocal(key.inputs[1], { name: rightValue, type: key.type })
+          const value = emitScalar(key.comparison, scalar, used)
+          if (value.type !== 'pg_catalog.int4')
+            throw new UnsupportedCheckRustExpression('Sort comparison must return int4')
+          scalar.push(
+            `${outcome} = ${key.descending ? `row_sort_reverse(${value.name})` : value.name};`,
+          )
+          return [
+            `let ${left} = row_sort_cell(&${sorter}, ${key.cell}, false);`,
+            `let ${right} = row_sort_cell(&${sorter}, ${key.cell}, true);`,
+            `let ${pair} = row_sort_null_pair(${left}.clone(), ${right}.clone(), ${key.nullsFirst});`,
+            `let mut ${outcome}: Int4Value = ${pair};`,
+            `if array_pair_requires_scalar(${pair}) {`,
+            ...indent(scalar),
+            '};',
+            `${compared} = ${outcome};`,
+            ...(index + 1 < keys.length
+              ? [`if row_sort_equal(${compared}) {`, ...indent(chain(index + 1)), '};']
+              : []),
+          ]
+        }
+        const lines = [
+          `${sorter} = row_sort_begin(${sorter});`,
+          `let ${zero} = make_int4_value(0);`,
+          `while row_sort_continues(&${sorter}) {`,
+          `    let mut ${compared}: Int4Value = ${zero};`,
+          `    if row_sort_needs_pair(&${sorter}) {`,
+          ...indent(indent(chain(0))),
+          '    };',
+          `    ${sorter} = row_sort_step(${sorter}, ${compared});`,
+          '}',
+        ]
+        const status = fresh('sublink_sort_status')
+        lines.push(`let ${status} = row_sort_status(&${sorter});`)
+        stopOn({ name: status, type: 'pg_catalog.int4' }, lines)
+        // Rows that tie yet differ reach a consumer that reads their order in the order this
+        // sort leaves them, which the server's need not match.
+        const orderSensitive =
+          node.sublink === 'array' ||
+          node.sublink === 'any' ||
+          node.sublink === 'all' ||
+          !!node.rows.limit
+        if (executionContext.rowOrder !== 'sorted' && orderSensitive)
+          lines.push(
+            `if row_sort_ambiguous(&${sorter}, ${width}) {`,
+            `    ${result} = ${prefix}_unknown();`,
+            ...stopAll('    '),
+            '};',
+          )
+        const position = fresh('sublink_sorted_position')
+        const body: string[] = []
+        // EXISTS reads only that a row arrives.
+        const read = node.sublink === 'exists' ? 0 : width
+        const values = cellTypes.slice(0, read).map((type, index) => {
+          const cell = fresh('sublink_sorted_cell'),
+            value = fresh('sublink_sorted_value')
+          body.push(
+            `let ${cell} = row_sorted_cell(&${sorter}, ${position}, ${index});`,
+            `let ${value} = array_element_to_${rustValuePrefix(rustType(type))}(${cell});`,
+          )
+          return { name: value, type }
+        })
+        deliver(body, values)
+        lines.push(
+          `let mut ${position}: Int4Value = ${zero};`,
+          `while row_sorted_more(${scanning}, ${position}, &${sorter}) {`,
+          ...indent(body),
+          `    ${position} = array_text_next_index(${position});`,
+          '}',
+        )
+        bindings.push(`if case_guard_takes(${scanning}) {`, ...indent(lines), '};')
+      }
       try {
         scan(node.rows)
+        if (sorter) sortRows()
         if (aggregates.length)
           bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(finish())), '};')
       } finally {
