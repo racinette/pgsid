@@ -169,3 +169,63 @@ pub fn row_index_more(running: CheckOutcome, index: Int4Value, count: Int4Value)
     };
     false
 }
+
+const LIMIT_INVALID_OFFSET: u32 = 3452613;
+const LIMIT_INVALID_COUNT: u32 = 3452612;
+
+// recompute_limits: a NULL offset is none, and a negative one fails.
+pub fn limit_offset_value(offset: Int8Value) -> Int8Value {
+    if offset == Int8Value::Null {
+        return Int8Value::Value(0i64);
+    };
+    if let Int8Value::Value(rows) = offset {
+        if rows < 0i64 {
+            return Int8Value::Error(make_sql_error(LIMIT_INVALID_OFFSET));
+        };
+    };
+    offset
+}
+
+// A NULL count is no limit, and a negative one fails.
+pub fn limit_count_value(count: Int8Value) -> Int8Value {
+    if let Int8Value::Value(rows) = count {
+        if rows < 0i64 {
+            return Int8Value::Error(make_sql_error(LIMIT_INVALID_COUNT));
+        };
+    };
+    count
+}
+
+// Whether the scan below a limit has fetched every row the limit passes on: a count of zero
+// fetches none, and the scan stops once the rows past the offset reach the count.
+pub fn limit_reached(position: Int8Value, offset: Int8Value, count: Int8Value) -> bool {
+    if let Int8Value::Value(rows) = count {
+        if rows == 0i64 {
+            return true;
+        };
+        if let Int8Value::Value(fetched) = position {
+            if let Int8Value::Value(skipped) = offset {
+                return fetched - skipped >= rows;
+            };
+        };
+    };
+    false
+}
+
+// The count of rows fetched once another is.
+pub fn limit_position_next(position: Int8Value) -> Int8Value {
+    if let Int8Value::Value(fetched) = position {
+        return Int8Value::Value(fetched + 1i64);
+    };
+    position
+}
+
+// Whether the row just fetched lies past the offset.
+pub fn limit_passes(position: Int8Value, offset: Int8Value) -> bool {
+    if let Int8Value::Value(fetched) = position {
+        if let Int8Value::Value(skipped) = offset {
+            return fetched > skipped;
+        };
+    };
+    false
+}

@@ -66640,6 +66640,64 @@ func RowIndexMore(running checkruntime.CheckOutcome, index checkruntime.Int4Valu
 	return false
 }
 
+const limitInvalidOffset = 3452613
+const limitInvalidCount = 3452612
+
+func LimitOffsetValue(offset checkruntime.Int8Value) checkruntime.Int8Value {
+	if offset == (checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}) {
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: int64(0)}
+	}
+	if offset.Kind == checkruntime.Int8ValueValue {
+		rows := offset.Value
+		if rows < int64(0) {
+			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: checkruntime.MakeSqlError(limitInvalidOffset)}
+		}
+	}
+	return offset
+}
+func LimitCountValue(count checkruntime.Int8Value) checkruntime.Int8Value {
+	if count.Kind == checkruntime.Int8ValueValue {
+		rows := count.Value
+		if rows < int64(0) {
+			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: checkruntime.MakeSqlError(limitInvalidCount)}
+		}
+	}
+	return count
+}
+func LimitReached(position checkruntime.Int8Value, offset checkruntime.Int8Value, count checkruntime.Int8Value) bool {
+	if count.Kind == checkruntime.Int8ValueValue {
+		rows := count.Value
+		if rows == int64(0) {
+			return true
+		}
+		if position.Kind == checkruntime.Int8ValueValue {
+			fetched := position.Value
+			if offset.Kind == checkruntime.Int8ValueValue {
+				skipped := offset.Value
+				return langruntime.CheckedI64Subtract(fetched, skipped) >= rows
+			}
+		}
+	}
+	return false
+}
+func LimitPositionNext(position checkruntime.Int8Value) checkruntime.Int8Value {
+	if position.Kind == checkruntime.Int8ValueValue {
+		fetched := position.Value
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: langruntime.CheckedI64Add(fetched, int64(1))}
+	}
+	return position
+}
+func LimitPasses(position checkruntime.Int8Value, offset checkruntime.Int8Value) bool {
+	if position.Kind == checkruntime.Int8ValueValue {
+		fetched := position.Value
+		if offset.Kind == checkruntime.Int8ValueValue {
+			skipped := offset.Value
+			return fetched > skipped
+		}
+	}
+	return false
+}
+
 const scalarInputInvalid = 3484946
 const scalarInputRange = 3452547
 

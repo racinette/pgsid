@@ -3653,15 +3653,31 @@ export function bindCatalogCheck(
       'havingClause',
       'windowClause',
       'sortClause',
-      'limitOffset',
-      'limitCount',
       'lockingClause',
       'withClause',
     ]
     if (shaping.some((key) => select[key] !== undefined) || select['groupDistinct'] === true)
       return null
-    if (select['op'] !== 'SETOP_NONE' || select['limitOption'] !== 'LIMIT_OPTION_DEFAULT')
+    if (
+      select['op'] !== 'SETOP_NONE' ||
+      (select['limitOption'] !== 'LIMIT_OPTION_DEFAULT' &&
+        select['limitOption'] !== 'LIMIT_OPTION_COUNT')
+    )
       return null
+    // LIMIT and OFFSET, as the int8 counts PostgreSQL coerces them to.
+    let limit: RowSet['limit']
+    if (select['limitOffset'] !== undefined || select['limitCount'] !== undefined) {
+      const count = (node: unknown): EvalExpression | null | undefined => {
+        if (node === undefined) return null
+        const bound = bind(node)
+        if (bound.unknownField) return undefined
+        return coerceBound(bound, 'pg_catalog.int8', node) ?? undefined
+      }
+      const offset = count(select['limitOffset']),
+        rows = count(select['limitCount'])
+      if (offset === undefined || rows === undefined) return null
+      limit = { offset, count: rows }
+    }
     const columnsOf = (columns: readonly { bound: Bound }[]) =>
       columns.map((column) => ({
         name: (column.bound.value as { name: string }).name,
@@ -3676,6 +3692,7 @@ export function bindCatalogCheck(
           columns: columnsOf(values.columns),
           source: { kind: 'rows', rows: values.rows },
           filter: null,
+          ...(limit ? { limit } : {}),
           targets: values.columns.map((column) => column.bound.value!),
         },
         outputs: values.columns.map((column) => ({ node: null, bound: column.bound })),
@@ -3745,6 +3762,7 @@ export function bindCatalogCheck(
     const aggregated = aggregateOutputs(targets)
     if (aggregated === null) return null
     if (aggregated.calls.length) {
+      if (limit) return null
       const inner = withRowScope(alias, scoped, () => {
         let filter: EvalExpression | null = null
         if (select['whereClause'] !== undefined) {
@@ -3838,6 +3856,7 @@ export function bindCatalogCheck(
           source,
           filter,
           ...(expand ? { expand } : {}),
+          ...(limit ? { limit } : {}),
           targets: outputs.map((output) => output.bound.value!),
         },
         outputs,
@@ -3858,18 +3877,32 @@ export function bindCatalogCheck(
     const bound = bindRowSet(select)
     if (!bound) return unbound()
     const { rows, outputs } = bound
-    // PostgreSQL drops an EXISTS body's outputs before planning it, unless they hold a
-    // set-returning call or the body aggregates.
-    if (sublink === 'exists')
+    // PostgreSQL drops an EXISTS body's outputs before planning it, with a LIMIT of a positive
+    // or NULL constant, unless they hold a set-returning call, the body aggregates, or it has an
+    // OFFSET or another LIMIT.
+    if (sublink === 'exists') {
+      // A LIMIT a literal writes, positive or NULL; the planner would fold a computed one first,
+      // which this does not.
+      const literal = fields(fields(select['limitCount'])?.['A_Const'])
+      const digits = String(
+        fields(literal?.['ival'])?.['ival'] ?? fields(literal?.['fval'])?.['fval'] ?? '',
+      )
+      const droppable =
+        !rows.limit ||
+        (rows.limit.offset === null &&
+          (literal?.['isnull'] === true || (/^\d+$/u.test(digits) && BigInt(digits) > 0n)))
+      const simplified = !rows.expand && !rows.aggregates && droppable
+      const { limit: _limit, ...unlimited } = rows
       return {
         type: 'pg_catalog.bool',
         value: {
           kind: 'sublink',
           type: 'pg_catalog.bool',
           sublink,
-          rows: rows.expand || rows.aggregates ? rows : { ...rows, targets: [] },
+          rows: simplified ? { ...unlimited, targets: [] } : rows,
         },
       }
+    }
     // Every other form reads exactly one column, which PostgreSQL requires of it.
     if (outputs.length !== 1) return unbound()
     const output = outputs[0]!.bound

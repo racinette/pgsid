@@ -129,6 +129,21 @@ const expressions = [
   'EXISTS (SELECT count(*) FROM generate_series(1, 0))',
   '(SELECT sum(10 / x) FROM generate_series(-1, 1) x)',
   '(SELECT max(x::float8) FROM generate_series(1, 3) x)',
+  // LIMIT and OFFSET over rows in a fixed order, which stop the scan at the count.
+  'ARRAY(SELECT generate_series(1, 10000000000) LIMIT 3)',
+  'ARRAY(SELECT x FROM generate_series(1, 5) x OFFSET 2)',
+  'ARRAY(SELECT x FROM generate_series(1, 5) x LIMIT 2 OFFSET 1)',
+  '(SELECT x FROM generate_series(1, 5) x LIMIT 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 5) x LIMIT 0)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x LIMIT NULL)',
+  'ARRAY(SELECT 1 LIMIT -1)',
+  'ARRAY(SELECT 1 OFFSET -1)',
+  'EXISTS (SELECT 1 / 0 LIMIT 1)',
+  'EXISTS (SELECT x FROM generate_series(1, 3) x OFFSET 5)',
+  '2 IN (SELECT x FROM generate_series(1, 5) x LIMIT 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x WHERE 6 / (x - 2) > 0 LIMIT 1)',
+  'ARRAY(SELECT 10 / (x - 1) FROM generate_series(1, 3) x OFFSET 1)',
+  'ARRAY(VALUES (1), (2), (3) LIMIT 2)',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.

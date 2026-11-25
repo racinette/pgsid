@@ -428,6 +428,8 @@ export type RowSet = {
   // Aggregates over the rows that pass the filter: the query then yields one row, whose targets
   // read the aggregates' results as these inputs.
   aggregates?: readonly Aggregation[]
+  // LIMIT and OFFSET as int8 counts, NULL for none, applied to the rows the targets yield.
+  limit?: { offset: EvalExpression | null; count: EvalExpression | null }
   targets: readonly EvalExpression[]
 }
 

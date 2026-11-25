@@ -10096,6 +10096,7 @@ export function emitCheckRustEvaluator(
       const fromGuard = prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`
       const result = fresh('sublink_result'),
         running = fresh('sublink_running'),
+        scanning = fresh('sublink_scanning'),
         flag = fresh('sublink_flag')
       const stopped = fresh('sublink_stopped'),
         proceeds = fresh('sublink_proceeds')
@@ -10113,8 +10114,21 @@ export function emitCheckRustEvaluator(
         `let ${yes} = make_bool_value(true);`,
         `let ${proceeds} = check_from_bool(${yes});`,
         `let mut ${result}: ${kind} = ${initial};`,
-        `let mut ${running}: CheckOutcome = ${proceeds};`,
+        // Whether the scan fetches another row: the consumer stopping, an error or a limit
+        // reached ends it, though only the first two decide the result.
+        `let mut ${scanning}: CheckOutcome = ${proceeds};`,
       )
+      // Whether the consumer still decides the result, read only by the forms that finish one.
+      const finishes =
+        node.sublink === 'any' ||
+        node.sublink === 'all' ||
+        node.sublink === 'array' ||
+        (node.rows.aggregates?.length ?? 0) > 0
+      if (finishes) bindings.push(`let mut ${running}: CheckOutcome = ${proceeds};`)
+      const stopAll = (indentation: string): string[] => [
+        ...(finishes ? [`${indentation}${running} = ${stopped};`] : []),
+        `${indentation}${scanning} = ${stopped};`,
+      ]
       // A second row for EXPR, a NULL comparison for ANY and ALL.
       if (node.sublink !== 'exists' && node.sublink !== 'array')
         bindings.push(`let mut ${flag}: CheckOutcome = ${stopped};`)
@@ -10137,7 +10151,7 @@ export function emitCheckRustEvaluator(
         steps[0]!(lines)
         const rest = nest(steps.slice(1))
         return rest.length
-          ? [...lines, `if case_guard_takes(${running}) {`, ...indent(rest), '};']
+          ? [...lines, `if case_guard_takes(${scanning}) {`, ...indent(rest), '};']
           : lines
       }
       const stopOn = (value: { name: string; type: string }, lines: string[]): void => {
@@ -10148,7 +10162,7 @@ export function emitCheckRustEvaluator(
           `let ${status} = check_from_bool(${nullness});`,
           `if case_guard_stops(${status}) {`,
           `    ${result} = ${fromGuard}(${status});`,
-          `    ${running} = ${stopped};`,
+          ...stopAll('    '),
           '};',
         )
       }
@@ -10168,6 +10182,33 @@ export function emitCheckRustEvaluator(
       const outerInputs = scoped.map((key) => localInputs.get(key))
       const outerValidity = arrayValidityScope
       arrayValidityScope = null
+      // LIMIT and OFFSET, computed once on the first fetch, offset first, as recompute_limits does.
+      let limit: { offset: string; count: string; position: string } | null = null
+      if (node.rows.limit) {
+        const position = fresh('sublink_position')
+        const offset = node.rows.limit.offset
+          ? emitScalar(node.rows.limit.offset, bindings, used)
+          : null
+        const offsetValue = fresh('sublink_offset')
+        if (offset) bindings.push(`let ${offsetValue} = limit_offset_value(${offset.name});`)
+        else bindings.push(`let ${offsetValue} = make_int8_value(0i64);`)
+        stopOn({ name: offsetValue, type: 'pg_catalog.int8' }, bindings)
+        const count = node.rows.limit.count
+          ? emitScalar(node.rows.limit.count, bindings, used)
+          : null
+        const countValue = fresh('sublink_count_limit')
+        if (count) bindings.push(`let ${countValue} = limit_count_value(${count.name});`)
+        else bindings.push(`let ${countValue} = int8_null();`)
+        stopOn({ name: countValue, type: 'pg_catalog.int8' }, bindings)
+        bindings.push(
+          `let ${position}_start = make_int8_value(0i64);`,
+          `let mut ${position}: Int8Value = ${position}_start;`,
+          `if limit_reached(${position}, ${offsetValue}, ${countValue}) {`,
+          `    ${scanning} = ${stopped};`,
+          '};',
+        )
+        limit = { offset: offsetValue, count: countValue, position }
+      }
       // What a row that passes the filter does: compute the targets, then feed the consumer.
       const consume = (): Step[] => {
         const steps: Step[] = []
@@ -10179,8 +10220,30 @@ export function emitCheckRustEvaluator(
             stopOn(value, lines)
           })
         steps.push((lines) => {
+          // Below a limit, a row past the offset reaches the consumer, and the scan ends once
+          // the rows reaching it make the count.
+          if (!limit) return consumeRow(lines, targets)
+          const row: string[] = []
+          consumeRow(row, targets)
+          lines.push(
+            `${limit.position} = limit_position_next(${limit.position});`,
+            `if limit_reached(${limit.position}, ${limit.offset}, ${limit.count}) {`,
+            `    ${scanning} = ${stopped};`,
+            '};',
+            `if limit_passes(${limit.position}, ${limit.offset}) {`,
+            ...indent(row),
+            '};',
+          )
+        })
+        return steps
+      }
+      const consumeRow = (
+        lines: string[],
+        targets: readonly { name: string; type: string }[],
+      ): void => {
+        {
           if (node.sublink === 'exists') {
-            lines.push(`${result} = make_bool_value(true);`, `${running} = ${stopped};`)
+            lines.push(`${result} = make_bool_value(true);`, ...stopAll(''))
             return
           }
           const value = targets[0]!
@@ -10190,7 +10253,7 @@ export function emitCheckRustEvaluator(
               `let ${violation} = sublink_cardinality_violation();`,
               `if case_guard_takes(${flag}) {`,
               `    ${result} = ${fromGuard}(${violation});`,
-              `    ${running} = ${stopped};`,
+              ...stopAll('    '),
               '} else {',
               `    ${result} = ${ownedOperand(value)};`,
               `    ${flag} = ${proceeds};`,
@@ -10222,16 +10285,15 @@ export function emitCheckRustEvaluator(
             `let ${absent} = check_from_bool(${nullness});`,
             `if case_guard_stops(${outcome}) {`,
             `    ${result} = bool_from_check(${outcome});`,
-            `    ${running} = ${stopped};`,
+            ...stopAll('    '),
             `} else if case_guard_takes(${decisive}) {`,
             `    ${result} = make_bool_value(${node.sublink === 'any'});`,
-            `    ${running} = ${stopped};`,
+            ...stopAll('    '),
             `} else if case_guard_takes(${absent}) {`,
             `    ${flag} = ${proceeds};`,
             '};',
           )
-        })
-        return steps
+        }
       }
       // A set-returning call's rows, fetched one at a time while the consumer wants another,
       // each bound to the call's column before the body runs.
@@ -10252,7 +10314,7 @@ export function emitCheckRustEvaluator(
             stopOn({ name: current, type: source.type }, lines)
             bindLocal(column.name, { name: current, type: source.type })
             lines.push(
-              `while row_series_${prefix}_more(${running}, ${current}) {`,
+              `while row_series_${prefix}_more(${scanning}, ${current}) {`,
               ...indent(nest(body())),
               `    ${current} = series_${prefix}_next(${current}, ${finish.name}, ${step.name});`,
               '}',
@@ -10273,7 +10335,7 @@ export function emitCheckRustEvaluator(
           lines.push(
             `let ${zero} = make_int4_value(0);`,
             `let mut ${index}: Int4Value = ${zero};`,
-            `while row_index_more(${running}, ${index}, ${count}) {`,
+            `while row_index_more(${scanning}, ${index}, ${count}) {`,
           )
           const inner: string[] = [
             `let ${element} = array_flat_element(${ownedOperand(array)}, ${index});`,
@@ -10283,7 +10345,7 @@ export function emitCheckRustEvaluator(
           bindLocal(column.name, { name: value, type: column.type })
           lines.push(
             ...indent(inner),
-            `    if case_guard_takes(${running}) {`,
+            `    if case_guard_takes(${scanning}) {`,
             ...indent(indent(nest(body()))),
             '    };',
             `    ${index} = array_text_next_index(${index});`,
@@ -10417,7 +10479,7 @@ export function emitCheckRustEvaluator(
               `let ${guard} = check_from_bool(${value.name});`,
               `if case_guard_stops(${guard}) {`,
               `    ${result} = ${fromGuard}(${guard});`,
-              `    ${running} = ${stopped};`,
+              ...stopAll('    '),
               '};',
               `if case_guard_takes(${guard}) {`,
               ...indent(nest(passing())),
@@ -10438,7 +10500,7 @@ export function emitCheckRustEvaluator(
               stopOn(value, lines)
             })
             steps.push(...rowBody())
-            bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(steps)), '};')
+            bindings.push(`if case_guard_takes(${scanning}) {`, ...indent(nest(steps)), '};')
           }
         else {
           const lines: string[] = []

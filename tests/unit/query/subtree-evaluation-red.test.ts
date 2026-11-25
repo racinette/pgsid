@@ -1042,44 +1042,44 @@ describe('sublink set-operation bodies are not evaluated', () => {
   })
 })
 
-describe('sublink LIMIT/OFFSET bodies are not evaluated', () => {
+describe('sublink LIMIT/OFFSET bodies', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a LIMITed SRF body claims nothing', async () => {
+  it('a LIMITed SRF body claims its guard', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT generate_series(1,5) LIMIT 1) = 1' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('LIMIT and OFFSET on a plain projection claim nothing', async () => {
+  it('LIMIT and OFFSET on a plain projection claim their guards', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 LIMIT 1) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
     // One row in, one row skipped, no row out: the sublink is NULL.
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 7 OFFSET 1) IS NULL THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('a membership test over a LIMITed SRF body claims nothing', async () => {
+  it('a membership test over a LIMITed SRF body claims its guard', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (SELECT generate_series(1,8) LIMIT 3)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('GUARD: an OFFSET over an SRF body stays open — the probe would walk it', async () => {
+  it('GUARD: an OFFSET over an SRF body answering TRUE keeps its NULL arm', async () => {
     // The membership is TRUE and every row fires the NULL arm
-    // (adjudicated): refusal must not read as FALSE.
+    // (adjudicated): an answer must not read as FALSE.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 4 IN (SELECT generate_series(1,8) LIMIT 1 OFFSET 3)' +
@@ -1124,7 +1124,7 @@ describe('sublink VALUES bodies', () => {
     ).toBe(true)
   })
 
-  it('a single-row VALUES body claims its guard, and a sliced one nothing', async () => {
+  it('a single-row VALUES body claims its guard, sliced or not', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7)) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
@@ -1134,7 +1134,7 @@ describe('sublink VALUES bodies', () => {
       await notNullOf(
         'SELECT CASE WHEN (VALUES (7),(8) LIMIT 1) = 7 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('GUARD: a correlated element keeps the body open', async () => {

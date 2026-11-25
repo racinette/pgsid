@@ -2,8 +2,8 @@
 -- @param-rejections none
 -- A closed sublink is evaluated when its rows are written out in its text or
 -- yielded by a set-returning call: a SELECT over no relation, a VALUES list,
--- a WHERE without FROM, a generated series however long. One whose body
--- combines, limits, orders or deduplicates is not, so every guard below over
+-- a WHERE without FROM, a generated series however long, any of them limited.
+-- One whose body combines, orders or deduplicates is not, so every guard below over
 -- such a body that PostgreSQL answers TRUE stays nullable without a NULL to
 -- witness it, and each is recorded so. The
 -- `_kept` columns are nullable on their own data: their NULL arm fires on
@@ -12,8 +12,6 @@
 -- @unwitnessable 1: the UNION body is the one row 1, so the NULL arm never
 --   fires.
 -- @unwitnessable 2: 5 is in the UNION body, so the NULL arm never fires.
--- @unwitnessable 4: the LIMITed series answers 1, so the NULL arm never
---   fires.
 -- @unwitnessable 9: 1 is in the ordered series, so the NULL arm never fires.
 SELECT
   CASE WHEN (SELECT 7) = 7 THEN t.id ELSE NULL END AS closed_expr,     -- @notNull
@@ -24,9 +22,9 @@ SELECT
   CASE WHEN t.id IN (SELECT t.id UNION SELECT 9)
        THEN NULL ELSE 5 END AS setop_correlated_kept,                  -- @nullable
   CASE WHEN (SELECT generate_series(1,5) LIMIT 1) = 1
-       THEN t.id ELSE NULL END AS limit_bounded_srf,                   -- @nullable
+       THEN t.id ELSE NULL END AS limit_bounded_srf,                   -- @notNull
   CASE WHEN 4 IN (SELECT generate_series(1,8) LIMIT 1 OFFSET 3)
-       THEN NULL ELSE 5 END AS srf_offset_kept,                        -- @nullable
+       THEN NULL ELSE 5 END AS srf_offset_kept,                        -- @alwaysNull
   CASE WHEN 2 IN (VALUES (1),(2))
        THEN t.id ELSE NULL END AS values_membership,                   -- @notNull
   CASE WHEN t.id IN (VALUES (t.id))

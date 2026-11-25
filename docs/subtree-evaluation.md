@@ -226,7 +226,10 @@ passes the filter advances every aggregate through the transition function its
 catalog row names, a strict one skipping a NULL argument and taking the first
 argument as a state that has none yet, and the outputs are computed once from
 the final values. An aggregate whose state is internal to the server is not
-evaluated. The consumer stops where the executor stops: EXISTS at the
+evaluated. LIMIT and OFFSET, computed once on the first fetch, pass on the rows
+after the offset until the count, and the scan fetches no more; a row before
+the offset is still computed, as the executor computes it before discarding
+it. The consumer stops where the executor stops: EXISTS at the
 first row, IN and ANY at the first true comparison, ALL at the first false one,
 and a scalar subquery raises on a second row. A NULL comparison decides ANY or
 ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
@@ -243,9 +246,9 @@ plan, not of the expression, and it is not reproduced.
 ## Not evaluated
 
 **Subqueries over other rows.** A subquery that reads a relation, another
-set-returning call or another statement's name, or that groups, orders, limits
-or combines its rows, has a row set's value the evaluator does not compute, and
-keeps its subtree open.
+set-returning call or another statement's name, or that groups, orders,
+deduplicates or combines its rows, has a row set's value the evaluator does not
+compute, and keeps its subtree open.
 
 **Row counts of set-returning calls.** How many rows a closed set-returning
 call emits is a row set's property too. The walk counts the shapes it can
