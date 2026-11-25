@@ -1,6 +1,7 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { ArrayDimensionsMapping } from '../../config/schema.js'
 import type { DatabaseColumn, ValueLineage, WriteValueLineage } from '../../query/value-lineage.js'
+import type { QueryDefinition } from '../../query-file.js'
 
 export const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`
@@ -119,3 +120,76 @@ function directParameters(value: ValueLineage): number[] {
     return [...new Set(value.inputs.flatMap(directParameters))]
   return []
 }
+
+// Where an entry's parameter or result column takes its dimensions: from the entry's own
+// declaration, which no lineage overrides, or else from the columns its lineage reaches.
+export type DimensionTarget = { parameter: number } | { column: string }
+
+export function declaredDimensions(
+  definition: Pick<QueryDefinition, 'name' | 'dimensions'>,
+  target: DimensionTarget,
+  type: string | undefined,
+): ArrayDimensionsMapping | null {
+  const declared =
+    'parameter' in target
+      ? definition.dimensions.parameters.get(target.parameter)
+      : definition.dimensions.columns.get(target.column)
+  if (!declared) return null
+  assertArrayDimensions(type ?? 'unknown', declaredTargetName(definition, target))
+  return declared
+}
+
+export function entryDimensions(
+  definition: Pick<QueryDefinition, 'name' | 'dimensions'>,
+  target: DimensionTarget,
+  type: string | undefined,
+  value: ValueLineage | undefined,
+  mappings: Readonly<Record<string, unknown>>,
+): ArrayDimensionsMapping | null {
+  return declaredDimensions(definition, target, type) ?? resolveArrayDimensions(value, mappings)
+}
+
+// The setting a message about a value's dimensions names: the entry's declaration, the columns
+// lineage took them from, or, where nothing declared them, the declaration that would.
+export function entryDimensionsSetting(
+  definition: Pick<QueryDefinition, 'name' | 'dimensions'>,
+  target: DimensionTarget,
+  value: ValueLineage | undefined,
+  language: 'typescript' | 'go',
+  mappings: Readonly<Record<string, unknown>> = {},
+): string {
+  const declared =
+    'parameter' in target
+      ? definition.dimensions.parameters.has(target.parameter)
+      : definition.dimensions.columns.has(target.column)
+  if (declared) return `the dimensions declared for ${declaredTargetName(definition, target)}`
+  return resolveArrayDimensions(value, mappings)
+    ? arrayDimensionsSetting(value, language)
+    : `a dimensions declaration for ${declaredTargetName(definition, target)}`
+}
+
+// A declaration must name a parameter or a result column the statement has.
+export function assertDeclaredDimensionTargets(
+  definition: Pick<QueryDefinition, 'name' | 'dimensions'>,
+  parameters: number,
+  columns: readonly string[],
+): void {
+  for (const number of definition.dimensions.parameters.keys())
+    if (number > parameters)
+      throw new Error(
+        `${JSON.stringify(definition.name)} declares dimensions for $${number}, but it takes ${parameters} parameters`,
+      )
+  for (const name of definition.dimensions.columns.keys())
+    if (!columns.includes(name))
+      throw new Error(
+        `${JSON.stringify(definition.name)} declares dimensions for ${JSON.stringify(name)}, which is not one of its result columns`,
+      )
+}
+
+const declaredTargetName = (
+  definition: Pick<QueryDefinition, 'name'>,
+  target: DimensionTarget,
+): string =>
+  'parameter' in target
+    ? `parameter $${target.parameter} of ${JSON.stringify(definition.name)}`
+    : `column ${JSON.stringify(target.column)} of ${JSON.stringify(definition.name)}`

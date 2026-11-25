@@ -60,10 +60,22 @@ const expressions: Record<string, string> = {
   Single: '(SELECT x * @n::integer FROM (VALUES (1), (2)) v(x) WHERE x > @m::integer)',
   Gathered: 'ARRAY(SELECT x FROM (VALUES (@a::integer), (@b::integer)) v(x) WHERE x IS NOT NULL)',
   Bounded: '@n::integer > ALL (VALUES (@a::integer), (@b::integer))',
+  Grid: 'array[[@a::integer, 2], [3, 4]]',
+  Extended: '@grid::integer[] || array[[5, 6]]',
+  Either: '@items::integer[]',
+}
+// The array dimensions an entry declares beside its name, for its parameters and its value.
+const declarations: Record<string, readonly string[]> = {
+  Grid: ['value 2'],
+  Extended: ['@grid 2', 'value 2'],
+  Either: ['@items [1, 2]', 'value [1, 2]'],
 }
 const source = (command: string) =>
   Object.entries(expressions)
-    .map(([name, expression]) => `-- name: ${name}${command}\nSELECT ${expression} AS value;`)
+    .map(
+      ([name, expression]) =>
+        `-- name: ${name}${command}\n${(declarations[name] ?? []).map((line) => `-- dimensions: ${line}\n`).join('')}SELECT ${expression} AS value;`,
+    )
     .join('\n')
 
 let root: string
@@ -288,6 +300,21 @@ describe('expression functions in TypeScript', () => {
     ['Bounded', [{ n: 3, a: 1, b: 2 }]],
     ['Bounded', [{ n: 2, a: 1, b: null }]],
     ['Bounded', [{ n: 1, a: 1, b: null }]],
+    ['Grid', [{ a: 1 }]],
+    [
+      'Extended',
+      [
+        {
+          grid: [
+            [1, 2],
+            [3, 4],
+          ],
+        },
+      ],
+    ],
+    ['Extended', [{ grid: [[1, 2, 3]] }]],
+    ['Either', [{ items: { dimensions: 1, elements: [1, 2] } }]],
+    ['Either', [{ items: { dimensions: 2, elements: [[1], [2]] } }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -301,7 +328,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 52, errors: 11 })
+    expect(outcomes).toEqual({ values: 56, errors: 12 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -498,6 +525,10 @@ const goCases: [string, (string | null)[]][] = [
   ['Gathered', [null, null]],
   ['Bounded', ['3', '1', '2']],
   ['Bounded', ['2', '1', null]],
+  ['Grid', ['1']],
+  ['Extended', ['{{1,2},{3,4}}']],
+  ['Either', ['{1,2}']],
+  ['Either', ['{{1},{2}}']],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -551,7 +582,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 52, errors: 11 })
+    expect(outcomes).toEqual({ values: 56, errors: 11 })
     const directory = join(root, 'generated/go/expressions/values')
     await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
     const names = [...new Set([...goCases, ...goUndecided].map(([name]) => name))]
@@ -585,6 +616,17 @@ var functions = map[string]any{
 ${names.map((name) => `\t${JSON.stringify(name)}: ${name},`).join('\n')}
 }
 
+// A dimension union is read as queries read it, through the declared dimensions' check.
+func unionTarget(name string, target any) any {
+	switch name {
+	case "Either":
+		return ArrayTarget[int32](target, []any{pgsid.D1[int32](nil), pgsid.D2[int32](nil)}, []int{1, 2}, "", name, "", true)
+	}
+	return target
+}
+
+var unionParameters = map[string]int{"Either": 0}
+
 func texts(values []*string) []any {
 	shown := make([]any, len(values))
 	for i, value := range values {
@@ -613,7 +655,11 @@ func TestExpressions(t *testing.T) {
 			if c.Params[i] == nil {
 				continue
 			}
-			if err := expressionTypes.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), params.Field(i).Addr().Interface()); err != nil {
+			target := params.Field(i).Addr().Interface()
+			if index, ok := unionParameters[c.Name]; ok && index == i {
+				target = unionTarget(c.Name, target)
+			}
+			if err := expressionTypes.Scan(c.ParameterOids[i], pgtype.TextFormatCode, []byte(*c.Params[i]), target); err != nil {
 				t.Fatalf("%s: parameter %d: %v", c.Name, i+1, err)
 			}
 		}
@@ -644,7 +690,7 @@ func TestExpressions(t *testing.T) {
 			}
 			expected := reflect.New(results[0].Type())
 			if c.Text != nil {
-				if err := expressionTypes.Scan(c.ValueOid, pgtype.TextFormatCode, []byte(*c.Text), expected.Interface()); err != nil {
+				if err := expressionTypes.Scan(c.ValueOid, pgtype.TextFormatCode, []byte(*c.Text), unionTarget(c.Name, expected.Interface())); err != nil {
 					t.Fatalf("%s: server value %q: %v", c.Name, *c.Text, err)
 				}
 			}

@@ -177,7 +177,15 @@ const queryItem = (
       definition.parameters.map(({ name, index }) => [name, index]),
     ]),
   )
-  const semanticHash = hash(JSON.stringify([analysisHash, routes]))
+  // Declared dimensions change what is generated, not what is analysed.
+  const semanticHash = hash(
+    JSON.stringify([
+      analysisHash,
+      routes,
+      [...definition.dimensions.parameters],
+      [...definition.dimensions.columns],
+    ]),
+  )
   return { id, path, name: definition.name, definition, routes, analysisHash, semanticHash }
 }
 

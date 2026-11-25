@@ -162,9 +162,16 @@ export async function reconcileProjectBuild(
   }
 
   if (options.schema) {
+    const declaredDimensions = Object.values(batch.state.files)
+      .flatMap((file) => file.queries)
+      .flatMap((query) => [
+        ...query.definition.dimensions.parameters.values(),
+        ...query.definition.dimensions.columns.values(),
+      ])
+      .map((mapping) => mapping.dimensions)
     for (const target of options.targets) {
       if (!target.renderSchema) continue
-      const renderKey = hash(JSON.stringify([target.key, options.schema.key]))
+      const renderKey = hash(JSON.stringify([target.key, options.schema.key, declaredDimensions]))
       let rendered = previous.schemaRenderCache[target.id]
       if (rendered?.key === renderKey) renderCacheHits++
       else {
@@ -174,6 +181,7 @@ export async function reconcileProjectBuild(
             catalog: options.schema.catalog,
             relations: options.schema.relations,
             ...(options.schema.domains ? { domains: options.schema.domains } : {}),
+            declaredDimensions,
           }),
         }
         renderCacheMisses++
@@ -212,7 +220,7 @@ export async function reconcileProjectBuild(
         JSON.stringify([
           target.key,
           route,
-          fileAnalyses.map((item) => [item.query.name, item.query.analysisHash, item.resultHash]),
+          fileAnalyses.map((item) => [item.query.name, item.query.semanticHash, item.resultHash]),
         ]),
       )
       let rendered = renderCache[renderKey] ?? previous.renderCache[renderKey]

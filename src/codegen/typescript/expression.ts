@@ -2,11 +2,20 @@ import ts from 'typescript'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, TypeImport } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
+import {
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensionsSetting,
+} from '../shared/array-dimensions.js'
 import { checkRustValueEntryName } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
 import type { CheckRustParts } from './sql/catalog-checks.js'
-import { typescriptCodec, withTypescriptJsonValue } from './sql/codecs.js'
+import {
+  typescriptArrayDimensions,
+  typescriptCodec,
+  withTypescriptJsonValue,
+} from './sql/codecs.js'
 import { exportModifier, factory, importDeclarations, nullableType, printFile } from './ast.js'
 import {
   camelCase,
@@ -100,8 +109,14 @@ export function renderTypescriptExpressionArtifacts(
   const named = new Map(
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
   )
+  // An array takes the dimensions its entry declares, and one dimension otherwise.
+  const definition = analysis.query.definition
+  const valueName = analysis.description?.columns?.[0] ?? ''
+  assertDeclaredDimensionTargets(definition, analysis.contract.params.length, [valueName])
   const parameters = analysis.contract.params.map((parameter, index) => {
     const type = parameterTypes[index] ?? 'unknown'
+    const target = { parameter: index + 1 }
+    const dimensions = declaredDimensions(definition, target, type)?.dimensions
     const resolved = resolveTypescriptPgType(
       type,
       config,
@@ -109,16 +124,23 @@ export function renderTypescriptExpressionArtifacts(
       undefined,
       undefined,
       context,
+      dimensions,
     )
     imports.push(...resolved.imports)
     return {
       number: index + 1,
       key: named.get(index + 1),
       type: nullableType(resolved.type, parameter.notNull),
-      codec: typescriptCodec(type, options.catalog),
+      codec: typescriptArrayDimensions(
+        typescriptCodec(type, options.catalog),
+        dimensions,
+        entryDimensionsSetting(definition, target, undefined, 'typescript'),
+      ),
     }
   })
   const valueType = analysis.description?.columnTypes?.[0] ?? 'unknown'
+  const valueTarget = { column: valueName }
+  const valueDimensions = declaredDimensions(definition, valueTarget, valueType)?.dimensions
   const resolvedValue = resolveTypescriptPgType(
     valueType,
     config,
@@ -126,9 +148,14 @@ export function renderTypescriptExpressionArtifacts(
     undefined,
     undefined,
     context,
+    valueDimensions,
   )
   imports.push(...resolvedValue.imports)
-  const valueCodec = typescriptCodec(valueType, options.catalog)
+  const valueCodec = typescriptArrayDimensions(
+    typescriptCodec(valueType, options.catalog),
+    valueDimensions,
+    entryDimensionsSetting(definition, valueTarget, undefined, 'typescript'),
+  )
   const claim = analysis.contract.outputs[0]
   const value = claim?.alwaysNull
     ? factory.createLiteralTypeNode(factory.createNull())

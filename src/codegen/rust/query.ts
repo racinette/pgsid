@@ -2,7 +2,13 @@ import type { CatalogSnapshot, ColumnInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { interpretValueLineage, type ValueLineage } from '../../query/value-lineage.js'
-import { planArrayDimensionInputs, resolveArrayDimensions } from '../shared/array-dimensions.js'
+import {
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensions,
+  planArrayDimensionInputs,
+  resolveArrayDimensions,
+} from '../shared/array-dimensions.js'
 import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import {
   printRustFile,
@@ -164,11 +170,21 @@ function queryItems(
     analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
   )
   const arrayInputs = planArrayDimensionInputs(analysis.writeLineage ?? [], mappings, catalog)
+  const definition = analysis.query.definition
+  assertDeclaredDimensionTargets(
+    definition,
+    analysis.contract.params.length,
+    analysis.description?.columns ?? analysis.contract.outputs.map((output) => output.name),
+  )
   const parameters = analysis.contract.params.map((parameter, index) => {
     const type = parameterTypes[index] ?? 'unknown'
     const destinations = arrayInputs.get(index + 1) ?? []
-    let dimensions: number | number[] | undefined
-    if (destinations.length) {
+    let dimensions: number | number[] | undefined = declaredDimensions(
+      definition,
+      { parameter: index + 1 },
+      parameterTypes[index],
+    )?.dimensions
+    if (dimensions === undefined && destinations.length) {
       const counts = destinations.map((destination) => {
         const declared = resolveArrayDimensions(destination, mappings)!.dimensions
         return typeof declared === 'number' ? [declared] : declared
@@ -291,7 +307,13 @@ function queryItems(
   // A column whose CHECKs admit only some literals holds one of them, as an enum of its own.
   const literalEnums = new Map<number, { name: string; variants: Map<string, string> }>()
   const setTypes = outputNames.map((column, index): RustType => {
-    const dimensions = resolveArrayDimensions(lineage?.[index], mappings)?.dimensions
+    const dimensions = entryDimensions(
+      definition,
+      { column },
+      outputTypes[index],
+      lineage?.[index],
+      mappings,
+    )?.dimensions
     // A column read as it is has the column's own type, such as its domain, which the server
     // describes as the base type.
     const type = resolveRustColumnType(
@@ -542,14 +564,19 @@ const positional = (
   return Array.from({ length }, () => 'unknown')
 }
 
-// Every set of dimension counts a query may name: the sets the mappings declare and the counts
-// shared between them, which a parameter written to several columns takes.
-export const rustDimensionUnions = (config: Config): string[] => {
-  const declared = Object.values(config.sql.codegen?.rust?.mappings.column ?? {}).flatMap(
-    (mapping) =>
-      typeof mapping.dimensions === 'number'
-        ? []
-        : [[...new Set(mapping.dimensions)].sort((a, b) => a - b)],
+// Every set of dimension counts a query may name: the sets the mappings and the entries declare,
+// and the counts shared between them, which a parameter written to several columns takes.
+export const rustDimensionUnions = (
+  config: Config,
+  entries: readonly (number | readonly number[])[] = [],
+): string[] => {
+  const declared = [
+    ...Object.values(config.sql.codegen?.rust?.mappings.column ?? {}).map(
+      (mapping) => mapping.dimensions,
+    ),
+    ...entries,
+  ].flatMap((dimensions) =>
+    typeof dimensions === 'number' ? [] : [[...new Set(dimensions)].sort((a, b) => a - b)],
   )
   const sets = new Map(declared.map((set) => [set.join(','), set]))
   for (let changed = true; changed;) {

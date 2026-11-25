@@ -64,12 +64,23 @@ const expressions: Record<string, string> = {
   Bounded: '@n::integer > ALL (VALUES (@a::integer), (@b::integer))',
   Gathered: 'ARRAY(SELECT x FROM (VALUES (@a::integer), (@b::integer)) v(x) WHERE x IS NOT NULL)',
   Listed: 'array[@a::integer, @b::integer]',
+  Flat: 'array[[@a::integer, 2], [3, 4]]',
   Grid: 'array[[@a::integer, 2], [3, 4]]',
+  // Array parameters wait for the evaluator's array receive function, so the union is a value's.
+  Either: 'CASE WHEN @two::boolean THEN ARRAY[[1], [2]] ELSE ARRAY[1, 2] END',
   Built: 'ROW(@n::integer, @name::text)::pair',
+}
+// The array dimensions an entry declares beside its name, for its parameters and its value.
+const declarations: Record<string, readonly string[]> = {
+  Grid: ['value 2'],
+  Either: ['value [1, 2]'],
 }
 const source = (command: string) =>
   Object.entries(expressions)
-    .map(([name, expression]) => `-- name: ${name}${command}\nSELECT ${expression} AS value;`)
+    .map(
+      ([name, expression]) =>
+        `-- name: ${name}${command}\n${(declarations[name] ?? []).map((line) => `-- dimensions: ${line}\n`).join('')}SELECT ${expression} AS value;`,
+    )
     .join('\n')
 
 // A parameter as the server casts it from text, or as Rust source when the server would refuse
@@ -148,7 +159,10 @@ const cases: [string, Parameter[]][] = [
   ['Gathered', [null, null]],
   ['Listed', ['1', '2']],
   ['Listed', ['1', null]],
+  ['Flat', ['1']],
   ['Grid', ['1']],
+  ['Either', ['f']],
+  ['Either', ['t']],
   ['Built', ['1', 'one']],
   ['Built', [null, 'one']],
 ]
@@ -347,7 +361,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 60 14 1')
+    expect(result.stdout).toContain('outcomes 63 14 1')
   },
   1_000_000,
 )

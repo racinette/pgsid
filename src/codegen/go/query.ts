@@ -10,9 +10,12 @@ import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/sche
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
-  arrayDimensionsSetting,
   planArrayDimensionInputs,
   resolveArrayDimensions,
+  arrayDimensionsSetting,
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import {
   go,
@@ -193,26 +196,45 @@ const renderQuery = (
       queryId: analysis.query.id,
       message: `Cannot infer JSON Schema inputs for ${unsupported.column} through this write transformation (parameters ${unsupported.parameters.map((number) => `$${number}`).join(', ')})`,
     })
+  const definition = analysis.query.definition
+  assertDeclaredDimensionTargets(
+    definition,
+    analysis.contract.params.length,
+    analysis.description?.columns ?? analysis.contract.outputs.map((output) => output.name),
+  )
   const parameterFields: GoField[] = analysis.contract.params.map((parameter, index) => {
-    const destinations = inputPlan.parameters.get(index + 1) ?? arrayInputs.get(index + 1) ?? []
+    const declared = declaredDimensions(definition, { parameter: index + 1 }, parameterTypes[index])
+    const destinations = declared
+      ? []
+      : (inputPlan.parameters.get(index + 1) ?? arrayInputs.get(index + 1) ?? [])
     const destinationTypes = destinations.map((destination) =>
       resolveGoValueType(destination, config, schemas, catalog, context)!,
     )
     const destinationType = destinationTypes[0]
-    let resolved = destinationType
-      ? destinationTypes.every(
-          (item) => JSON.stringify(item.type) === JSON.stringify(destinationType.type),
-        )
-        ? destinationType
-        : { type: go.any(), imports: [] }
-      : resolveGoPgType(
-          parameterTypes[index] ?? 'unknown',
+    let resolved = declared
+      ? resolveGoPgType(
+          parameterTypes[index]!,
           config,
           catalog,
           undefined,
           undefined,
           context,
+          declared.dimensions,
         )
+      : destinationType
+        ? destinationTypes.every(
+            (item) => JSON.stringify(item.type) === JSON.stringify(destinationType.type),
+          )
+          ? destinationType
+          : { type: go.any(), imports: [] }
+        : resolveGoPgType(
+            parameterTypes[index] ?? 'unknown',
+            config,
+            catalog,
+            undefined,
+            undefined,
+            context,
+          )
     if (arrayInputs.has(index + 1) && destinations.length > 1) {
       const constraints = destinations.map(
         (destination) =>
@@ -259,10 +281,17 @@ const renderQuery = (
             arrayValidation: {
               dimensions: resolved.arrayDimensions,
               element: resolved.arrayElementType!,
-              setting: arrayDimensionsSetting(
-                destinations.length === 1 ? destinations[0] : undefined,
-                'go',
-              ),
+              // A parameter written to several columns takes the depths they share.
+              setting:
+                destinations.length > 1
+                  ? arrayDimensionsSetting(undefined, 'go')
+                  : entryDimensionsSetting(
+                      definition,
+                      { parameter: index + 1 },
+                      destinations[0],
+                      'go',
+                      config.sql.codegen?.go?.mappings.column ?? {},
+                    ),
               union: resolved.dimensionUnion ?? false,
               query: analysis.query.name,
               column: sourceName,
@@ -372,7 +401,19 @@ const renderQuery = (
   const lineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
   const setTypes: GoExpression[] = []
   const outputFields: GoField[] = outputNames.map((name, index) => {
+    const declared = declaredDimensions(definition, { column: name }, outputTypes[index])
     const resolved =
+      (declared
+        ? resolveGoPgType(
+            outputTypes[index]!,
+            config,
+            catalog,
+            undefined,
+            undefined,
+            context,
+            declared.dimensions,
+          )
+        : null) ??
       resolveGoValueType(lineage?.[index], config, schemas, catalog, context) ??
       resolveGoPgType(
         outputTypes[index] ?? 'unknown',
@@ -397,7 +438,13 @@ const renderQuery = (
             arrayValidation: {
               dimensions: resolved.arrayDimensions,
               element: resolved.arrayElementType!,
-              setting: arrayDimensionsSetting(lineage?.[index], 'go'),
+              setting: entryDimensionsSetting(
+                definition,
+                { column: name },
+                lineage?.[index],
+                'go',
+                config.sql.codegen?.go?.mappings.column ?? {},
+              ),
               union: resolved.dimensionUnion ?? false,
               query: analysis.query.name,
               column: name,

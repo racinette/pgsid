@@ -4,7 +4,14 @@ import { printNode } from '../../src/codegen/typescript/ast.js'
 import { resolveTypescriptPgType } from '../../src/codegen/typescript/type-mapping.js'
 import { createGoTypeContext, resolveGoPgType } from '../../src/codegen/go/type-mapping.js'
 import { go, printGoFile } from '../../src/codegen/go/ast.js'
-import { resolveArrayDimensions } from '../../src/codegen/shared/array-dimensions.js'
+import {
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensions,
+  entryDimensionsSetting,
+  resolveArrayDimensions,
+} from '../../src/codegen/shared/array-dimensions.js'
+import { parseQueryFile } from '../../src/query-file.js'
 import type { ValueLineage } from '../../src/query/value-lineage.js'
 
 const config = parseConfigString(
@@ -145,5 +152,73 @@ describe('array dimensions', () => {
         mappings,
       ),
     ).toBeNull()
+  })
+})
+
+describe('declared dimensions', () => {
+  const entry = (header: string, sql = 'SELECT @items::integer[] AS value, @n::integer AS n;') =>
+    parseQueryFile(`-- name: Entry :one\n${header}${sql}\n`).then(
+      (parsed) => parsed.queries[0]!.dimensions,
+    )
+
+  it('reads parameters as the statement writes them and columns by their folded name', async () => {
+    const declared = await entry(
+      '-- dimensions: @Items [2, 1]\n-- a comment between declarations\n-- dimensions: "Value" 2\n-- dimensions: plain 3\n',
+    )
+    expect([...declared.parameters]).toEqual([[1, { dimensions: [2, 1] }]])
+    expect([...declared.columns]).toEqual([
+      ['Value', { dimensions: 2 }],
+      ['plain', { dimensions: 3 }],
+    ])
+    const positional = await entry('-- dimensions: $2 2\n', 'SELECT $1::integer, $2::integer[];')
+    expect([...positional.parameters]).toEqual([[2, { dimensions: 2 }]])
+  })
+
+  it.each([
+    ['-- dimensions: @items\n', 'declares dimensions as'],
+    ['-- dimensions: @items 7\n', 'outside 1 to 6'],
+    ['-- dimensions: @items [1, 1]\n', 'outside 1 to 6, or one count twice'],
+    ['-- dimensions: @items 2\n-- dimensions: @items 1\n', "declares @items's dimensions twice"],
+    ['-- dimensions: @missing 2\n', 'has no parameter @missing'],
+    ['-- dimensions: $1 2\n', 'names $1, but its parameters are named'],
+  ])('refuses %j', async (header, message) => {
+    await expect(entry(header)).rejects.toThrow(message)
+  })
+
+  it('refuses a declaration after the statement starts', async () => {
+    await expect(entry('', 'SELECT @items::integer[]\n-- dimensions: @items 2\n;')).rejects.toThrow(
+      'after its statement starts',
+    )
+  })
+
+  it('overrides what lineage resolves and names the declaration in messages', () => {
+    const definition = {
+      name: 'Entry',
+      dimensions: {
+        parameters: new Map([[1, { dimensions: 1 }]]),
+        columns: new Map([['matrix', { dimensions: [1, 2] }]]),
+      },
+    }
+    expect(
+      entryDimensions(definition, { column: 'matrix' }, 'integer[]', column, mappings),
+    ).toEqual({ dimensions: [1, 2] })
+    expect(entryDimensions(definition, { column: 'other' }, 'integer[]', column, mappings)).toEqual(
+      { dimensions: 2 },
+    )
+    expect(entryDimensionsSetting(definition, { parameter: 1 }, undefined, 'typescript')).toBe(
+      'the dimensions declared for parameter $1 of "Entry"',
+    )
+    expect(entryDimensionsSetting(definition, { parameter: 2 }, undefined, 'go')).toBe(
+      'a dimensions declaration for parameter $2 of "Entry"',
+    )
+    expect(() => declaredDimensions(definition, { parameter: 1 }, 'integer')).toThrow(
+      'requires a PostgreSQL array',
+    )
+    expect(() => assertDeclaredDimensionTargets(definition, 0, ['matrix'])).toThrow(
+      'declares dimensions for $1, but it takes 0 parameters',
+    )
+    expect(() => assertDeclaredDimensionTargets(definition, 1, ['value'])).toThrow(
+      'declares dimensions for "matrix", which is not one of its result columns',
+    )
   })
 })

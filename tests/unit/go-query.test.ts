@@ -41,6 +41,7 @@ const analysis = (options: {
         stmt: {} as never,
         parameters: options.parameters ?? [],
         replacements: [],
+        dimensions: { parameters: new Map(), columns: new Map() },
         annotationStart: 0,
         annotationEnd: 0,
         sourceStart: 0,

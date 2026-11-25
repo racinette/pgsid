@@ -123,7 +123,12 @@ export function createRustCodegenTarget(
                   input.relations,
                   input.domains,
                   // Queries are rendered apart, so the values module holds whatever they may name.
-                  queries ? { evaluator: true, unions: rustDimensionUnions(config) } : undefined,
+                  queries
+                    ? {
+                        evaluator: true,
+                        unions: rustDimensionUnions(config, input.declaredDimensions),
+                      }
+                    : undefined,
                 ).map((artifact) => ({ ...artifact, kind: 'schema' })),
                 diagnostics: [],
               }

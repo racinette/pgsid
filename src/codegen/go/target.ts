@@ -265,17 +265,13 @@ export function createGoCodegenTarget(
                             : []),
                         ]
                       : []),
-                    ...(Object.values(target.mappings.column).some(
-                      (mapping) => typeof mapping === 'object' && 'dimensions' in mapping,
-                    )
-                      ? [
-                          {
-                            kind: 'helpers' as const,
-                            path: join(dirname(helper.path), 'array.go'),
-                            content: runtimeSource('array.go'),
-                          },
-                        ]
-                      : []),
+                    // Dimensions a query declares beside its name need these as much as a
+                    // column mapping's do, and support files are rendered without the queries.
+                    {
+                      kind: 'helpers' as const,
+                      path: join(dirname(helper.path), 'array.go'),
+                      content: runtimeSource('array.go'),
+                    },
                     ...(Object.values(goJsonSchemaBindings(config, schemas).columns).some(
                       (binding) => binding.runtimeValidation,
                     )

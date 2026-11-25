@@ -1053,6 +1053,7 @@ func TestPartialCheckInputs(t *testing.T) {
             { name: 'amount', index: 2, occurrences: [] },
           ],
           replacements: [],
+          dimensions: { parameters: new Map(), columns: new Map() },
           annotationStart: 0,
           annotationEnd: 0,
           sourceStart: 0,

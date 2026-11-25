@@ -21,7 +21,8 @@ import {
 } from './ast.js'
 import { rustEvaluatorArtifacts, rustEvaluatorModules, splitRustItems } from './evaluator.js'
 import { assertUniqueRustNames, rustFieldName, rustTypeName } from './names.js'
-import { nullableRustType, resolveRustType, type RustTypeContext } from './type-mapping.js'
+import { nullableRustType, resolveRustColumnType, type RustTypeContext } from './type-mapping.js'
+import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
 
 export interface RustExpressionDiagnostic {
   code: 'expression-unsupported' | 'generated-name-collision' | 'invalid-type-mapping'
@@ -241,7 +242,11 @@ export function renderRustExpressionModule(
     )
     let parameters: { field: string; source: string; type: RustType; oid: number }[]
     let value: RustType
+    // An array takes the dimensions its entry declares, and one dimension otherwise.
+    const definition = analysis.query.definition
+    const valueName = analysis.description?.columns?.[0] ?? ''
     try {
+      assertDeclaredDimensionTargets(definition, analysis.contract.params.length, [valueName])
       parameters = analysis.contract.params.map((parameter, position) => {
         const source = named.get(position + 1) ?? `param_${position + 1}`
         return {
@@ -249,11 +254,15 @@ export function renderRustExpressionModule(
           source,
           oid: parameterOids[position]!,
           type: nullableRustType(
-            resolveRustType(
-              parameterTypes[position] ?? 'unknown',
+            resolveRustColumnType(
+              {
+                typeName: parameterTypes[position] ?? 'unknown',
+                typeOid: parameterOids[position]!,
+              },
+              declaredDimensions(definition, { parameter: position + 1 }, parameterTypes[position])
+                ?.dimensions,
               catalog,
               context,
-              parameterOids[position],
             ),
             parameter.notNull,
           ),
@@ -263,12 +272,13 @@ export function renderRustExpressionModule(
         parameters.map((item) => ({ source: item.source, generated: item.field })),
         `parameter in expression ${name}`,
       )
+      const valueType = analysis.description?.columnTypes?.[0] ?? 'unknown'
       value = nullableRustType(
-        resolveRustType(
-          analysis.description?.columnTypes?.[0] ?? 'unknown',
+        resolveRustColumnType(
+          { typeName: valueType, typeOid: valueOid },
+          declaredDimensions(definition, { column: valueName }, valueType)?.dimensions,
           catalog,
           context,
-          valueOid,
         ),
         analysis.contract.outputs[0]?.notNull ?? false,
       )

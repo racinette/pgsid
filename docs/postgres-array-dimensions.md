@@ -1,6 +1,8 @@
 PostgreSQL array declarations do not enforce nesting depth. Generated types
-assume one dimension unless a target's column mapping specifies `dimensions`.
-The annotation describes the expected depth; it does not alter the database.
+assume one dimension unless a declaration says otherwise: a target's column
+mapping for a column's values, or a line beside a query or expression entry for
+that entry's parameters and result columns. A declaration describes the
+expected depth; it does not alter the database.
 
 ```yaml
 sql:
@@ -16,6 +18,20 @@ sql:
           public.measurements.matrix: { dimensions: 2 }
           public.measurements.values: { dimensions: [1, 2] }
 ```
+
+An entry declares depths under its name line, before its statement, naming a
+parameter as the statement writes it and a result column by its name:
+
+```sql
+-- name: Reshaped :one
+-- dimensions: @cells 2
+-- dimensions: grid [1, 2]
+SELECT @cells::integer[] AS grid;
+```
+
+An entry's declaration holds for every target, and overrides what its
+parameters and columns would take from the columns they are written to or read
+from. It must name an array the entry has.
 
 Element types remain inferred from PostgreSQL, including domain types. A
 dimension annotation cannot accompany a JSON Schema mapping. Go also accepts

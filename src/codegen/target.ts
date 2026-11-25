@@ -6,6 +6,9 @@ export interface CodegenSchemaInput {
   catalog: CatalogSnapshot
   relations: SchemaRelationAnalyses
   domains?: SchemaDomainLiterals
+  // The dimension counts query and expression entries declare, which values the schema output
+  // holds may have to represent.
+  declaredDimensions?: readonly (number | readonly number[])[]
 }
 
 export interface CodegenOutput {

@@ -1,3 +1,9 @@
+import {
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensionsSetting,
+} from '../shared/array-dimensions.js'
+import { runtimeSource } from './nulls.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
@@ -46,6 +52,7 @@ const supportSource = (
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -55,6 +62,23 @@ import (
 )
 
 var expressionTypes = expressionTypeMap()
+
+// pgx writes nested slices of a plain type as text with the array's dimensions, but a named
+// member of a dimension union as one dimension of slices, so an array is written as the plain type.
+func expressionPlainArray(value any) any {
+	array := reflect.ValueOf(value)
+	if !array.IsValid() || array.Kind() != reflect.Slice {
+		return value
+	}
+	return array.Convert(expressionPlainSlice(array.Type())).Interface()
+}
+
+func expressionPlainSlice(kind reflect.Type) reflect.Type {
+	if kind.Kind() != reflect.Slice {
+		return kind
+	}
+	return reflect.SliceOf(expressionPlainSlice(kind.Elem()))
+}
 
 func expressionInput(oid uint32, value any) (checkruntime.TextValue, error) {
 	text, err := expressionTypes.Encode(oid, pgtype.TextFormatCode, value, []byte{})
@@ -211,6 +235,7 @@ export function renderGoExpressionPackage(
   const structs = config.sql.codegen?.go?.nulls === 'structs'
   const values = new Set<string>(supportValues)
   const files: { path: string; content: string }[] = []
+  let arrays = false
   for (const [index, analysis] of ordered.entries()) {
     const entry = group.values[index]!
     if (entry.kind !== 'supported') continue
@@ -228,6 +253,10 @@ export function renderGoExpressionPackage(
       analysis.query.definition.parameters.map((parameter) => [parameter.index, parameter.name]),
     )
     const imports: GoTypeImport[] = []
+    // An array takes the dimensions its entry declares, and one dimension otherwise.
+    const definition = analysis.query.definition
+    const valueName = analysis.description?.columns?.[0] ?? ''
+    assertDeclaredDimensionTargets(definition, analysis.contract.params.length, [valueName])
     const fields = analysis.contract.params.map((parameter, position) => {
       const resolved = resolveGoPgType(
         parameterTypes[position] ?? 'unknown',
@@ -236,6 +265,8 @@ export function renderGoExpressionPackage(
         undefined,
         undefined,
         options.context,
+        declaredDimensions(definition, { parameter: position + 1 }, parameterTypes[position])
+          ?.dimensions,
       )
       imports.push(...resolved.imports)
       const source = named.get(position + 1) ?? `param_${position + 1}`
@@ -247,6 +278,20 @@ export function renderGoExpressionPackage(
         nullStruct: structs && !parameter.notNull,
         oid: parameterOids[position]!,
         type,
+        // An array of declared dimensions is checked against them as a query's input is.
+        array: resolved.arrayDimensions
+          ? {
+              dimensions: resolved.arrayDimensions,
+              element: resolved.arrayElementType!,
+              setting: entryDimensionsSetting(
+                definition,
+                { parameter: position + 1 },
+                undefined,
+                'go',
+              ),
+              nullable: !parameter.notNull,
+            }
+          : undefined,
       }
     })
     const valueType = resolveGoPgType(
@@ -256,8 +301,11 @@ export function renderGoExpressionPackage(
       undefined,
       undefined,
       options.context,
+      declaredDimensions(definition, { column: valueName }, analysis.description?.columnTypes?.[0])
+        ?.dimensions,
     )
     imports.push(...valueType.imports)
+    if (valueType.arrayDimensions || fields.some((field) => field.array)) arrays = true
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
     const result = nullableGoType(valueType.type, notNull, config)
     addGoNullImport(imports, config, options.context, result)
@@ -273,16 +321,38 @@ export function renderGoExpressionPackage(
         [go.call(id('expressionScan'), [go.number(valueOid), go.dereference(text), target])],
         '=',
       )
+    const declared = (dimensions: readonly number[]) =>
+      go.composite(go.slice(id('int')), dimensions.map(go.number))
     const body: GoStatement[] = [
       ...inputs.flatMap(({ field, variable }) => {
-        const value = go.selector(id('params'), field.field)
+        const selected = go.selector(id('params'), field.field)
+        const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
+        const checked = id(`${variable}Array`)
         return [
+          ...(field.array
+            ? [
+                go.assign(
+                  [checked, id('err')],
+                  [
+                    go.call(go.index(id('ValidateArrayInput'), field.array.element), [
+                      value,
+                      declared(field.array.dimensions),
+                      go.string(field.array.setting),
+                      go.string(analysis.query.name),
+                      go.string(field.source),
+                      id(field.array.nullable ? 'true' : 'false'),
+                    ]),
+                  ],
+                ),
+                go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
+              ]
+            : []),
           go.assign(
             [id(variable), id('err')],
             [
               go.call(id('expressionInput'), [
                 go.number(field.oid),
-                field.nullStruct ? go.call(go.selector(value, 'SQLValue')) : value,
+                field.array ? go.call(id('expressionPlainArray'), [checked]) : value,
               ]),
             ],
           ),
@@ -309,17 +379,47 @@ export function renderGoExpressionPackage(
       go.if(go.equal(text, id('nil')), [go.return()]),
       // A value the analysis proves present, or one whose type is nil when NULL, is read in place;
       // otherwise it is read into the null wrapper or a new pointer.
-      ...(notNull || result.kind === 'slice' || result.kind === 'map'
-        ? [scan(go.address(id('value')))]
-        : structs
-          ? [
-              go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
-              scan(go.address(go.selector(id('value'), 'V'))),
-            ]
-          : [
-              go.assign([id('value')], [go.call(id('new'), [valueType.type])], '='),
-              scan(id('value')),
-            ]),
+      // An array of declared dimensions is read through their check, as a query's column is.
+      ...(valueType.arrayDimensions
+        ? [
+            scan(
+              go.call(go.index(id('ArrayTarget'), valueType.arrayElementType!), [
+                go.address(id('value')),
+                valueType.dimensionUnion
+                  ? go.composite(
+                      go.slice(go.any()),
+                      valueType.arrayDimensions.map((count) =>
+                        go.call(
+                          go.index(
+                            go.selector(id('pgsid'), `D${count}`),
+                            valueType.arrayElementType!,
+                          ),
+                          [id('nil')],
+                        ),
+                      ),
+                    )
+                  : id('nil'),
+                declared(valueType.arrayDimensions),
+                go.string(
+                  entryDimensionsSetting(definition, { column: valueName }, undefined, 'go'),
+                ),
+                go.string(analysis.query.name),
+                go.string(valueName),
+                id(notNull ? 'false' : 'true'),
+              ]),
+            ),
+          ]
+        : notNull || result.kind === 'slice' || result.kind === 'map'
+          ? [scan(go.address(id('value')))]
+          : structs
+            ? [
+                go.assign([go.selector(id('value'), 'Valid')], [id('true')], '='),
+                scan(go.address(go.selector(id('value'), 'V'))),
+              ]
+            : [
+                go.assign([id('value')], [go.call(id('new'), [valueType.type])], '='),
+                scan(id('value')),
+              ]),
       go.return(),
     ]
     const declarations = [
@@ -419,6 +519,18 @@ export function renderGoExpressionPackage(
         source: supportSource(options.packageName, options.valueImportPath, options.importPath),
       }),
     },
+    // The array dimension checks queries use, for entries that declare dimensions.
+    ...(arrays
+      ? [
+          {
+            path: 'pgsid_array.go',
+            content: runtimeSource('array.go').replace(
+              /^package pgsidpgx\b/u,
+              `package ${options.packageName}`,
+            ),
+          },
+        ]
+      : []),
     {
       path: 'checkrust/checks.go',
       content: rust.checks.replace(/^package generated\b/u, 'package checkrust'),

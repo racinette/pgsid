@@ -1327,7 +1327,9 @@ class ValueLineageAnalyzer {
   }
 
   private staticSegment(node: Node): string | number | null {
-    return this.literal((node as { A_Const?: unknown }).A_Const).staticPath?.path[0] ?? null
+    // An element that is not a constant, such as a nested array, is no path segment.
+    const constant = (node as { A_Const?: unknown }).A_Const
+    return constant ? (this.literal(constant).staticPath?.path[0] ?? null) : null
   }
 
   private staticPath(node: Node, operatorName?: string): ExpressionResult['staticPath'] {

@@ -119,6 +119,26 @@ describe('reconcileProjectBuild', () => {
     expect(removed.state.artifacts).toEqual({})
   })
 
+  it('regenerates a query whose declared dimensions alone change, reusing its analysis', async () => {
+    const source = (header: string) => ({
+      path: 'queries/arrays.sql',
+      content: `-- name: Grid :one\n${header}SELECT @cells::bigint[] AS cells;`,
+      routes: [options.targets[0]!.routeQuery('queries/arrays.sql')!],
+    })
+    const flat = await reconcileProjectBuild([source('')], options)
+    const declared = await reconcileProjectBuild(
+      [source('-- dimensions: @cells 2\n-- dimensions: cells 2\n')],
+      options,
+      flat.state,
+    )
+    expect(declared.stats).toMatchObject({ analysisCacheHits: 1, renderCacheMisses: 1 })
+    const types = (state: typeof flat.state) =>
+      state.artifacts['/generated/arrays/Grid.d.ts']!.content
+    expect(types(declared.state)).not.toEqual(types(flat.state))
+    expect(types(declared.state)).toContain('(bigint | null)[][]')
+    expect(types(flat.state)).not.toContain('(bigint | null)[][]')
+  })
+
   it('splits bundles for both targets and removes renamed queries without affecting another bundle', async () => {
     const config = parseConfigString(`
       schema: schema.sql
@@ -158,6 +178,7 @@ describe('reconcileProjectBuild', () => {
       '/go/events/getevent.go',
       '/go/events/queries.go',
       '/go/events/updateevent.go',
+      '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
       '/typescript/admin/events/GetEvent.d.ts',
       '/typescript/events/GetEvent.d.ts',
@@ -191,6 +212,7 @@ describe('reconcileProjectBuild', () => {
     expect(Object.keys(removed.state.artifacts).sort()).toEqual([
       '/go/admin/events/getevent.go',
       '/go/admin/events/queries.go',
+      '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
       '/typescript/admin/events/GetEvent.d.ts',
     ])
@@ -231,6 +253,7 @@ describe('reconcileProjectBuild', () => {
     expect(Object.keys(first.state.artifacts).sort()).toEqual([
       '/go/events/getevent.go',
       '/go/events/queries.go',
+      '/go/pgsid/pgx/array.go',
       '/go/pgsid/pgx/db.go',
     ])
     expect(first.state.artifacts['/go/events/getevent.go']?.content).toContain(
@@ -238,7 +261,7 @@ describe('reconcileProjectBuild', () => {
     )
     const removed = await reconcileProjectBuild([], { ...options, targets: [] }, second.state)
     expect(removed.state.artifacts).toEqual({})
-    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(3)
+    expect(removed.events.filter((event) => event.kind === 'artifact-removed')).toHaveLength(4)
   })
 
   it('analyzes check-only files without rendering artifacts', async () => {

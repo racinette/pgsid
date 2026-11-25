@@ -1,6 +1,7 @@
 import { hasSqlDetails, type Node } from 'libpg-query'
 import type { ScanToken } from 'libpg-query-scanner'
 import { parseSql, statementHash } from './ast.js'
+import { arrayDimensionsMappingSchema, type ArrayDimensionsMapping } from './config/schema.js'
 
 // An expression file's entries are values the generated code computes rather than statements.
 export type QueryCommand = 'one' | 'many' | 'exec' | 'execrows' | 'value'
@@ -12,6 +13,7 @@ export type QueryFileErrorCode =
   | 'empty-query'
   | 'expression-command'
   | 'expression-shape'
+  | 'invalid-dimensions'
   | 'mixed-parameters'
   | 'multiple-statements'
   | 'parse-error'
@@ -49,9 +51,17 @@ export interface NamedParameterRewrite {
   replacements: readonly QueryParameterOccurrence[]
 }
 
+// The array dimensions an entry declares for its parameters, by number, and for its result
+// columns, by name as PostgreSQL folds it.
+export interface DeclaredDimensions {
+  parameters: ReadonlyMap<number, ArrayDimensionsMapping>
+  columns: ReadonlyMap<string, ArrayDimensionsMapping>
+}
+
 export interface QueryDefinition {
   name: string
   command: QueryCommand
+  dimensions: DeclaredDimensions
   hash: string
   sql: string
   stmt: Node
@@ -296,6 +306,13 @@ export async function parseQueryFile(
     queries.push({
       name: annotation.name,
       command: annotation.command,
+      dimensions: declaredDimensions(
+        source,
+        tokens,
+        annotation,
+        next?.start ?? source.length,
+        rewritten.parameters,
+      ),
       hash: statementHash(raw.stmt!),
       sql: rewritten.sql,
       stmt: raw.stmt!,
@@ -335,6 +352,72 @@ const findAnnotations = (
     })
   }
   return annotations
+}
+
+const dimensionsPattern = /^--[\t ]*dimensions:/u
+const dimensionsDeclaration =
+  /^--[\t ]*dimensions:[\t ]*(@?(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")+")|\$[1-9][0-9]*)[\t ]+([0-9]+|\[[\t ]*[0-9]+(?:[\t ]*,[\t ]*[0-9]+)*[\t ]*\])[\t ]*$/u
+
+// The `-- dimensions:` lines of an entry's header, the comments between its name line and its
+// statement. A parameter is written as the statement writes it, `@name` or `$n`; a result
+// column by its name.
+const declaredDimensions = (
+  source: Buffer,
+  tokens: readonly ScanToken[],
+  annotation: Annotation,
+  end: number,
+  named: readonly QueryParameter[],
+): DeclaredDimensions => {
+  const parameters = new Map<number, ArrayDimensionsMapping>()
+  const columns = new Map<string, ArrayDimensionsMapping>()
+  let header = true
+  for (const token of tokens) {
+    if (token.start < annotation.end || token.start >= end) continue
+    const comment = token.tokenName === 'SQL_COMMENT' && isLineOwnComment(source, token.start)
+    if (!comment) {
+      if (token.tokenName !== 'C_COMMENT') header = false
+      continue
+    }
+    if (!dimensionsPattern.test(token.text)) continue
+    const fail = (problem: string): never => {
+      throw new QueryFileError(
+        'invalid-dimensions',
+        `${JSON.stringify(annotation.name)} ${problem}`,
+        token.start,
+        token.end,
+      )
+    }
+    if (!header) fail('declares dimensions after its statement starts; declare them under its name')
+    const match = dimensionsDeclaration.exec(token.text)
+    if (!match)
+      fail('declares dimensions as `-- dimensions: <@parameter, $n or column> <count or [counts]>`')
+    const counts = match![2]!.startsWith('[')
+      ? match![2]!
+          .slice(1, -1)
+          .split(',')
+          .map((count) => Number(count.trim()))
+      : Number(match![2])
+    const parsed = arrayDimensionsMappingSchema.safeParse({ dimensions: counts })
+    if (!parsed.success) fail('declares dimensions outside 1 to 6, or one count twice')
+    const target = match![1]!
+    if (target.startsWith('$')) {
+      if (named.length) fail(`names ${target}, but its parameters are named`)
+      const number = Number(target.slice(1))
+      if (parameters.has(number)) fail(`declares ${target}'s dimensions twice`)
+      parameters.set(number, parsed.data!)
+    } else if (target.startsWith('@')) {
+      const name = identifierName(target.slice(1))
+      const parameter = named.find((item) => item.name === name)
+      if (!parameter) fail(`has no parameter ${target}`)
+      if (parameters.has(parameter!.index)) fail(`declares ${target}'s dimensions twice`)
+      parameters.set(parameter!.index, parsed.data!)
+    } else {
+      const name = identifierName(target)
+      if (columns.has(name)) fail(`declares ${target}'s dimensions twice`)
+      columns.set(name, parsed.data!)
+    }
+  }
+  return { parameters, columns }
 }
 
 // An expression is a single value over its parameters: one SELECT target and no clause that reads

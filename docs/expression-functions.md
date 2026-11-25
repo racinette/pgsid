@@ -21,7 +21,8 @@ database. A subquery inside the expression is allowed where its rows are
 written out in the text: a VALUES list, or a SELECT over no relation or over one
 VALUES list, filtered by WHERE and by nothing else. Parameters are written as
 in queries, by name or by position, and take the types PostgreSQL resolves for
-them.
+them. An array parameter or value has one dimension unless the entry declares
+others beside its name, as a query entry does.
 
 The generator refuses an entry it could never decide locally, with the reason:
 a call to a routine that is not immutable, whose value depends on the database

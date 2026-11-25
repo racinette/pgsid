@@ -6,9 +6,11 @@ import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
-  arrayDimensionsSetting,
   planArrayDimensionInputs,
-  resolveArrayDimensions,
+  assertDeclaredDimensionTargets,
+  declaredDimensions,
+  entryDimensions,
+  entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
 import { checkInputCases, planCheckInputs, type CheckInputPlan } from '../shared/check-inputs.js'
@@ -475,12 +477,16 @@ const renderQuery = (
     dimensionMappings,
     options.catalog,
   )
+  const definition = analysis.query.definition
+  assertDeclaredDimensionTargets(definition, analysis.contract.params.length, outputNames)
   const parameterCodecs = analysis.contract.params.map((_, index) => {
     const destination = parameterDestinations.get(index + 1)?.[0]
+    const target = { parameter: index + 1 }
     return typescriptArrayDimensions(
       typescriptCodec(parameterTypes?.[index] ?? 'text', options.catalog),
-      resolveArrayDimensions(destination, dimensionMappings)?.dimensions,
-      arrayDimensionsSetting(destination, 'typescript'),
+      entryDimensions(definition, target, parameterTypes?.[index], destination, dimensionMappings)
+        ?.dimensions,
+      entryDimensionsSetting(definition, target, destination, 'typescript', dimensionMappings),
     )
   })
   const outputLineage = analysis.rawLineage?.map((output) => interpretValueLineage(output.value))
@@ -488,8 +494,20 @@ const renderQuery = (
     name,
     codec: typescriptArrayDimensions(
       typescriptCodec(outputTypes?.[index] ?? 'text', options.catalog),
-      resolveArrayDimensions(outputLineage?.[index], dimensionMappings)?.dimensions,
-      arrayDimensionsSetting(outputLineage?.[index], 'typescript'),
+      entryDimensions(
+        definition,
+        { column: name },
+        outputTypes?.[index],
+        outputLineage?.[index],
+        dimensionMappings,
+      )?.dimensions,
+      entryDimensionsSetting(
+        definition,
+        { column: name },
+        outputLineage?.[index],
+        'typescript',
+        dimensionMappings,
+      ),
     ),
   }))
   if (options.emitRuntime !== false)
@@ -511,7 +529,23 @@ const renderQuery = (
   // Each column's non-NULL type, narrowed to its CHECK literals.
   const baseTypes: ts.TypeNode[] = []
   const rowTypes = outputNames.map((name, index) => {
+    const declared = declaredDimensions(
+      analysis.query.definition,
+      { column: name },
+      outputTypes[index],
+    )
     const resolved: ResolvedTypescriptValueType =
+      (declared
+        ? resolveTypescriptPgType(
+            outputTypes[index]!,
+            config,
+            options.catalog,
+            undefined,
+            undefined,
+            context,
+            declared.dimensions,
+          )
+        : null) ??
       resolveTypescriptValueType(
         semanticLineage?.[index],
         config,
@@ -661,23 +695,40 @@ const renderQuery = (
     : undefined
   const parameterBases: ts.TypeNode[] = []
   const paramTypes = analysis.contract.params.map((param, index) => {
-    const destinations = inputPlan.parameters.get(index + 1) ?? arrayInputs.get(index + 1) ?? []
+    const declared = declaredDimensions(
+      analysis.query.definition,
+      { parameter: index + 1 },
+      parameterTypes[index],
+    )
+    const destinations = declared
+      ? []
+      : (inputPlan.parameters.get(index + 1) ?? arrayInputs.get(index + 1) ?? [])
     const destinationTypes = destinations.map((destination) =>
       resolveTypescriptValueType(destination, config, bindings, options.catalog, context)!,
     )
-    const resolved = destinationTypes.length
-      ? {
-          type: intersectionType(destinationTypes.map((item) => item.type)),
-          imports: destinationTypes.flatMap((item) => item.imports),
-        }
-      : resolveTypescriptPgType(
-          parameterTypes[index] ?? 'unknown',
+    const resolved = declared
+      ? resolveTypescriptPgType(
+          parameterTypes[index]!,
           config,
           options.catalog,
           undefined,
           undefined,
           context,
+          declared.dimensions,
         )
+      : destinationTypes.length
+        ? {
+            type: intersectionType(destinationTypes.map((item) => item.type)),
+            imports: destinationTypes.flatMap((item) => item.imports),
+          }
+        : resolveTypescriptPgType(
+            parameterTypes[index] ?? 'unknown',
+            config,
+            options.catalog,
+            undefined,
+            undefined,
+            context,
+          )
     imports.push(...resolved.imports)
     const base = checkLiteralType(resolved.type, parameterCases?.literals[index])
     parameterBases.push(base)
