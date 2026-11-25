@@ -922,9 +922,8 @@ describe('always-raises (flipped 2026-08-16 — the rung landed)', () => {
 })
 
 // --- Closed sublinks. --------------------------------------------------------
-// A sublink whose rows are written out in its text is evaluated; one whose
-// body reads a set-returning call is a row set the evaluator does not
-// compute. Every target below is TRUE in PostgreSQL over orders' rows (1,1)
+// A sublink whose rows are written out in its text or yielded by a
+// set-returning call is evaluated, fetching only the rows it is read for. Every target below is TRUE in PostgreSQL over orders' rows (1,1)
 // and (2,5), so no NULL is returned: the evaluated ones claim it, the others
 // claim nothing, and each guard's own data fires the NULL a claim would
 // reject, and must keep refusing whatever reaches these shapes.
@@ -938,22 +937,22 @@ describe('closed sublinks', () => {
     ).toBe(true)
   })
 
-  it('an IN over a small generated series claims nothing', async () => {
+  it('an IN over a generated series claims its guard', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 5 IN (SELECT generate_series(1, 8)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('EXISTS over an unbounded lazy body claims nothing', async () => {
-    // 10^10 rows, and the first makes EXISTS true; nothing is executed to
-    // decide it, so nothing here can hang.
+  it('EXISTS over an unbounded lazy body claims its guard', async () => {
+    // 10^10 rows, and the first makes EXISTS true; the scan fetches no
+    // second row, so nothing here can hang.
     expect(
       await notNullOf(
         'SELECT CASE WHEN EXISTS (SELECT generate_series(1, 10000000000)) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('GUARD: a correlated body stays open — the no-query-context wall', async () => {
@@ -966,7 +965,7 @@ describe('closed sublinks', () => {
     ).toBe(false)
   })
 
-  it('GUARD: a FROM-position SRF body stays open', async () => {
+  it('GUARD: a FROM-position SRF body answering TRUE keeps its NULL arm', async () => {
     // A FROM-position set-returning body: EXISTS is TRUE and every row
     // fires the NULL arm (adjudicated).
     expect(
@@ -976,9 +975,9 @@ describe('closed sublinks', () => {
     ).toBe(false)
   })
 
-  it('GUARD: an over-cap SRF body stays open', async () => {
+  it('GUARD: a long SRF body answering TRUE keeps its NULL arm', async () => {
     // The membership is TRUE and every row fires the NULL arm
-    // (adjudicated). Refusal must not be mistaken for FALSE.
+    // (adjudicated). An answer must not be read as FALSE.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 5 IN (SELECT generate_series(1, 2000)) THEN NULL ELSE 5 END AS c FROM orders o',

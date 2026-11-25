@@ -18,8 +18,9 @@ rather than a statement. Its body is a single SELECT of one expression. A
 clause that reads rows, such as FROM, WHERE or a set operation, is refused when
 the file is read, since nothing the expression names may come from the
 database. A subquery inside the expression is allowed where its rows are
-written out in the text: a VALUES list, or a SELECT over no relation or over one
-VALUES list, filtered by WHERE and by nothing else. Parameters are written as
+written out in the text or yielded by an integer `generate_series` or an
+`unnest`: a VALUES list, or a SELECT over no relation, over one VALUES list or
+over one such call, filtered by WHERE and by nothing else. Parameters are written as
 in queries, by name or by position, and take the types PostgreSQL resolves for
 them. An array parameter or value has one dimension unless the entry declares
 others beside its name, as a query entry does.

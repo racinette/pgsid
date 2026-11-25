@@ -96,6 +96,24 @@ const expressions = [
   '1 = ALL (SELECT 1 WHERE false)',
   '1 = ANY (SELECT 1 / 0)',
   '1 < ANY (SELECT x FROM (VALUES (0), (2)) v(x) WHERE 4 / x > 0)',
+  // Subqueries over the rows a set-returning call yields, fetched as the executor fetches them.
+  'EXISTS (SELECT generate_series(1, 10000000000))',
+  '5 IN (SELECT generate_series(1, 8))',
+  '9 IN (SELECT x FROM generate_series(1, 8) x)',
+  'ARRAY(SELECT x * 2 FROM generate_series(1, 3) AS g(x))',
+  'ARRAY(SELECT generate_series(5, 1, -2))',
+  '(SELECT generate_series(1, 2))',
+  '(SELECT generate_series(1, 0))',
+  '(SELECT x FROM generate_series(1, 3) x WHERE x > 2)',
+  'ARRAY(SELECT generate_series(2147483646, 2147483647))',
+  'ARRAY(SELECT generate_series(9223372036854775806, 9223372036854775807))',
+  '(SELECT 1 FROM generate_series(1, 2, 0))',
+  'EXISTS (SELECT generate_series(1, 0) WHERE 1 / 0 = 1)',
+  'ARRAY(SELECT unnest(ARRAY[[1, 2], [3, NULL]]))',
+  'ARRAY(SELECT u FROM unnest(ARRAY[3, 1, 2]) u WHERE u > 1)',
+  'EXISTS (SELECT unnest(ARRAY[]::int[]))',
+  'EXISTS (SELECT unnest(NULL::int[]))',
+  '2 = ALL (SELECT generate_series(2, 2))',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.

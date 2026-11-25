@@ -84,7 +84,7 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   },
   SubLink: {
     category: 'closed',
-    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out — VALUES, or a SELECT over no relation or one VALUES list filtered by WHERE alone — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, function, parameter or another statement's name stays open",
+    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE alone, with at most one such call among its outputs — consumed the way the executor scans a subplan; a body that groups, orders, limits, combines or reads a relation, another function, a parameter or another statement's name stays open",
   },
   SelectStmt: {
     category: 'structural',
@@ -94,6 +94,10 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   RangeSubselect: {
     category: 'structural',
     why: "the one VALUES list a closed sublink's body reads",
+  },
+  RangeFunction: {
+    category: 'structural',
+    why: "the one set-returning call a closed sublink's body reads: an integer generate_series or unnest of an array",
   },
   ColumnRef: {
     category: 'structural',
@@ -185,6 +189,7 @@ const CLOSED_SEEDS = [
   // SubLink and the body it holds: rows filtered, read by name, and compared.
   'SELECT (SELECT x FROM (VALUES (1), (2)) v(x) WHERE x > 1)',
   'SELECT 5 IN (VALUES (1), (5))',
+  'SELECT 9 IN (SELECT x FROM generate_series(1, 8) AS s(x))',
 ]
 
 function collectTags(node: unknown, out: Set<string>): void {
@@ -521,7 +526,9 @@ describe('what the evaluator answers', () => {
     // own rows are called.
     expect(await open('SELECT (SELECT qty FROM (VALUES (1)) v(x)) AS g FROM orders o')).toBe(true)
     expect(await open('SELECT (SELECT o.id FROM (VALUES (1)) v(id)) AS g FROM orders o')).toBe(true)
-    expect(await open('SELECT 5 IN (SELECT generate_series(1, 8)) AS g')).toBe(true)
+    expect(await open('SELECT 5 IN (SELECT generate_series(1, o.id) FROM orders o) AS g')).toBe(
+      true,
+    )
     expect(await open('SELECT EXISTS (SELECT 1 FROM orders) AS g')).toBe(true)
     expect(await open('SELECT (SELECT $1::int) AS g')).toBe(true)
   })
@@ -614,15 +621,18 @@ describe('evaluation protocol', () => {
 
   // --- Sublinks: a body is a query, whatever it holds -------------------------
 
-  it('a set-returning sublink body is not evaluated, small or unbounded', async () => {
-    for (const sql of [
-      'SELECT 5 IN (SELECT generate_series(1, 8)) AS g',
-      'SELECT 5 IN (SELECT generate_series(1, 2000)) AS g',
-      'SELECT EXISTS (SELECT generate_series(1, 10000000000)) AS g',
-    ]) {
-      const { map } = await subtreesOf(sql)
-      expect(map.size, sql).toBe(0)
-    }
+  it('a set-returning body answers from the rows it is read for, however many it has', async () => {
+    // The scan stops where the consumer does, so ten billion rows cost one.
+    expect(await answers('SELECT 5 IN (SELECT generate_series(1, 8)) AS g')).toEqual([bool(true)])
+    expect(await answers('SELECT 5 IN (SELECT generate_series(1, 2000)) AS g')).toEqual([
+      bool(true),
+    ])
+    expect(await answers('SELECT EXISTS (SELECT generate_series(1, 10000000000)) AS g')).toEqual([
+      bool(true),
+    ])
+    expect(await answers('SELECT 9 IN (SELECT x FROM generate_series(1, 8) AS s(x)) AS g')).toEqual(
+      [bool(false)],
+    )
   })
 
   it('a set operation in a sublink body is not evaluated', async () => {

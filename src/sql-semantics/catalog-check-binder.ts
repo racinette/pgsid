@@ -100,7 +100,7 @@ import {
 } from '../postgres/builtins/inventory.js'
 import { builtinDefaultArguments } from '../postgres/builtins/default-arguments.js'
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
-import type { EvalExpression, RowSet } from './eval-expressions.js'
+import type { EvalExpression, FunctionRows, RowSet, RowSource } from './eval-expressions.js'
 import type { EvalBoolExpression } from './check-expressions.js'
 import { validTemporalConstantStorage } from '../catalog/temporal-constant-storage.js'
 import { validBinaryConstantStorage } from '../catalog/binary-constant-storage.js'
@@ -692,6 +692,12 @@ const callables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
     .filter(([, item]) => !item.returnsSet)
     .map(([signature, item]) => ({ signature, item })),
 )
+// Set-returning functions, selected among themselves only where a query's rows come from one.
+const setReturningCallables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
+  Object.entries(inventory)
+    .filter(([, item]) => item.returnsSet)
+    .map(([signature, item]) => ({ signature, item })),
+)
 
 type Literal = {
   kind: 'string' | 'integer' | 'null'
@@ -1266,6 +1272,7 @@ const integerCandidate = (
   kind: 'operator' | 'function',
   name: string,
   args: readonly Bound[],
+  pool: typeof callables = callables,
 ): ResolvedCallable | null | undefined => {
   const types = args.map(boundType)
   if (
@@ -1274,7 +1281,7 @@ const integerCandidate = (
     args.some((arg, index) => types[index] === null && arg.literal?.kind !== 'null')
   )
     return undefined
-  const matches = callables.filter(
+  const matches = pool.filter(
     ({ item }) =>
       item.kind === kind &&
       item.schema === 'pg_catalog' &&
@@ -1326,10 +1333,9 @@ const candidate = (
     definition?: EnumInfo,
   ) => EvalExpression | null = implicitOperand,
   selectedSignature?: string,
+  pool: typeof callables = callables,
 ): ResolvedCallable | null => {
-  const choices = selectedSignature
-    ? callables.filter((c) => c.signature === selectedSignature)
-    : callables
+  const choices = selectedSignature ? pool.filter((c) => c.signature === selectedSignature) : pool
   if (
     !selectedSignature &&
     args.length === 2 &&
@@ -1404,7 +1410,7 @@ const candidate = (
   const integer =
     selectedSignature || hasOmittedDefaults || hasAnyElement || hasVariadicAny || hasTypedVariadic
       ? undefined
-      : integerCandidate(kind, name, args)
+      : integerCandidate(kind, name, args, pool)
   if (integer !== undefined) return integer
   const expandedMatches = choices.flatMap(({ signature, item }) => {
     const variadicAny =
@@ -3424,8 +3430,84 @@ export function bindCatalogCheck(
     }
     return { columns: columnsOut, rows: values }
   }
-  // A query whose rows the text writes out: VALUES, or a SELECT over no relation or over one
-  // VALUES list, with no clause that groups, orders, limits or combines rows.
+  // The rows of a set-returning call, selected among the set-returning builtins as PostgreSQL
+  // selects a function: an integer generate_series, or unnest of one array.
+  const bindFunctionRows = (
+    node: unknown,
+  ): { source: FunctionRows; bound: Omit<Bound, 'value'>; type: ScalarType } | null => {
+    const call = fields(fields(node)?.['FuncCall'])
+    const names = strings(call?.['funcname'])
+    if (!call || !names || names.length > 2 || (names.length === 2 && names[0] !== 'pg_catalog'))
+      return null
+    if (
+      call['agg_star'] === true ||
+      call['agg_distinct'] === true ||
+      call['func_variadic'] === true ||
+      call['over'] !== undefined ||
+      call['agg_order'] !== undefined ||
+      call['agg_filter'] !== undefined
+    )
+      return null
+    const nodes = Array.isArray(call['args']) ? (call['args'] as unknown[]) : []
+    if (nodes.some((item) => fields(item)?.['NamedArgExpr'] !== undefined)) return null
+    const name = names.at(-1)!
+    if (name !== 'generate_series' && name !== 'unnest') return null
+    const args = nodes.map((item) => bind(item))
+    if (args.some((arg) => arg.unknownField || (!arg.value && !arg.literal))) return null
+    const resolved = candidate(
+      'function',
+      name,
+      args,
+      bind,
+      false,
+      (arg, target, definition) => coerceBound(arg, target, nodes[args.indexOf(arg)], definition),
+      undefined,
+      setReturningCallables,
+    )
+    if (!resolved || resolved.item.kind !== 'function' || resolved.item.schema !== 'pg_catalog')
+      return null
+    const signature = resolved.item.args.join(',')
+    if (name === 'generate_series') {
+      const type = resolved.item.args[0]
+      if (
+        (type !== 'pg_catalog.int4' && type !== 'pg_catalog.int8') ||
+        !resolved.item.args.every((arg) => arg === type) ||
+        resolved.operands.length !== resolved.item.args.length
+      )
+        return null
+      const step: EvalExpression = resolved.operands[2] ?? {
+        kind: 'certain',
+        expression: { kind: 'integer', type, value: '1' },
+      }
+      return {
+        source: {
+          kind: 'series',
+          type,
+          start: resolved.operands[0]!,
+          finish: resolved.operands[1]!,
+          step,
+        },
+        bound: { type },
+        type,
+      }
+    }
+    if (signature !== 'pg_catalog.anyarray' || resolved.operands.length !== 1) return null
+    const arrayType = boundType(args[0]!)
+    if (!arrayType?.startsWith('array:')) return null
+    const elementType = arrayType.slice(6) as ScalarType
+    return {
+      source: { kind: 'unnest', array: resolved.operands[0]!, elementType },
+      bound: {
+        type: elementType,
+        ...(args[0]!.enum && elementType.startsWith('enum:') ? { enum: args[0]!.enum } : {}),
+        ...(args[0]!.collation ? { collation: args[0]!.collation } : {}),
+      },
+      type: elementType,
+    }
+  }
+  // A query whose rows the text writes out or a set-returning call yields: VALUES, or a SELECT
+  // over no relation, one VALUES list or one such call, whose outputs may hold one such call, with
+  // no clause that groups, orders, limits or combines rows.
   const bindRowSet = (
     select: Fields,
   ): { rows: RowSet; outputs: { node: unknown; bound: Bound }[] } | null => {
@@ -3445,17 +3527,19 @@ export function bindCatalogCheck(
       return null
     if (select['op'] !== 'SETOP_NONE' || select['limitOption'] !== 'LIMIT_OPTION_DEFAULT')
       return null
+    const columnsOf = (columns: readonly { bound: Bound }[]) =>
+      columns.map((column) => ({
+        name: (column.bound.value as { name: string }).name,
+        type: column.bound.type!,
+      }))
     if (select['valuesLists'] !== undefined) {
       if (select['targetList'] || select['fromClause'] || select['whereClause']) return null
       const values = bindValuesRows(select['valuesLists'])
       if (!values) return null
       return {
         rows: {
-          columns: values.columns.map((column) => ({
-            name: (column.bound.value as { name: string }).name,
-            type: column.bound.type!,
-          })),
-          rows: values.rows,
+          columns: columnsOf(values.columns),
+          source: { kind: 'rows', rows: values.rows },
           filter: null,
           targets: values.columns.map((column) => column.bound.value!),
         },
@@ -3466,41 +3550,64 @@ export function bindCatalogCheck(
     if (!Array.isArray(targets) || !targets.length) return null
     const from = select['fromClause']
     let alias: string | null = null
-    let source: { columns: { name: string; bound: Bound }[]; rows: EvalExpression[][] } = {
-      columns: [],
-      rows: [[]],
-    }
+    let columns: { name: string; bound: Bound }[] = []
+    let source: RowSource = { kind: 'rows', rows: [[]] }
     if (from !== undefined) {
       if (!Array.isArray(from) || from.length !== 1) return null
       const subselect = fields(fields(from[0])?.['RangeSubselect'])
-      const body = fields(fields(subselect?.['subquery'])?.['SelectStmt'])
-      if (!subselect || subselect['lateral'] === true || !body) return null
-      const values = bindRowSet(body)
-      if (!values || values.rows.filter !== null || values.rows.columns.length === 0) return null
-      if (body['valuesLists'] === undefined) return null
-      const aliasNode = fields(subselect['alias'])
-      const renamed = aliasNode ? (strings(aliasNode['colnames']) ?? []) : []
+      const range = fields(fields(from[0])?.['RangeFunction'])
+      const aliasNode = fields((subselect ?? range)?.['alias'])
       if (aliasNode && aliasNode['colnames'] !== undefined && !strings(aliasNode['colnames']))
         return null
-      if (renamed.length > values.outputs.length) return null
+      const renamed = aliasNode ? (strings(aliasNode['colnames']) ?? []) : []
       alias = typeof aliasNode?.['aliasname'] === 'string' ? aliasNode['aliasname'] : null
-      source = {
-        columns: values.outputs.map((output, index) => ({
+      if (range) {
+        // One call, with neither ordinality nor a column definition list.
+        const functions = Array.isArray(range['functions']) ? range['functions'] : []
+        const items = fields(fields(functions[0])?.['List'])?.['items']
+        if (
+          range['lateral'] === true ||
+          range['ordinality'] === true ||
+          range['is_rowsfrom'] === true ||
+          functions.length !== 1 ||
+          !Array.isArray(items) ||
+          items.length < 1 ||
+          (items[1] !== undefined && items[1] !== null && fields(items[1])?.['List'] !== undefined)
+        )
+          return null
+        const rows = bindFunctionRows(items[0])
+        if (!rows || renamed.length > 1) return null
+        // A function's one column is named for the alias, or for the function itself.
+        const callName = strings(fields(fields(items[0])?.['FuncCall'])?.['funcname'])!.at(-1)!
+        columns = [
+          { name: renamed[0] ?? alias ?? callName, bound: rowColumn(rows.bound, rows.type) },
+        ]
+        source = rows.source
+      } else {
+        const body = fields(fields(subselect?.['subquery'])?.['SelectStmt'])
+        if (!subselect || subselect['lateral'] === true || !body) return null
+        if (body['valuesLists'] === undefined) return null
+        const values = bindRowSet(body)
+        if (!values || values.rows.filter !== null || values.rows.source.kind !== 'rows')
+          return null
+        if (renamed.length > values.outputs.length) return null
+        columns = values.outputs.map((output, index) => ({
           name: renamed[index] ?? `column${index + 1}`,
           bound: output.bound,
-        })),
-        rows: values.rows.rows.map((row) => [...row]),
+        }))
+        source = values.rows.source
       }
     }
-    const names = source.columns.map((column) => column.name)
+    const names = columns.map((column) => column.name)
     // A name two columns share is ambiguous to PostgreSQL wherever it is read.
     const scoped = new Map(
-      source.columns
+      columns
         .filter((column) => names.indexOf(column.name) === names.lastIndexOf(column.name))
         .map((column) => [column.name, column.bound]),
     )
     return withRowScope(alias, scoped, () => {
       const outputs: { node: unknown; bound: Bound }[] = []
+      let expand: RowSet['expand']
       for (const target of targets) {
         const result = fields(fields(target)?.['ResTarget'])
         const value = result?.['val']
@@ -3516,8 +3623,20 @@ export function bindCatalogCheck(
             (qualifier.length === 1 && qualifier[0] !== alias)
           )
             return null
-          if (!source.columns.length || scoped.size !== source.columns.length) return null
-          for (const column of source.columns) outputs.push({ node: null, bound: column.bound })
+          if (!columns.length || scoped.size !== columns.length) return null
+          for (const column of columns) outputs.push({ node: null, bound: column.bound })
+          continue
+        }
+        // A set-returning call as a whole output expands each row; one is all this models.
+        const rows = bindFunctionRows(value)
+        if (rows) {
+          if (expand) return null
+          const column = rowColumn(rows.bound, rows.type)
+          expand = {
+            column: { name: (column.value as { name: string }).name, type: rows.type },
+            source: rows.source,
+          }
+          outputs.push({ node: value, bound: column })
           continue
         }
         const bound = resolvedOutput(bind(value))
@@ -3532,12 +3651,10 @@ export function bindCatalogCheck(
       }
       return {
         rows: {
-          columns: source.columns.map((column) => ({
-            name: (column.bound.value as { name: string }).name,
-            type: column.bound.type!,
-          })),
-          rows: source.rows,
+          columns: columnsOf(columns),
+          source,
           filter,
+          ...(expand ? { expand } : {}),
           targets: outputs.map((output) => output.bound.value!),
         },
         outputs,
@@ -3558,6 +3675,8 @@ export function bindCatalogCheck(
     const bound = bindRowSet(select)
     if (!bound) return unbound()
     const { rows, outputs } = bound
+    // PostgreSQL drops an EXISTS body's outputs before planning it, unless they hold a
+    // set-returning call.
     if (sublink === 'exists')
       return {
         type: 'pg_catalog.bool',
@@ -3565,7 +3684,7 @@ export function bindCatalogCheck(
           kind: 'sublink',
           type: 'pg_catalog.bool',
           sublink,
-          rows: { ...rows, targets: [] },
+          rows: rows.expand ? rows : { ...rows, targets: [] },
         },
       }
     // Every other form reads exactly one column, which PostgreSQL requires of it.

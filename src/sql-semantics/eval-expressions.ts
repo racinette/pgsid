@@ -415,12 +415,29 @@ export type EvalExpression =
       strictNull?: true
     }
 
-// The rows of a table-free query. Each row's values are bound to the column inputs, in order,
-// before the filter reads them; the targets are what each row that passes the filter yields. An
-// EXISTS sublink has none, since PostgreSQL drops them before planning it.
+// The rows of a table-free query. Each source row's values are bound to the column inputs, in
+// order, before the filter reads them; a set-returning call among the outputs then expands each
+// row that passes into one row per value it returns, bound to its own column; the targets are
+// what each resulting row yields. An EXISTS sublink has none, since PostgreSQL drops them before
+// planning it.
 export type RowSet = {
   columns: readonly { name: string; type: ScalarType }[]
-  rows: readonly (readonly EvalExpression[])[]
+  source: RowSource
   filter: EvalExpression | null
+  expand?: { column: { name: string; type: ScalarType }; source: FunctionRows }
   targets: readonly EvalExpression[]
 }
+
+export type RowSource =
+  { kind: 'rows'; rows: readonly (readonly EvalExpression[])[] } | FunctionRows
+
+// The rows of a set-returning call, whose arguments are evaluated once, when it is first fetched.
+export type FunctionRows =
+  | {
+      kind: 'series'
+      type: 'pg_catalog.int4' | 'pg_catalog.int8'
+      start: EvalExpression
+      finish: EvalExpression
+      step: EvalExpression
+    }
+  | { kind: 'unnest'; array: EvalExpression; elementType: ScalarType }

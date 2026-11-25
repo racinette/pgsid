@@ -133,7 +133,7 @@ import {
 } from '../../postgres/builtins/inventory.js'
 import { checkRustCallableNames } from './check-rust-source.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
-import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
+import type { EvalExpression, FunctionRows } from '../../sql-semantics/eval-expressions.js'
 import {
   isRegexArrayCallable,
   isIdentifierParseCallable,
@@ -10162,103 +10162,178 @@ export function emitCheckRustEvaluator(
       }
       const scoped = [
         ...node.rows.columns.map((column) => column.name),
+        ...(node.rows.expand ? [node.rows.expand.column.name] : []),
         ...(node.combine?.inputs ?? []),
       ].map((name) => JSON.stringify([name, false]))
       const outerInputs = scoped.map((key) => localInputs.get(key))
       const outerValidity = arrayValidityScope
       arrayValidityScope = null
-      try {
-        for (const row of node.rows.rows) {
-          const steps: Step[] = node.rows.columns.map((column, index) => (lines) => {
-            const value = emitScalar(row[index]!, lines, used)
-            if (value.type !== column.type)
-              throw new UnsupportedCheckRustExpression('Row column type mismatch')
-            bindLocal(column.name, value)
+      // What a row that passes the filter does: compute the targets, then feed the consumer.
+      const consume = (): Step[] => {
+        const steps: Step[] = []
+        const targets: { name: string; type: string }[] = []
+        for (const target of node.rows.targets)
+          steps.push((lines) => {
+            const value = emitScalar(target, lines, used)
+            targets.push(value)
             stopOn(value, lines)
           })
-          const consume: Step[] = []
-          const targets: { name: string; type: string }[] = []
-          for (const target of node.rows.targets)
-            consume.push((lines) => {
-              const value = emitScalar(target, lines, used)
-              targets.push(value)
-              stopOn(value, lines)
-            })
-          consume.push((lines) => {
-            if (node.sublink === 'exists') {
-              lines.push(`${result} = make_bool_value(true);`, `${running} = ${stopped};`)
-              return
-            }
-            const value = targets[0]!
-            if (node.sublink === 'expr') {
-              const violation = fresh('sublink_violation')
-              lines.push(
-                `let ${violation} = sublink_cardinality_violation();`,
-                `if case_guard_takes(${flag}) {`,
-                `    ${result} = ${fromGuard}(${violation});`,
-                `    ${running} = ${stopped};`,
-                '} else {',
-                `    ${result} = ${ownedOperand(value)};`,
-                `    ${flag} = ${proceeds};`,
-                '};',
-              )
-              return
-            }
-            if (node.sublink === 'array') {
-              const element = fresh('sublink_element')
-              lines.push(
-                `let ${element} = array_element_from_${rustValuePrefix(rustType(value.type))}(${ownedOperand(value)});`,
-                `${builder} = append_array_argument(${builder}, ${element});`,
-              )
-              return
-            }
-            if (!node.combine)
-              throw new UnsupportedCheckRustExpression('Missing sublink comparison')
-            targets.forEach((target, index) => bindLocal(node.combine!.inputs[index]!, target))
-            const comparison = emitScalar(node.combine.comparison, lines, used)
-            const outcome = fresh('sublink_comparison'),
-              decisive = fresh('sublink_decisive'),
-              nullness = fresh('sublink_null_row'),
-              absent = fresh('sublink_absent')
-            // ANY stops at the first true row and ALL at the first false one; a NULL row only
-            // decides the result when no row does.
+        steps.push((lines) => {
+          if (node.sublink === 'exists') {
+            lines.push(`${result} = make_bool_value(true);`, `${running} = ${stopped};`)
+            return
+          }
+          const value = targets[0]!
+          if (node.sublink === 'expr') {
+            const violation = fresh('sublink_violation')
             lines.push(
-              `let ${outcome} = check_from_bool(${comparison.name});`,
-              `let ${decisive} = ${node.sublink === 'any' ? outcome : `not_finish(${outcome})`};`,
-              `let ${nullness} = bool_is_null(${comparison.name});`,
-              `let ${absent} = check_from_bool(${nullness});`,
-            )
-            lines.push(
-              `if case_guard_stops(${outcome}) {`,
-              `    ${result} = bool_from_check(${outcome});`,
+              `let ${violation} = sublink_cardinality_violation();`,
+              `if case_guard_takes(${flag}) {`,
+              `    ${result} = ${fromGuard}(${violation});`,
               `    ${running} = ${stopped};`,
-              `} else if case_guard_takes(${decisive}) {`,
-              `    ${result} = make_bool_value(${node.sublink === 'any'});`,
-              `    ${running} = ${stopped};`,
-              `} else if case_guard_takes(${absent}) {`,
+              '} else {',
+              `    ${result} = ${ownedOperand(value)};`,
               `    ${flag} = ${proceeds};`,
               '};',
             )
-          })
-          if (node.rows.filter) {
-            const filter = node.rows.filter
-            steps.push((lines) => {
-              const value = emitScalar(filter, lines, used)
-              const guard = fresh('sublink_filter')
-              lines.push(
-                `let ${guard} = check_from_bool(${value.name});`,
-                `if case_guard_stops(${guard}) {`,
-                `    ${result} = ${fromGuard}(${guard});`,
-                `    ${running} = ${stopped};`,
-                '};',
-                `if case_guard_takes(${guard}) {`,
-                ...indent(nest(consume)),
-                '};',
-              )
+            return
+          }
+          if (node.sublink === 'array') {
+            const element = fresh('sublink_element')
+            lines.push(
+              `let ${element} = array_element_from_${rustValuePrefix(rustType(value.type))}(${ownedOperand(value)});`,
+              `${builder} = append_array_argument(${builder}, ${element});`,
+            )
+            return
+          }
+          if (!node.combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
+          targets.forEach((target, index) => bindLocal(node.combine!.inputs[index]!, target))
+          const comparison = emitScalar(node.combine.comparison, lines, used)
+          const outcome = fresh('sublink_comparison'),
+            decisive = fresh('sublink_decisive'),
+            nullness = fresh('sublink_null_row'),
+            absent = fresh('sublink_absent')
+          // ANY stops at the first true row and ALL at the first false one; a NULL row only
+          // decides the result when no row does.
+          lines.push(
+            `let ${outcome} = check_from_bool(${comparison.name});`,
+            `let ${decisive} = ${node.sublink === 'any' ? outcome : `not_finish(${outcome})`};`,
+            `let ${nullness} = bool_is_null(${comparison.name});`,
+            `let ${absent} = check_from_bool(${nullness});`,
+            `if case_guard_stops(${outcome}) {`,
+            `    ${result} = bool_from_check(${outcome});`,
+            `    ${running} = ${stopped};`,
+            `} else if case_guard_takes(${decisive}) {`,
+            `    ${result} = make_bool_value(${node.sublink === 'any'});`,
+            `    ${running} = ${stopped};`,
+            `} else if case_guard_takes(${absent}) {`,
+            `    ${flag} = ${proceeds};`,
+            '};',
+          )
+        })
+        return steps
+      }
+      // A set-returning call's rows, fetched one at a time while the consumer wants another,
+      // each bound to the call's column before the body runs.
+      const functionRows =
+        (source: FunctionRows, column: { name: string; type: string }, body: () => Step[]): Step =>
+        (lines) => {
+          if (source.kind === 'series') {
+            const prefix = source.type === 'pg_catalog.int4' ? 'int4' : 'int8'
+            const start = emitScalar(source.start, lines, used),
+              finish = emitScalar(source.finish, lines, used),
+              step = emitScalar(source.step, lines, used)
+            if ([start, finish, step].some((value) => value.type !== source.type))
+              throw new UnsupportedCheckRustExpression('Series argument type mismatch')
+            const current = fresh('sublink_series')
+            lines.push(
+              `let mut ${current}: ${rustType(source.type)} = series_${prefix}_start(${start.name}, ${finish.name}, ${step.name});`,
+            )
+            stopOn({ name: current, type: source.type }, lines)
+            bindLocal(column.name, { name: current, type: source.type })
+            lines.push(
+              `while row_series_${prefix}_more(${running}, ${current}) {`,
+              ...indent(nest(body())),
+              `    ${current} = series_${prefix}_next(${current}, ${finish.name}, ${step.name});`,
+              '}',
+            )
+            return
+          }
+          const array = emitScalar(source.array, lines, used)
+          if (!array.type.startsWith('array:'))
+            throw new UnsupportedCheckRustExpression('Unnest needs an array')
+          const count = fresh('sublink_count'),
+            index = fresh('sublink_index'),
+            element = fresh('sublink_cell'),
+            value = fresh('sublink_unnested')
+          const prefix = rustValuePrefix(rustType(column.type))
+          lines.push(`let ${count} = array_flat_count(${ownedOperand(array)});`)
+          stopOn({ name: count, type: 'pg_catalog.int4' }, lines)
+          const zero = fresh('sublink_zero')
+          lines.push(
+            `let ${zero} = make_int4_value(0);`,
+            `let mut ${index}: Int4Value = ${zero};`,
+            `while row_index_more(${running}, ${index}, ${count}) {`,
+          )
+          const inner: string[] = [
+            `let ${element} = array_flat_element(${ownedOperand(array)}, ${index});`,
+            `let ${value} = array_element_to_${prefix}(${element});`,
+          ]
+          stopOn({ name: value, type: column.type }, inner)
+          bindLocal(column.name, { name: value, type: column.type })
+          lines.push(
+            ...indent(inner),
+            `    if case_guard_takes(${running}) {`,
+            ...indent(indent(nest(body()))),
+            '    };',
+            `    ${index} = array_text_next_index(${index});`,
+            '}',
+          )
+        }
+      // A source row that passes the filter is expanded, when an output returns a set, and
+      // consumed.
+      const passing = (): Step[] =>
+        node.rows.expand
+          ? [functionRows(node.rows.expand.source, node.rows.expand.column, consume)]
+          : consume()
+      const rowBody = (): Step[] => {
+        if (!node.rows.filter) return passing()
+        const filter = node.rows.filter
+        return [
+          (lines) => {
+            const value = emitScalar(filter, lines, used)
+            const guard = fresh('sublink_filter')
+            lines.push(
+              `let ${guard} = check_from_bool(${value.name});`,
+              `if case_guard_stops(${guard}) {`,
+              `    ${result} = ${fromGuard}(${guard});`,
+              `    ${running} = ${stopped};`,
+              '};',
+              `if case_guard_takes(${guard}) {`,
+              ...indent(nest(passing())),
+              '};',
+            )
+          },
+        ]
+      }
+      try {
+        const source = node.rows.source
+        if (source.kind === 'rows')
+          for (const row of source.rows) {
+            const steps: Step[] = node.rows.columns.map((column, index) => (lines) => {
+              const value = emitScalar(row[index]!, lines, used)
+              if (value.type !== column.type)
+                throw new UnsupportedCheckRustExpression('Row column type mismatch')
+              bindLocal(column.name, value)
+              stopOn(value, lines)
             })
-          } else steps.push(...consume)
-          const lines = nest(steps)
-          bindings.push(`if case_guard_takes(${running}) {`, ...indent(lines), '};')
+            steps.push(...rowBody())
+            bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(steps)), '};')
+          }
+        else {
+          const lines: string[] = []
+          functionRows(source, node.rows.columns[0]!, rowBody)(lines)
+          bindings.push(...lines)
         }
       } finally {
         arrayValidityScope = outerValidity

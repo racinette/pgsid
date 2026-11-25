@@ -63,6 +63,8 @@ const expressions: Record<string, string> = {
   Grid: 'array[[@a::integer, 2], [3, 4]]',
   Extended: '@grid::integer[] || array[[5, 6]]',
   Either: '@items::integer[]',
+  Ranged: '@n::integer IN (SELECT generate_series(1, @m::integer))',
+  Doubles: 'ARRAY(SELECT x * 2 FROM unnest(@items::integer[]) x WHERE x IS NOT NULL)',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -111,6 +113,7 @@ sql:
       byteaOutput: hex
       moneyLocale: C
       moneyFractionDigits: 2
+      arrayNulls: true
     typescript:
       queries:
         out:
@@ -315,6 +318,11 @@ describe('expression functions in TypeScript', () => {
     ['Extended', [{ grid: [[1, 2, 3]] }]],
     ['Either', [{ items: { dimensions: 1, elements: [1, 2] } }]],
     ['Either', [{ items: { dimensions: 2, elements: [[1], [2]] } }]],
+    ['Ranged', [{ n: 3, m: 5 }]],
+    ['Ranged', [{ n: 7, m: 5 }]],
+    ['Ranged', [{ n: 3, m: null }]],
+    ['Doubles', [{ items: [1, null, 3] }]],
+    ['Doubles', [{ items: [] }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -328,7 +336,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 56, errors: 12 })
+    expect(outcomes).toEqual({ values: 61, errors: 12 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -529,6 +537,10 @@ const goCases: [string, (string | null)[]][] = [
   ['Extended', ['{{1,2},{3,4}}']],
   ['Either', ['{1,2}']],
   ['Either', ['{{1},{2}}']],
+  ['Ranged', ['3', '5']],
+  ['Ranged', ['7', '5']],
+  // A slice of values holds no NULL element; the other targets read one.
+  ['Doubles', ['{1,2,3}']],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -582,7 +594,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 56, errors: 11 })
+    expect(outcomes).toEqual({ values: 59, errors: 11 })
     const directory = join(root, 'generated/go/expressions/values')
     await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
     const names = [...new Set([...goCases, ...goUndecided].map(([name]) => name))]

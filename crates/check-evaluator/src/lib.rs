@@ -346,6 +346,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/binary.rs");
     include!("operations/pg_catalog/binary_receive.rs");
     include!("operations/pg_catalog/array_receive.rs");
+    include!("operations/pg_catalog/row_sources.rs");
     include!("operations/pg_catalog/bytea_core.rs");
     include!("operations/pg_catalog/bytea_edit.rs");
     include!("operations/pg_catalog/bytea_concat.rs");

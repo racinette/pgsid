@@ -1,10 +1,11 @@
 -- @null-groups none
 -- @param-rejections none
--- A closed sublink is evaluated when its rows are written out in its text:
--- a SELECT over no relation, a VALUES list, a WHERE without FROM. One whose
--- body combines, limits, orders, deduplicates or reads a set-returning call
--- is not, so every guard below over such a body that PostgreSQL answers TRUE
--- stays nullable without a NULL to witness it, and each is recorded so. The
+-- A closed sublink is evaluated when its rows are written out in its text or
+-- yielded by a set-returning call: a SELECT over no relation, a VALUES list,
+-- a WHERE without FROM, a generated series however long. One whose body
+-- combines, limits, orders or deduplicates is not, so every guard below over
+-- such a body that PostgreSQL answers TRUE stays nullable without a NULL to
+-- witness it, and each is recorded so. The
 -- `_kept` columns are nullable on their own data: their NULL arm fires on
 -- every row, whether the body is correlated, over-cap, sliced, or simply
 -- TRUE.
@@ -14,9 +15,6 @@
 -- @unwitnessable 4: the LIMITed series answers 1, so the NULL arm never
 --   fires.
 -- @unwitnessable 9: 1 is in the ordered series, so the NULL arm never fires.
--- @unwitnessable 12: 5 is in the series, so the NULL arm never fires.
--- @unwitnessable 13: the series has a first row, so EXISTS is TRUE and the
---   NULL arm never fires.
 SELECT
   CASE WHEN (SELECT 7) = 7 THEN t.id ELSE NULL END AS closed_expr,     -- @notNull
   CASE WHEN (SELECT 1 UNION SELECT 1) = 1
@@ -42,10 +40,10 @@ SELECT
   CASE WHEN (VALUES (2),(1) ORDER BY 1 USING > LIMIT 1) = 2
        THEN NULL ELSE 5 END AS values_sorted_slice_kept,               -- @nullable
   CASE WHEN 5 IN (SELECT generate_series(1, 8))
-       THEN t.id ELSE NULL END AS srf_probed,                          -- @nullable
+       THEN t.id ELSE NULL END AS srf_probed,                          -- @notNull
   CASE WHEN EXISTS (SELECT generate_series(1, 10000000000))
-       THEN t.id ELSE NULL END AS exists_lazy,                         -- @nullable
+       THEN t.id ELSE NULL END AS exists_lazy,                         -- @notNull
   CASE WHEN 5 IN (SELECT generate_series(1, 2000))
-       THEN NULL ELSE 5 END AS overcap_kept,                           -- @nullable
+       THEN NULL ELSE 5 END AS overcap_kept,                           -- @alwaysNull
   CASE WHEN (SELECT t.id) = t.id THEN NULL ELSE 5 END AS correlated_kept -- @nullable
 FROM order_events_early t

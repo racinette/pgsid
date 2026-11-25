@@ -66435,6 +66435,211 @@ func TstzrangeSubdiffOyoc(left checkruntime.TimestamptzValue, right checkruntime
 	return rangeSubdiffInteger(rangeSubdiffTimestamptz(left), rangeSubdiffTimestamptz(right), true)
 }
 
+const seriesInvalidParameter = 3452619
+
+func SeriesInt4Start(start checkruntime.Int4Value, finish checkruntime.Int4Value, step checkruntime.Int4Value) checkruntime.Int4Value {
+	unresolvedFlavor := 0
+	if start.Kind == checkruntime.Int4ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if finish.Kind == checkruntime.Int4ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if step.Kind == checkruntime.Int4ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if start.Kind == checkruntime.Int4ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if finish.Kind == checkruntime.Int4ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if step.Kind == checkruntime.Int4ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if start.Kind == checkruntime.Int4ValueError {
+		error := start.Error
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: error}
+	}
+	if finish.Kind == checkruntime.Int4ValueError {
+		error := finish.Error
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: error}
+	}
+	if step.Kind == checkruntime.Int4ValueError {
+		error := step.Error
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: error}
+	}
+	if start == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}) || finish == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}) || step == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}) {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+	}
+	if start.Kind == checkruntime.Int4ValueValue {
+		first := langruntime.CheckedI32(start.Value)
+		if finish.Kind == checkruntime.Int4ValueValue {
+			last := langruntime.CheckedI32(finish.Value)
+			if step.Kind == checkruntime.Int4ValueValue {
+				increment := langruntime.CheckedI32(step.Value)
+				if increment == 0 {
+					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: checkruntime.MakeSqlError(seriesInvalidParameter)}
+				}
+				if (increment > 0 && first <= last) || (increment < 0 && first >= last) {
+					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: first}
+				}
+				return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+			}
+		}
+	}
+	return checkruntime.Int4Unresolved(unresolvedFlavor)
+}
+func SeriesInt4Next(current checkruntime.Int4Value, finish checkruntime.Int4Value, step checkruntime.Int4Value) checkruntime.Int4Value {
+	if current.Kind == checkruntime.Int4ValueValue {
+		value := langruntime.CheckedI32(current.Value)
+		if finish.Kind == checkruntime.Int4ValueValue {
+			last := langruntime.CheckedI32(finish.Value)
+			if step.Kind == checkruntime.Int4ValueValue {
+				increment := langruntime.CheckedI32(step.Value)
+				wide := langruntime.CheckedI64Add((int64(langruntime.CheckedI32(value))), (int64(langruntime.CheckedI32(increment))))
+				if wide > int64(2147483647) || wide < int64(-2147483648) {
+					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+				}
+				next := int(int32(wide))
+				if (increment > 0 && next <= last) || (increment < 0 && next >= last) {
+					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: next}
+				}
+			}
+		}
+	}
+	return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+}
+func SeriesInt8Start(start checkruntime.Int8Value, finish checkruntime.Int8Value, step checkruntime.Int8Value) checkruntime.Int8Value {
+	unresolvedFlavor := 0
+	if start.Kind == checkruntime.Int8ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if finish.Kind == checkruntime.Int8ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if step.Kind == checkruntime.Int8ValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if start.Kind == checkruntime.Int8ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if finish.Kind == checkruntime.Int8ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if step.Kind == checkruntime.Int8ValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if start.Kind == checkruntime.Int8ValueError {
+		error := start.Error
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: error}
+	}
+	if finish.Kind == checkruntime.Int8ValueError {
+		error := finish.Error
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: error}
+	}
+	if step.Kind == checkruntime.Int8ValueError {
+		error := step.Error
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: error}
+	}
+	if start == (checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}) || finish == (checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}) || step == (checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}) {
+		return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+	}
+	if start.Kind == checkruntime.Int8ValueValue {
+		first := start.Value
+		if finish.Kind == checkruntime.Int8ValueValue {
+			last := finish.Value
+			if step.Kind == checkruntime.Int8ValueValue {
+				increment := step.Value
+				if increment == int64(0) {
+					return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: checkruntime.MakeSqlError(seriesInvalidParameter)}
+				}
+				if (increment > int64(0) && first <= last) || (increment < int64(0) && first >= last) {
+					return checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: first}
+				}
+				return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+			}
+		}
+	}
+	return checkruntime.Int8Unresolved(unresolvedFlavor)
+}
+func SeriesInt8Next(current checkruntime.Int8Value, finish checkruntime.Int8Value, step checkruntime.Int8Value) checkruntime.Int8Value {
+	if current.Kind == checkruntime.Int8ValueValue {
+		value := current.Value
+		if finish.Kind == checkruntime.Int8ValueValue {
+			last := finish.Value
+			if step.Kind == checkruntime.Int8ValueValue {
+				increment := step.Value
+				if increment > int64(0) && value > langruntime.CheckedI64Subtract(int64(9223372036854775807), increment) {
+					return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+				}
+				if increment < int64(0) && value < langruntime.CheckedI64Subtract(langruntime.CheckedI64Subtract(int64(-9223372036854775807), int64(1)), increment) {
+					return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+				}
+				next := langruntime.CheckedI64Add(value, increment)
+				if (increment > int64(0) && next <= last) || (increment < int64(0) && next >= last) {
+					return checkruntime.Int8Value{Kind: checkruntime.Int8ValueValue, Value: next}
+				}
+			}
+		}
+	}
+	return checkruntime.Int8Value{Kind: checkruntime.Int8ValueNull}
+}
+func ArrayFlatCount(input checkruntime.ArrayValue) checkruntime.Int4Value {
+	input = checkruntime.CopyArrayValue(input)
+	unresolvedFlavor := 0
+	if input.Kind == checkruntime.ArrayValueUnknown {
+		unresolvedFlavor = langruntime.CheckedI32(1)
+	}
+	if input.Kind == checkruntime.ArrayValueUnimplemented {
+		unresolvedFlavor = langruntime.CheckedI32(2)
+	}
+	if input.Kind == checkruntime.ArrayValueError {
+		error := input.Error
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueError, Error: error}
+	}
+	if input.Kind == checkruntime.ArrayValueNull {
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueNull}
+	}
+	if input.Kind == checkruntime.ArrayValueValue {
+		value := checkruntime.CopyArrayPayload(input.Value)
+		count := int(int32(len(value.Elements)))
+		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: count}
+	}
+	return checkruntime.Int4Unresolved(unresolvedFlavor)
+}
+func RowSeriesInt4More(running checkruntime.CheckOutcome, current checkruntime.Int4Value) bool {
+	if running != (checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeTrue}) {
+		return false
+	}
+	if current.Kind == checkruntime.Int4ValueValue {
+		return true
+	}
+	return false
+}
+func RowSeriesInt8More(running checkruntime.CheckOutcome, current checkruntime.Int8Value) bool {
+	if running != (checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeTrue}) {
+		return false
+	}
+	if current.Kind == checkruntime.Int8ValueValue {
+		return true
+	}
+	return false
+}
+func RowIndexMore(running checkruntime.CheckOutcome, index checkruntime.Int4Value, count checkruntime.Int4Value) bool {
+	if running != (checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeTrue}) {
+		return false
+	}
+	if index.Kind == checkruntime.Int4ValueValue {
+		position := langruntime.CheckedI32(index.Value)
+		if count.Kind == checkruntime.Int4ValueValue {
+			total := langruntime.CheckedI32(count.Value)
+			return position < total
+		}
+	}
+	return false
+}
+
 const scalarInputInvalid = 3484946
 const scalarInputRange = 3452547
 

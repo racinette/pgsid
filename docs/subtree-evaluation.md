@@ -211,16 +211,22 @@ routine does.
 
 ## Subqueries
 
-A subquery whose rows are written out in its text — a VALUES list, or a SELECT
-over no relation or over one VALUES list, filtered by WHERE — is evaluated the
-way the executor scans a subplan. Rows are produced in the order written. Each
-row's values are computed before its filter reads them, and a row that passes
-yields its outputs. The consumer stops where the executor stops: EXISTS at the
+A subquery whose rows are written out in its text or yielded by a set-returning
+call — a VALUES list, or a SELECT over no relation, over one VALUES list or
+over one integer `generate_series` or `unnest`, filtered by WHERE — is evaluated
+the way the executor scans a subplan. Rows are produced in the order written or
+generated, and fetched one at a time: a call's arguments are computed once, on
+the first fetch, and the scan fetches no row after the consumer stops, so a
+series of any length costs only the rows it is read for. Each row's values are
+computed before its filter reads them, and a row that passes yields its
+outputs. One set-returning call among the outputs expands each row that passes
+the filter into a row per value it returns, as the executor projects a set. The consumer stops where the executor stops: EXISTS at the
 first row, IN and ANY at the first true comparison, ALL at the first false one,
 and a scalar subquery raises on a second row. A NULL comparison decides ANY or
 ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
 subquery NULL and ARRAY empty. EXISTS reads no outputs, because whether a row
-exists is its whole value; PostgreSQL drops them before running it.
+exists is its whole value; PostgreSQL drops them before running it, unless they
+hold a set-returning call, whose rows decide whether any exists.
 
 The rows are evaluated as written. The planner may compute a subquery's
 constant parts before the first row, and so raise an error from a row the scan
@@ -229,10 +235,10 @@ plan, not of the expression, and it is not reproduced.
 
 ## Not evaluated
 
-**Subqueries over anything but written rows.** A subquery that reads a
-relation, a set-returning call or another statement's name, or that groups,
-orders, limits or combines its rows, has a row set's value the evaluator does
-not compute, and keeps its subtree open.
+**Subqueries over other rows.** A subquery that reads a relation, another
+set-returning call or another statement's name, or that groups, orders, limits
+or combines its rows, has a row set's value the evaluator does not compute, and
+keeps its subtree open.
 
 **Row counts of set-returning calls.** How many rows a closed set-returning
 call emits is a row set's property too. The walk counts the shapes it can
