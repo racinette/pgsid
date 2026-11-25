@@ -21,7 +21,8 @@ database. A subquery inside the expression is allowed where its rows are
 written out in the text or yielded by an integer `generate_series` or an
 `unnest`: a VALUES list, or a SELECT over no relation, over one VALUES list or
 over one such call, filtered by WHERE, limited by LIMIT and OFFSET, and by
-nothing else, whose outputs may aggregate its rows. Parameters are written as
+nothing else, whose outputs may aggregate its rows, or such subqueries joined by
+UNION ALL. Parameters are written as
 in queries, by name or by position, and take the types PostgreSQL resolves for
 them. An array parameter or value has one dimension unless the entry declares
 others beside its name, as a query entry does.

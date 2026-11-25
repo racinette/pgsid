@@ -133,7 +133,7 @@ import {
 } from '../../postgres/builtins/inventory.js'
 import { checkRustCallableNames } from './check-rust-source.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
-import type { EvalExpression, FunctionRows } from '../../sql-semantics/eval-expressions.js'
+import type { EvalExpression, FunctionRows, RowSet } from '../../sql-semantics/eval-expressions.js'
 import {
   isRegexArrayCallable,
   isIdentifierParseCallable,
@@ -10174,11 +10174,15 @@ export function emitCheckRustEvaluator(
           rustType: rustType(value.type),
         })
       }
-      const scoped = [
-        ...node.rows.columns.map((column) => column.name),
-        ...(node.rows.expand ? [node.rows.expand.column.name] : []),
-        ...(node.combine?.inputs ?? []),
-      ].map((name) => JSON.stringify([name, false]))
+      // Every name the rows bind, in this set and in the arms it appends.
+      const bound = (set: RowSet): string[] => [
+        ...set.columns.map((column) => column.name),
+        ...(set.expand ? [set.expand.column.name] : []),
+        ...(set.union ?? []).flatMap(bound),
+      ]
+      const scoped = [...bound(node.rows), ...(node.combine?.inputs ?? [])].map((name) =>
+        JSON.stringify([name, false]),
+      )
       const outerInputs = scoped.map((key) => localInputs.get(key))
       const outerValidity = arrayValidityScope
       arrayValidityScope = null
@@ -10210,10 +10214,10 @@ export function emitCheckRustEvaluator(
         limit = { offset: offsetValue, count: countValue, position }
       }
       // What a row that passes the filter does: compute the targets, then feed the consumer.
-      const consume = (): Step[] => {
+      const consume = (set: RowSet): Step[] => {
         const steps: Step[] = []
         const targets: { name: string; type: string }[] = []
-        for (const target of node.rows.targets)
+        for (const target of set.targets)
           steps.push((lines) => {
             const value = emitScalar(target, lines, used)
             targets.push(value)
@@ -10436,12 +10440,12 @@ export function emitCheckRustEvaluator(
         })
       // A source row that passes the filter advances the aggregates, or is expanded, when an
       // output returns a set, and consumed.
-      const passing = (): Step[] =>
+      const passing = (set: RowSet): Step[] =>
         aggregates.length
           ? advance()
-          : node.rows.expand
-            ? [functionRows(node.rows.expand.source, node.rows.expand.column, consume)]
-            : consume()
+          : set.expand
+            ? [functionRows(set.expand.source, set.expand.column, () => consume(set))]
+            : consume(set)
       // An aggregating query's one row: each aggregate's final value, then the outputs over them.
       const finish = (): Step[] => [
         (lines) => {
@@ -10466,11 +10470,11 @@ export function emitCheckRustEvaluator(
             bindLocal(aggregation.name, value)
           }
         },
-        ...consume(),
+        ...consume(node.rows),
       ]
-      const rowBody = (): Step[] => {
-        if (!node.rows.filter) return passing()
-        const filter = node.rows.filter
+      const rowBody = (set: RowSet): Step[] => {
+        if (!set.filter) return passing(set)
+        const filter = set.filter
         return [
           (lines) => {
             const value = emitScalar(filter, lines, used)
@@ -10482,31 +10486,39 @@ export function emitCheckRustEvaluator(
               ...stopAll('    '),
               '};',
               `if case_guard_takes(${guard}) {`,
-              ...indent(nest(passing())),
+              ...indent(nest(passing(set))),
               '};',
             )
           },
         ]
       }
-      try {
-        const source = node.rows.source
+      // A set's rows in order: its written rows or its call's, or each arm's in turn.
+      const scan = (set: RowSet): void => {
+        if (set.union) {
+          for (const arm of set.union) scan(arm)
+          return
+        }
+        const source = set.source
         if (source.kind === 'rows')
           for (const row of source.rows) {
-            const steps: Step[] = node.rows.columns.map((column, index) => (lines) => {
+            const steps: Step[] = set.columns.map((column, index) => (lines) => {
               const value = emitScalar(row[index]!, lines, used)
               if (value.type !== column.type)
                 throw new UnsupportedCheckRustExpression('Row column type mismatch')
               bindLocal(column.name, value)
               stopOn(value, lines)
             })
-            steps.push(...rowBody())
+            steps.push(...rowBody(set))
             bindings.push(`if case_guard_takes(${scanning}) {`, ...indent(nest(steps)), '};')
           }
         else {
           const lines: string[] = []
-          functionRows(source, node.rows.columns[0]!, rowBody)(lines)
+          functionRows(source, set.columns[0]!, () => rowBody(set))(lines)
           bindings.push(...lines)
         }
+      }
+      try {
+        scan(node.rows)
         if (aggregates.length)
           bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(finish())), '};')
       } finally {

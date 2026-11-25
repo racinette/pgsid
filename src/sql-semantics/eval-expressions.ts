@@ -430,6 +430,8 @@ export type RowSet = {
   aggregates?: readonly Aggregation[]
   // LIMIT and OFFSET as int8 counts, NULL for none, applied to the rows the targets yield.
   limit?: { offset: EvalExpression | null; count: EvalExpression | null }
+  // UNION ALL: the rows of each arm in turn, whose targets yield this set's rows.
+  union?: readonly RowSet[]
   targets: readonly EvalExpression[]
 }
 

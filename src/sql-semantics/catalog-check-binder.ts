@@ -3330,7 +3330,10 @@ export function bindCatalogCheck(
     const definition = resultEnum(type, args)
     const operands = args.map((arg, index): EvalExpression | null =>
       type === 'pg_catalog.bool' && arg.type === 'pg_catalog.bool'
-        ? { kind: 'check', type, expression: lower(nodes[index]) }
+        ? // A value read back out of rows has no expression of its own to lower.
+          nodes[index] === null || nodes[index] === undefined
+          ? arg.value
+          : { kind: 'check', type, expression: lower(nodes[index]) }
         : coercedType !== undefined
           ? coerceBound(arg, type, nodes[index], definition)
           : integerType === undefined
@@ -3659,9 +3662,8 @@ export function bindCatalogCheck(
     if (shaping.some((key) => select[key] !== undefined) || select['groupDistinct'] === true)
       return null
     if (
-      select['op'] !== 'SETOP_NONE' ||
-      (select['limitOption'] !== 'LIMIT_OPTION_DEFAULT' &&
-        select['limitOption'] !== 'LIMIT_OPTION_COUNT')
+      select['limitOption'] !== 'LIMIT_OPTION_DEFAULT' &&
+      select['limitOption'] !== 'LIMIT_OPTION_COUNT'
     )
       return null
     // LIMIT and OFFSET, as the int8 counts PostgreSQL coerces them to.
@@ -3678,6 +3680,76 @@ export function bindCatalogCheck(
       if (offset === undefined || rows === undefined) return null
       limit = { offset, count: rows }
     }
+    // UNION ALL, whose arms the executor appends in order. Each set operation resolves its
+    // columns' types from its two inputs, left to right, as transformSetOperationTree does.
+    if (select['op'] === 'SETOP_UNION') {
+      if (
+        select['all'] !== true ||
+        select['targetList'] ||
+        select['fromClause'] ||
+        select['whereClause'] ||
+        select['valuesLists']
+      )
+        return null
+      const leaves: Fields[] = []
+      const collect = (node: Fields | null): boolean => {
+        if (!node) return false
+        if (
+          node['op'] === 'SETOP_UNION' &&
+          node['all'] === true &&
+          node['limitCount'] === undefined &&
+          node['limitOffset'] === undefined &&
+          node['sortClause'] === undefined
+        )
+          return collect(fields(node['larg'])) && collect(fields(node['rarg']))
+        leaves.push(node)
+        return true
+      }
+      if (!collect(fields(select['larg'])) || !collect(fields(select['rarg']))) return null
+      const arms = leaves.map((leaf) => bindRowSet(leaf))
+      if (arms.some((arm) => !arm || arm.rows.limit || arm.rows.aggregates)) return null
+      const bound = arms as { rows: RowSet; outputs: { node: unknown; bound: Bound }[] }[]
+      const width = bound[0]!.outputs.length
+      if (bound.some((arm) => arm.outputs.length !== width)) return null
+      let current = bound[0]!.outputs.map((output) => output.bound)
+      for (const arm of bound.slice(1)) {
+        const next: Bound[] = []
+        for (let index = 0; index < width; index++) {
+          const pair = [current[index]!, arm.outputs[index]!.bound]
+          const unified = unifyInOrder([null, arm.outputs[index]!.node], pair)
+          if (!unified) return null
+          next.push({ ...unified.bound, type: unified.type, value: unified.values[0]! })
+        }
+        current = next
+      }
+      const union: RowSet[] = []
+      for (const arm of bound) {
+        const targets: EvalExpression[] = []
+        for (let index = 0; index < width; index++) {
+          const output = arm.outputs[index]!
+          const type = current[index]!.type!
+          const value =
+            output.bound.type === type
+              ? arm.rows.targets[index]!
+              : coerceBound(output.bound, type, output.node)
+          if (!value) return null
+          targets.push(value)
+        }
+        union.push({ ...arm.rows, targets })
+      }
+      return {
+        rows: {
+          columns: [],
+          source: { kind: 'rows', rows: [] },
+          filter: null,
+          union,
+          ...(limit ? { limit } : {}),
+          targets: [],
+        },
+        outputs: current.map((output) => ({ node: null, bound: output })),
+      }
+    }
+    if (select['op'] !== 'SETOP_NONE') return null
     const columnsOf = (columns: readonly { bound: Bound }[]) =>
       columns.map((column) => ({
         name: (column.bound.value as { name: string }).name,
@@ -3878,8 +3950,8 @@ export function bindCatalogCheck(
     if (!bound) return unbound()
     const { rows, outputs } = bound
     // PostgreSQL drops an EXISTS body's outputs before planning it, with a LIMIT of a positive
-    // or NULL constant, unless they hold a set-returning call, the body aggregates, or it has an
-    // OFFSET or another LIMIT.
+    // or NULL constant, unless they hold a set-returning call, the body aggregates or combines
+    // rows, or it has an OFFSET or another LIMIT.
     if (sublink === 'exists') {
       // A LIMIT a literal writes, positive or NULL; the planner would fold a computed one first,
       // which this does not.
@@ -3891,7 +3963,7 @@ export function bindCatalogCheck(
         !rows.limit ||
         (rows.limit.offset === null &&
           (literal?.['isnull'] === true || (/^\d+$/u.test(digits) && BigInt(digits) > 0n)))
-      const simplified = !rows.expand && !rows.aggregates && droppable
+      const simplified = !rows.expand && !rows.aggregates && !rows.union && droppable
       const { limit: _limit, ...unlimited } = rows
       return {
         type: 'pg_catalog.bool',

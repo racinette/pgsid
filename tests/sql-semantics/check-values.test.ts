@@ -144,6 +144,19 @@ const expressions = [
   'ARRAY(SELECT x FROM generate_series(1, 3) x WHERE 6 / (x - 2) > 0 LIMIT 1)',
   'ARRAY(SELECT 10 / (x - 1) FROM generate_series(1, 3) x OFFSET 1)',
   'ARRAY(VALUES (1), (2), (3) LIMIT 2)',
+  // UNION ALL, whose arms are appended in order.
+  'ARRAY(SELECT 1 UNION ALL SELECT 2 UNION ALL VALUES (3), (4))',
+  'ARRAY(SELECT 1 UNION ALL SELECT 2.5)',
+  "ARRAY(SELECT 'a' UNION ALL SELECT 'b')",
+  'ARRAY(SELECT x FROM generate_series(1, 3) x WHERE x > 1 UNION ALL SELECT 9)',
+  '(SELECT 1 UNION ALL SELECT 2)',
+  '(SELECT 1 WHERE false UNION ALL SELECT 2)',
+  '5 IN (SELECT 1 UNION ALL SELECT generate_series(4, 6))',
+  'EXISTS (SELECT 1 WHERE false UNION ALL SELECT 1 WHERE false)',
+  'ARRAY(SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 LIMIT 2 OFFSET 1)',
+  'ARRAY(SELECT true UNION ALL VALUES (false), (NULL))',
+  '2 = ANY (SELECT 1 / 0 UNION ALL SELECT 2)',
+  'EXISTS (SELECT 1 WHERE false UNION ALL SELECT 10 / x FROM generate_series(0, 1) x)',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.
