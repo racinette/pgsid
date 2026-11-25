@@ -29,6 +29,7 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
+import { compositeProfile } from '../../sql-semantics/composite-profiles.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
 
 export interface RustExpressionDiagnostic {
@@ -312,6 +313,30 @@ export function renderRustExpressionModule(
       const variable = `input_${position + 1}`
       const sent = rust.ref_(rust.field(rust.ident('params'), parameter.field))
       const ty = rust.ref_(rust.call(rust.ident(typeFunction(parameter.oid))))
+      if (received.type.kind === 'composite') {
+        const reading = recordReceiving(
+          received.type,
+          input.type,
+          described,
+          executionContext,
+          (type) => resolveRustType(type.name, catalog, context, type.oid),
+        )
+        if (typeof reading === 'string')
+          return failure(
+            'expression-unsupported',
+            `Expression ${JSON.stringify(name)} cannot be evaluated outside the database: ${reading}`,
+            queryId,
+          )
+        for (const item of reading.roots) roots.add(item)
+        statements.push(
+          ...reading.statements(
+            variable,
+            rust.try(rust.call(rust.ident('expression_bytes'), sent, ty)),
+          ),
+        )
+        inputs.push(rust.ident(variable))
+        continue
+      }
       if (received.type.kind === 'array') {
         const element = described.get(received.type.element)
         const reading = element
@@ -480,6 +505,7 @@ function receiving(
   type: DescribedType,
   rustType: RustType,
   context: CheckExecutionContext,
+  modifier = -1,
 ): { carrier: string; root: string; arguments: RustExpression[]; roots: string[] } | string {
   const valueName = rustValueName(rustType)
   if (valueName && rustTextParameterValues.has(valueName)) {
@@ -515,9 +541,9 @@ function receiving(
     return rust.call(rust.expressionPath('evaluator', 'checkruntime', name), value)
   }
   for (const parameter of parameters.slice(1)) {
-    // A parameter is received with no type modifier, and with its type's OID, as the server
-    // passes a type without an element type.
-    if (parameter === 'modifier') arguments_.push(runtime('make_int4_value', rust.number(-1)))
+    // A parameter is received with no type modifier and a record's column with its own, each
+    // with its type's OID, as the server passes a type without an element type.
+    if (parameter === 'modifier') arguments_.push(runtime('make_int4_value', rust.number(modifier)))
     else if (parameter === '_element')
       arguments_.push(runtime('make_oid_value', rust.number(`${type.oid}i64`)))
     else if (parameter === 'client_utf8')
@@ -615,6 +641,105 @@ function arrayReceiving(
             rust.ident(elements),
             rust.string(arrayElementIdentity(elementType)),
             rust.number(family),
+          ),
+        ),
+      ]
+    },
+  }
+}
+
+// A record parameter, read as record_recv reads one: its column count and each column's type and
+// bytes first, then each column through its type's own receive function with its declared type
+// modifier, in order, then the record assembled from them as the evaluator's input expects it.
+function recordReceiving(
+  type: Extract<DescribedType, { kind: 'composite' }>,
+  inputType: string,
+  described: ReadonlyMap<number, DescribedType>,
+  context: CheckExecutionContext,
+  fieldRustType: (type: DescribedType) => RustType,
+):
+  | {
+      roots: string[]
+      statements: (variable: string, bytes: RustExpression) => RustStatement[]
+    }
+  | string {
+  const profile = compositeProfile(inputType)
+  const definition = profile?.graph.definitions.find((item) => item.identity === profile.identity)
+  if (!profile || !definition) return `the evaluator does not read a ${type.name} record`
+  if (
+    definition.attributeCount !== definition.fields.length ||
+    definition.fields.length !== type.fields.length
+  )
+    return `a ${type.name} record has dropped columns`
+  const runtime = (name: string) => rust.expressionPath('evaluator', ...name.split('::'))
+  const roots = [
+    'pg_catalog::record_receive_start',
+    'pg_catalog::record_receive_cell',
+    'pg_catalog::record_receive_finish',
+  ]
+  const columns: { root: string; arguments: RustExpression[]; prefix: string }[] = []
+  for (const [index, field] of type.fields.entries()) {
+    const fieldType = described.get(field.type)
+    if (!fieldType) return `the type of ${type.name}'s column ${field.name} is not described`
+    if (fieldType.kind !== 'base')
+      return `the evaluator does not read a ${fieldType.name} column of a record`
+    const valueName = rustValueName(fieldRustType(fieldType))
+    if (valueName && rustTextParameterValues.has(valueName))
+      return `a ${type.name} record holds values its driver sends as text`
+    const reading = receiving(
+      fieldType,
+      fieldRustType(fieldType),
+      context,
+      definition.fields[index]!.typeMod,
+    )
+    if (typeof reading === 'string') return reading
+    if (reading.carrier !== 'expression_bytes')
+      return `the evaluator does not read a ${fieldType.name} column of a record`
+    const prefix = checkRustValuePrefix(definition.fields[index]!.type)
+    roots.push(reading.root, ...reading.roots, `checkruntime::array_element_from_${prefix}`)
+    columns.push({ root: reading.root, arguments: reading.arguments, prefix })
+  }
+  return {
+    roots,
+    statements: (variable, bytes) => {
+      const plan = `${variable}_plan`,
+        fields = `${variable}_fields`
+      return [
+        rust.let(
+          plan,
+          rust.call(
+            runtime('pg_catalog::record_receive_start'),
+            bytes,
+            rust.string(type.fields.map((field) => field.type).join(',')),
+          ),
+        ),
+        rust.let(
+          fields,
+          rust.macro(
+            'vec',
+            ...columns.map((column, index) =>
+              rust.call(
+                runtime(`checkruntime::array_element_from_${column.prefix}`),
+                rust.call(
+                  runtime(column.root),
+                  rust.call(
+                    runtime('pg_catalog::record_receive_cell'),
+                    rust.ref_(rust.ident(plan)),
+                    rust.number(index),
+                  ),
+                  ...column.arguments,
+                ),
+              ),
+            ),
+          ),
+        ),
+        rust.let(
+          variable,
+          rust.call(
+            runtime('pg_catalog::record_receive_finish'),
+            rust.ident(plan),
+            rust.ident(fields),
+            rust.string(profile.identity),
           ),
         ),
       ]

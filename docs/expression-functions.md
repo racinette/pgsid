@@ -58,7 +58,9 @@ domain's receive function reads its base type's bytes and then checks the
 domain, so a domain parameter is read as its base type and cast to the domain.
 An array parameter is read as the server reads one: its header and each
 element's bytes first, then each element through its type's receive function,
-in order, the first failure in that order deciding the error.
+in order, the first failure in that order deciding the error. A record
+parameter is read the same way, each column through its type's receive function
+with the column's declared type modifier, so a column's length limit applies.
 The value is written by its type's send function, and the generated code reads
 those bytes through the Rust type's own conversion. Types whose Rust values the
 driver sends as text are read through their input functions instead. The

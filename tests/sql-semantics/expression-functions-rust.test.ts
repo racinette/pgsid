@@ -17,6 +17,7 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // same Rust type.
 const schema = `CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
 CREATE TYPE pair AS (left_side integer, right_side text);
+CREATE TYPE tagged AS (code varchar(3), n integer);
 `
 const expressions: Record<string, string> = {
   Discounted: '@price::numeric * (1 - @rate::numeric)',
@@ -70,6 +71,9 @@ const expressions: Record<string, string> = {
   Appended: '@items::integer[] || @item::integer',
   Counted: 'cardinality(@items::integer[])',
   Picked3: '(@words::text[])[3]',
+  Unpaired: '(@p::pair).left_side + 1',
+  Echoed2: '@p::pair',
+  Coded: '(@t::tagged).code',
   Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
 }
@@ -171,6 +175,12 @@ const cases: [string, Parameter[]][] = [
   ['Appended', [null, '3']],
   ['Counted', ['{1,NULL,3}']],
   ['Picked3', ['{a,NULL,héllo}']],
+  ['Unpaired', ['(1,one)']],
+  ['Unpaired', ['(,one)']],
+  ['Unpaired', [null]],
+  ['Echoed2', ['(5,"a b")']],
+  ['Coded', ['(abc,1)']],
+  ['Coded', [{ rust: 'Some(db::public::Tagged { code: Some("abcd".to_owned()), n: Some(1) })' }]],
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
   ['Built', [null, 'one']],
@@ -370,7 +380,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 69 14 1')
+    expect(result.stdout).toContain('outcomes 74 15 1')
   },
   1_000_000,
 )

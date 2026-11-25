@@ -4494,6 +4494,165 @@ func ArrayReceiveFinish(plan ArrayReceivePlan, elements []checkruntime.ArrayElem
 	}
 	return checkruntime.FinishArrayArguments(builder)
 }
+func recordReceiveCount(columns string) int {
+	columns = langruntime.CheckedString(columns)
+	characters := []rune(columns)
+	if len(characters) == 0 {
+		return 0
+	}
+	count := 1
+	index := 0
+	for index < len(characters) {
+		if int(langruntime.CheckedChar(characters[index])) == 44 {
+			count = langruntime.CheckedAdd(count, 1)
+		}
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return count
+}
+func recordReceiveType(columns string, column int) int64 {
+	columns = langruntime.CheckedString(columns)
+	column = langruntime.CheckedIndex(column)
+	characters := []rune(columns)
+	current := int64(0)
+	position := 0
+	index := 0
+	for index < len(characters) {
+		code := int(langruntime.CheckedChar(characters[index]))
+		if code == 44 {
+			if position == column {
+				return current
+			}
+			position = langruntime.CheckedAdd(position, 1)
+			current = int64(0)
+		} else {
+			digit := langruntime.CheckedSignedSubtract(code, 48)
+			current = langruntime.CheckedI64Add(langruntime.CheckedI64Multiply(current, int64(10)), (int64(langruntime.CheckedI32(digit))))
+		}
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return current
+}
+func RecordReceiveStart(input checkruntime.ByteaValue, columns string) ArrayReceivePlan {
+	columns = langruntime.CheckedString(columns)
+	expected := recordReceiveCount(columns)
+	flavor := receiveFlavor(input)
+	if input.Kind == checkruntime.ByteaValueError {
+		error := input.Error
+		return arrayReceiveStopped(langruntime.CheckedSignedNegate(2), 0, error)
+	}
+	if input == (checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}) {
+		return arrayReceiveFailed(0, 0)
+	}
+	if input.Kind == checkruntime.ByteaValueValue {
+		data := langruntime.CheckedString(input.Value)
+		message := receiveTake(receiveBuffer(data), 4)
+		if message.failed {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), receiveProtocolViolation)
+		}
+		count := receiveSigned(&message, 4)
+		narrowColumns := int(int32(expected))
+		if count != int64(langruntime.CheckedI32(narrowColumns)) {
+			return arrayReceiveFailed(langruntime.CheckedSignedNegate(2), arrayReceiveDatatypeMismatch)
+		}
+		cells := []checkruntime.ByteaValue{}
+		dimensions := []checkruntime.ArrayDimension{}
+		column := 0
+		for column < expected {
+			message = copyreceiveMessage(receiveTake(message, 4))
+			if message.failed {
+				return arrayReceiveCut(cells, dimensions, receiveProtocolViolation)
+			}
+			sent := receiveUnsigned(&message, 4)
+			wanted := recordReceiveType(columns, column)
+			if sent != wanted && sent < arrayReceiveFirstGenbkiOid && wanted < arrayReceiveFirstGenbkiOid {
+				return arrayReceiveCut(cells, dimensions, arrayReceiveDatatypeMismatch)
+			}
+			message = copyreceiveMessage(receiveTake(message, 4))
+			if message.failed {
+				return arrayReceiveCut(cells, dimensions, receiveProtocolViolation)
+			}
+			length := receiveSigned(&message, 4)
+			narrowRemaining := int(int32((langruntime.CheckedSubtract(len(message.bytes), message.cursor))))
+			remaining := int64(langruntime.CheckedI32(narrowRemaining))
+			if length < int64(-1) || length > remaining {
+				return arrayReceiveCut(cells, dimensions, receiveInvalidBinaryRepresentation)
+			}
+			if length == int64(-1) {
+				langruntime.CheckedAdd(len(cells), 1)
+				cells = append(cells, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull})
+			} else {
+				start := message.cursor
+				narrowLength := int(int32(length))
+				message = copyreceiveMessage(receiveTake(message, langruntime.IndexFromI32(narrowLength, 0)))
+				bytes := langruntime.NewTextBuffer("")
+				position := start
+				for position < message.cursor {
+					byte := int(int32(message.bytes[position]))
+					bytes = langruntime.NewTextBuffer(checkruntime.ByteaAppendByte(string(bytes), byte))
+					position = langruntime.CheckedAdd(position, 1)
+				}
+				langruntime.CheckedAdd(len(cells), 1)
+				cells = append(cells, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: string(bytes)})
+			}
+			column = langruntime.CheckedAdd(column, 1)
+		}
+		leftover := receiveUnread(&message)
+		return ArrayReceivePlan{Cells: cells, Dimensions: dimensions, State: 1, Flavor: 0, Error: checkruntime.MakeSqlError(0), Leftover: leftover}
+	}
+	return arrayReceiveStopped(langruntime.CheckedSignedNegate(1), flavor, checkruntime.MakeSqlError(0))
+}
+func RecordReceiveCell(plan *ArrayReceivePlan, column int) checkruntime.ByteaValue {
+	plan = langruntime.CheckedBorrowed(plan, CopyArrayReceivePlan)
+	column = langruntime.CheckedI32(column)
+	index := langruntime.IndexFromI32(column, 0)
+	if index >= len(plan.Cells) {
+		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueNull}
+	}
+	return plan.Cells[index]
+}
+func RecordReceiveFinish(plan ArrayReceivePlan, fields []checkruntime.ArrayElement, typeName string) checkruntime.CompositeValue {
+	plan = CopyArrayReceivePlan(plan)
+	fields = langruntime.CheckedStructs(fields, checkruntime.CopyArrayElement)
+	typeName = langruntime.CheckedString(typeName)
+	if plan.State == 0 {
+		return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueNull}
+	}
+	if plan.State == langruntime.CheckedSignedNegate(2) {
+		return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: plan.Error}
+	}
+	if plan.State == langruntime.CheckedSignedNegate(1) {
+		return checkruntime.CompositeRowUnresolved(plan.Flavor)
+	}
+	index := 0
+	for index < len(plan.Cells) && index < len(fields) {
+		field := checkruntime.CopyArrayElement(fields[index])
+		if field.Kind == checkruntime.ArrayElementError {
+			error := field.Error
+			return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: error}
+		}
+		if field.Kind == checkruntime.ArrayElementUnknown {
+			return checkruntime.CompositeRowUnresolved(1)
+		}
+		if field.Kind == checkruntime.ArrayElementUnimplemented {
+			return checkruntime.CompositeRowUnresolved(2)
+		}
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	if plan.State == langruntime.CheckedSignedNegate(3) {
+		return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: plan.Error}
+	}
+	if plan.Leftover {
+		return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: checkruntime.MakeSqlError(receiveInvalidBinaryRepresentation)}
+	}
+	record := checkruntime.MakeCompositeFields(typeName)
+	index = langruntime.CheckedIndex(0)
+	for index < len(fields) {
+		record = checkruntime.CopyCompositeValue(checkruntime.AppendCompositeField(record, checkruntime.CopyArrayElement(fields[index])))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	return record
+}
 
 const arrayReverseLimit = 8584704
 
@@ -7648,16 +7807,12 @@ func TextrecvDf5v(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 boo
 	return textReceiveContext(input, clientUtf8, serverUtf8)
 }
 func Varcharrecv5twv(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
-	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
-		return checkruntime.TextValue{Kind: checkruntime.TextValueUnimplemented}
-	}
-	return textReceiveContext(input, clientUtf8, serverUtf8)
+	received := textReceiveContext(input, clientUtf8, serverUtf8)
+	return Varchar2rhn(received, modifier, checkruntime.BoolValue{Kind: checkruntime.BoolValueValue, Value: false})
 }
 func BpcharrecvOmb9(input checkruntime.ByteaValue, element checkruntime.OidValue, modifier checkruntime.Int4Value, clientUtf8 bool, serverUtf8 bool) checkruntime.TextValue {
-	if modifier != (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedNegate(1)}) {
-		return checkruntime.TextValue{Kind: checkruntime.TextValueUnimplemented}
-	}
-	return textReceiveContext(input, clientUtf8, serverUtf8)
+	received := textReceiveContext(input, clientUtf8, serverUtf8)
+	return Bpchar2uas(received, modifier, checkruntime.BoolValue{Kind: checkruntime.BoolValueValue, Value: false})
 }
 func NamerecvEm4s(input checkruntime.ByteaValue, clientUtf8 bool, serverUtf8 bool, identifierLimit int) checkruntime.TextValue {
 	identifierLimit = langruntime.CheckedI32(identifierLimit)

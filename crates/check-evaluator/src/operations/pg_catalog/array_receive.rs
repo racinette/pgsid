@@ -258,3 +258,176 @@ pub fn array_receive_finish(
     }
     finish_array_arguments(builder)
 }
+
+// The column type OIDs a record is expected to hold, written as decimals separated by commas: how
+// many there are, and the one at a position.
+fn record_receive_count(columns: &str) -> usize {
+    let characters: Vec<char> = columns.chars().collect();
+    if characters.len() == 0 {
+        return 0;
+    };
+    let mut count: usize = 1;
+    let mut index: usize = 0;
+    while index < characters.len() {
+        if characters[index] as i32 == 44 {
+            count += 1;
+        };
+        index += 1;
+    }
+    count
+}
+
+fn record_receive_type(columns: &str, column: usize) -> i64 {
+    let characters: Vec<char> = columns.chars().collect();
+    let mut current: i64 = 0i64;
+    let mut position: usize = 0;
+    let mut index: usize = 0;
+    while index < characters.len() {
+        let code = characters[index] as i32;
+        if code == 44 {
+            if position == column {
+                return current;
+            };
+            position += 1;
+            current = 0i64;
+        } else {
+            let digit = code - 48;
+            current = current * 10i64 + (digit as i64);
+        };
+        index += 1;
+    }
+    current
+}
+
+// record_recv, split as array_recv is: the column count, then each column's type and bytes, in
+// order, checked against the column types the caller expects.
+pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePlan {
+    let expected = record_receive_count(columns);
+    let flavor = receive_flavor(input.clone());
+    if let ByteaValue::Error(error) = input {
+        return array_receive_stopped(-2, 0, error);
+    };
+    if input == ByteaValue::Null {
+        return array_receive_failed(0, 0);
+    };
+    if let ByteaValue::Value(data) = input {
+        let mut message = receive_take(receive_buffer(data.as_str()), 4);
+        if message.failed {
+            return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+        };
+        let count = receive_signed(&message, 4);
+        let narrow_columns = expected as i32;
+        if count != narrow_columns as i64 {
+            return array_receive_failed(-2, ARRAY_RECEIVE_DATATYPE_MISMATCH);
+        };
+        let mut cells: Vec<ByteaValue> = Vec::new();
+        let dimensions: Vec<ArrayDimension> = Vec::new();
+        let mut column: usize = 0;
+        while column < expected {
+            message = receive_take(message, 4);
+            if message.failed {
+                return array_receive_cut(cells, dimensions, RECEIVE_PROTOCOL_VIOLATION);
+            };
+            // A column type differing from the declared one fails only between bootstrap types.
+            let sent = receive_unsigned(&message, 4);
+            let wanted = record_receive_type(columns, column);
+            if sent != wanted
+                && sent < ARRAY_RECEIVE_FIRST_GENBKI_OID
+                && wanted < ARRAY_RECEIVE_FIRST_GENBKI_OID
+            {
+                return array_receive_cut(cells, dimensions, ARRAY_RECEIVE_DATATYPE_MISMATCH);
+            };
+            message = receive_take(message, 4);
+            if message.failed {
+                return array_receive_cut(cells, dimensions, RECEIVE_PROTOCOL_VIOLATION);
+            };
+            let length = receive_signed(&message, 4);
+            let narrow_remaining = (message.bytes.len() - message.cursor) as i32;
+            let remaining = narrow_remaining as i64;
+            if length < -1i64 || length > remaining {
+                return array_receive_cut(cells, dimensions, RECEIVE_INVALID_BINARY_REPRESENTATION);
+            };
+            if length == -1i64 {
+                cells.push(ByteaValue::Null);
+            } else {
+                let start = message.cursor;
+                let narrow_length = length as i32;
+                message = receive_take(message, usize::try_from(narrow_length).unwrap_or(0));
+                let mut bytes = String::new();
+                let mut position = start;
+                while position < message.cursor {
+                    let byte = message.bytes[position] as i32;
+                    bytes = bytea_append_byte(bytes, byte);
+                    position += 1;
+                }
+                cells.push(ByteaValue::Value(bytes));
+            };
+            column += 1;
+        }
+        let leftover = receive_unread(&message);
+        return ArrayReceivePlan {
+            cells: cells,
+            dimensions: dimensions,
+            state: 1,
+            flavor: 0,
+            error: make_sql_error(0),
+            leftover: leftover,
+        };
+    };
+    array_receive_stopped(-1, flavor, make_sql_error(0))
+}
+
+// One column's bytes, or NULL for a column past where reading stopped, whose value the record
+// never reaches.
+pub fn record_receive_cell(plan: &ArrayReceivePlan, column: i32) -> ByteaValue {
+    let index = usize::try_from(column).unwrap_or(0);
+    if index >= plan.cells.len() {
+        return ByteaValue::Null;
+    };
+    plan.cells[index].clone()
+}
+
+// The record the server builds from the received columns, with the errors of array_recv's
+// assembly in the same order.
+pub fn record_receive_finish(
+    plan: ArrayReceivePlan,
+    fields: Vec<ArrayElement>,
+    type_name: &str,
+) -> CompositeValue {
+    if plan.state == 0 {
+        return CompositeValue::Null;
+    };
+    if plan.state == -2 {
+        return CompositeValue::Error(plan.error);
+    };
+    if plan.state == -1 {
+        return composite_row_unresolved(plan.flavor);
+    };
+    let mut index: usize = 0;
+    while index < plan.cells.len() && index < fields.len() {
+        let field = fields[index].clone();
+        if let ArrayElement::Error(error) = field {
+            return CompositeValue::Error(error);
+        };
+        if let ArrayElement::Unknown = field {
+            return composite_row_unresolved(1);
+        };
+        if let ArrayElement::Unimplemented = field {
+            return composite_row_unresolved(2);
+        };
+        index += 1;
+    }
+    if plan.state == -3 {
+        return CompositeValue::Error(plan.error);
+    };
+    if plan.leftover {
+        return CompositeValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+    };
+    let mut record = make_composite_fields(type_name);
+    index = 0;
+    while index < fields.len() {
+        record = append_composite_field(record, fields[index].clone());
+        index += 1;
+    }
+    record
+}

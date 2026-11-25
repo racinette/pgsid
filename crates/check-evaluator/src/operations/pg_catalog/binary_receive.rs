@@ -226,7 +226,8 @@ pub fn sql__pg_catalog__textrecv__df5v(input: ByteaValue, client_utf8: bool, ser
     text_receive_context(input, client_utf8, server_utf8)
 }
 
-// Without a modifier, varchar and bpchar input keep the text as received.
+// varchar_input and bpchar_input make the checks of the varchar and bpchar length coercions
+// applied implicitly: only spaces may be clipped, and bpchar pads to its length.
 pub fn sql__pg_catalog__varcharrecv__5twv(
     input: ByteaValue,
     _element: OidValue,
@@ -234,10 +235,8 @@ pub fn sql__pg_catalog__varcharrecv__5twv(
     client_utf8: bool,
     server_utf8: bool,
 ) -> TextValue {
-    if modifier != Int4Value::Value(-1) {
-        return TextValue::Unimplemented;
-    };
-    text_receive_context(input, client_utf8, server_utf8)
+    let received = text_receive_context(input, client_utf8, server_utf8);
+    sql__pg_catalog__varchar__2rhn(received, modifier, BoolValue::Value(false))
 }
 
 pub fn sql__pg_catalog__bpcharrecv__omb9(
@@ -247,10 +246,8 @@ pub fn sql__pg_catalog__bpcharrecv__omb9(
     client_utf8: bool,
     server_utf8: bool,
 ) -> TextValue {
-    if modifier != Int4Value::Value(-1) {
-        return TextValue::Unimplemented;
-    };
-    text_receive_context(input, client_utf8, server_utf8)
+    let received = text_receive_context(input, client_utf8, server_utf8);
+    sql__pg_catalog__bpchar__2uas(received, modifier, BoolValue::Value(false))
 }
 
 pub fn sql__pg_catalog__namerecv__em4s(
