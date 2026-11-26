@@ -15,6 +15,7 @@ import {
 } from './node-string.js'
 import {
   constantKnown,
+  type IrNode,
   type Simplified,
 } from '../../../src/sql-semantics/expression-simplification.js'
 
@@ -28,6 +29,10 @@ export type Shape =
       readonly type: string | null
       readonly isNull: boolean | null
       readonly value: string | null
+      // On the simplifier's side, the expression an engine computed the value from; on
+      // PostgreSQL's, the Const itself.
+      readonly computed?: IrNode
+      readonly node?: PgNode
     }
   // A constant whose value is not computed: any constant of the type matches it.
   | { readonly k: 'pending'; readonly type: string | null }
@@ -80,12 +85,13 @@ export type Shape =
 
 function literalValue(node: Simplified & { kind: 'constant' }): string | null {
   const value = node.value
-  const expression =
+  const written =
     value.kind === 'computed'
-      ? value.value
-      : value.kind === 'literal' && value.literal.kind === 'certain'
-        ? value.literal.expression
+      ? value.value.expression
+      : value.kind === 'literal'
+        ? value.literal
         : null
+  const expression = written?.kind === 'certain' ? written.expression : null
   if (value.kind === 'made') return value.truth === null ? null : String(value.truth)
   if (expression === null) return null
   if (expression.kind === 'boolean')
@@ -109,6 +115,7 @@ export function simplifiedShape(node: Simplified): Shape {
         type: node.type,
         isNull: known === null ? null : known.isNull,
         value: known?.isNull ? null : literalValue(node),
+        ...(node.value.kind === 'computed' ? { computed: node.value.value.expression } : {}),
       }
     }
     case 'unknown':
@@ -351,7 +358,8 @@ function varlenaText(bytes: readonly number[]): string {
   return Buffer.from(data).toString('utf8')
 }
 
-function constValue(node: PgNode, type: string): string | null {
+// A Const's value as text, for the types whose bytes are read here.
+export function constValue(node: PgNode, type: string): string | null {
   if (boolField(node, 'constisnull')) return null
   const datum = field(node, 'constvalue')
   if (datum.kind !== 'datum') return null
@@ -363,6 +371,165 @@ function constValue(node: PgNode, type: string): string | null {
     return signedLittleEndian(datum.bytes, intField(node, 'constlen'))
   if (['pg_catalog.text', 'pg_catalog."varchar"', 'pg_catalog.bpchar'].includes(type))
     return varlenaText(datum.bytes)
+  return null
+}
+
+// --- A Const against the evaluator's runtime form --------------------------------------------
+
+function unsignedBytes(node: PgNode): number[] {
+  const datum = field(node, 'constvalue')
+  if (datum.kind !== 'datum') throw new Error('a Const without a datum')
+  return datum.bytes.slice(0, datum.length).map((byte) => byte & 0xff)
+}
+
+function readUnsigned(bytes: readonly number[], offset: number, length: number): bigint {
+  let value = 0n
+  for (let index = length - 1; index >= 0; index--)
+    value = (value << 8n) | BigInt(bytes[offset + index]!)
+  return value
+}
+
+function readSigned(bytes: readonly number[], offset: number, length: number): bigint {
+  const value = readUnsigned(bytes, offset, length)
+  const bits = BigInt(length * 8)
+  return value >= 1n << (bits - 1n) ? value - (1n << bits) : value
+}
+
+const align = (offset: number, to: number): number => Math.ceil(offset / to) * to
+
+// The bytes after a varlena's header, short or four-byte.
+function varlenaData(bytes: readonly number[], offset = 0): number[] {
+  const first = bytes[offset]!
+  if ((first & 1) === 1) return bytes.slice(offset + 1, offset + (first >> 1))
+  const length = Number(readUnsigned(bytes, offset, 4)) >>> 2
+  return bytes.slice(offset + 4, offset + length)
+}
+
+const integerWidths: Readonly<Record<string, number>> = {
+  'pg_catalog.int2': 2,
+  'pg_catalog.int4': 4,
+  'pg_catalog.int8': 8,
+}
+
+const runtimeIntegerKinds: Readonly<Record<string, number>> = { Int2: 2, Int4: 4, Int8: 8 }
+
+// The array's dimensions and its elements' integer values, NULL as null.
+function integerArray(
+  bytes: readonly number[],
+  width: number,
+): { dimensions: { lower: number; length: number }[]; elements: (string | null)[] } {
+  if ((bytes[0]! & 1) === 1) throw new Error('an array Const with a short header')
+  const dimensionCount = Number(readSigned(bytes, 4, 4))
+  const dataOffset = Number(readSigned(bytes, 8, 4))
+  const dimensions = Array.from({ length: dimensionCount }, (_, index) => ({
+    length: Number(readSigned(bytes, 16 + 4 * index, 4)),
+    lower: Number(readSigned(bytes, 16 + 4 * (dimensionCount + index), 4)),
+  }))
+  const count = dimensions.reduce((product, dimension) => product * dimension.length, 1)
+  const bitmap = 16 + 8 * dimensionCount
+  let offset = dataOffset === 0 ? align(bitmap, 8) : dataOffset
+  const elements: (string | null)[] = []
+  for (let index = 0; index < count; index++) {
+    if (dataOffset !== 0 && ((bytes[bitmap + (index >> 3)]! >> (index & 7)) & 1) === 0) {
+      elements.push(null)
+      continue
+    }
+    offset = align(offset, width)
+    elements.push(readSigned(bytes, offset, width).toString())
+    offset += width
+  }
+  return { dimensions, elements }
+}
+
+// A row's fields read with the layouts of the runtime's field kinds: integers, booleans, text, and
+// the C string an unknown-typed field holds.
+function rowFields(bytes: readonly number[], kinds: readonly string[]): (string | null)[] | null {
+  const infomask = Number(readUnsigned(bytes, 20, 2))
+  const start = bytes[22]!
+  const hasNull = (infomask & 1) === 1
+  let offset = start
+  const fields: (string | null)[] = []
+  for (const [index, kind] of kinds.entries()) {
+    if (hasNull && ((bytes[23 + (index >> 3)]! >> (index & 7)) & 1) === 0) {
+      fields.push(null)
+      continue
+    }
+    const width = runtimeIntegerKinds[kind]
+    if (width !== undefined) {
+      offset = start + align(offset - start, width)
+      fields.push(readSigned(bytes, offset, width).toString())
+      offset += width
+    } else if (kind === 'Bool') {
+      fields.push(String(bytes[offset] !== 0))
+      offset += 1
+    } else if (kind === 'Unknown-typed') {
+      const end = bytes.indexOf(0, offset)
+      fields.push(Buffer.from(bytes.slice(offset, end)).toString('utf8'))
+      offset = end + 1
+    } else if (kind === 'Text') {
+      if (bytes[offset] === 0) offset = start + align(offset - start, 4)
+      const data = varlenaData(bytes, offset)
+      fields.push(Buffer.from(data).toString('utf8'))
+      offset += (bytes[offset]! & 1) === 1 ? data.length + 1 : data.length + 4
+    } else return null
+  }
+  return fields
+}
+
+function runtimeScalar(value: unknown): string | null {
+  const item = value as { kind?: string; value?: unknown }
+  if (item.kind === 'Null') return null
+  return String(item.value)
+}
+
+// Whether a Const holds the value the evaluator's runtime gives in its own form, for the types
+// whose bytes are read here; null for any other type.
+export function constMatchesRuntime(node: PgNode, type: string, value: unknown): boolean | null {
+  const bytes = unsignedBytes(node)
+  if (type === 'pg_catalog.float8')
+    return typeof value === 'bigint' && readUnsigned(bytes, 0, 8) === value
+  if (type === 'pg_catalog.cstring') {
+    const end = bytes.indexOf(0)
+    return Buffer.from(bytes.slice(0, end < 0 ? bytes.length : end)).toString('utf8') === value
+  }
+  if (type === 'pg_catalog."bit"' || type === 'pg_catalog.varbit') {
+    const data = varlenaData(bytes)
+    const length = Number(readSigned(data, 0, 4))
+    const bits = Array.from({ length }, (_, index) =>
+      (data[4 + (index >> 3)]! >> (7 - (index & 7))) & 1 ? '1' : '0',
+    ).join('')
+    return bits === value
+  }
+  const width = type.startsWith('array:') ? integerWidths[type.slice('array:'.length)] : undefined
+  if (width !== undefined) {
+    const ours = value as {
+      dimensions: { lower: number; length: number }[]
+      elements: unknown[]
+    }
+    const theirs = integerArray(bytes, width)
+    return (
+      JSON.stringify(theirs) ===
+      JSON.stringify({
+        dimensions: ours.dimensions.map(({ length, lower }) => ({ length, lower })),
+        elements: ours.elements.map(runtimeScalar),
+      })
+    )
+  }
+  if (type === 'pg_catalog.record') {
+    const row = value as { typeName: string; fields: { kind: string; value?: unknown }[] }
+    const ours = row.fields
+    const prefix = 'anonymous-record-layout:'
+    const layout = row.typeName.startsWith(prefix)
+      ? (JSON.parse(row.typeName.slice(prefix.length)) as { unknown?: boolean }[])
+      : []
+    const theirs = rowFields(
+      bytes,
+      ours.map((item, index) => (layout[index]?.unknown ? 'Unknown-typed' : item.kind)),
+    )
+    return theirs === null
+      ? null
+      : JSON.stringify(theirs) === JSON.stringify(ours.map(runtimeScalar))
+  }
   return null
 }
 
@@ -388,6 +555,7 @@ export function pgShape(
         type: constType,
         isNull,
         value: isNull ? null : constValue(node, constType),
+        node,
       }
     }
     case 'VAR':
@@ -521,11 +689,20 @@ export function planColumnName(rangeTable: readonly PgNode[]): (node: PgNode) =>
 
 // --- Comparing ------------------------------------------------------------------------------
 
+// A computed constant and the Const PostgreSQL holds in its place, both not NULL.
+export type ComputedPair = {
+  readonly path: string
+  readonly type: string
+  readonly computed: IrNode
+  readonly node: PgNode
+}
+
 export type Comparison = {
   readonly mismatches: readonly string[]
   readonly holes: readonly string[]
   readonly pending: number
   readonly sublinks: number
+  readonly computed: readonly ComputedPair[]
 }
 
 // Whether the two types can be compared: the bound tree names composite, record, enum and domain
@@ -537,6 +714,7 @@ function comparableType(type: string | null): type is string {
 export function compareShapes(simplified: Shape, actual: Shape): Comparison {
   const mismatches: string[] = []
   const holes: string[] = []
+  const computed: ComputedPair[] = []
   let pending = 0
   let sublinks = 0
   const types = (path: string, ours: string | null, theirs: string | null): void => {
@@ -580,6 +758,8 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
           mismatches.push(`${path}: NULL ${ours.isNull} vs ${other.isNull}`)
         if (ours.value !== null && other.value !== null && ours.value !== other.value)
           mismatches.push(`${path}: value ${ours.value} vs ${other.value}`)
+        if (ours.computed && other.node && other.type !== null && !ours.isNull && !other.isNull)
+          computed.push({ path, type: other.type, computed: ours.computed, node: other.node })
         return
       }
       case 'var':
@@ -691,7 +871,7 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
     }
   }
   walk('$', simplified, actual)
-  return { mismatches, holes, pending, sublinks }
+  return { mismatches, holes, pending, sublinks, computed }
 }
 
 function describe(shape: Shape): string {

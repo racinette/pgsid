@@ -6,25 +6,35 @@ import type { DomainInfo } from '../../src/catalog/types.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { bindCatalogValue, type CheckColumn } from '../../src/sql-semantics/catalog-check-binder.js'
 import {
+  irType,
+  noEngine,
   simplifiedByOrigin,
   simplifiedNodes,
   simplifyExpression,
   type ConstantEngine,
+  type PlanningError,
+  type EngineAnswer,
   type IrNode,
   type Simplification,
   type SimplificationFacts,
   type Simplified,
 } from '../../src/sql-semantics/expression-simplification.js'
 import type { SqlExpression } from '../../src/sql-semantics/expressions.js'
+import type { EvalExpression } from '../../src/sql-semantics/eval-expressions.js'
 import {
   compareShapes,
+  constMatchesRuntime,
+  constValue,
   pgShape,
+  type ComputedPair,
   planColumnName,
   planTargetExpression,
   readCatalog,
   simplifiedShape,
 } from '../support/planner-oracle/compare.js'
 import { readOracleCorpus, type CorpusEntry } from '../support/planner-oracle/corpus-source.js'
+import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
+import { evaluateBound } from '../../src/query/expression-evaluation.js'
 import { planExpressions, queryExpressions } from '../support/planner-oracle/extract.js'
 import { runOracle } from '../support/planner-oracle/run.js'
 
@@ -149,6 +159,36 @@ const handWritten: readonly string[] = [
   'SELECT 1::dfree2',
   'SELECT (a + 1)::dfree FROM t',
   'SELECT (a::dfree) IS NULL FROM t',
+  // Constants the pass computes: chains, decisions that read them, casts through text, strict
+  // calls over a computed NULL, and failures reached and not reached, first in PostgreSQL's order.
+  'SELECT a + (2 * 3 - 1) FROM t',
+  'SELECT (1 + 2) * 3 = 9 AND a > 0 FROM t',
+  'SELECT a = 1 + 0 * 5 FROM t',
+  'SELECT 1 + 1 IS DISTINCT FROM a FROM t',
+  'SELECT CASE WHEN 1 + 1 = 2 THEN 1 ELSE a END FROM t',
+  'SELECT COALESCE(NULLIF(1, 1), a) FROM t',
+  'SELECT COALESCE(1, 1 / 0)',
+  'SELECT COALESCE(a, 1 / 0) FROM t',
+  'SELECT (1 / 0 = 1) OR true',
+  'SELECT true OR (1 / 0 = 1)',
+  'SELECT (1 / 0 = 1) OR a > 0 FROM t',
+  'SELECT (1 + 1)::text',
+  "SELECT ('4' || '2')::int",
+  'SELECT ((2 * 3)::text)::int',
+  "SELECT ('x' || 'y')::int",
+  'SELECT abs(NULLIF(1, 1))',
+  'SELECT a + NULLIF(1, 1) FROM t',
+  'SELECT abs(a / 0) + NULL::int FROM t',
+  'SELECT CASE WHEN 1 + 1 = 3 THEN 1 / 0 ELSE a END FROM t',
+  'SELECT CASE WHEN false THEN 1 / 0 ELSE a END FROM t',
+  'SELECT CASE WHEN a > 5 THEN 1 / 0 ELSE a END FROM t',
+  "SELECT CASE WHEN 'a' < 'B' THEN 1 ELSE a END FROM t",
+  'SELECT (1 / 0) + (2147483647 + 1)',
+  'SELECT (2147483647 + 1) + (1 / 0)',
+  'SELECT 2147483647 + 1, 1 / 0',
+  'SELECT 1 / 0 FROM t WHERE 2147483647 + 1 > 0',
+  'SELECT a FROM t WHERE 1 / 0 = 1 LIMIT 2147483647 + 1',
+  'SELECT a FROM t WHERE 2147483647 + 1 > 0 LIMIT 1 / 0',
 ]
 
 // Relations and domains for statements the corpus does not reach.
@@ -164,20 +204,34 @@ const boundRelations = ['t', 'tm']
 let relationColumns: ReadonlyMap<string, readonly CheckColumn[]>
 let domains: readonly DomainInfo[]
 
-type Category = 'claimed' | 'value-not-computed' | 'cant-tell' | 'not-bindable' | 'planning-failed'
+type Category =
+  | 'claimed'
+  | 'value-not-computed'
+  | 'cant-tell'
+  | 'not-bindable'
+  | 'planning-failed'
+  // PostgreSQL failed while planning, and planned a subquery, whose own simplification is not
+  // followed here, before anything told here raises.
+  | 'planning-failed-in-subquery'
 
 type UnitResult = {
   readonly sql: string
   readonly unit: string
   readonly category: Category
+  // For a unit that can't tell, what its top node cannot tell.
+  readonly reason: string | null
   readonly mismatches: readonly string[]
   readonly holes: readonly string[]
   readonly pending: number
+  readonly computed: readonly ComputedPair[]
 }
 
 let pg: PGlite
 let facts: SimplificationFacts
 const results: UnitResult[] = []
+const engineResults: UnitResult[] = []
+// One engine serves every statement: an answer is a fact of the expression asked alone.
+const evaluator = createEvaluatorEngine()
 
 beforeAll(async () => {
   await loadModule()
@@ -252,6 +306,13 @@ function bind(node: unknown, columns: readonly CheckColumn[]): IrNode | null {
   return bound.kind === 'uncertain' ? null : bound
 }
 
+function selectOf(sql: string): Raw {
+  return (parseSync(sql) as { stmts: { stmt: Raw }[] }).stmts[0]!.stmt['SelectStmt'] as Raw
+}
+
+// The clauses after the target list, in the order PostgreSQL simplifies them.
+const laterClauses = ['whereClause', 'limitOffset', 'limitCount']
+
 function mayFailPlanning(simplification: Simplification): boolean {
   if (simplification.outcome === 'raises') return true
   return (
@@ -261,8 +322,35 @@ function mayFailPlanning(simplification: Simplification): boolean {
   )
 }
 
-async function examine(sql: string, params?: readonly unknown[]): Promise<UnitResult[]> {
-  const select = (parseSync(sql) as { stmts: { stmt: Raw }[] }).stmts[0]!.stmt['SelectStmt'] as Raw
+// The error planning fails with, as the simplified parts tell it: the first that raises, where
+// nothing simplified or planned before it can fail. Lists come in the order PostgreSQL simplifies
+// them, and each list's subqueries are planned once the whole list is simplified, which this
+// pass does not follow: 'subquery' where one of them is reached first.
+function planningError(
+  lists: readonly (readonly (Simplification | null)[])[],
+): PlanningError | 'untold' | 'subquery' | null {
+  for (const list of lists) {
+    for (const part of list) {
+      if (part === null) return 'untold'
+      if (part.outcome === 'raises') return part.error
+      if (
+        part.evaluations.some((evaluation) => evaluation.answer.kind !== 'value') ||
+        [...simplifiedNodes(part.tree)].some((node) => node.kind === 'unknown')
+      )
+        return 'untold'
+    }
+    if (list.some((part) => part?.outcome === 'simplified' && part.sublinks.length > 0))
+      return 'subquery'
+  }
+  return null
+}
+
+async function examine(
+  sql: string,
+  params: readonly unknown[] | undefined,
+  engine: ConstantEngine,
+): Promise<UnitResult[]> {
+  const select = selectOf(sql)
   const targets = ((select['targetList'] as Raw[] | undefined) ?? []).map(
     (target) => (target['ResTarget'] as Raw)['val'],
   )
@@ -271,9 +359,11 @@ async function examine(sql: string, params?: readonly unknown[]): Promise<UnitRe
     sql,
     unit: label,
     category,
+    reason: null,
     mismatches: [],
     holes: [],
     pending: 0,
+    computed: [],
   })
   if (columns === null)
     return targets.map((_, index) => unit(`target ${index + 1}`, 'not-bindable'))
@@ -293,27 +383,45 @@ async function examine(sql: string, params?: readonly unknown[]): Promise<UnitRe
       if (key.target.junk)
         units.push({ label: `sort key ${index + 1}`, resno: key.target.resno, raw: sorts[index] })
     })
+  // The target list is simplified as one list, in the order of its entries.
+  units.sort((left, right) => left.resno - right.resno)
   const simplified = units.map((item) => {
     const ir = bind(item.raw, columns)
-    return { ...item, simplification: ir === null ? null : simplifyExpression(ir, facts) }
+    return { ...item, simplification: ir === null ? null : simplifyExpression(ir, facts, engine) }
   })
-  const others = ['whereClause', 'limitCount', 'limitOffset'].flatMap((key) => {
+  const others = laterClauses.flatMap((key) => {
     if (select[key] === undefined) return []
     const ir = bind(select[key], columns)
-    return ir === null ? [] : [simplifyExpression(ir, facts)]
+    return [ir === null ? null : simplifyExpression(ir, facts, engine)]
   })
+  const parts = [...simplified.map((item) => item.simplification), ...others]
   if (run.outcome === 'planning-error') {
-    // PostgreSQL failed while planning: something the pass reached must be able to fail.
-    const all = [
-      ...simplified.flatMap((item) => (item.simplification ? [item.simplification] : [])),
-      ...others,
-    ]
-    const unbound = simplified.some((item) => item.simplification === null)
-    expect(unbound || all.some(mayFailPlanning), `${sql} failed while planning`).toBe(true)
+    if (engine === noEngine) {
+      // PostgreSQL failed while planning: something the pass reached must be able to fail.
+      const unbound = simplified.some((item) => item.simplification === null)
+      expect(
+        unbound || parts.some((part) => part !== null && mayFailPlanning(part)),
+        `${sql} failed while planning`,
+      ).toBe(true)
+    } else {
+      const told = planningError([
+        simplified.map((item) => item.simplification),
+        ...others.map((part) => [part]),
+      ])
+      if (told === 'subquery')
+        return simplified.map((item) =>
+          unit(item.label, item.simplification ? 'planning-failed-in-subquery' : 'not-bindable'),
+        )
+      expect(told, `${sql} failed while planning`).toMatchObject({ sqlstate: run.error.code })
+    }
     return simplified.map((item) =>
       unit(item.label, item.simplification ? 'planning-failed' : 'not-bindable'),
     )
   }
+  expect(
+    parts.every((part) => part === null || part.outcome === 'simplified'),
+    `${sql} plans without failing`,
+  ).toBe(true)
   const plan = planExpressions(run.statement)
   const columnName = planColumnName(plan.rangeTable)
   const outcomes: UnitResult[] = []
@@ -322,7 +430,7 @@ async function examine(sql: string, params?: readonly unknown[]): Promise<UnitRe
       outcomes.push(unit(item.label, 'not-bindable'))
       continue
     }
-    if (item.simplification.outcome !== 'simplified') throw new Error('no engine can fail planning')
+    if (item.simplification.outcome !== 'simplified') throw new Error(`${sql} raised`)
     const tree = item.simplification.tree
     const category: Category =
       tree.kind === 'unknown'
@@ -338,9 +446,11 @@ async function examine(sql: string, params?: readonly unknown[]): Promise<UnitRe
       sql,
       unit: item.label,
       category,
+      reason: tree.kind === 'unknown' ? tree.reason : null,
       mismatches: comparison.mismatches,
       holes: comparison.holes,
       pending: comparison.pending,
+      computed: comparison.computed,
     })
   }
   return outcomes
@@ -354,37 +464,125 @@ const statements: readonly { readonly sql: string; readonly params?: readonly un
   ...handWritten.map((sql) => ({ sql })),
 ]
 
+type Counts = Record<string, number>
+
+function tally(units: readonly UnitResult[]): Counts {
+  const count = (category: Category): number =>
+    units.filter((result) => result.category === category).length
+  return {
+    statements: statements.length,
+    claimed: count('claimed'),
+    valueNotComputed: count('value-not-computed'),
+    cantTell: count('cant-tell'),
+    notBindable: count('not-bindable'),
+    planningFailed: count('planning-failed'),
+    ...(units.some((unit) => unit.category === 'planning-failed-in-subquery')
+      ? { planningFailedInSubquery: count('planning-failed-in-subquery') }
+      : {}),
+    innerHoles: units.reduce((sum, result) => sum + result.holes.length, 0),
+    innerPending: units.reduce((sum, result) => sum + result.pending, 0),
+  }
+}
+
 describe('against the planner', () => {
   it.each(statements)('$sql', async ({ sql, params }) => {
-    const outcomes = await examine(sql, params)
+    const outcomes = await examine(sql, params, noEngine)
     results.push(...outcomes)
     for (const outcome of outcomes) expect(outcome.mismatches, outcome.unit).toEqual([])
   })
 
   it('covers what it covers', () => {
-    const tally = (category: Category): number =>
-      results.filter((result) => result.category === category).length
-    const counts = {
-      statements: statements.length,
-      claimed: tally('claimed'),
-      valueNotComputed: tally('value-not-computed'),
-      cantTell: tally('cant-tell'),
-      notBindable: tally('not-bindable'),
-      planningFailed: tally('planning-failed'),
-      innerHoles: results.reduce((sum, result) => sum + result.holes.length, 0),
-      innerPending: results.reduce((sum, result) => sum + result.pending, 0),
-    }
+    const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 281,
-      claimed: 193,
-      valueNotComputed: 24,
-      cantTell: 21,
+      statements: 309,
+      claimed: 198,
+      valueNotComputed: 28,
+      cantTell: 29,
       notBindable: 41,
-      planningFailed: 9,
-      innerHoles: 21,
-      innerPending: 37,
+      planningFailed: 21,
+      innerHoles: 29,
+      innerPending: 42,
     })
+  })
+})
+
+// The value the evaluator computes for a computed constant against the Const PostgreSQL holds in
+// its place, read from the Const's bytes. A difference, or a value not compared, is described.
+function valueDifference(pair: ComputedPair): string | null {
+  const type = irType(pair.computed)
+  const ours =
+    type === null
+      ? undefined
+      : evaluateBound([
+          {
+            expression: { kind: 'eval-scalar', expression: pair.computed as EvalExpression },
+            type,
+          },
+        ])?.[0]
+  if (ours?.kind !== 'Value') return `${pair.path}: the evaluator gives ${ours?.kind ?? 'nothing'}`
+  const decoded = constValue(pair.node, pair.type)
+  if (decoded !== null)
+    return String(ours.value) === decoded
+      ? null
+      : `${pair.path}: ${String(ours.value)} vs ${decoded}`
+  const same = constMatchesRuntime(pair.node, pair.type, ours.value)
+  if (same === null) return `${pair.path}: a ${pair.type} Const is not read`
+  return same ? null : `${pair.path}: the values differ`
+}
+
+describe("with the evaluator's constants", () => {
+  it.each(statements)('$sql', async ({ sql, params }) => {
+    const outcomes = await examine(sql, params, evaluator.engine)
+    engineResults.push(...outcomes)
+    for (const outcome of outcomes) {
+      expect(outcome.mismatches, outcome.unit).toEqual([])
+      for (const pair of outcome.computed) expect(valueDifference(pair), outcome.unit).toBeNull()
+    }
+  })
+
+  it('covers what it covers', () => {
+    const counts = tally(engineResults)
+    console.log(JSON.stringify(counts))
+    expect(counts).toEqual({
+      statements: 309,
+      claimed: 240,
+      valueNotComputed: 1,
+      cantTell: 14,
+      notBindable: 41,
+      planningFailed: 19,
+      planningFailedInSubquery: 2,
+      innerHoles: 14,
+      innerPending: 1,
+    })
+    const before = new Map(results.map((result) => [`${result.sql} | ${result.unit}`, result]))
+    for (const result of engineResults) {
+      const old = before.get(`${result.sql} | ${result.unit}`)
+      if (old?.category !== result.category)
+        console.log(`moved ${old?.category} -> ${result.category}: ${result.sql} | ${result.unit}`)
+    }
+    expect(
+      engineResults
+        .filter((result) => ['value-not-computed', 'cant-tell'].includes(result.category))
+        .map((result) => `${result.reason ?? 'value'}: ${result.sql} | ${result.unit}`)
+        .sort(),
+    ).toEqual([
+      "constant-value: SELECT CASE WHEN 'a' < 'B' THEN 1 ELSE a END FROM t | target 1",
+      "support-function: SELECT a <@ 'empty'::int4range FROM t | target 1",
+      'support-function: SELECT a <@ int4range(1, 10) FROM t | target 1',
+      'support-function: SELECT a::numeric(10,2) FROM t | target 1',
+      'support-function: SELECT int4range(1, 10) @> a FROM t | target 1',
+      'support-function: SELECT n::numeric(12,2) FROM tm | target 1',
+      'support-function: SELECT ts::timestamp(4) FROM tm | target 1',
+      'support-function: SELECT v::varchar(3) FROM tm | target 1',
+      'typmod-or-collation: SELECT a::varchar FROM t | target 1',
+      'undecided-child: SELECT (a::numeric(10,2))::numeric(12,2) FROM t | target 1',
+      'undecided-child: SELECT (b COLLATE "C")::int FROM t | target 1',
+      'undecided-child: SELECT (b::varchar(5))::varchar(10) FROM t | target 1',
+      "unported-node: SELECT '{1,2}'::int[]::dpos[] | target 1",
+      "unported-node: SELECT '{1,2}'::int[]::text[] | target 1",
+      "value: SELECT 'a' < 'B' | target 1",
+    ])
   })
 })
 
@@ -448,16 +646,22 @@ const operator = (name: string): string =>
 function integerOf(node: Simplified): bigint | null {
   if (node.kind !== 'constant') return null
   const value = node.value
-  const expression: SqlExpression | null =
+  const written =
     value.kind === 'computed'
-      ? value.value
-      : value.kind === 'literal' && value.literal.kind === 'certain'
-        ? value.literal.expression
+      ? value.value.expression
+      : value.kind === 'literal'
+        ? value.literal
         : null
+  const expression: SqlExpression | null = written?.kind === 'certain' ? written.expression : null
   return expression?.kind === 'integer' && expression.value !== null
     ? BigInt(expression.value)
     : null
 }
+
+const computed = (expression: SqlExpression, truth: boolean | null = null): EngineAnswer => ({
+  kind: 'value',
+  value: { isNull: false, truth, expression: { kind: 'certain', expression } },
+})
 
 // Integer +, / and = over literals, failing on a zero divisor as PostgreSQL does.
 const arithmetic: ConstantEngine = (node) => {
@@ -466,17 +670,19 @@ const arithmetic: ConstantEngine = (node) => {
   if (left === null || right === null || left === undefined || right === undefined)
     return { kind: 'not-computed' }
   const integer = (value: bigint) =>
-    ({ kind: 'value', value: { kind: 'integer', type: int4, value: value.toString() } }) as const
+    computed({ kind: 'integer', type: int4, value: value.toString() })
   switch (node.call.signature) {
     case operator('+'):
       return integer(left + right)
     case operator('/'):
-      return right === 0n ? { kind: 'raises', error: '22012' } : integer(left / right)
+      return right === 0n
+        ? { kind: 'raises', error: { sqlstate: '22012', message: 'division by zero' } }
+        : integer(left / right)
     case operator('='):
-      return {
-        kind: 'value',
-        value: { kind: 'boolean', type: 'pg_catalog.bool', value: left === right },
-      }
+      return computed(
+        { kind: 'boolean', type: 'pg_catalog.bool', value: left === right },
+        left === right,
+      )
     default:
       return { kind: 'not-computed' }
   }
@@ -485,7 +691,7 @@ const arithmetic: ConstantEngine = (node) => {
 describe('with an engine', () => {
   it('fails planning at the first execution that fails while every earlier node is told', () => {
     const result = simplifyExpression(bound('(1 / 0 = 1) OR true'), facts, arithmetic)
-    expect(result).toMatchObject({ outcome: 'raises', error: '22012' })
+    expect(result).toMatchObject({ outcome: 'raises', error: { sqlstate: '22012' } })
   })
 
   it('never reaches an argument after a forcing constant', () => {
@@ -519,7 +725,7 @@ describe('with an engine', () => {
       facts,
       arithmetic,
     )
-    expect(result).toMatchObject({ outcome: 'raises', error: '22012' })
+    expect(result).toMatchObject({ outcome: 'raises', error: { sqlstate: '22012' } })
   })
 
   it('records a failure behind a node it cannot tell without claiming it', () => {
@@ -552,6 +758,129 @@ describe('with an engine', () => {
         { kind: 'constant', value: { kind: 'computed' } },
       ],
     })
+  })
+})
+
+// The roots each bindable statement gives: its target list, ORDER BY, WHERE, OFFSET and LIMIT.
+function statementRoots(): IrNode[][] {
+  return statements.flatMap(({ sql, params }) => {
+    const select = selectOf(sql)
+    const columns = params === undefined ? boundColumns(select) : null
+    if (columns === null) return []
+    const raws = [
+      ...((select['targetList'] as Raw[] | undefined) ?? []).map(
+        (target) => (target['ResTarget'] as Raw)['val'],
+      ),
+      ...((select['sortClause'] as Raw[] | undefined) ?? []).map(
+        (item) => (item['SortBy'] as Raw)['node'],
+      ),
+      ...laterClauses.flatMap((key) => (select[key] === undefined ? [] : [select[key]])),
+    ]
+    return [
+      raws.flatMap((raw) => {
+        const ir = bind(raw, columns)
+        return ir === null ? [] : [ir]
+      }),
+    ]
+  })
+}
+
+describe("with the evaluator's engine", () => {
+  const simplified = (expression: string) => {
+    const result = simplifyExpression(bound(expression), facts, evaluator.engine)
+    if (result.outcome !== 'simplified') throw new Error(`${expression} raised`)
+    return result
+  }
+
+  // Values PostgreSQL computes under the database's collation, the session's float output
+  // setting or the server's time zone data.
+  it.each([
+    "'a' < 'B'",
+    "lower('A')",
+    '(0.1::float8 * 3)::text',
+    "timezone('UTC', '2020-01-01 00:00'::timestamp)",
+  ])('leaves %s not computed', (expression) => {
+    const result = simplified(expression)
+    expect(result.tree).toMatchObject({ kind: 'constant', value: { kind: 'not-computed' } })
+    expect(result.evaluations.at(-1)?.answer).toEqual({ kind: 'not-computed' })
+  })
+
+  it('computes a comparison under the C collation', () => {
+    expect(simplified(`'a' COLLATE "C" < 'B'`).tree).toMatchObject({
+      kind: 'constant',
+      value: { kind: 'computed', value: { isNull: false, truth: false } },
+    })
+  })
+
+  it.each([
+    ['(1 / 0) + (2147483647 + 1)', '22012'],
+    ['(2147483647 + 1) + (1 / 0)', '22003'],
+    ['CASE WHEN a > 5 THEN 1 / 0 ELSE a END', '22012'],
+    ["('x' || 'y')::int", '22P02'],
+  ])('fails planning at the first failure reached in %s', (expression, sqlstate) => {
+    expect(simplifyExpression(bound(expression), facts, evaluator.engine)).toMatchObject({
+      outcome: 'raises',
+      error: { sqlstate },
+    })
+  })
+
+  it('executes nothing behind a forcing constant or in a dead arm', () => {
+    expect(simplified('true OR (1 / 0 = 1)').evaluations).toEqual([])
+    const dead = simplified('CASE WHEN 1 + 1 = 3 THEN 1 / 0 ELSE a END')
+    expect(dead.tree).toMatchObject({ kind: 'var', name: 'a' })
+    expect(dead.evaluations.map((evaluation) => evaluation.answer.kind)).toEqual(['value', 'value'])
+  })
+
+  it('makes a strict call over a computed NULL a NULL without executing it', () => {
+    const result = simplified('a + NULLIF(1, 1)')
+    expect(result.tree).toMatchObject({ kind: 'constant', value: { kind: 'made', isNull: true } })
+    expect(result.evaluations.map((evaluation) => evaluation.answer)).toMatchObject([
+      { kind: 'value', value: { isNull: true } },
+    ])
+  })
+
+  // Each statement alone node by node is the reference; each alone in rounds, and all of them in
+  // rounds through one engine, must give the same.
+  it('answers in rounds what answering node by node gives', () => {
+    const perStatement = statementRoots()
+    const measured = <T>(work: () => T): { result: T; milliseconds: number } => {
+      const started = performance.now()
+      const result = work()
+      return { result, milliseconds: Math.round(performance.now() - started) }
+    }
+    let runs = 0
+    const alone = measured(() =>
+      perStatement.flatMap((roots) => {
+        const engine = createEvaluatorEngine()
+        const result = roots.map((root) => simplifyExpression(root, facts, engine.engine))
+        runs += engine.runs()
+        return result
+      }),
+    )
+    const aloneRuns = runs
+    runs = 0
+    const aloneInRounds = measured(() =>
+      perStatement.flatMap((roots) => {
+        const engine = createEvaluatorEngine()
+        const result = engine.simplifyAll(roots, facts)
+        runs += engine.runs()
+        return result
+      }),
+    )
+    const shared = createEvaluatorEngine()
+    const allInRounds = measured(() => shared.simplifyAll(perStatement.flat(), facts))
+    console.log(
+      JSON.stringify({
+        statements: perStatement.length,
+        roots: perStatement.flat().length,
+        executions: alone.result.reduce((sum, result) => sum + result.evaluations.length, 0),
+        alone: { runs: aloneRuns, milliseconds: alone.milliseconds },
+        aloneInRounds: { runs, milliseconds: aloneInRounds.milliseconds },
+        allInRounds: { runs: shared.runs(), milliseconds: allInRounds.milliseconds },
+      }),
+    )
+    expect(aloneInRounds.result).toEqual(alone.result)
+    expect(allInRounds.result).toEqual(alone.result)
   })
 })
 

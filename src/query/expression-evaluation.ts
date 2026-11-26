@@ -61,7 +61,6 @@ const tagOf = (node: object): string | undefined => {
 }
 
 type RuntimeState = Pick<CheckRustRuntimeTranslation, 'items' | 'parserFacts' | 'typescriptFacts'>
-type EvaluatedValue = { kind: string; value?: unknown }
 type ArrayData = { elements: { kind: string; value?: unknown }[] }
 
 let runtime: RuntimeState | undefined
@@ -191,7 +190,7 @@ function arrayPresence(data: ArrayData): unknown[] {
   )
 }
 
-function answer(result: EvaluatedValue, type: string): EvalResult | undefined {
+function answer(result: EvaluatedResult, type: string): EvalResult | undefined {
   if (result.kind === 'Null') return { isNull: true, value: null, type }
   if (result.kind === 'NonNull') return { isNull: false, value: undefined, type }
   if (result.kind !== 'Value') return undefined
@@ -340,6 +339,51 @@ export function namesReachBuiltins(
 
 type Candidate = { node: Node; expression: EvalBoolExpression; type: string }
 
+// The message the evaluator's runtime gives the error condition a SQLSTATE code names.
+export function evaluatorErrorMessage(state: number): string {
+  const checkRuntime = loadRuntimeModule(
+    fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')),
+  ) as { sqlErrorMessage(error: { state: number }): { message: string } }
+  return checkRuntime.sqlErrorMessage({ state }).message
+}
+
+// What the evaluator's entry for one closed expression returns: its state, and the value in the
+// runtime's own form; none where the expression is not supported or its entry fails.
+export type EvaluatedResult = { readonly kind: string; readonly value?: unknown }
+
+// Every expression computed by one generated module, in one generate-translate-run cycle; null
+// where the module itself cannot be built, which says nothing of any one expression.
+export function evaluateBound(
+  expressions: readonly { readonly expression: EvalBoolExpression; readonly type: string }[],
+): (EvaluatedResult | undefined)[] | null {
+  const results: (EvaluatedResult | undefined)[] = []
+  const group = prepareCheckRustValueGroup(
+    expressions.map((item, index) => ({
+      expression: item.expression,
+      type: item.type,
+      ...checkRustValueEntryNames('fold', String(index)),
+    })),
+  )
+  if (!group.source) return results
+  let module: Record<string, unknown>
+  try {
+    module = evaluatorModule(translateCheckRustTypescriptChecks(group.source, runtimeState()))
+  } catch {
+    return null
+  }
+  group.values.forEach((value, index) => {
+    if (value.kind !== 'supported') return
+    const entry = module[typescriptRuntimeName(value.entryName)]
+    if (typeof entry !== 'function') return
+    try {
+      results[index] = (entry as () => EvaluatedResult)()
+    } catch {
+      return
+    }
+  })
+  return results
+}
+
 // Binding over the given columns, and the type PostgreSQL selects routines by for an operand.
 export function valueBinding(columns: readonly CheckColumn[] = []): {
   bind(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
@@ -409,36 +453,10 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     })
     return answers
   }
-  const computeAnswers = (candidates: readonly Candidate[]): (EvalResult | undefined)[] => {
-    const answers: (EvalResult | undefined)[] = []
-    const group = prepareCheckRustValueGroup(
-      candidates.map((candidate, index) => ({
-        expression: candidate.expression,
-        type: candidate.type,
-        ...checkRustValueEntryNames('fold', String(index)),
-      })),
+  const computeAnswers = (candidates: readonly Candidate[]): (EvalResult | undefined)[] =>
+    (evaluateBound(candidates) ?? []).map((result, index) =>
+      result === undefined ? undefined : answer(result, candidates[index]!.type),
     )
-    if (!group.source) return answers
-    let module: Record<string, unknown>
-    try {
-      module = evaluatorModule(translateCheckRustTypescriptChecks(group.source, runtimeState()))
-    } catch {
-      return answers
-    }
-    group.values.forEach((value, index) => {
-      if (value.kind !== 'supported') return
-      const entry = module[typescriptRuntimeName(value.entryName)]
-      if (typeof entry !== 'function') return
-      let result: EvaluatedValue
-      try {
-        result = (entry as () => EvaluatedValue)()
-      } catch {
-        return
-      }
-      answers[index] = answer(result, value.type)
-    })
-    return answers
-  }
   return {
     evaluateClosed(root, names) {
       const open = new WeakMap<object, boolean>()

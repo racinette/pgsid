@@ -41,9 +41,17 @@ export type ConstantValue =
   // A constant the pass makes itself: a boolean, or a typed NULL.
   | { readonly kind: 'made'; readonly isNull: boolean; readonly truth: boolean | null }
   // A value the engine computed.
-  | { readonly kind: 'computed'; readonly value: SqlExpression }
+  | { readonly kind: 'computed'; readonly value: ComputedValue }
   // PostgreSQL holds a constant here whose value is not computed.
   | { readonly kind: 'not-computed' }
+
+// A value the engine computed: whether it is NULL, a boolean's truth, and a closed bound
+// expression that computes it, a literal where the engine writes the value as one.
+export type ComputedValue = {
+  readonly isNull: boolean
+  readonly truth: boolean | null
+  readonly expression: IrNode
+}
 
 export type SimplifiedConstant = {
   readonly kind: 'constant'
@@ -251,10 +259,13 @@ export type Simplified =
       readonly origins: Origins
     }
 
+// The error an execution raises: its SQLSTATE, and the engine's message for that condition.
+export type PlanningError = { readonly sqlstate: string; readonly message: string }
+
 // What the engine says of a node the pass would execute to get its constant value.
 export type EngineAnswer =
-  | { readonly kind: 'value'; readonly value: SqlExpression }
-  | { readonly kind: 'raises'; readonly error: unknown }
+  | { readonly kind: 'value'; readonly value: ComputedValue }
+  | { readonly kind: 'raises'; readonly error: PlanningError }
   | { readonly kind: 'not-computed' }
 
 // Asked only of a node whose operands are all constants, none of them left uncomputed.
@@ -287,7 +298,7 @@ export type Simplification =
     }
   | {
       readonly outcome: 'raises'
-      readonly error: unknown
+      readonly error: PlanningError
       readonly evaluations: readonly Evaluation[]
     }
 
@@ -309,7 +320,7 @@ const booleanNotEqual = 'operator:["pg_catalog","<>"](pg_catalog.bool,pg_catalog
 const bool = 'pg_catalog.bool'
 
 class PlanningFailed extends Error {
-  constructor(readonly failure: unknown) {
+  constructor(readonly failure: PlanningError) {
     super('planning failed')
   }
 }
@@ -386,14 +397,8 @@ export function constantKnown(
   switch (value.kind) {
     case 'made':
       return { isNull: value.isNull, truth: value.truth }
-    case 'computed': {
-      const isNull = literalNullness(value.value)
-      if (isNull === null) return null
-      return {
-        isNull,
-        truth: !isNull && value.value.kind === 'boolean' ? value.value.value : null,
-      }
-    }
+    case 'computed':
+      return { isNull: value.value.isNull, truth: value.value.truth }
     case 'literal': {
       if (value.isNull === null) return null
       const literal = value.literal
@@ -422,7 +427,8 @@ function isRowType(type: string | null): boolean | null {
   return type.startsWith('composite:') || type.startsWith('anonymous-record:')
 }
 
-function irType(node: IrNode): string | null {
+// The type a bound node yields.
+export function irType(node: IrNode): string | null {
   switch (node.kind) {
     case 'certain':
       return 'untyped' in node && node.untyped ? 'pg_catalog.unknown' : node.expression.type
@@ -1443,7 +1449,7 @@ class Simplifier {
     const equality: Simplified = {
       kind: 'call',
       type: bool,
-      call: { kind: 'operator', signature, type: bool },
+      call: { ...comparison, kind: 'operator', signature, type: bool },
       operands,
       origins: [],
     }
@@ -1747,12 +1753,13 @@ class Simplifier {
         [node],
       )
     const operand = this.simplify(operandIr)
+    // Each call is known by the cast it stands for, whose bound node names the conversion.
     const outputCall = (args: readonly Simplified[]): Simplified => ({
       kind: 'call',
       type: 'pg_catalog.cstring',
       call: { kind: 'function', signature: output!, type: 'pg_catalog.cstring' },
       operands: args,
-      origins: [],
+      origins: [node],
     })
     const first = this.simplifyFunction(
       outputRoutine,
@@ -1776,7 +1783,7 @@ class Simplifier {
       type,
       call: { kind: 'function', signature: input!, type },
       operands: args,
-      origins: [],
+      origins: [node],
     })
     const second = this.simplifyFunction(inputRoutine, inputArguments, type, true, inputCall, [
       node,
