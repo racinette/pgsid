@@ -1079,6 +1079,59 @@ const regexSubstringSignature =
 const similarEscapeSignature =
   'function:["pg_catalog","similar_to_escape"](pg_catalog.text,pg_catalog.text)'
 
+// What the enclosing constructs ask of the subexpression being lowered. A lowering passes it on
+// unchanged except where the construct it lowers changes it for an operand.
+type LoweringScope = {
+  // Where hoisted preparation goes: the entry's constant preparation, or a block a branch
+  // captures so that its preparation runs only when the branch can be taken.
+  readonly preparation: Block
+  // The value is lowered into a preparation block. It is not hoisted again, its own failure
+  // ends the preparation, and no enclosing validity tracks it.
+  readonly preparing: boolean
+  // The value is a literal lowered into the literal preparation, which no validity tracks.
+  readonly valueLiteral: boolean
+  // A constant value is hoisted into the preparation, not only the array, record and xml calls
+  // that always are: its consumer asked for that, or the entry prepares constants only or
+  // contains a domain cast.
+  readonly constantOperand: boolean
+  // The binding each lowered value folds its validity into: the entry's, or that of an enclosing
+  // array constructor, array quantifier, aggregate argument or Boolean branch. Null where no
+  // validity is tracked, such as for a constant value.
+  readonly validity: string | null
+  // The text being parsed is a stored value's output, read back in storage's fixed formats
+  // rather than the session's.
+  readonly storedArrayInput: boolean
+  // Stored xml text is the value's storage form, not its rendered output.
+  readonly storedArrayXmlStorage: boolean
+  // The money texts captured with a stored array, read with their captured units.
+  readonly storedArrayMoneyLiterals: readonly { text: string; units: string }[] | undefined
+  // An enclosing array input carries its own element conversion. Array text input reads this
+  // only to pass it on to its element conversion.
+  readonly declaredArrayInput: boolean
+  // The record whose fields are compared: an array comparison of a field uses the comparison
+  // the record's profile captured for its element type.
+  readonly comparisonProfile: CompositeProfile | null
+  // The compared record fields' collations differ, so a text comparison between them fails.
+  readonly comparisonCollationInvalid: boolean
+  // The captured query trees of a stored tsquery container and the index of the next one.
+  readonly tsqueryStorage: { plan: string; index: string } | null
+  // The captured storage of a stored tsvector container and the index of the next value.
+  readonly tsvectorStorage: { plan: string; index: string } | null
+  // A domain input conversion's preparation: a domain CHECK prepares into these lines and
+  // folds its outcome into this status instead of the entry's preparation.
+  readonly domainInput: { lines: Block; status: string } | null
+  // The binding a json_populate conversion folds hard errors into.
+  readonly jsonPopulateHardError: string | null
+  // The json_populate value whose text the input conversion parses; a conversion of exactly
+  // that text reads the JSON value instead.
+  readonly jsonPopulateInput: {
+    input: string
+    text: string
+    base?: string
+    arrayModifier?: number
+  } | null
+}
+
 export function emitCheckRustEvaluator(
   expression: EvalBoolExpression,
   identity?: CheckConstraintIdentity,
@@ -1116,14 +1169,6 @@ export function emitCheckRustEvaluator(
   const domainHelpers: RustFunction[] = []
   const sharedDeclarations = new Map<string, { name: string; items: readonly RustItem[] }>()
   let domainPreparationState: string | null = null
-  let domainInputPreparation: { lines: Block; status: string } | null = null
-  let jsonPopulateHardError: string | null = null
-  let jsonPopulateInput: {
-    input: string
-    text: string
-    base?: string
-    arrayModifier?: number
-  } | null = null
   let next = 0
   let requiresRegex = false
   const valueEntry = value && value.type !== 'pg_catalog.bool' ? value : undefined
@@ -1149,55 +1194,66 @@ export function emitCheckRustEvaluator(
   }
   const constantLines = block()
   const literalLines = block()
-  let valueLiteralDepth = 0
-  let preparationLines = constantLines
   const preparationState = 'constant_preparation'
-  let preparationDepth = 0
   const containsDomainCast = (value: unknown): boolean =>
     value !== null &&
     typeof value === 'object' &&
     (('kind' in value && value.kind === 'domain-cast') ||
       Object.values(value).some(containsDomainCast))
-  let constantOperandDepth = preparationOnly || containsDomainCast(expression) ? 1 : 0
-  let arrayValidityScope: string | null = null
+  const rootScope: LoweringScope = {
+    preparation: constantLines,
+    preparing: false,
+    valueLiteral: false,
+    constantOperand: preparationOnly || containsDomainCast(expression),
+    validity: null,
+    storedArrayInput: false,
+    storedArrayXmlStorage: false,
+    storedArrayMoneyLiterals: undefined,
+    declaredArrayInput: false,
+    comparisonProfile: null,
+    comparisonCollationInvalid: false,
+    tsqueryStorage: null,
+    tsvectorStorage: null,
+    domainInput: null,
+    jsonPopulateHardError: null,
+    jsonPopulateInput: null,
+  }
   // Lowers with a fresh block as the preparation target and returns it, so the caller decides
   // where the hoisted statements go.
-  const capturePreparation = <T>(emit: () => T): { value: T; preparation: Block } => {
-    const outer = preparationLines
+  const capturePreparation = <T>(
+    scope: LoweringScope,
+    emit: (scope: LoweringScope) => T,
+  ): { value: T; preparation: Block } => {
     const preparation = block()
-    preparationLines = preparation
-    try {
-      return { value: emit(), preparation }
-    } finally {
-      preparationLines = outer
-    }
+    return { value: emit({ ...scope, preparation }), preparation }
   }
-  const prepareOpaque = (flavor: 1 | 2): void => {
+  const prepareOpaque = (scope: LoweringScope, flavor: 1 | 2): void => {
     if (!preparationOnly) return
-    const status = preparationLines.bind(
+    const status = scope.preparation.bind(
       'opaque_preparation',
       invoke('check_unresolved', int(flavor)),
     )
-    preparationLines.assign(
+    scope.preparation.assign(
       preparationState,
       invoke('array_validity_finish', preparationState, status),
     )
   }
-  const preparedGuard = (lines: Block, name: string): string => {
+  const preparedGuard = (scope: LoweringScope, lines: Block, name: string): string => {
     const guard = fresh('prepared_guard')
     declareConstant(guard, 'CheckOutcome', invoke('check_unknown'))
     const requirement = diagnostics.declared(guard, constantDeclarations)
-    preparationLines.append(lines)
-    preparationLines.assign(guard, name)
+    scope.preparation.append(lines)
+    scope.preparation.assign(guard, name)
     if (diagnostics.enabled)
-      preparationLines.assign(
+      scope.preparation.assign(
         requirementBinding(requirement),
         invoke('check_requirement_for_outcome', guard, reasonOperand(diagnostics.reference(name))),
       )
-    finishPreparation(guard, preparationLines, diagnostics.reference(guard))
+    finishPreparation(guard, scope.preparation, diagnostics.reference(guard))
     return guard
   }
   const prepareBranches = (
+    scope: LoweringScope,
     constant: boolean,
     lines: Block,
     guardName: string,
@@ -1206,12 +1262,12 @@ export function emitCheckRustEvaluator(
   ): string | null => {
     if (selected.isEmpty() && otherwise.isEmpty()) return null
     if (!constant) {
-      preparationLines.append(selected)
-      preparationLines.append(otherwise)
+      scope.preparation.append(selected)
+      scope.preparation.append(otherwise)
       return null
     }
-    const guard = preparedGuard(lines, guardName)
-    preparationLines.when(isFalse(invoke('case_guard_stops', guard)), (stopped) =>
+    const guard = preparedGuard(scope, lines, guardName)
+    scope.preparation.when(isFalse(invoke('case_guard_stops', guard)), (stopped) =>
       stopped.when(invoke('case_guard_takes', guard), selected, otherwise),
     )
     return guard
@@ -1339,14 +1395,15 @@ export function emitCheckRustEvaluator(
         : operand.type
 
   const appendValidityRequirement = (
-    scope: string,
+    validity: string,
     state: string,
     reason: Reason,
     destination: Block,
   ): void => {
-    const scopeReason = diagnostics.reference(scope)
-    if (!diagnostics.enabled || (scopeReason.kind === 'code' && scopeReason.code === -1)) return
-    const target = requirementBinding(scopeReason)
+    const validityReason = diagnostics.reference(validity)
+    if (!diagnostics.enabled || (validityReason.kind === 'code' && validityReason.code === -1))
+      return
+    const target = requirementBinding(validityReason)
     const filtered = destination.bind(
       'validity_requirement',
       invoke('check_requirement_for_outcome', state, reasonOperand(reason)),
@@ -1377,11 +1434,12 @@ export function emitCheckRustEvaluator(
     destination.assign(requirementBinding(requirement), requirementValue(reason))
   }
   const appendArrayValidity = (
+    scope: LoweringScope,
     value: { name: string; type: string },
     unknownValid: boolean,
     destination: Block,
   ): void => {
-    if (arrayValidityScope === null || preparationDepth > 0 || valueLiteralDepth > 0) return
+    if (scope.validity === null || scope.preparing || scope.valueLiteral) return
     const nullness = fresh('array_value_nullness'),
       state = fresh('array_value_validity')
     destination.let(
@@ -1389,21 +1447,19 @@ export function emitCheckRustEvaluator(
       invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
     )
     destination.let(state, invoke('array_value_validity', nullness, bool(unknownValid)))
-    destination.assign(
-      arrayValidityScope,
-      invoke('array_validity_finish', arrayValidityScope, state),
-    )
+    destination.assign(scope.validity, invoke('array_validity_finish', scope.validity, state))
     const reason = diagnostics.reason(value, destination)
-    appendValidityRequirement(arrayValidityScope, state, reason, destination)
+    appendValidityRequirement(scope.validity, state, reason, destination)
   }
   const unresolvedArrayChoice = (
+    scope: LoweringScope,
     guard: string,
     nodes: readonly unknown[],
     destination: Block,
     used: Set<string>,
   ): void => {
-    if (arrayValidityScope === null || preparationDepth > 0 || valueLiteralDepth > 0) return
-    const scope = arrayValidityScope
+    if (scope.validity === null || scope.preparing || scope.valueLiteral) return
+    const validity = scope.validity
     const choice = block()
     const initial = fresh('array_choice_start'),
       potential = fresh('array_choice_potential')
@@ -1418,16 +1474,12 @@ export function emitCheckRustEvaluator(
         continue
       }
       if (constantScalarExpression(probe)) continue
-      const outerPreparation = preparationLines
-      arrayValidityScope = null
-      preparationLines = choice
-      let value: { name: string; type: string }
-      try {
-        value = emitScalar(probe, choice, used)
-      } finally {
-        arrayValidityScope = scope
-        preparationLines = outerPreparation
-      }
+      const value = emitScalar(
+        { ...scope, validity: null, preparation: choice },
+        probe,
+        choice,
+        used,
+      )
       const nullness = fresh('array_choice_nullness'),
         state = fresh('array_choice_input')
       choice.let(
@@ -1448,8 +1500,8 @@ export function emitCheckRustEvaluator(
       'array_choice_possible',
       invoke('array_validity_possible_under', potential, guard),
     )
-    choice.assign(scope, invoke('array_validity_finish', scope, possible))
-    appendValidityRequirement(scope, possible, codeReason(-1), choice)
+    choice.assign(validity, invoke('array_validity_finish', validity, possible))
+    appendValidityRequirement(validity, possible, codeReason(-1), choice)
     destination.when(invoke('array_validity_unknown', guard), choice)
   }
 
@@ -1472,6 +1524,7 @@ export function emitCheckRustEvaluator(
   }
 
   const renderTypedOutput = (
+    scope: LoweringScope,
     cell: OperandLike,
     type: string,
     destination: Block,
@@ -1482,13 +1535,13 @@ export function emitCheckRustEvaluator(
     const extract = () => destination.let(scalar, invoke(`array_element_to_${prefix}`, cell))
     if (anonymousRecordProfile(type)) {
       extract()
-      return renderAnonymousRecordOutput({ name: scalar, type }, destination)
+      return renderAnonymousRecordOutput(scope, { name: scalar, type }, destination)
     }
     const range = rangeTypeProfile(type),
       multi = multirangeTypeProfile(type)
     if (range || multi) {
       extract()
-      return renderRangeOutput(scalar, (range ?? multi)!, !!multi, destination)
+      return renderRangeOutput(scope, scalar, (range ?? multi)!, !!multi, destination)
     }
     if (compositeProfile(type) || type.startsWith('array:')) {
       extract()
@@ -1498,6 +1551,7 @@ export function emitCheckRustEvaluator(
       localInputs.set(key, { name, type, rustName: scalar, rustType: rustType(type) })
       try {
         const result = emitScalar(
+          scope,
           compositeProfile(type)
             ? {
                 kind: 'composite-to-text',
@@ -1528,6 +1582,7 @@ export function emitCheckRustEvaluator(
       : output.conversion
   }
   const renderRangeOutput = (
+    scope: LoweringScope,
     input: string,
     profile: RangeProfile,
     multi: boolean,
@@ -1547,7 +1602,7 @@ export function emitCheckRustEvaluator(
       destination.declare(output, 'TextValue', invoke('multirange_output_initial', cloned(input)))
       const body = block()
       body.let(member, invoke('multirange_binary_member', borrow(payload), index))
-      const rendered = renderRangeOutput(member, profile, false, body)
+      const rendered = renderRangeOutput(scope, member, profile, false, body)
       const text = fresh('multirange_member_text')
       body.let(text, rendered)
       body.assign(output, invoke('multirange_output_append', output, text, index))
@@ -1561,6 +1616,7 @@ export function emitCheckRustEvaluator(
         text = fresh('range_output_text')
       destination.let(cell, invoke('range_bound', cloned(input), bool(upper)))
       const rendered = renderTypedOutput(
+        scope,
         cell,
         profile.elementType,
         destination,
@@ -1573,6 +1629,7 @@ export function emitCheckRustEvaluator(
   }
 
   const renderAnonymousRecordOutput = (
+    scope: LoweringScope,
     operand: { name: string; type: string },
     destination: Block,
   ): string => {
@@ -1588,7 +1645,7 @@ export function emitCheckRustEvaluator(
     for (const layout of layouts) {
       if (layout.namedType) {
         const lines = block()
-        const rendered = renderTypedOutput(cloned(cell), layout.namedType, lines)
+        const rendered = renderTypedOutput(scope, cloned(cell), layout.namedType, lines)
         lines.assign(result, rendered)
         destination.when(
           invoke(
@@ -1624,7 +1681,13 @@ export function emitCheckRustEvaluator(
           ? field.type === 'pg_catalog.text'
             ? invoke('array_element_to_text', cell)
             : invoke('array_contextual_output', cell)
-          : renderTypedOutput(cell, field.type, lines, field.enum as EnumDefinition | undefined)
+          : renderTypedOutput(
+              scope,
+              cell,
+              field.type,
+              lines,
+              field.enum as EnumDefinition | undefined,
+            )
         lines.let(text, conversion)
         lines.let(next, invoke('append_composite_output', current, text, bool(index === 0)))
         current = next
@@ -1644,6 +1707,7 @@ export function emitCheckRustEvaluator(
   }
 
   const renderXmlValue = (
+    scope: LoweringScope,
     original: { name: string; type: string },
     escape: boolean,
     destination: Block,
@@ -1671,7 +1735,7 @@ export function emitCheckRustEvaluator(
       const body = block()
       body.let(cell, invoke('array_output_element_at', borrow(payload), index))
       body.let(scalar, invoke(`array_element_to_${prefix}`, cell))
-      const rendered = renderXmlValue({ name: scalar, type }, true, body, definition)
+      const rendered = renderXmlValue(scope, { name: scalar, type }, true, body, definition)
       body.let(part, invoke('xml_forest_part', str('element'), bool(true), bool(false), rendered))
       body.assign(output, invoke('xml_element_append', output, part))
       body.assign(index, invoke('array_text_next_index', index))
@@ -1702,12 +1766,12 @@ export function emitCheckRustEvaluator(
         ),
       )
     else if (anonymousRecordProfile(operand.type))
-      conversion = renderAnonymousRecordOutput(operand, destination)
+      conversion = renderAnonymousRecordOutput(scope, operand, destination)
     else {
       const cell = fresh('xml_scalar_cell'),
         prefix = rustValuePrefix(rustType(operand.type))
       destination.let(cell, invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
-      conversion = renderTypedOutput(cell, operand.type, destination, definition)
+      conversion = renderTypedOutput(scope, cell, operand.type, destination, definition)
     }
     destination.let(output, conversion)
     destination.let(
@@ -1722,6 +1786,7 @@ export function emitCheckRustEvaluator(
   }
 
   const renderArrayOutput = (
+    scope: LoweringScope,
     payload: string,
     elementType: string,
     definition: EnumDefinition | undefined,
@@ -1747,7 +1812,7 @@ export function emitCheckRustEvaluator(
       usesTypedRangeOutput(rangeTypeProfile(base) ?? multirangeTypeProfile(base)) ||
       anonymousRecordProfile(base)
     ) {
-      conversion = renderTypedOutput(element, base, inner, definition)
+      conversion = renderTypedOutput(scope, element, base, inner, definition)
     } else if (compositeProfile(base)) {
       const key = JSON.stringify(['__pgsid_array_output_element', false]),
         outer = localInputs.get(key)
@@ -1760,6 +1825,7 @@ export function emitCheckRustEvaluator(
       })
       try {
         const result = emitScalar(
+          scope,
           {
             kind: 'composite-to-text',
             type: 'pg_catalog.text',
@@ -1781,7 +1847,7 @@ export function emitCheckRustEvaluator(
       const nested = fresh('array_nested')
       inner.let(scalar, invoke('array_element_to_array', element))
       inner.let(nested, invoke('prepare_array_output', scalar))
-      const values = renderArrayOutput(nested, base.slice(6), definition, inner)
+      const values = renderArrayOutput(scope, nested, base.slice(6), definition, inner)
       conversion = invoke(
         'finish_array_output',
         nested,
@@ -1810,18 +1876,12 @@ export function emitCheckRustEvaluator(
     return arguments_
   }
 
-  let storedArrayInputScope = false
-  let storedArrayXmlStorageScope = false
-  let comparisonProfileScope: CompositeProfile | null = null
-  let comparisonCollationInvalid = false
-  let storedArrayMoneyLiterals: readonly { text: string; units: string }[] | undefined
-  let storedTsqueryStorageScope: { plan: string; index: string } | null = null
-  const renderStoredTsquery = (input: OperandLike, lines: Block): string => {
-    if (storedTsqueryStorageScope === null)
+  const renderStoredTsquery = (scope: LoweringScope, input: OperandLike, lines: Block): string => {
+    if (scope.tsqueryStorage === null)
       throw new UnsupportedCheckRustExpression(
         'Stored tsquery container input requires captured query trees',
       )
-    const { plan, index } = storedTsqueryStorageScope,
+    const { plan, index } = scope.tsqueryStorage,
       result = fresh('tsquery_storage_value'),
       nullness = fresh('tsquery_storage_nullness')
     lines.let(result, invoke('tsquery_from_captured_text', input, borrow(plan), index))
@@ -1829,12 +1889,11 @@ export function emitCheckRustEvaluator(
     lines.assign(index, invoke('advance_tsquery_storage', nullness, index))
     return result
   }
-  let storedTsvectorStorageScope: { plan: string; index: string } | null = null
-  const applyTsvectorStorage = (input: string, lines: Block): string => {
-    if (storedTsvectorStorageScope === null) return input
+  const applyTsvectorStorage = (scope: LoweringScope, input: string, lines: Block): string => {
+    if (scope.tsvectorStorage === null) return input
     const result = fresh('tsvector_storage_value'),
       nullness = fresh('tsvector_storage_nullness')
-    const { plan, index } = storedTsvectorStorageScope
+    const { plan, index } = scope.tsvectorStorage
     lines.let(result, invoke('apply_tsvector_storage', input, borrow(plan), index))
     lines.let(nullness, invoke('tsvector_is_null', cloned(result)))
     lines.assign(index, invoke('advance_tsvector_storage', nullness, index))
@@ -1860,8 +1919,8 @@ export function emitCheckRustEvaluator(
       return 'multirange_order'
     return null
   }
-  let declaredArrayInputScope = false
   const renderArrayInputElement = (
+    scope: LoweringScope,
     elementType: string,
     definition: EnumDefinition | undefined,
     event: string,
@@ -1904,27 +1963,28 @@ export function emitCheckRustEvaluator(
           'Nested array text input requires its element conversion plan',
         )
       const key = JSON.stringify(['__pgsid_array_text_element', false])
-      const outerInput = localInputs.get(key),
-        outerValidity = arrayValidityScope,
-        outerStored = storedArrayInputScope,
-        outerXmlStorage = storedArrayXmlStorageScope,
-        outerMoney = storedArrayMoneyLiterals,
-        outerDeclared = declaredArrayInputScope,
-        outerDepth = preparationDepth
+      const outerInput = localInputs.get(key)
       localInputs.set(key, {
         name: '__pgsid_array_text_element',
         type: 'pg_catalog.text',
         rustName: event,
         rustType: 'TextValue',
       })
-      arrayValidityScope = null
-      storedArrayInputScope = stored
-      storedArrayXmlStorageScope = storedArrayXmlStorageScope || xmlStorage
-      storedArrayMoneyLiterals = stored ? moneyLiterals : undefined
-      declaredArrayInputScope = declaredArrayInputScope || declaredEncoding
-      preparationDepth = 0
       try {
-        const value = emitScalar(inputConversion, destination, used)
+        const value = emitScalar(
+          {
+            ...scope,
+            validity: null,
+            storedArrayInput: stored,
+            storedArrayXmlStorage: scope.storedArrayXmlStorage || xmlStorage,
+            storedArrayMoneyLiterals: stored ? moneyLiterals : undefined,
+            declaredArrayInput: scope.declaredArrayInput || declaredEncoding,
+            preparing: false,
+          },
+          inputConversion,
+          destination,
+          used,
+        )
         if (value.type !== elementType)
           throw new UnsupportedCheckRustExpression(
             'Nested array input requires its matching base carrier',
@@ -1941,12 +2001,6 @@ export function emitCheckRustEvaluator(
       } finally {
         if (outerInput) localInputs.set(key, outerInput)
         else localInputs.delete(key)
-        arrayValidityScope = outerValidity
-        storedArrayInputScope = outerStored
-        storedArrayXmlStorageScope = outerXmlStorage
-        storedArrayMoneyLiterals = outerMoney
-        declaredArrayInputScope = outerDeclared
-        preparationDepth = outerDepth
       }
     }
     const prefix = rustValuePrefix(rustType(elementType))
@@ -1997,7 +2051,7 @@ export function emitCheckRustEvaluator(
         : invoke('jsonpath_from_text', event, bool(executionContext.defaultCollation === 'C'), utf8)
     } else if (family === 48) {
       if (stored) {
-        const captured = renderStoredTsquery(event, destination)
+        const captured = renderStoredTsquery(scope, event, destination)
         destination.let(element, invoke('array_element_from_tsquery', captured))
         return element
       }
@@ -2017,7 +2071,7 @@ export function emitCheckRustEvaluator(
       )
     } else if (family === 45) {
       scalar =
-        xmlStorage || storedArrayXmlStorageScope
+        xmlStorage || scope.storedArrayXmlStorage
           ? invoke('xml_from_storage_text', event)
           : stored
             ? invoke('xml_from_rendered_text', event)
@@ -2062,11 +2116,14 @@ export function emitCheckRustEvaluator(
 
     if (family === 12)
       scalar =
-        jsonPopulateInput?.text === event
-          ? invoke('json_populate_array_jsonb', cloned(jsonPopulateInput.input), event, utf8)
+        scope.jsonPopulateInput?.text === event
+          ? invoke('json_populate_array_jsonb', cloned(scope.jsonPopulateInput.input), event, utf8)
           : invoke('jsonb_from_text_context', event, utf8)
-    if (jsonPopulateInput?.text === event && jsonPopulateInput.arrayModifier !== undefined) {
-      const modifier = jsonPopulateInput.arrayModifier
+    if (
+      scope.jsonPopulateInput?.text === event &&
+      scope.jsonPopulateInput.arrayModifier !== undefined
+    ) {
+      const modifier = scope.jsonPopulateInput.arrayModifier
       if (family === 14)
         scalar = invoke(
           'bit_from_text_modifier',
@@ -2088,11 +2145,13 @@ export function emitCheckRustEvaluator(
     }
     const value = fresh('array_input_scalar')
     destination.let(value, scalar)
-    const applied = family === 47 && stored ? applyTsvectorStorage(value, destination) : value
+    const applied =
+      family === 47 && stored ? applyTsvectorStorage(scope, value, destination) : value
     destination.let(element, invoke(`array_element_from_${prefix}`, applied))
     return element
   }
   const renderJsonPopulateFields = (
+    scope: LoweringScope,
     initial: string,
     profile: CompositeProfile,
     conversion: Extract<EvalExpression, { kind: 'text-to-composite' }>,
@@ -2128,24 +2187,14 @@ export function emitCheckRustEvaluator(
         prepared = block(),
         lines = block(),
         key = JSON.stringify(['__pgsid_composite_text_field', false]),
-        outer = localInputs.get(key),
-        outerValidity = arrayValidityScope,
-        outerPreparation = domainInputPreparation,
-        outerDepth = preparationDepth,
-        outerHard = jsonPopulateHardError,
-        outerInput = jsonPopulateInput,
-        outerStored = storedArrayInputScope,
-        outerXmlStorage = storedArrayXmlStorageScope
+        outer = localInputs.get(key)
       localInputs.set(key, {
         name: '__pgsid_composite_text_field',
         type: 'pg_catalog.text',
         rustName: text,
         rustType: 'TextValue',
       })
-      arrayValidityScope = null
-      domainInputPreparation = { lines: prepared, status }
-      preparationDepth = 0
-      jsonPopulateHardError = hard
+      const domainInput = { lines: prepared, status }
       let arrayModifier = field.typeMod
       let modifierType = declared
       const modifierTypes = new Set<string>()
@@ -2157,14 +2206,12 @@ export function emitCheckRustEvaluator(
         if (!nextType) break
         modifierType = nextType
       }
-      jsonPopulateInput = {
+      const populateInput = {
         input: current,
         text,
         base,
         ...(arrayModifier >= 0 ? { arrayModifier } : {}),
       }
-      storedArrayInputScope = false
-      storedArrayXmlStorageScope = false
       let unavailable = false
       try {
         const name =
@@ -2191,7 +2238,21 @@ export function emitCheckRustEvaluator(
           : (rangeTypeInput(type) ?? builtinTypeIO(type)?.input)
         if (!expected || declared.input !== expected)
           throw new UnsupportedCheckRustExpression('Unavailable selected field input callback')
-        const value = emitScalar(conversion.conversions[index]!, lines, used)
+        const value = emitScalar(
+          {
+            ...scope,
+            validity: null,
+            domainInput,
+            preparing: false,
+            jsonPopulateHardError: hard,
+            jsonPopulateInput: populateInput,
+            storedArrayInput: false,
+            storedArrayXmlStorage: false,
+          },
+          conversion.conversions[index]!,
+          lines,
+          used,
+        )
         lines.let(cell, invoke(`array_element_from_${prefix}`, ownedOperand(value)))
       } catch (error) {
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
@@ -2201,13 +2262,6 @@ export function emitCheckRustEvaluator(
       } finally {
         if (outer) localInputs.set(key, outer)
         else localInputs.delete(key)
-        arrayValidityScope = outerValidity
-        domainInputPreparation = outerPreparation
-        preparationDepth = outerDepth
-        jsonPopulateHardError = outerHard
-        jsonPopulateInput = outerInput
-        storedArrayInputScope = outerStored
-        storedArrayXmlStorageScope = outerXmlStorage
       }
       const container = type.startsWith('array:')
           ? 1
@@ -2269,6 +2323,7 @@ export function emitCheckRustEvaluator(
     return state
   }
   const renderJsonPopulateDomain = (
+    scope: LoweringScope,
     state: string,
     conversion: Extract<EvalExpression, { kind: 'domain-cast' }>,
     destination: Block,
@@ -2285,12 +2340,7 @@ export function emitCheckRustEvaluator(
       lines = block(),
       name = '__pgsid_json_populate_domain',
       key = JSON.stringify([name, false]),
-      outer = localInputs.get(key),
-      outerValidity = arrayValidityScope,
-      outerPreparation = domainInputPreparation,
-      outerDepth = preparationDepth,
-      outerHard = jsonPopulateHardError,
-      outerInput = jsonPopulateInput
+      outer = localInputs.get(key)
     const replace = (node: EvalExpression): EvalExpression =>
       node.kind === 'domain-cast'
         ? { ...node, operand: replace(node.operand) }
@@ -2301,14 +2351,22 @@ export function emitCheckRustEvaluator(
       rustName: value,
       rustType: 'CompositeValue',
     })
-    arrayValidityScope = null
-    domainInputPreparation = { lines: prepared, status }
-    preparationDepth = 0
-    jsonPopulateHardError = hard
-    jsonPopulateInput = null
+    const domainInput = { lines: prepared, status }
     let converted: { name: string; type: string }
     try {
-      converted = emitScalar(replace(conversion), lines, used)
+      converted = emitScalar(
+        {
+          ...scope,
+          validity: null,
+          domainInput,
+          preparing: false,
+          jsonPopulateHardError: hard,
+          jsonPopulateInput: null,
+        },
+        replace(conversion),
+        lines,
+        used,
+      )
       if (converted.type !== conversion.type)
         throw new UnsupportedCheckRustExpression(
           'JSON root domain requires its populated record carrier',
@@ -2316,11 +2374,6 @@ export function emitCheckRustEvaluator(
     } finally {
       if (outer) localInputs.set(key, outer)
       else localInputs.delete(key)
-      arrayValidityScope = outerValidity
-      domainInputPreparation = outerPreparation
-      preparationDepth = outerDepth
-      jsonPopulateHardError = outerHard
-      jsonPopulateInput = outerInput
     }
     destination.declare(result, 'CompositeValue', invoke('composite_unknown'))
     destination.declare(hard, 'CheckOutcome', invoke('json_populate_begin_hard'))
@@ -2337,19 +2390,22 @@ export function emitCheckRustEvaluator(
     return next
   }
   const emitScalar = (
+    scope: LoweringScope,
     node: EvalExpression,
     bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
-    const outer: string | null = arrayValidityScope
-    if (outer !== null && constantScalarExpression(node)) arrayValidityScope = null
-    try {
-      return emitScalarWithValidity(node, bindings, used)
-    } finally {
-      arrayValidityScope = outer
-    }
+    return emitScalarWithValidity(
+      scope.validity !== null && constantScalarExpression(node)
+        ? { ...scope, validity: null }
+        : scope,
+      node,
+      bindings,
+      used,
+    )
   }
   const emitScalarWithValidity = (
+    scope: LoweringScope,
     node: EvalExpression,
     bindings: Block,
     used: Set<string>,
@@ -2363,6 +2419,7 @@ export function emitCheckRustEvaluator(
       node.operands.length === 3
     )
       return emitScalarWithValidity(
+        scope,
         {
           kind: 'call',
           call: { ...node.call, signature: regexSubstringSignature },
@@ -2384,7 +2441,7 @@ export function emitCheckRustEvaluator(
         used,
       )
     if (
-      valueLiteralDepth === 0 &&
+      !scope.valueLiteral &&
       (node.kind === 'interval-literal' ||
         node.kind === 'array-text-literal' ||
         (node.kind === 'text-to-numeric' && node.literal === true) ||
@@ -2409,15 +2466,12 @@ export function emitCheckRustEvaluator(
                 node.expression.type === 'pg_catalog.timetz'))) &&
           node.expression.value !== null))
     ) {
-      valueLiteralDepth++
-      preparationDepth++
-      let value: { name: string; type: string }
-      try {
-        value = emitScalar(node, literalLines, used)
-      } finally {
-        preparationDepth--
-        valueLiteralDepth--
-      }
+      const value = emitScalar(
+        { ...scope, valueLiteral: true, preparing: true },
+        node,
+        literalLines,
+        used,
+      )
       const prefix = rustValuePrefix(rustType(value.type))
       const name = fresh(`${prefix}_literal`)
       declareConstant(name, rustType(value.type), invoke(`${prefix}_unknown`))
@@ -2431,7 +2485,7 @@ export function emitCheckRustEvaluator(
     const implementation =
       callable?.kind === 'operator' ? builtinMetadata(callable.implementation) : callable
     if (
-      (constantOperandDepth > 0 ||
+      (scope.constantOperand ||
         node.kind === 'array-quantifier' ||
         (implementation !== null &&
           (isArrayComparison(implementation) ||
@@ -2441,23 +2495,17 @@ export function emitCheckRustEvaluator(
             isArrayBucket(implementation) ||
             isArrayHash(implementation) ||
             isRecordHash(implementation)))) &&
-      preparationDepth === 0 &&
+      !scope.preparing &&
       node.kind !== 'certain' &&
       constantScalarExpression(node)
     ) {
-      preparationDepth++
-      let value: { name: string; type: string }
-      try {
-        value = emitScalar(node, preparationLines, used)
-      } finally {
-        preparationDepth--
-      }
+      const value = emitScalar({ ...scope, preparing: true }, node, scope.preparation, used)
       const kind = rustType(value.type)
       const prefix = rustValuePrefix(kind)
       const name = fresh('prepared_operand')
       declareConstant(name, kind, invoke(`${prefix}_unknown`))
-      preparationLines.assign(name, ownedOperand(value))
-      carryPreparedRequirement(name, value, preparationLines)
+      scope.preparation.assign(name, ownedOperand(value))
+      carryPreparedRequirement(name, value, scope.preparation)
       return { name, type: value.type }
     }
     let value: { name: string; type: string }
@@ -2489,14 +2537,8 @@ export function emitCheckRustEvaluator(
         validity = fresh('aggregate_argument_validity')
       bindings.let(initial, invoke('make_bool_value', bool(true)))
       bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
-      const outer: string | null = arrayValidityScope
-      arrayValidityScope = validity
-      let result: { name: string; type: string }
-      try {
-        result = emitScalarInner(node, bindings, used)
-      } finally {
-        arrayValidityScope = outer
-      }
+      const outer = scope.validity
+      const result = emitScalarInner({ ...scope, validity }, node, bindings, used)
       const name = fresh('aggregate_context_result')
       bindings.let(name, invoke('array_constructor_from_validity', ownedOperand(result), validity))
       if (outer !== null) {
@@ -2504,15 +2546,16 @@ export function emitCheckRustEvaluator(
         appendValidityRequirement(outer, validity, diagnostics.reference(validity), bindings)
       }
       value = { name, type: result.type }
-    } else value = emitScalarInner(node, bindings, used)
+    } else value = emitScalarInner(scope, node, bindings, used)
     appendArrayValidity(
+      scope,
       value,
       node.kind === 'call'
         ? true
         : node.kind !== 'array-constructor' && !rustScalarOwnCanFail(node, executionContext),
       bindings,
     )
-    if (preparationDepth > 0) {
+    if (scope.preparing) {
       const prefix = rustValuePrefix(rustType(value.type))
       const nullness = fresh('prepared_value_nullness')
       const state = fresh('prepared_value_state')
@@ -2524,7 +2567,7 @@ export function emitCheckRustEvaluator(
           nullness,
           bool(
             node.kind !== 'certain' &&
-              valueLiteralDepth === 0 &&
+              !scope.valueLiteral &&
               !rustScalarOwnCanFail(node, executionContext),
           ),
         ),
@@ -2535,36 +2578,27 @@ export function emitCheckRustEvaluator(
     return value
   }
   const emitPreparedOperand = (
+    scope: LoweringScope,
     node: EvalExpression,
     bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
-    constantOperandDepth++
-    try {
-      return emitScalar(node, bindings, used)
-    } finally {
-      constantOperandDepth--
-    }
+    return emitScalar({ ...scope, constantOperand: true }, node, bindings, used)
   }
-  const prepareCompositeOperand = (operand: EvalExpression): void => {
+  const prepareCompositeOperand = (scope: LoweringScope, operand: EvalExpression): void => {
     const start = constantBindings.length
-    const outer: string | null = arrayValidityScope
-    arrayValidityScope = null
-    try {
-      emitPreparedOperand(operand, block(), new Set())
-    } finally {
-      arrayValidityScope = outer
-    }
+    emitPreparedOperand({ ...scope, validity: null }, operand, block(), new Set())
     for (const binding of constantBindings.slice(start)) {
       const nullness = fresh('discarded_field_nullness'),
         status = fresh('discarded_field_preparation')
-      preparationLines.let(nullness, preparedBindingNullness(binding))
-      preparationLines.let(status, invoke('array_value_validity', nullness, bool(true)))
-      finishPreparation(status, preparationLines)
+      scope.preparation.let(nullness, preparedBindingNullness(binding))
+      scope.preparation.let(status, invoke('array_value_validity', nullness, bool(true)))
+      finishPreparation(status, scope.preparation)
     }
   }
   const arrayStorageInProgress = new Set<EvalExpression>()
   const emitScalarInner = (
+    scope: LoweringScope,
     node: EvalExpression,
     bindings: Block,
     used: Set<string>,
@@ -2582,7 +2616,7 @@ export function emitCheckRustEvaluator(
       arrayStorageInProgress.add(node)
       let value: { name: string; type: string }
       try {
-        value = emitScalarInner(node, bindings, used)
+        value = emitScalarInner(scope, node, bindings, used)
       } finally {
         arrayStorageInProgress.delete(node)
       }
@@ -2657,19 +2691,18 @@ export function emitCheckRustEvaluator(
         const value = bindValue(invoke('make_tsquery_value', payload))
         plan = bindValue(invoke('append_tsquery_storage', plan, value))
       }
-      const previous = storedTsqueryStorageScope
-      storedTsqueryStorageScope = { plan, index }
-      try {
-        const decoded = emitScalarInner(plain, bindings, used),
-          prefix = rustValuePrefix(rustType(decoded.type)),
-          cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded))),
-          finished = bindValue(invoke('finish_tsquery_storage', cell, borrow(plan), index))
-        return {
-          name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
-          type: decoded.type,
-        }
-      } finally {
-        storedTsqueryStorageScope = previous
+      const decoded = emitScalarInner(
+          { ...scope, tsqueryStorage: { plan, index } },
+          plain,
+          bindings,
+          used,
+        ),
+        prefix = rustValuePrefix(rustType(decoded.type)),
+        cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded))),
+        finished = bindValue(invoke('finish_tsquery_storage', cell, borrow(plan), index))
+      return {
+        name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
+        type: decoded.type,
       }
     }
     if (
@@ -2698,23 +2731,22 @@ export function emitCheckRustEvaluator(
           invoke('append_tsvector_storage', plan, int(entry.nativeBytes), int(entry.lexemeCount)),
         )
       }
-      const previous = storedTsvectorStorageScope
-      storedTsvectorStorageScope = { plan, index }
-      try {
-        const decoded = emitScalarInner(plain, bindings, used),
-          prefix = rustValuePrefix(rustType(decoded.type))
-        const cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded)))
-        const finished = bindValue(invoke('finish_tsvector_storage', cell, borrow(plan), index))
-        return {
-          name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
-          type: decoded.type,
-        }
-      } finally {
-        storedTsvectorStorageScope = previous
+      const decoded = emitScalarInner(
+          { ...scope, tsvectorStorage: { plan, index } },
+          plain,
+          bindings,
+          used,
+        ),
+        prefix = rustValuePrefix(rustType(decoded.type))
+      const cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded)))
+      const finished = bindValue(invoke('finish_tsvector_storage', cell, borrow(plan), index))
+      return {
+        name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
+        type: decoded.type,
       }
     }
     if (node.kind === 'xml-constructor') {
-      const operands = node.operands.map((operand) => emitScalar(operand, bindings, used))
+      const operands = node.operands.map((operand) => emitScalar(scope, operand, bindings, used))
       const utf8 = bool(executionContext.serverEncoding === 'UTF8')
       if (node.operation === 'element' || node.operation === 'forest') {
         const validity = fresh('xml_argument_validity'),
@@ -2741,7 +2773,7 @@ export function emitCheckRustEvaluator(
           const named = node.named?.[index],
             attribute = node.operation === 'element' && !!named,
             definition = node.inputEnums?.find((d) => enumType(d) === leaf),
-            text = renderXmlValue(operand, !attribute, bindings, definition),
+            text = renderXmlValue(scope, operand, !attribute, bindings, definition),
             part = named
               ? bindValue(
                   invoke(
@@ -2808,7 +2840,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'xml-operation') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const value = ownedOperand(operand),
         utf8 = bool(executionContext.serverEncoding === 'UTF8')
       const mode = node.mode ?? executionContext.xmlOption
@@ -2820,9 +2852,11 @@ export function emitCheckRustEvaluator(
             ? invoke('xml_is_document_context', value, utf8)
             : node.operation === 'serialize'
               ? invoke('xml_serialize_context', value, option, bool(node.indent === true), utf8)
-              : node.operation === 'cast' && storedArrayInputScope
+              : node.operation === 'cast' && scope.storedArrayInput
                 ? invoke(
-                    storedArrayXmlStorageScope ? 'xml_from_storage_text' : 'xml_from_rendered_text',
+                    scope.storedArrayXmlStorage
+                      ? 'xml_from_storage_text'
+                      : 'xml_from_rendered_text',
                     value,
                   )
                 : invoke('xml_from_text_context', value, option, utf8)
@@ -2844,6 +2878,7 @@ export function emitCheckRustEvaluator(
             'Stored multirange members require the captured range identity',
           )
         const array = emitScalar(
+          scope,
           {
             kind: 'array-constructor',
             type: arrayType(profile.rangeType),
@@ -2874,7 +2909,7 @@ export function emitCheckRustEvaluator(
         node.operands.some((arg) => scalarType(arg) !== profile.elementType)
       )
         throw new UnsupportedCheckRustExpression('Stored range bounds require the captured subtype')
-      const operands = node.operands.map((arg) => emitScalar(arg, bindings, used)),
+      const operands = node.operands.map((arg) => emitScalar(scope, arg, bindings, used)),
         cells: OperandLike[] = operands.map((arg) =>
           bindValue(
             invoke(`array_element_from_${rustValuePrefix(rustType(arg.type))}`, ownedOperand(arg)),
@@ -2918,7 +2953,7 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Custom constructor requires its selected captured implementation',
         )
-      const operands = node.operands.map((operand) => emitScalar(operand, bindings, used))
+      const operands = node.operands.map((operand) => emitScalar(scope, operand, bindings, used))
       const support = rangeProfileSupport(profile, executionContext)
       const compiled = bindValue(
         invoke('make_range_support', int(support.comparison), int(support.canonical)),
@@ -3048,7 +3083,7 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Domain conversion requires a represented value carrier',
         )
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== node.type)
         throw new UnsupportedCheckRustExpression(
           'Domain conversion requires its SQL-coerced base type',
@@ -3092,10 +3127,8 @@ export function emitCheckRustEvaluator(
         preparer.sharedDeclarations.forEach((d) => sharedDeclarations.set(d.name, d))
         preparer.callables.forEach((name) => callables.add(name))
         requiresRegex ||= preparer.requiresRegex
-        const targetPreparation = domainInputPreparation
-          ? domainInputPreparation.lines
-          : preparationLines
-        if (!domainInputPreparation) {
+        const targetPreparation = scope.domainInput ? scope.domainInput.lines : scope.preparation
+        if (!scope.domainInput) {
           if (domainPreparationState === null) {
             domainPreparationState = fresh('domain_preparation_status')
             declareConstant(domainPreparationState, 'CheckOutcome', invoke('check_unknown'))
@@ -3115,15 +3148,15 @@ export function emitCheckRustEvaluator(
           'domain_prepared',
           invoke(preparer.entryName, ...preparationArgs),
         )
-        if (jsonPopulateHardError)
+        if (scope.jsonPopulateHardError)
           targetPreparation.assign(
-            jsonPopulateHardError,
-            invoke('json_populate_hard_error', jsonPopulateHardError, prepared),
+            scope.jsonPopulateHardError,
+            invoke('json_populate_hard_error', scope.jsonPopulateHardError, prepared),
           )
-        if (domainInputPreparation)
+        if (scope.domainInput)
           targetPreparation.assign(
-            domainInputPreparation.status,
-            invoke('array_validity_finish', domainInputPreparation.status, prepared),
+            scope.domainInput.status,
+            invoke('array_validity_finish', scope.domainInput.status, prepared),
           )
         else {
           const state = domainPreparationState!
@@ -3138,7 +3171,7 @@ export function emitCheckRustEvaluator(
           return input.nullness ? nullness : ownedOperand(operand)
         })
         const checked = fresh('domain_checked')
-        const hardError = jsonPopulateHardError
+        const hardError = scope.jsonPopulateHardError
         bindings.when(invoke('domain_conversion_continues', status), (continues) => {
           continues.let(checked, invoke(checker.entryName, ...args))
           if (hardError)
@@ -3170,7 +3203,7 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(invoke(`array_element_to_${prefix}`, finished)), type: node.type }
     }
     if (node.kind === 'array-subscript') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const family = arrayElementFamily(node.elementType)
       if (
         family === null ||
@@ -3208,9 +3241,9 @@ export function emitCheckRustEvaluator(
       ] as const)
         for (const bound of bounds) {
           const destination =
-            bound && preparationDepth > 0 && constantScalarExpression(bound) ? bindings : inner
+            bound && scope.preparing && constantScalarExpression(bound) ? bindings : inner
           const value = bound
-            ? emitPreparedOperand(bound, destination, used)
+            ? emitPreparedOperand(scope, bound, destination, used)
             : { name: omitted, type: 'pg_catalog.int4' }
           if (value.type !== 'pg_catalog.int4')
             throw new UnsupportedCheckRustExpression('Array bound must be SQL-coerced to int4')
@@ -3240,7 +3273,7 @@ export function emitCheckRustEvaluator(
       return { name: result, type: node.type }
     }
     if (node.kind === 'array-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const family = arrayElementFamily(node.elementType)
       const output = builtinMetadata(node.output)
       if (
@@ -3257,7 +3290,7 @@ export function emitCheckRustEvaluator(
       )
         throw new UnsupportedCheckRustExpression('Array output requires its catalog I/O identity')
       const payload = bindValue(invoke('prepare_array_output', ownedOperand(operand)))
-      const builder = renderArrayOutput(payload, node.elementType, node.enum, bindings)
+      const builder = renderArrayOutput(scope, payload, node.elementType, node.enum, bindings)
       const result = {
         name: bindValue(
           invoke(
@@ -3279,7 +3312,7 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Array precision requires its element catalog cast',
         )
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (
         operand.type !== node.type ||
         !Number.isInteger(node.modifier) ||
@@ -3321,7 +3354,7 @@ export function emitCheckRustEvaluator(
               name: bindValue(invoke('make_text_value', str(node.value))),
               type: 'pg_catalog.text',
             }
-          : emitScalar(node.operand, bindings, used)
+          : emitScalar(scope, node.operand, bindings, used)
       if (
         ![
           'pg_catalog.text',
@@ -3332,7 +3365,7 @@ export function emitCheckRustEvaluator(
       )
         throw new UnsupportedCheckRustExpression('Array input requires a character value')
       const stored =
-        storedArrayInputScope || (node.kind === 'array-text-literal' && node.origin === 'stored')
+        scope.storedArrayInput || (node.kind === 'array-text-literal' && node.origin === 'stored')
       const conversion = stored ? undefined : node.conversion
       const nulls = stored
         ? 1
@@ -3352,8 +3385,8 @@ export function emitCheckRustEvaluator(
           type: node.type,
         }
       const populateScope =
-        node.kind === 'text-to-array' && jsonPopulateInput?.text === operand.name
-          ? jsonPopulateInput
+        node.kind === 'text-to-array' && scope.jsonPopulateInput?.text === operand.name
+          ? scope.jsonPopulateInput
           : null
       const populatePlan = populateScope
         ? bindValue(
@@ -3398,28 +3431,29 @@ export function emitCheckRustEvaluator(
       bindings.declare(builder, 'ArrayOutputPayload', initial)
       bindings.declare(index, 'Int4Value', first)
       const lines = block()
-      const outerPopulateInput = jsonPopulateInput
-      if (populateScope && jsonEvent)
-        jsonPopulateInput = {
-          input: jsonEvent,
-          text: event,
-          ...(populateScope.arrayModifier === undefined
-            ? {}
-            : { arrayModifier: populateScope.arrayModifier }),
-        }
+      const elementPopulateInput =
+        populateScope && jsonEvent
+          ? {
+              input: jsonEvent,
+              text: event,
+              ...(populateScope.arrayModifier === undefined
+                ? {}
+                : { arrayModifier: populateScope.arrayModifier }),
+            }
+          : null
       let converted = renderArrayInputElement(
+        elementPopulateInput ? { ...scope, jsonPopulateInput: elementPopulateInput } : scope,
         baseType,
         node.enum,
         event,
         stored,
         lines,
-        node.kind === 'array-text-literal' ? node.moneyLiterals : storedArrayMoneyLiterals,
-        conversion !== undefined || declaredArrayInputScope,
+        node.kind === 'array-text-literal' ? node.moneyLiterals : scope.storedArrayMoneyLiterals,
+        conversion !== undefined || scope.declaredArrayInput,
         stored ? (node.storedInputConversion ?? node.inputConversion) : node.inputConversion,
         used,
         node.kind === 'array-text-literal' && node.xmlStorage === true,
       )
-      jsonPopulateInput = outerPopulateInput
       if (populateScope?.arrayModifier !== undefined) {
         const modified = fresh('array_input_modifier')
         lines.let(
@@ -3439,31 +3473,28 @@ export function emitCheckRustEvaluator(
         const scalar = fresh('domain_input_scalar')
         lines.let(scalar, invoke(`array_element_to_${prefix}`, cloned(converted)))
         const key = JSON.stringify(['__pgsid_domain_element', false])
-        const outerInput = localInputs.get(key),
-          outerValidity = arrayValidityScope,
-          outerPreparation = domainInputPreparation,
-          outerDepth = preparationDepth
+        const outerInput = localInputs.get(key)
         const status = fresh('domain_input_preparation'),
           initialized = fresh('domain_input_initialized')
         const prepared = block()
-        domainInputPreparation = { lines: prepared, status }
+        const domainInput = { lines: prepared, status }
         localInputs.set(key, {
           name: '__pgsid_domain_element',
           type: baseType,
           rustName: scalar,
           rustType: rustType(baseType),
         })
-        arrayValidityScope = null
-        preparationDepth = 0
         let value: { name: string; type: string }
         try {
-          value = emitScalar(conversion, lines, used)
+          value = emitScalar(
+            { ...scope, domainInput, validity: null, preparing: false },
+            conversion,
+            lines,
+            used,
+          )
         } finally {
           if (outerInput) localInputs.set(key, outerInput)
           else localInputs.delete(key)
-          arrayValidityScope = outerValidity
-          domainInputPreparation = outerPreparation
-          preparationDepth = outerDepth
         }
         if (value.type !== baseType)
           throw new UnsupportedCheckRustExpression(
@@ -3528,11 +3559,11 @@ export function emitCheckRustEvaluator(
           int(family),
         ),
       )
-      if (populatePlan && jsonPopulateHardError) {
+      if (populatePlan && scope.jsonPopulateHardError) {
         const hard = bindValue(invoke('json_populate_array_hard', borrow(populatePlan), index))
         bindings.assign(
-          jsonPopulateHardError,
-          invoke('json_populate_hard_error', jsonPopulateHardError, hard),
+          scope.jsonPopulateHardError,
+          invoke('json_populate_hard_error', scope.jsonPopulateHardError, hard),
         )
       }
       return {
@@ -3551,6 +3582,7 @@ export function emitCheckRustEvaluator(
       }
     }
     const emitConstantNull = (
+      scope: LoweringScope,
       type: string,
       preparation: readonly ConstantPreparation[],
     ): { name: string; type: string } => {
@@ -3558,59 +3590,63 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(kind)
       const guard = fresh('constant_guard')
       const initial = fresh('constant_start')
-      preparationLines.let(initial, invoke('make_bool_value', bool(true)))
-      preparationLines.declare(guard, 'CheckOutcome', invoke('check_from_bool', initial))
-      diagnostics.declared(guard, preparationLines, codeReason(0))
-      const prepareExpression = (step: ConstantPreparation): void => {
-        let value: { name: string; type: string }
-        preparationDepth++
-        try {
-          value = emitScalar(step.expression, preparationLines, used)
-        } finally {
-          preparationDepth--
-        }
+      scope.preparation.let(initial, invoke('make_bool_value', bool(true)))
+      scope.preparation.declare(guard, 'CheckOutcome', invoke('check_from_bool', initial))
+      diagnostics.declared(guard, scope.preparation, codeReason(0))
+      const prepareExpression = (scope: LoweringScope, step: ConstantPreparation): void => {
+        const value = emitScalar(
+          { ...scope, preparing: true },
+          step.expression,
+          scope.preparation,
+          used,
+        )
         const operandPrefix = rustValuePrefix(rustType(value.type))
         const state = fresh('constant_state')
         if (step.kind === 'value' || step.test === 'null') {
           const nullness = fresh('constant_nullness')
-          preparationLines.let(nullness, invoke(`${operandPrefix}_is_null`, ownedOperand(value)))
-          preparationLines.let(state, invoke('check_from_bool', nullness))
+          scope.preparation.let(nullness, invoke(`${operandPrefix}_is_null`, ownedOperand(value)))
+          scope.preparation.let(state, invoke('check_from_bool', nullness))
         } else {
           if (value.type !== 'pg_catalog.bool')
             throw new UnsupportedCheckRustExpression('Constant preparation guard must return bool')
-          preparationLines.let(state, invoke('check_from_bool', value.name))
+          scope.preparation.let(state, invoke('check_from_bool', value.name))
         }
-        preparationLines.assign(guard, invoke('constant_finish', guard, state))
-        const requirement = diagnostics.reason(value, preparationLines)
-        appendValidityRequirement(guard, state, requirement, preparationLines)
+        scope.preparation.assign(guard, invoke('constant_finish', guard, state))
+        const requirement = diagnostics.reason(value, scope.preparation)
+        appendValidityRequirement(guard, state, requirement, scope.preparation)
         if (step.kind === 'guard') {
-          const selected = capturePreparation(() => step.selected.forEach(prepareExpression))
-          const otherwise = capturePreparation(() => step.otherwise.forEach(prepareExpression))
+          const selected = capturePreparation(scope, (scope) =>
+            step.selected.forEach((nested) => prepareExpression(scope, nested)),
+          )
+          const otherwise = capturePreparation(scope, (scope) =>
+            step.otherwise.forEach((nested) => prepareExpression(scope, nested)),
+          )
           const condition =
             step.test === 'and'
               ? isFalse(invoke('and_stops', state))
               : step.test === 'or'
                 ? isFalse(invoke('or_stops', state))
                 : invoke('case_guard_takes', state)
-          preparationLines.when(isFalse(invoke('case_guard_stops', state)), (running) =>
+          scope.preparation.when(isFalse(invoke('case_guard_stops', state)), (running) =>
             running.when(condition, selected.preparation, otherwise.preparation),
           )
         }
       }
-      preparation.forEach(prepareExpression)
+      preparation.forEach((step) => prepareExpression(scope, step))
       const name = fresh('constant_null')
       declareConstant(name, kind, invoke(`${prefix}_unknown`))
-      preparationLines.assign(name, invoke(`${prefix}_null`))
-      preparationLines.when(invoke('case_guard_stops', guard), (stopped) =>
+      scope.preparation.assign(name, invoke(`${prefix}_null`))
+      scope.preparation.when(invoke('case_guard_stops', guard), (stopped) =>
         stopped.assign(
           name,
           invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, guard),
         ),
       )
-      finishPreparation(guard, preparationLines, diagnostics.reference(guard))
+      finishPreparation(guard, scope.preparation, diagnostics.reference(guard))
       return { name, type }
     }
     const emitCall = (
+      scope: LoweringScope,
       call: Extract<EvalExpression, { kind: 'call' }>['call'],
       operands: readonly { name: string; type: string }[],
       destination = bindings,
@@ -3650,8 +3686,8 @@ export function emitCheckRustEvaluator(
             destination.assign(guard, invoke('or_finish', guard, outcome))
           }
           const selected = block()
-          const value = emitCallInner(call, operands, selected)
-          appendArrayValidity(value, unknownValid, selected)
+          const value = emitCallInner(scope, call, operands, selected)
+          appendArrayValidity(scope, value, unknownValid, selected)
           const name = fresh('strict_call')
           if (diagnostics.enabled) {
             if (diagnosticCall(call)) diagnostics.flow(value, operands, selected)
@@ -3671,12 +3707,13 @@ export function emitCheckRustEvaluator(
           return { name, type: value.type }
         }
       }
-      const value = emitCallInner(call, operands, destination, folded)
+      const value = emitCallInner(scope, call, operands, destination, folded)
       if (!folded && diagnosticCall(call)) diagnostics.flow(value, operands, destination)
-      if (!folded) appendArrayValidity(value, unknownValid, destination)
+      if (!folded) appendArrayValidity(scope, value, unknownValid, destination)
       return value
     }
     const emitCallInner = (
+      scope: LoweringScope,
       call: Extract<EvalExpression, { kind: 'call' }>['call'],
       operands: readonly { name: string; type: string }[],
       destination = bindings,
@@ -3699,6 +3736,7 @@ export function emitCheckRustEvaluator(
           ? { ...call, type: arrayPhysicalType(call.type)! }
           : call
       const result = emitCallCore(
+        scope,
         normalized,
         physical,
         destination,
@@ -3710,6 +3748,7 @@ export function emitCheckRustEvaluator(
       return { ...result, type: call.type }
     }
     const emitCallCore = (
+      scope: LoweringScope,
       call: Extract<EvalExpression, { kind: 'call' }>['call'],
       operands: readonly { name: string; type: string }[],
       destination = bindings,
@@ -3721,7 +3760,7 @@ export function emitCheckRustEvaluator(
       // A call whose result waits on an undeclared database fact is Unknown by itself, so the
       // rest of its CHECK can still decide.
       const unresolvedCall = (type: string): { name: string; type: string } => {
-        prepareOpaque(1)
+        prepareOpaque(scope, 1)
         const name = fresh('value')
         destination.let(name, invoke(`${rustValuePrefix(rustType(type))}_unresolved`, int(1)))
         return { name, type }
@@ -3879,9 +3918,9 @@ export function emitCheckRustEvaluator(
             invoke('json_populate_guard', state, ownedOperand(operands[2]), bool(safe)),
           )
         }
-        state = renderJsonPopulateFields(state, profile, conversion, destination, used)
+        state = renderJsonPopulateFields(scope, state, profile, conversion, destination, used)
         if (rootConversion?.kind === 'domain-cast')
-          state = renderJsonPopulateDomain(state, rootConversion, destination, used)
+          state = renderJsonPopulateDomain(scope, state, rootConversion, destination, used)
         callables.add(implementation.rustName)
         const finished = bindPopulate(invoke('make_json_populate_plan', state))
         return {
@@ -3971,7 +4010,7 @@ export function emitCheckRustEvaluator(
           const start = inner.mark()
           let conversion: Value
           try {
-            conversion = renderTypedOutput(cell, type, inner, definition)
+            conversion = renderTypedOutput(scope, cell, type, inner, definition)
           } catch (error) {
             if (!(error instanceof UnsupportedCheckRustExpression)) throw error
             inner.rollback(start)
@@ -4083,7 +4122,7 @@ export function emitCheckRustEvaluator(
           const start = rendered.mark()
           let conversion: Value
           try {
-            conversion = renderTypedOutput(cell, type, rendered, definition)
+            conversion = renderTypedOutput(scope, cell, type, rendered, definition)
           } catch (error) {
             if (!(error instanceof UnsupportedCheckRustExpression)) throw error
             rendered.rollback(start)
@@ -4690,6 +4729,7 @@ export function emitCheckRustEvaluator(
               lines,
             )
             const result = emitCallInner(
+              scope,
               {
                 kind: 'function',
                 signature: builtinTypeIO('pg_catalog.text')!.send!,
@@ -4726,8 +4766,14 @@ export function emitCheckRustEvaluator(
           if (!generic)
             argument = shared
               ? { ...argument, type: parameter }
-              : emitCallInner({ kind: 'cast', signature: null, type: parameter }, [argument], lines)
+              : emitCallInner(
+                  scope,
+                  { kind: 'cast', signature: null, type: parameter },
+                  [argument],
+                  lines,
+                )
           const result = emitCallInner(
+            scope,
             {
               kind: 'function',
               signature: signature!,
@@ -4939,6 +4985,7 @@ export function emitCheckRustEvaluator(
         body.let(member, invoke('multirange_binary_member', borrow(payload), index))
         for (const [position, order] of orders.entries()) {
           const result = emitCallInner(
+            scope,
             { kind: 'function', signature: memberSignature, type: call.type },
             [
               { name: member, type: multirangeProfile.rangeType },
@@ -5102,6 +5149,7 @@ export function emitCheckRustEvaluator(
             recordSupport
             ? bound
             : emitCallInner(
+                scope,
                 { kind: 'cast', signature: null, type: scalar.args[0]! },
                 [bound],
                 destination,
@@ -5118,6 +5166,7 @@ export function emitCheckRustEvaluator(
                 ),
               )
               return emitCallInner(
+                scope,
                 {
                   kind: 'function',
                   signature: builtinTypeIO('pg_catalog.text')!.send!,
@@ -5128,6 +5177,7 @@ export function emitCheckRustEvaluator(
               )
             }
             return emitCallInner(
+              scope,
               { kind: 'function', signature: signature!, type: 'pg_catalog.bytea' },
               [bound],
               destination,
@@ -5157,6 +5207,7 @@ export function emitCheckRustEvaluator(
         const flagSignature = (extended ? flagSupport.hashExtended : flagSupport.hash)!
         const seed = extended ? operands[1]! : null
         const basis = emitCallInner(
+          scope,
           { kind: 'function', signature: flagSignature, type: call.type },
           [flags, ...(seed ? [seed] : [])],
           destination,
@@ -5174,6 +5225,7 @@ export function emitCheckRustEvaluator(
             : bounds.map((bound) => {
                 if (arraySupport || nestedSupport || recordSupport) {
                   const result = emitCallInner(
+                    scope,
                     {
                       kind: 'function',
                       signature: signature!,
@@ -5391,7 +5443,12 @@ export function emitCheckRustEvaluator(
             throw new UnsupportedCheckRustExpression(
               'Array element hash requires its catalog binary relabel',
             )
-          argument = emitCall({ kind: 'cast', signature: null, type: target }, [argument], body)
+          argument = emitCall(
+            scope,
+            { kind: 'cast', signature: null, type: target },
+            [argument],
+            body,
+          )
         }
         for (const [position, order] of orders.entries()) {
           const hash = fresh('array_element_hash')
@@ -5409,6 +5466,7 @@ export function emitCheckRustEvaluator(
               isRecordHash(scalar)
             ) {
               const result = emitCallInner(
+                scope,
                 {
                   kind: 'function',
                   signature: selected!,
@@ -5482,6 +5540,7 @@ export function emitCheckRustEvaluator(
             invoke('prepare_array_string_output', args[0]!, args[1]!, marker),
           )
           const rendered = renderArrayOutput(
+            scope,
             payload,
             elementType,
             call.kind === 'cast' ? undefined : call.enum,
@@ -5693,6 +5752,7 @@ export function emitCheckRustEvaluator(
                       'Record hash field requires its binary relabel',
                     )
                   argument = emitCall(
+                    scope,
                     { kind: 'cast', signature: null, type: target },
                     [argument],
                     body,
@@ -5705,6 +5765,7 @@ export function emitCheckRustEvaluator(
                   isMultirangeHash(scalar)
                 ) {
                   const value = emitCallInner(
+                    scope,
                     { kind: 'function', signature: field.signature, type: call.type, collation },
                     [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
                     body,
@@ -5895,66 +5956,64 @@ export function emitCheckRustEvaluator(
                   rightScalar,
                   invoke(`array_element_to_${rustValuePrefix(rustType(otherType))}`, rightCell),
                 )
-                const outer = comparisonProfileScope,
-                  outerInvalid = comparisonCollationInvalid
-                comparisonProfileScope = a
-                comparisonCollationInvalid = invalid
-                try {
-                  const values = [
-                    { name: leftScalar, type: selectedType },
-                    { name: rightScalar, type: otherType },
-                  ].map((value, i) => {
-                    const target = metadata.args[i]!
-                    if (
-                      [
-                        'pg_catalog.anyenum',
-                        'pg_catalog.anyarray',
-                        'pg_catalog.anyrange',
-                        'pg_catalog.anymultirange',
-                        'pg_catalog.record',
-                      ].includes(target) ||
-                      target === value.type
+                const fieldScope = {
+                  ...scope,
+                  comparisonProfile: a,
+                  comparisonCollationInvalid: invalid,
+                }
+                const values = [
+                  { name: leftScalar, type: selectedType },
+                  { name: rightScalar, type: otherType },
+                ].map((value, i) => {
+                  const target = metadata.args[i]!
+                  if (
+                    [
+                      'pg_catalog.anyenum',
+                      'pg_catalog.anyarray',
+                      'pg_catalog.anyrange',
+                      'pg_catalog.anymultirange',
+                      'pg_catalog.record',
+                    ].includes(target) ||
+                    target === value.type
+                  )
+                    return value
+                  if (builtinCast(value.type, target)?.method !== 'b')
+                    throw new UnsupportedCheckRustExpression(
+                      'Record field support requires its catalog binary relabel',
                     )
-                      return value
-                    if (builtinCast(value.type, target)?.method !== 'b')
-                      throw new UnsupportedCheckRustExpression(
-                        'Record field support requires its catalog binary relabel',
-                      )
-                    return emitCall(
-                      { kind: 'cast', signature: null, type: target as typeof selectedType },
-                      [value],
+                  return emitCall(
+                    fieldScope,
+                    { kind: 'cast', signature: null, type: target as typeof selectedType },
+                    [value],
+                    scalarLines,
+                  )
+                })
+                const normalizedComparison = !equality
+                  ? portableComparison(selectedType, selected)
+                  : null
+                const value = normalizedComparison
+                  ? { name: fresh('record_comparison_value'), type: 'pg_catalog.int4' }
+                  : emitCall(
+                      fieldScope,
+                      { kind: 'function', signature: selected, type: metadata.result, collation },
+                      values,
                       scalarLines,
                     )
-                  })
-                  const normalizedComparison = !equality
-                    ? portableComparison(selectedType, selected)
-                    : null
-                  const value = normalizedComparison
-                    ? { name: fresh('record_comparison_value'), type: 'pg_catalog.int4' }
-                    : emitCall(
-                        { kind: 'function', signature: selected, type: metadata.result, collation },
-                        values,
-                        scalarLines,
-                      )
-                  if (normalizedComparison)
-                    scalarLines.let(
-                      value.name,
-                      invoke(
-                        normalizedComparison,
-                        ...values.map((operand) => ownedOperand(operand)),
-                        ...(normalizedComparison === 'tsquery_order'
-                          ? [bool(executionContext.serverEncoding === 'UTF8')]
-                          : []),
-                      ),
-                    )
-                  scalarLines.assign(
-                    compared,
-                    invoke(equality ? 'array_equality_step' : 'array_order_step', value.name),
+                if (normalizedComparison)
+                  scalarLines.let(
+                    value.name,
+                    invoke(
+                      normalizedComparison,
+                      ...values.map((operand) => ownedOperand(operand)),
+                      ...(normalizedComparison === 'tsquery_order'
+                        ? [bool(executionContext.serverEncoding === 'UTF8')]
+                        : []),
+                    ),
                   )
-                } finally {
-                  comparisonProfileScope = outer
-                  comparisonCollationInvalid = outerInvalid
-                }
+                scalarLines.assign(
+                  compared,
+                  invoke(equality ? 'array_equality_step' : 'array_order_step', value.name),
+                )
               } else {
                 // A record field comparison defers on database state only when its portable
                 // comparator lacks the collation provider.
@@ -6027,8 +6086,8 @@ export function emitCheckRustEvaluator(
           arrayRewrite ||
           membership ||
           ['array_eq', 'array_ne'].includes(implementation.name)
-        const captured = comparisonProfileScope?.graph.definitions.find(
-          (n) => compositeFieldType(comparisonProfileScope!, n.identity, true) === elementType,
+        const captured = scope.comparisonProfile?.graph.definitions.find(
+          (n) => compositeFieldType(scope.comparisonProfile!, n.identity, true) === elementType,
         )?.comparison
         const defaults = captured
           ? { ...captured, equality: captured.equalityImplementation }
@@ -6109,6 +6168,7 @@ export function emitCheckRustEvaluator(
                   'Array element comparison requires its catalog binary relabel',
                 )
               return emitCall(
+                scope,
                 { kind: 'cast', signature: null, type: target },
                 [{ name, type: baseType }],
                 scalarLines,
@@ -6130,6 +6190,7 @@ export function emitCheckRustEvaluator(
               return { name, type: 'pg_catalog.int4' }
             }
             return emitCall(
+              scope,
               {
                 kind: scalar.kind as 'operator' | 'function',
                 signature: selected,
@@ -6140,7 +6201,7 @@ export function emitCheckRustEvaluator(
               scalarLines,
             )
           }
-          if (comparisonCollationInvalid && text) {
+          if (scope.comparisonCollationInvalid && text) {
             scalarLines.assign(result, invoke('record_invalid_collation'))
           } else if (!deferred && scalar && selected) {
             const compared = emitElement(selected, scalar)
@@ -6636,6 +6697,7 @@ export function emitCheckRustEvaluator(
         )
       if (jsonbConversion || jsonConversion || (builder && operands.length > 0)) {
         const scalarInput = (
+          scope: LoweringScope,
           original: { name: string; type: string },
           key: boolean | string,
           lines: Block,
@@ -6646,7 +6708,7 @@ export function emitCheckRustEvaluator(
           if (isCatalogVectorType(operand.type))
             operand = { ...operand, type: arrayPhysicalType(operand.type)! }
           if (operand.type.startsWith('array:'))
-            return arrayValueInput(operand, key === true, lines, enumOverride)
+            return arrayValueInput(scope, operand, key === true, lines, enumOverride)
           if (compositeProfile(operand.type) || anonymousRecordProfile(operand.type)) {
             if (key === true) {
               const carrier = fresh('json_record_key')
@@ -6655,7 +6717,7 @@ export function emitCheckRustEvaluator(
             }
             const pretty = fresh('json_record_compact')
             lines.let(pretty, invoke('make_bool_value', bool(false)))
-            const plan = recordInputs(operand, pretty, lines),
+            const plan = recordInputs(scope, operand, pretty, lines),
               carrier = fresh('json_record_value')
             lines.let(
               carrier,
@@ -6675,7 +6737,7 @@ export function emitCheckRustEvaluator(
               throw new UnsupportedCheckRustExpression(
                 'JSON range output requires its selected subtype output',
               )
-            const rendered = renderRangeOutput(operand.name, profile, !!multirange, lines),
+            const rendered = renderRangeOutput(scope, operand.name, profile, !!multirange, lines),
               text = fresh('json_builtin_range_text'),
               carrier = fresh('json_builtin_range_input')
             lines.let(text, rendered)
@@ -6700,7 +6762,7 @@ export function emitCheckRustEvaluator(
               carrier = fresh('jsonb_range_input'),
               helper = range ? 'jsonb_range_input_category' : 'jsonb_multirange_input_category'
             if (category === 1 && usesTypedRangeOutput(profile)) {
-              const rendered = renderRangeOutput(operand.name, profile, !!multirange, lines),
+              const rendered = renderRangeOutput(scope, operand.name, profile, !!multirange, lines),
                 text = fresh('json_record_range_text')
               lines.let(text, rendered)
               lines.let(carrier, invoke('jsonb_input_from_text', text))
@@ -6753,6 +6815,7 @@ export function emitCheckRustEvaluator(
                 'JSONB integer conversion requires its catalog numeric cast',
               )
             operand = emitCall(
+              scope,
               { kind: 'cast', signature: conversion.implementation, type: 'pg_catalog."numeric"' },
               [operand],
               lines,
@@ -6862,6 +6925,7 @@ export function emitCheckRustEvaluator(
           return carrier
         }
         const arrayInputs = (
+          scope: LoweringScope,
           operand: { name: string; type: string },
           object: boolean,
           lines = destination,
@@ -6903,8 +6967,8 @@ export function emitCheckRustEvaluator(
           ) {
             const keyLines = block(),
               valueLines = block()
-            const keyCarrier = scalarInput(input, true, keyLines, enumOverride)
-            const valueCarrier = scalarInput(input, false, valueLines, enumOverride)
+            const keyCarrier = scalarInput(scope, input, true, keyLines, enumOverride)
+            const valueCarrier = scalarInput(scope, input, false, valueLines, enumOverride)
             keyLines.assign(cursor, invoke('append_jsonb_array_input', cursor, keyCarrier))
             valueLines.assign(cursor, invoke('append_jsonb_array_input', cursor, valueCarrier))
             body.when(invoke('jsonb_array_input_is_key', borrow(cursor)), keyLines, valueLines)
@@ -6918,13 +6982,14 @@ export function emitCheckRustEvaluator(
               key = fresh('jsonb_array_key')
               body.let(key, invoke('jsonb_array_input_is_key', borrow(cursor)))
             }
-            const carrier = scalarInput(input, key, body, enumOverride)
+            const carrier = scalarInput(scope, input, key, body, enumOverride)
             body.assign(cursor, invoke('append_jsonb_array_input', cursor, carrier))
           }
           lines.loop(invoke('jsonb_array_input_continues', borrow(cursor)), body)
           return cursor
         }
         const arrayValueInput = (
+          scope: LoweringScope,
           operand: { name: string; type: string },
           key: boolean,
           lines: Block,
@@ -6935,7 +7000,7 @@ export function emitCheckRustEvaluator(
             lines.let(carrier, invoke('jsonb_array_key_input', ownedOperand(operand)))
             return carrier
           }
-          const cursor = arrayInputs(operand, false, lines, enumOverride),
+          const cursor = arrayInputs(scope, operand, false, lines, enumOverride),
             value = fresh('jsonb_array_value')
           if (rawJson) {
             const compact = fresh('json_array_compact')
@@ -6957,6 +7022,7 @@ export function emitCheckRustEvaluator(
           return carrier
         }
         const recordInputs = (
+          scope: LoweringScope,
           operand: { name: string; type: string },
           pretty: string,
           lines: Block,
@@ -7039,18 +7105,20 @@ export function emitCheckRustEvaluator(
               body.let(cell, invoke('json_record_field', borrow(cursor)))
               let carrier: string | undefined
               if (type) {
-                const outerValidity = arrayValidityScope
-                arrayValidityScope = null
                 try {
                   const prefix = rustValuePrefix(rustType(type)),
                     conversion = block()
                   conversion.let(scalar, invoke(`array_element_to_${prefix}`, cloned(cell)))
-                  carrier = scalarInput({ name: scalar, type }, false, conversion, field.enum)
+                  carrier = scalarInput(
+                    { ...scope, validity: null },
+                    { name: scalar, type },
+                    false,
+                    conversion,
+                    field.enum,
+                  )
                   body.append(conversion)
                 } catch (error) {
                   if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-                } finally {
-                  arrayValidityScope = outerValidity
                 }
               }
               if (!carrier) {
@@ -7072,7 +7140,7 @@ export function emitCheckRustEvaluator(
         if (jsonConversion && implementation.name === 'row_to_json') {
           const pretty = operands[1]?.name ?? fresh('json_record_pretty')
           if (!operands[1]) destination.let(pretty, invoke('make_bool_value', bool(false)))
-          const cursor = recordInputs(operands[0]!, pretty, destination),
+          const cursor = recordInputs(scope, operands[0]!, pretty, destination),
             plan = fresh('json_record_plan'),
             name = fresh('value')
           destination.let(plan, invoke('finish_json_record_plan', cursor))
@@ -7089,7 +7157,7 @@ export function emitCheckRustEvaluator(
           return { name, type: call.type }
         }
         if (jsonConversion && implementation.name === 'array_to_json') {
-          const cursor = arrayInputs(operands[0]!, false)
+          const cursor = arrayInputs(scope, operands[0]!, false)
           const prepared = fresh('json_array_prepared')
           const name = fresh('value')
           destination.let(prepared, invoke('json_array_input_plan', cursor))
@@ -7113,6 +7181,7 @@ export function emitCheckRustEvaluator(
               'Explicit JSONB VARIADIC calls require one concrete array',
             )
           const cursor = arrayInputs(
+              scope,
               operands[0]!,
               ['json_build_object', 'jsonb_build_object'].includes(implementation.name),
             ),
@@ -7125,7 +7194,7 @@ export function emitCheckRustEvaluator(
               builder &&
               ['json_build_object', 'jsonb_build_object'].includes(implementation.name) &&
               index % 2 === 0
-            carriers.push(scalarInput(operand, key, destination))
+            carriers.push(scalarInput(scope, operand, key, destination))
           }
         if (builder && !variadic) {
           let batch = fresh('jsonb_arguments')
@@ -7417,7 +7486,7 @@ export function emitCheckRustEvaluator(
       return { name, type: call.type }
     }
     if (node.kind === 'array-io-coerce') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const family = arrayElementFamily(node.elementType)
       const castLink = builtinCast(node.sourceElementType, node.elementType)
       const input = builtinCallables().find((item) => callableIdentity(item) === node.input)
@@ -7511,6 +7580,7 @@ export function emitCheckRustEvaluator(
             : rendered.conversion,
         )
         converted = renderArrayInputElement(
+          scope,
           node.elementType,
           node.enum,
           event,
@@ -7563,7 +7633,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'array-domain-coerce') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const family = arrayElementFamily(node.elementType)
       if (arrayPhysicalType(operand.type) !== 'array:' + node.sourceElementType || family === null)
         throw new UnsupportedCheckRustExpression(
@@ -7581,22 +7651,19 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(rustType(sourceType))
       lines.let(scalar, invoke(`array_element_to_${prefix}`, cloned(element)))
       const key = JSON.stringify(['__pgsid_domain_element', false])
-      const outer = localInputs.get(key),
-        outerValidity = arrayValidityScope
+      const outer = localInputs.get(key)
       localInputs.set(key, {
         name: '__pgsid_domain_element',
         type: sourceType,
         rustName: scalar,
         rustType: rustType(sourceType),
       })
-      arrayValidityScope = null
       let converted: { name: string; type: string }
       try {
-        converted = emitScalar(node.conversion, lines, used)
+        converted = emitScalar({ ...scope, validity: null }, node.conversion, lines, used)
       } finally {
         if (outer) localInputs.set(key, outer)
         else localInputs.delete(key)
-        arrayValidityScope = outerValidity
       }
       const targetPrefix = rustValuePrefix(rustType(arrayElementBaseType(node.elementType)))
       const result = fresh('domain_array_converted')
@@ -7631,7 +7698,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'array-coerce') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const sourceType = `array:${node.sourceElementType}`
       const family = arrayElementFamily(node.elementType)
       const castLink = builtinCast(node.sourceElementType, node.elementType)
@@ -7661,8 +7728,6 @@ export function emitCheckRustEvaluator(
         converted = fresh('array_coercion_converted')
       const lines = block()
       let conversion: Value
-      const outerValidity: string | null = arrayValidityScope
-      arrayValidityScope = null
       try {
         if (node.conversion.signature !== null) {
           const callable = builtinMetadata(node.conversion.signature)
@@ -7697,15 +7762,13 @@ export function emitCheckRustEvaluator(
         const value =
           castLink?.method === 'b' && arrayElementFamily(node.sourceElementType) === family
             ? { name: scalar, type: node.elementType }
-            : emitCall(call, args, lines)
+            : emitCall({ ...scope, validity: null }, call, args, lines)
         const targetPrefix = rustValuePrefix(rustType(node.elementType))
         conversion = invoke(`array_element_from_${targetPrefix}`, ownedOperand(value))
       } catch (error) {
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
         lines.rollback({ position: 0 })
         conversion = invoke('array_coercion_deferred', cloned(element))
-      } finally {
-        arrayValidityScope = outerValidity
       }
       const validity = fresh('array_cast_validity')
       const alwaysValid = rustArrayCastAlwaysValid(node, executionContext)
@@ -7750,19 +7813,20 @@ export function emitCheckRustEvaluator(
     }
     if (node.kind === 'check') {
       if (node.expression.kind === 'eval-scalar')
-        return emitScalar(node.expression.expression, bindings, used)
+        return emitScalar(scope, node.expression.expression, bindings, used)
       if (node.expression.kind === 'certain')
         return emitScalar(
+          scope,
           { kind: 'certain', expression: node.expression.expression },
           bindings,
           used,
         )
       if (node.expression.kind === 'uncertain') {
         const flavor = node.expression.reason === 'context' ? 1 : 2
-        if (node.expression.preparation !== 'runtime') prepareOpaque(flavor)
+        if (node.expression.preparation !== 'runtime') prepareOpaque(scope, flavor)
         return { name: bindValue(invoke('bool_unresolved', int(flavor))), type: 'pg_catalog.bool' }
       }
-      const outcome = emit(node.expression)
+      const outcome = emit(scope, node.expression)
       bindings.append(outcome.block)
       for (const input of outcome.inputs) used.add(input)
       return { name: bindValue(invoke('bool_from_check', outcome.name)), type: 'pg_catalog.bool' }
@@ -7935,13 +7999,13 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'uncertain') {
       const flavor = node.reason === 'context' ? 1 : 2
       if (node.preparation === 'constant') {
-        const status = preparationLines.bind(
+        const status = scope.preparation.bind(
           'unavailable_constant',
           invoke('check_unresolved', int(flavor)),
         )
-        finishPreparation(status, preparationLines)
+        finishPreparation(status, scope.preparation)
       }
-      prepareOpaque(flavor)
+      prepareOpaque(scope, flavor)
       const kind = rustType(node.type)
       return {
         name: bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor))),
@@ -7949,7 +8013,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'bit-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog."bit"' && operand.type !== 'pg_catalog.varbit')
         throw new UnsupportedCheckRustExpression('A bit output cast requires a bit value')
       return {
@@ -7958,7 +8022,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'refcursor-text-coercion') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const cursorIO = builtinTypeIO('pg_catalog.refcursor'),
         textIO = builtinTypeIO('pg_catalog.text')
       if (
@@ -7983,7 +8047,7 @@ export function emitCheckRustEvaluator(
       return { ...operand, type: node.type }
     }
     if (node.kind === 'io-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const output =
         node.enum?.outputFunction ??
         rangeTypeOutput(operand.type) ??
@@ -8187,7 +8251,10 @@ export function emitCheckRustEvaluator(
             'Multirange output requires captured multirange, range and subtype I/O identities',
           )
         return {
-          name: bindings.bind('value', renderRangeOutput(operand.name, multirange, true, bindings)),
+          name: bindings.bind(
+            'value',
+            renderRangeOutput(scope, operand.name, multirange, true, bindings),
+          ),
           type: node.type,
         }
       }
@@ -8225,7 +8292,10 @@ export function emitCheckRustEvaluator(
             'Range output requires captured range and subtype output identities',
           )
         return {
-          name: bindings.bind('value', renderRangeOutput(operand.name, range, false, bindings)),
+          name: bindings.bind(
+            'value',
+            renderRangeOutput(scope, operand.name, range, false, bindings),
+          ),
           type: node.type,
         }
       }
@@ -8321,13 +8391,13 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(invoke(helper, operand.name)), type: node.type }
     }
     if (node.kind === 'text-to-tsquery') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (!io || builtinMetadata(io).args[0] !== 'pg_catalog.cstring')
         throw new UnsupportedCheckRustExpression('Tsquery input requires its catalog I/O identity')
-      if (storedArrayInputScope)
+      if (scope.storedArrayInput)
         return {
-          name: renderStoredTsquery(ownedOperand(operand), bindings),
+          name: renderStoredTsquery(scope, ownedOperand(operand), bindings),
           type: node.type,
         }
       return {
@@ -8342,13 +8412,13 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-tsvector') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (!io || builtinMetadata(io).args[0] !== 'pg_catalog.cstring')
         throw new UnsupportedCheckRustExpression('Tsvector input requires its catalog I/O identity')
       const value = bindValue(
         invoke(
-          storedArrayInputScope
+          scope.storedArrayInput
             ? 'tsvector_from_stored_text_context'
             : 'tsvector_from_text_context',
           ownedOperand(operand),
@@ -8356,12 +8426,12 @@ export function emitCheckRustEvaluator(
         ),
       )
       return {
-        name: storedArrayInputScope ? applyTsvectorStorage(value, bindings) : value,
+        name: scope.storedArrayInput ? applyTsvectorStorage(scope, value, bindings) : value,
         type: node.type,
       }
     }
     if (node.kind === 'text-to-aclitem') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       return {
         name: bindValue(
           invoke(
@@ -8375,7 +8445,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-money') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8402,7 +8472,7 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(value), type: node.type }
     }
     if (node.kind === 'text-to-xid') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8418,7 +8488,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-cid') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8434,7 +8504,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-pg_lsn') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8450,7 +8520,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-tid') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8466,7 +8536,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-snapshot') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         ![
@@ -8492,7 +8562,7 @@ export function emitCheckRustEvaluator(
         scalarType(node.operand.operand) === 'pg_catalog.jsonb' &&
         node.operand.output === builtinTypeIO('pg_catalog.jsonb')?.output
       ) {
-        const value = emitScalar(node.operand.operand, bindings, used)
+        const value = emitScalar(scope, node.operand.operand, bindings, used)
         return {
           name: bindValue(
             invoke(
@@ -8506,23 +8576,23 @@ export function emitCheckRustEvaluator(
       }
       if (
         node.type === 'pg_catalog.jsonb' &&
-        jsonPopulateInput &&
+        scope.jsonPopulateInput &&
         node.operand.kind === 'input' &&
         node.operand.name === '__pgsid_composite_text_field' &&
         localInputs.get(JSON.stringify(['__pgsid_composite_text_field', false]))?.rustName ===
-          jsonPopulateInput.text
+          scope.jsonPopulateInput.text
       )
         return {
           name: bindValue(
             invoke(
               'json_populate_jsonb',
-              cloned(jsonPopulateInput.input),
+              cloned(scope.jsonPopulateInput.input),
               bool(executionContext.serverEncoding === 'UTF8'),
             ),
           ),
           type: node.type,
         }
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         ![
@@ -8564,7 +8634,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-xid8') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8580,7 +8650,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-oid') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8600,7 +8670,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-vector') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const identity = builtinTypeIO(node.type)?.input
       const callable = identity ? builtinMetadata(identity) : null
       if (
@@ -8631,7 +8701,7 @@ export function emitCheckRustEvaluator(
       node.kind === 'text-to-circle' ||
       node.kind === 'text-to-box'
     ) {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       if (
         operand.type !== 'pg_catalog.text' ||
@@ -8661,6 +8731,7 @@ export function emitCheckRustEvaluator(
       }
     }
     const emitRangeInput = (
+      scope: LoweringScope,
       operand: { name: string; type: string },
       type: string,
       conversion?: EvalExpression,
@@ -8782,34 +8853,34 @@ export function emitCheckRustEvaluator(
           const prepared = block(),
             lines = block()
           const key = JSON.stringify(['__pgsid_range_text_bound', false])
-          const outer = localInputs.get(key),
-            outerStoredArrayInput = storedArrayInputScope,
-            outerValidity = arrayValidityScope,
-            outerPreparation = domainInputPreparation,
-            outerDepth = preparationDepth
+          const outer = localInputs.get(key)
           localInputs.set(key, {
             name: '__pgsid_range_text_bound',
             type: 'pg_catalog.text',
             rustName: text,
             rustType: 'TextValue',
           })
-          arrayValidityScope = null
-          storedArrayInputScope = stored || outerStoredArrayInput
-          domainInputPreparation = { lines: prepared, status }
-          preparationDepth = 0
+          const domainInput = { lines: prepared, status }
           let value: { name: string; type: string }
           try {
             value =
               stored && range.elementType === 'pg_catalog.name'
                 ? { name: text, type: range.elementType }
-                : emitScalar(conversion, lines, used)
+                : emitScalar(
+                    {
+                      ...scope,
+                      validity: null,
+                      storedArrayInput: stored || scope.storedArrayInput,
+                      domainInput,
+                      preparing: false,
+                    },
+                    conversion,
+                    lines,
+                    used,
+                  )
           } finally {
             if (outer) localInputs.set(key, outer)
             else localInputs.delete(key)
-            arrayValidityScope = outerValidity
-            storedArrayInputScope = outerStoredArrayInput
-            domainInputPreparation = outerPreparation
-            preparationDepth = outerDepth
           }
           if (value.type !== range.elementType)
             throw new UnsupportedCheckRustExpression(
@@ -8909,10 +8980,11 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-range') {
-      const operand = emitScalar(node.operand, bindings, used)
-      return emitRangeInput(operand, node.type, node.conversion, node.origin === 'stored')
+      const operand = emitScalar(scope, node.operand, bindings, used)
+      return emitRangeInput(scope, operand, node.type, node.conversion, node.origin === 'stored')
     }
     const emitMultirangeInput = (
+      scope: LoweringScope,
       operand: { name: string; type: string },
       type: string,
       conversion?: EvalExpression,
@@ -8977,10 +9049,7 @@ export function emitCheckRustEvaluator(
         bindings.declare(cursor, 'MultirangeTextPayload', initial)
         const text = fresh('multirange_input_member')
         const key = JSON.stringify(['__pgsid_multirange_text_member', false])
-        const outer = localInputs.get(key),
-          outerValidity = arrayValidityScope,
-          outerPreparation = domainInputPreparation,
-          outerDepth = preparationDepth
+        const outer = localInputs.get(key)
         const body = block()
         body.let(text, invoke('multirange_text_member', borrow(cursor)))
         localInputs.set(key, {
@@ -8989,12 +9058,10 @@ export function emitCheckRustEvaluator(
           rustName: text,
           rustType: 'TextValue',
         })
-        arrayValidityScope = null
-        domainInputPreparation = null
-        preparationDepth = 0
         let member: { name: string; type: string }
         try {
           member = emitScalar(
+            { ...scope, validity: null, domainInput: null, preparing: false },
             {
               kind: 'text-to-range',
               type: multirange.rangeType,
@@ -9012,9 +9079,6 @@ export function emitCheckRustEvaluator(
         } finally {
           if (outer) localInputs.set(key, outer)
           else localInputs.delete(key)
-          arrayValidityScope = outerValidity
-          domainInputPreparation = outerPreparation
-          preparationDepth = outerDepth
         }
         body.assign(cursor, invoke('append_multirange_text', cursor, ownedOperand(member)))
         bindings.loop(invoke('multirange_text_has_member', borrow(cursor)), body)
@@ -9052,11 +9116,17 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-multirange') {
-      const operand = emitScalar(node.operand, bindings, used)
-      return emitMultirangeInput(operand, node.type, node.conversion, node.origin === 'stored')
+      const operand = emitScalar(scope, node.operand, bindings, used)
+      return emitMultirangeInput(
+        scope,
+        operand,
+        node.type,
+        node.conversion,
+        node.origin === 'stored',
+      )
     }
     if (node.kind === 'text-to-boolean') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       const input = io ? builtinMetadata(io) : null
       if (
@@ -9080,7 +9150,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-enum') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const input = node.enum.inputFunction ? builtinMetadata(node.enum.inputFunction) : null
       if (
         input?.kind !== 'function' ||
@@ -9116,7 +9186,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-integer') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       const input = io ? builtinMetadata(io) : null
       const output = builtinTypeIO(operand.type)?.output
@@ -9154,10 +9224,12 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Integer input requires a catalog width conversion',
         )
-      return emitCall({ kind: 'cast', signature: cast.implementation, type: node.type }, [parsed])
+      return emitCall(scope, { kind: 'cast', signature: cast.implementation, type: node.type }, [
+        parsed,
+      ])
     }
     if (node.kind === 'text-to-numeric') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const io = builtinTypeIO(node.type)?.input
       const input = io ? builtinMetadata(io) : null
       const output = builtinTypeIO(operand.type)?.output
@@ -9190,7 +9262,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-float') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.text')
         throw new UnsupportedCheckRustExpression('A floating-point input cast requires text')
       const io = builtinTypeIO(node.type)?.input
@@ -9205,7 +9277,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'text-to-bit') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.text')
         throw new UnsupportedCheckRustExpression('A bit input cast requires text')
       return {
@@ -9245,7 +9317,7 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(invoke(metadata.rustName, parsed, modifier)), type }
     }
     if (node.kind === 'clock-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog."time"' && operand.type !== 'pg_catalog.timetz')
         throw new UnsupportedCheckRustExpression('Clock output requires time or timetz')
       const helper =
@@ -9253,13 +9325,13 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(invoke(helper, operand.name)), type: node.type }
     }
     if (node.kind === 'uuid-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.uuid')
         throw new UnsupportedCheckRustExpression('A UUID output cast requires a UUID value')
       return { name: bindValue(invoke('uuid_to_text', operand.name)), type: node.type }
     }
     if (node.kind === 'mac-to-text') {
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.macaddr' && operand.type !== 'pg_catalog.macaddr8')
         throw new UnsupportedCheckRustExpression('A MAC output cast requires a MAC value')
       const helper = operand.type === 'pg_catalog.macaddr' ? 'macaddr_to_text' : 'macaddr8_to_text'
@@ -9293,7 +9365,7 @@ export function emitCheckRustEvaluator(
         intervalOutput.output === builtinTypeIO('pg_catalog."interval"')?.output
       ) {
         const original = intervalOutput.operand,
-          operand = emitScalar(original.operand, bindings, used)
+          operand = emitScalar(scope, original.operand, bindings, used)
         if (operand.type !== 'pg_catalog.text')
           throw new UnsupportedCheckRustExpression('An interval round trip requires text')
         const firstFields = bindValue(
@@ -9315,13 +9387,13 @@ export function emitCheckRustEvaluator(
               ownedOperand(operand),
               firstFields,
               lastFields,
-              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
             ),
           ),
           type: node.type,
         }
       }
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (
         operand.type !== 'pg_catalog.text' &&
         !(node.kind === 'text-to-bytea' && operand.type === 'pg_catalog.bpchar')
@@ -9364,7 +9436,7 @@ export function emitCheckRustEvaluator(
               'interval_from_text_fields_context',
               ownedOperand(operand),
               fields,
-              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
             ),
           ),
           type: node.type,
@@ -9372,11 +9444,11 @@ export function emitCheckRustEvaluator(
       }
       // Session DateStyle order and time zone apply to direct text input; stored array elements
       // were read when the DDL ran.
-      const dateOrder = storedArrayInputScope ? 0 : dateStyleOrderCode(executionContext)
+      const dateOrder = scope.storedArrayInput ? 0 : dateStyleOrderCode(executionContext)
       if (
         node.kind === 'text-to-timestamptz' &&
         executionContext.timeZone !== undefined &&
-        !storedArrayInputScope
+        !scope.storedArrayInput
       )
         return {
           name: bindValue(
@@ -9396,7 +9468,7 @@ export function emitCheckRustEvaluator(
         node.kind === 'text-to-clock' &&
         node.type === 'pg_catalog.timetz' &&
         executionContext.timeZone !== undefined &&
-        !storedArrayInputScope
+        !scope.storedArrayInput
       )
         return {
           name: bindValue(
@@ -9548,12 +9620,12 @@ export function emitCheckRustEvaluator(
         if (value.value === null)
           return { name: bindValue(invoke('multirange_null')), type: value.type }
         const text = bindValue(invoke('make_text_value', str(value.value)))
-        return emitMultirangeInput({ name: text, type: 'pg_catalog.text' }, value.type)
+        return emitMultirangeInput(scope, { name: text, type: 'pg_catalog.text' }, value.type)
       }
       if (value.kind === 'range') {
         if (value.value === null) return { name: bindValue(invoke('range_null')), type: value.type }
         const text = bindValue(invoke('make_text_value', str(value.value)))
-        return emitRangeInput({ name: text, type: 'pg_catalog.text' }, value.type)
+        return emitRangeInput(scope, { name: text, type: 'pg_catalog.text' }, value.type)
       }
       if (
         value.kind === 'temporal' &&
@@ -10050,7 +10122,7 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'composite-coerce') {
       const profile = compositeProfile(node.type)
       if (!profile) throw new UnsupportedCheckRustExpression('Missing ancestor record profile')
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (node.mapping === null)
         return {
           name: bindValue(invoke('invalid_composite_row_coercion', ownedOperand(operand))),
@@ -10075,24 +10147,20 @@ export function emitCheckRustEvaluator(
           'Composite projection requires captured field-expression collation identity',
         )
       if (node.operand.kind === 'composite-constructor' && node.operand.projectable[node.index]) {
-        const outer: string | null = arrayValidityScope
-        arrayValidityScope = null
         let selected: { name: string; type: string } | undefined
-        try {
-          for (const index of node.operand.physical?.discarded ?? [])
-            prepareCompositeOperand(node.operand.physical!.operands[index]!)
-          for (const [index, operand] of node.operand.operands.entries()) {
-            if (index === node.index) selected = emitPreparedOperand(operand, bindings, used)
-            else prepareCompositeOperand(operand)
-          }
-        } finally {
-          arrayValidityScope = outer
+        const fieldsScope = { ...scope, validity: null }
+        for (const index of node.operand.physical?.discarded ?? [])
+          prepareCompositeOperand(fieldsScope, node.operand.physical!.operands[index]!)
+        for (const [index, operand] of node.operand.operands.entries()) {
+          if (index === node.index)
+            selected = emitPreparedOperand(fieldsScope, operand, bindings, used)
+          else prepareCompositeOperand(fieldsScope, operand)
         }
         if (!selected)
           throw new UnsupportedCheckRustExpression('Missing composite constructor field')
         return selected
       }
-      const value = emitScalar(node.operand, bindings, used)
+      const value = emitScalar(scope, node.operand, bindings, used)
       const index = bindValue(invoke('make_int4_value', int(node.index)))
       const cell = bindValue(invoke('composite_field_at', ownedOperand(value), index))
       return {
@@ -10102,7 +10170,7 @@ export function emitCheckRustEvaluator(
     }
     if (node.kind === 'text-to-composite') {
       if (node.anonymous) {
-        const operand = emitScalar(node.operand, bindings, used)
+        const operand = emitScalar(scope, node.operand, bindings, used)
         return {
           name: bindValue(invoke('record_anonymous_input', ownedOperand(operand))),
           type: node.type,
@@ -10130,10 +10198,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Composite input requires captured record and field I/O identities',
         )
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       const populateScope =
-        node.origin !== 'stored' && jsonPopulateInput?.text === operand.name
-          ? jsonPopulateInput
+        node.origin !== 'stored' && scope.jsonPopulateInput?.text === operand.name
+          ? scope.jsonPopulateInput
           : null
       if (populateScope) {
         const value = fresh('json_populate_record'),
@@ -10151,29 +10219,28 @@ export function emitCheckRustEvaluator(
             bool(executionContext.serverEncoding === 'UTF8'),
           ),
         )
-        const state = renderJsonPopulateFields(initial, profile, node, nested, used)
-        if (jsonPopulateHardError) {
+        const state = renderJsonPopulateFields(scope, initial, profile, node, nested, used)
+        if (scope.jsonPopulateHardError) {
           const hard = bindNested(invoke('json_populate_nested_hard', borrow(state)))
           nested.assign(
-            jsonPopulateHardError,
-            invoke('json_populate_hard_error', jsonPopulateHardError, hard),
+            scope.jsonPopulateHardError,
+            invoke('json_populate_hard_error', scope.jsonPopulateHardError, hard),
           )
         }
         const populated = bindNested(invoke('finish_json_populate', state))
         const name = '__pgsid_json_record_text',
           key = JSON.stringify([name, false]),
-          outer = localInputs.get(key),
-          outerInput = jsonPopulateInput
+          outer = localInputs.get(key)
         localInputs.set(key, {
           name,
           type: 'pg_catalog.text',
           rustName: operand.name,
           rustType: 'TextValue',
         })
-        jsonPopulateInput = null
         let converted: { name: string; type: string }
         try {
           converted = emitScalar(
+            { ...scope, jsonPopulateInput: null },
             { ...node, operand: { kind: 'input', type: 'pg_catalog.text', name } },
             fallback,
             used,
@@ -10181,7 +10248,6 @@ export function emitCheckRustEvaluator(
         } finally {
           if (outer) localInputs.set(key, outer)
           else localInputs.delete(key)
-          jsonPopulateInput = outerInput
         }
         bindings.declare(value, 'CompositeValue', invoke('composite_unknown'))
         bindings.when(
@@ -10267,34 +10333,32 @@ export function emitCheckRustEvaluator(
         const prepared = block(),
           lines = block()
         const key = JSON.stringify(['__pgsid_composite_text_field', false])
-        const outer = localInputs.get(key),
-          outerValidity = arrayValidityScope,
-          outerPreparation = domainInputPreparation,
-          outerDepth = preparationDepth,
-          outerStored = storedArrayInputScope,
-          outerXmlStorage = storedArrayXmlStorageScope
+        const outer = localInputs.get(key)
         localInputs.set(key, {
           name: '__pgsid_composite_text_field',
           type: 'pg_catalog.text',
           rustName: text,
           rustType: 'TextValue',
         })
-        arrayValidityScope = null
-        domainInputPreparation = { lines: prepared, status }
-        preparationDepth = 0
-        storedArrayInputScope = node.origin === 'stored' || outerStored
-        storedArrayXmlStorageScope = node.xmlStorage === true || outerXmlStorage
+        const domainInput = { lines: prepared, status }
         let converted: { name: string; type: string }
         try {
-          converted = emitScalar(conversion, lines, used)
+          converted = emitScalar(
+            {
+              ...scope,
+              validity: null,
+              domainInput,
+              preparing: false,
+              storedArrayInput: node.origin === 'stored' || scope.storedArrayInput,
+              storedArrayXmlStorage: node.xmlStorage === true || scope.storedArrayXmlStorage,
+            },
+            conversion,
+            lines,
+            used,
+          )
         } finally {
           if (outer) localInputs.set(key, outer)
           else localInputs.delete(key)
-          arrayValidityScope = outerValidity
-          domainInputPreparation = outerPreparation
-          preparationDepth = outerDepth
-          storedArrayInputScope = outerStored
-          storedArrayXmlStorageScope = outerXmlStorage
         }
         const cell = fresh('record_field_cell'),
           finished = fresh('record_field_finished')
@@ -10347,9 +10411,9 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Composite output requires its captured record I/O identity',
         )
-      const operand = emitScalar(node.operand, bindings, used)
+      const operand = emitScalar(scope, node.operand, bindings, used)
       if (anonymous)
-        return { name: renderAnonymousRecordOutput(operand, bindings), type: node.type }
+        return { name: renderAnonymousRecordOutput(scope, operand, bindings), type: node.type }
       if (!profile || !definition)
         throw new UnsupportedCheckRustExpression('Composite output requires its captured layout')
       let output = bindValue(
@@ -10378,7 +10442,7 @@ export function emitCheckRustEvaluator(
             throw new UnsupportedCheckRustExpression(
               'Composite range field output requires its captured implementation',
             )
-          result = renderTypedOutput(cell, fieldType, lines)
+          result = renderTypedOutput(scope, cell, fieldType, lines)
         } else if (compositeProfile(fieldType) || fieldType.startsWith('array:')) {
           const prefix = rustValuePrefix(rustType(fieldType)),
             name = '__pgsid_composite_output_field',
@@ -10393,6 +10457,7 @@ export function emitCheckRustEvaluator(
           })
           try {
             const value = emitScalar(
+              scope,
               compositeProfile(fieldType)
                 ? {
                     kind: 'composite-to-text',
@@ -10480,7 +10545,7 @@ export function emitCheckRustEvaluator(
       return { name: bindValue(invoke('composite_null')), type: node.type }
     if (node.kind === 'composite-constructor') {
       for (const index of node.physical?.discarded ?? [])
-        prepareCompositeOperand(node.physical!.operands[index]!)
+        prepareCompositeOperand(scope, node.physical!.operands[index]!)
       const profile = compositeProfile(node.type)
       const anonymous = anonymousRecordProfile(node.type)
       const identity =
@@ -10488,7 +10553,9 @@ export function emitCheckRustEvaluator(
         anonymous?.find((layout) => layout.identity === node.anonymousIdentity)?.identity
       if (!identity)
         throw new UnsupportedCheckRustExpression('Missing composite constructor profile')
-      const operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
+      const operands = node.operands.map((operand) =>
+        emitPreparedOperand(scope, operand, bindings, used),
+      )
       let value = bindValue(invoke('make_composite_fields', str(identity)))
       for (const operand of operands) {
         const cell = bindValue(
@@ -10537,7 +10604,7 @@ export function emitCheckRustEvaluator(
             'Composite constructor NULL tests require physical attribute counts',
           )
         for (const operand of node.operand.physical?.operands ?? node.operand.operands)
-          prepareCompositeOperand(operand)
+          prepareCompositeOperand(scope, operand)
         const operands: EvalExpression[] = []
         const rowOperands = node.operand.operands
         const physical =
@@ -10581,10 +10648,10 @@ export function emitCheckRustEvaluator(
           null,
         )
         return conjunction
-          ? emitScalar(conjunction, bindings, used)
+          ? emitScalar(scope, conjunction, bindings, used)
           : { name: bindValue(invoke('make_bool_value', bool(true))), type: node.type }
       }
-      const value = emitScalar(node.operand, bindings, used)
+      const value = emitScalar(scope, node.operand, bindings, used)
       return {
         name: bindValue(
           invoke(`composite_row_is_${node.negated ? 'not_null' : 'null'}`, ownedOperand(value)),
@@ -10655,7 +10722,7 @@ export function emitCheckRustEvaluator(
           type: node.type,
         }
       }
-      const operand = emitPreparedOperand(node.operand, bindings, used)
+      const operand = emitPreparedOperand(scope, node.operand, bindings, used)
       const kind = rustType(operand.type)
       const helper = rustValuePrefix(kind) + '_is_null'
       const result = bindValue(invoke(helper, ownedOperand(operand)))
@@ -10667,8 +10734,9 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'call') {
       const preparation = strictNullPreparation(node)
       if (preparation) {
-        const folded = emitConstantNull(node.call.type, preparation)
+        const folded = emitConstantNull(scope, node.call.type, preparation)
         return emitCall(
+          scope,
           node.call,
           node.operands.map((operand) => ({
             name: 'constant_operand',
@@ -10685,8 +10753,8 @@ export function emitCheckRustEvaluator(
         node.operands[0]?.kind === 'text-to-interval'
       ) {
         const original = node.operands[0],
-          operand = emitScalar(original.operand, bindings, used),
-          modifier = emitScalar(node.operands[1]!, bindings, used)
+          operand = emitScalar(scope, original.operand, bindings, used),
+          modifier = emitScalar(scope, node.operands[1]!, bindings, used)
         if (operand.type !== 'pg_catalog.text' || modifier.type !== 'pg_catalog.int4')
           throw new UnsupportedCheckRustExpression('Interval precision requires text and int4')
         const fields = bindValue(
@@ -10706,14 +10774,14 @@ export function emitCheckRustEvaluator(
               ownedOperand(operand),
               fields,
               modifier.name,
-              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+              int(scope.storedArrayInput ? 0 : intervalStyleCode(executionContext)),
             ),
           ),
           type: 'pg_catalog."interval"',
         }
       }
       if (
-        preparationDepth === 0 &&
+        !scope.preparing &&
         node.operands.some(
           (operand) => operand.kind !== 'certain' && constantScalarExpression(operand),
         )
@@ -10726,40 +10794,34 @@ export function emitCheckRustEvaluator(
           (implementation?.kind === 'function' && implementation.strict)
         const guard = fresh('constant_operand_null')
         declareConstant(guard, 'CheckOutcome', invoke('check_unknown'))
-        const initial = preparationLines.bind(
+        const initial = scope.preparation.bind(
           'constant_operand_start',
           invoke('make_bool_value', bool(false)),
         )
-        preparationLines.assign(guard, invoke('check_from_bool', initial))
+        scope.preparation.assign(guard, invoke('check_from_bool', initial))
         const selected = block()
         const operands = node.operands.map((operand) => {
-          if (!constantScalarExpression(operand)) return emitScalar(operand, selected, used)
-          preparationDepth++
-          let value: { name: string; type: string }
-          try {
-            value = emitScalar(operand, preparationLines, used)
-          } finally {
-            preparationDepth--
-          }
+          if (!constantScalarExpression(operand)) return emitScalar(scope, operand, selected, used)
+          const value = emitScalar({ ...scope, preparing: true }, operand, scope.preparation, used)
           const kind = rustType(value.type)
           const prefix = rustValuePrefix(kind)
           const name = fresh('constant_argument')
           declareConstant(name, kind, invoke(`${prefix}_unknown`))
-          preparationLines.assign(name, ownedOperand(value))
-          carryPreparedRequirement(name, value, preparationLines)
+          scope.preparation.assign(name, ownedOperand(value))
+          carryPreparedRequirement(name, value, scope.preparation)
           if (strict) {
             const nullness = fresh('constant_argument_nullness')
             const state = fresh('constant_argument_state')
-            preparationLines.let(
+            scope.preparation.let(
               nullness,
               invoke(`${prefix}_is_null`, ownedOperand({ name, type: value.type })),
             )
-            preparationLines.let(state, invoke('check_from_bool', nullness))
-            preparationLines.assign(guard, invoke('or_finish', guard, state))
+            scope.preparation.let(state, invoke('check_from_bool', nullness))
+            scope.preparation.assign(guard, invoke('or_finish', guard, state))
           }
           return { name, type: value.type }
         })
-        const value = emitCall(node.call, operands, selected)
+        const value = emitCall(scope, node.call, operands, selected)
         const kind = rustType(value.type)
         const prefix = rustValuePrefix(kind)
         const name = fresh('prepared_call')
@@ -10775,11 +10837,12 @@ export function emitCheckRustEvaluator(
         return { name, type: value.type }
       }
       return emitCall(
+        scope,
         node.call,
         node.operands.map((operand) =>
           scalarType(operand).startsWith('array:')
-            ? emitPreparedOperand(operand, bindings, used)
-            : emitScalar(operand, bindings, used),
+            ? emitPreparedOperand(scope, operand, bindings, used)
+            : emitScalar(scope, operand, bindings, used),
         ),
       )
     }
@@ -10794,14 +10857,9 @@ export function emitCheckRustEvaluator(
       const initial = bindValue(invoke('make_bool_value', bool(true))),
         validity = fresh('array_constructor_validity')
       bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
-      const outer: string | null = arrayValidityScope
-      arrayValidityScope = validity
-      let operands: { name: string; type: string }[]
-      try {
-        operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
-      } finally {
-        arrayValidityScope = outer
-      }
+      const operands = node.operands.map((operand) =>
+        emitPreparedOperand({ ...scope, validity }, operand, bindings, used),
+      )
       let builder = bindValue(
         invoke(
           node.multidimensional ? 'make_array_children' : 'make_array_arguments',
@@ -10838,7 +10896,7 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'boolean-logic') {
-      const outcome = emit({
+      const outcome = emit(scope, {
         kind: 'eval-boolean-logic',
         operation: node.operation,
         operands: node.operands.map((expression) => ({ kind: 'eval-scalar', expression })),
@@ -10854,7 +10912,9 @@ export function emitCheckRustEvaluator(
       return result
     }
     if (node.kind === 'distinct') {
-      const operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
+      const operands = node.operands.map((operand) =>
+        emitPreparedOperand(scope, operand, bindings, used),
+      )
       const nulls = operands.map((operand) => {
         const helper = rustValuePrefix(rustType(operand.type)) + '_is_null'
         return bindValue(invoke(helper, ownedOperand(operand)))
@@ -10864,7 +10924,7 @@ export function emitCheckRustEvaluator(
       const requirement = diagnostics.declared(name, bindings, inputRequirement)
       bindings.declare(name, 'CheckOutcome', invoke('distinct_nulls_finish', ...nulls))
       const compared = block()
-      const comparison = emitCall(node.comparison, operands, compared)
+      const comparison = emitCall(scope, node.comparison, operands, compared)
       const outcome = fresh('distinct_comparison')
       const comparisonRequirement = diagnostics.reason(comparison, compared)
       bindings.when(invoke('distinct_needs_comparison', ...nulls), (needed) => {
@@ -10888,17 +10948,18 @@ export function emitCheckRustEvaluator(
       const preparation = nullifNullPreparation(node)
       if (preparation) {
         emitCall(
+          scope,
           node.comparison,
           node.operands.map((operand) => ({ name: 'constant_operand', type: scalarType(operand) })),
           block(),
           { name: 'constant_comparison', type: 'pg_catalog.bool' },
         )
-        return emitConstantNull(node.type, preparation)
+        return emitConstantNull(scope, node.type, preparation)
       }
-      const first = emitPreparedOperand(node.operands[0], bindings, used)
+      const first = emitPreparedOperand(scope, node.operands[0], bindings, used)
       const lines = block()
-      const second = emitPreparedOperand(node.operands[1], lines, used)
-      const comparison = emitCall(node.comparison, [first, second], lines)
+      const second = emitPreparedOperand(scope, node.operands[1], lines, used)
+      const comparison = emitCall(scope, node.comparison, [first, second], lines)
       const guard = fresh('nullif_comparison')
       lines.let(guard, invoke('check_from_bool', comparison.name))
       const kind = rustType(node.type)
@@ -10916,7 +10977,7 @@ export function emitCheckRustEvaluator(
         ),
       )
       bindings.declare(name, kind, ownedOperand(first))
-      if (preparationDepth === 0 && constantScalarExpression(node.operands[0])) {
+      if (!scope.preparing && constantScalarExpression(node.operands[0])) {
         const nullness = bindings.bind('value', invoke(`${prefix}_is_null`, ownedOperand(first)))
         const guard = bindings.bind('value', invoke('check_from_bool', nullness))
         bindings.when(isFalse(invoke('case_guard_takes', guard)), lines)
@@ -10938,15 +10999,9 @@ export function emitCheckRustEvaluator(
       const initial = bindValue(invoke('make_bool_value', bool(true))),
         validity = fresh('array_quantifier_validity')
       bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
-      const outer: string | null = arrayValidityScope
-      arrayValidityScope = validity
-      let subject: { name: string; type: string }, array: { name: string; type: string }
-      try {
-        subject = emitPreparedOperand(node.operands[0], bindings, used)
-        array = emitPreparedOperand(node.operands[1], bindings, used)
-      } finally {
-        arrayValidityScope = outer
-      }
+      const outer = scope.validity
+      const subject = emitPreparedOperand({ ...scope, validity }, node.operands[0], bindings, used)
+      const array = emitPreparedOperand({ ...scope, validity }, node.operands[1], bindings, used)
       if (arrayLikeElementType(array.type) !== node.elementType)
         throw new UnsupportedCheckRustExpression('Array quantifier element identity differs')
       const nullness = bindValue(
@@ -10984,7 +11039,7 @@ export function emitCheckRustEvaluator(
         [subject.type, arrayElementBaseType(node.elementType)],
         executionContext,
       )
-      arrayValidityScope = validity
+      const comparisonScope = { ...scope, validity }
       try {
         if (!checkRustCallableNames().has(implementation.rustName))
           throw new UnsupportedCheckRustExpression(
@@ -10992,6 +11047,7 @@ export function emitCheckRustEvaluator(
             implementation.volatility !== 'i',
           )
         const compared = emitCall(
+          comparisonScope,
           node.comparison.kind !== 'cast' &&
             node.comparison.collationDefault &&
             executionContext.defaultCollation === 'C'
@@ -11005,9 +11061,7 @@ export function emitCheckRustEvaluator(
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
         comparisonLines.rollback({ position: 0 })
         comparisonLines.assign(pair, invoke('bool_unresolved', int(error.context ? 1 : 2)))
-        appendArrayValidity({ name: pair, type: node.type }, safe, comparisonLines)
-      } finally {
-        arrayValidityScope = outer
+        appendArrayValidity(comparisonScope, { name: pair, type: node.type }, safe, comparisonLines)
       }
       body.when(invoke('array_quantifier_needs_call', pair), comparisonLines)
       body.assign(result, invoke('array_quantifier_step', result, pair, bool(node.any)))
@@ -11023,7 +11077,7 @@ export function emitCheckRustEvaluator(
         ),
         body,
       )
-      if (outer && preparationDepth === 0) {
+      if (outer && !scope.preparing) {
         bindings.assign(outer, invoke('array_validity_finish', outer, validity))
         appendValidityRequirement(outer, validity, diagnostics.reference(validity), bindings)
       }
@@ -11035,19 +11089,20 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'membership') {
       if (!node.groups.length || node.groups.some((group) => !group.length))
         throw new UnsupportedCheckRustExpression('Expected a membership list')
-      const subject = emitScalar(node.subject, bindings, used)
+      const subject = emitScalar(scope, node.subject, bindings, used)
       const finish = node.operation === 'or' ? 'or_finish' : 'and_finish'
       const stop = node.operation === 'or' ? 'or_stops' : 'and_stops'
       const emitGroup = (
+        scope: LoweringScope,
         group: readonly EvalExpression[],
         lines: Block,
         groupIndex: number,
       ): string => {
-        const members = group.map((member) => emitScalar(member, lines, used))
+        const members = group.map((member) => emitScalar(scope, member, lines, used))
         const call = node.groupComparisons?.[groupIndex] ?? node.comparison
         let result: string | null = null
         for (const member of members) {
-          const comparison = emitCall(call, [subject, member], lines)
+          const comparison = emitCall(scope, call, [subject, member], lines)
           const outcome = fresh('membership_comparison')
           lines.let(outcome, invoke('check_from_bool', comparison.name))
           if (result === null) result = outcome
@@ -11059,27 +11114,26 @@ export function emitCheckRustEvaluator(
         }
         return result!
       }
-      const first = emitGroup(node.groups[0]!, bindings, 0)
+      const first = emitGroup(scope, node.groups[0]!, bindings, 0)
       if (node.groups.length === 1)
         return { name: bindValue(invoke('bool_from_check', first)), type: node.type }
       const name = fresh('membership_result')
       bindings.declare(name, 'CheckOutcome', first)
       for (const [offset, group] of node.groups.slice(1).entries()) {
         const lines = block()
-        const outer: string | null = arrayValidityScope
-        const validity = outer && preparationDepth === 0 ? fresh('array_member_validity') : null
+        const outer = scope.validity
+        const validity = outer && !scope.preparing ? fresh('array_member_validity') : null
         if (validity) {
           const initial = fresh('array_member_start')
           lines.let(initial, invoke('make_bool_value', bool(true)))
           lines.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
-          arrayValidityScope = validity
         }
-        let selected: string
-        try {
-          selected = emitGroup(group, lines, offset + 1)
-        } finally {
-          arrayValidityScope = outer
-        }
+        const selected = emitGroup(
+          validity ? { ...scope, validity } : scope,
+          group,
+          lines,
+          offset + 1,
+        )
         if (validity && outer) {
           const possible = fresh('array_member_possible')
           lines.when(
@@ -11109,8 +11163,10 @@ export function emitCheckRustEvaluator(
         ...pair,
         operands: pair.operands.map((operand) => {
           const lines = block()
-          const prepared = capturePreparation(() => emitPreparedOperand(operand, lines, used))
-          preparationLines.append(prepared.preparation)
+          const prepared = capturePreparation(scope, (scope) =>
+            emitPreparedOperand(scope, operand, lines, used),
+          )
+          scope.preparation.append(prepared.preparation)
           if (constantScalarExpression(operand)) {
             bindings.append(lines)
             lines.rollback({ position: 0 })
@@ -11121,10 +11177,11 @@ export function emitCheckRustEvaluator(
       const name = fresh('row_ordering')
       bindings.declare(name, 'Int4Value', invoke('make_int4_value', int(0)))
       for (const [index, pair] of pairs.entries()) {
-        if (arrayValidityScope !== null && index > 0) {
+        if (scope.validity !== null && index > 0) {
           const nullness = bindValue(invoke('int4_is_null', name))
           const guard = bindValue(invoke('check_from_bool', nullness))
           unresolvedArrayChoice(
+            scope,
             guard,
             node.pairs.slice(index).map((remaining) => ({
               kind: 'call',
@@ -11138,6 +11195,7 @@ export function emitCheckRustEvaluator(
         const lines = block()
         for (const operand of pair.operands) lines.append(operand.lines)
         const comparison = emitCall(
+          scope,
           pair.comparison,
           pair.operands.map((operand) => operand.value),
           lines,
@@ -11162,7 +11220,9 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression('Invalid GREATEST/LEAST arguments')
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
-      const operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
+      const operands = node.operands.map((operand) =>
+        emitPreparedOperand(scope, operand, bindings, used),
+      )
       if (operands.length === 1) return operands[0]!
       const name = fresh('minmax_result')
       const selected = { name, type: node.type }
@@ -11194,12 +11254,13 @@ export function emitCheckRustEvaluator(
           return type === value.type
             ? value
             : emitCall(
+                scope,
                 { kind: 'cast', signature: null, type: type as typeof node.type },
                 [value],
                 lines,
               )
         })
-        const comparison = emitCall(node.comparison, compared, lines)
+        const comparison = emitCall(scope, node.comparison, compared, lines)
         bindings.when(invoke('distinct_needs_comparison', leftNull, rightNull), (needed) => {
           needed.append(lines)
           needed.assign(guard, invoke('check_from_bool', comparison.name))
@@ -11225,7 +11286,9 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(kind)
       const operands = node.operands.map((operand) => {
         const lines = block()
-        const prepared = capturePreparation(() => emitScalar(operand, lines, used))
+        const prepared = capturePreparation(scope, (scope) =>
+          emitScalar(scope, operand, lines, used),
+        )
         if (prepared.value.type !== node.type)
           throw new UnsupportedCheckRustExpression('COALESCE argument type mismatch')
         return { value: prepared.value, lines, preparation: prepared.preparation }
@@ -11258,7 +11321,7 @@ export function emitCheckRustEvaluator(
         operand.lines = block()
         return prepared
       }
-      preparationLines.append(prepareOperand(0))
+      scope.preparation.append(prepareOperand(0))
       const first = operands[0]!.value
       bindings.append(operands[0]!.lines)
       if (node.operands.length === 1) return first
@@ -11272,7 +11335,7 @@ export function emitCheckRustEvaluator(
           invoke(`${prefix}_is_null`, ownedRustType(kind) ? cloned(name) : name),
         )
         const guard = bindings.bind('value', invoke('check_from_bool', nullness))
-        unresolvedArrayChoice(guard, node.operands.slice(index + 1), bindings, used)
+        unresolvedArrayChoice(scope, guard, node.operands.slice(index + 1), bindings, used)
         const nextRequirement = diagnostics.reason(operand.value, operand.lines)
         bindings.when(invoke('case_guard_takes', guard), (taken) => {
           taken.append(operand.lines)
@@ -11378,21 +11441,20 @@ export function emitCheckRustEvaluator(
         JSON.stringify([name, false]),
       )
       const outerInputs = scoped.map((key) => localInputs.get(key))
-      const outerValidity = arrayValidityScope
-      arrayValidityScope = null
+      const rowsScope = { ...scope, validity: null }
       // LIMIT and OFFSET, computed once on the first fetch, offset first, as recompute_limits does.
       let limit: { offset: string; count: string; position: string } | null = null
       if (node.rows.limit) {
         const position = fresh('sublink_position')
         const offset = node.rows.limit.offset
-          ? emitScalar(node.rows.limit.offset, bindings, used)
+          ? emitScalar(rowsScope, node.rows.limit.offset, bindings, used)
           : null
         const offsetValue = fresh('sublink_offset')
         if (offset) bindings.let(offsetValue, invoke('limit_offset_value', offset.name))
         else bindings.let(offsetValue, invoke('make_int8_value', int(0, 'i64')))
         stopOn({ name: offsetValue, type: 'pg_catalog.int8' }, bindings)
         const count = node.rows.limit.count
-          ? emitScalar(node.rows.limit.count, bindings, used)
+          ? emitScalar(rowsScope, node.rows.limit.count, bindings, used)
           : null
         const countValue = fresh('sublink_count_limit')
         if (count) bindings.let(countValue, invoke('limit_count_value', count.name))
@@ -11461,7 +11523,7 @@ export function emitCheckRustEvaluator(
         const extras = set === node.rows ? (order?.extras ?? []) : []
         for (const target of [...set.targets, ...extras])
           steps.push((lines) => {
-            const value = emitScalar(target, lines, used)
+            const value = emitScalar(rowsScope, target, lines, used)
             targets.push(value)
             stopOn(value, lines)
           })
@@ -11509,7 +11571,7 @@ export function emitCheckRustEvaluator(
           }
           if (!node.combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
           targets.forEach((target, index) => bindLocal(node.combine!.inputs[index]!, target))
-          const comparison = emitScalar(node.combine.comparison, lines, used)
+          const comparison = emitScalar(rowsScope, node.combine.comparison, lines, used)
           const outcome = fresh('sublink_comparison'),
             decisive = fresh('sublink_decisive'),
             nullness = fresh('sublink_null_row'),
@@ -11546,9 +11608,9 @@ export function emitCheckRustEvaluator(
         (lines) => {
           if (source.kind === 'series') {
             const prefix = source.type === 'pg_catalog.int4' ? 'int4' : 'int8'
-            const start = emitScalar(source.start, lines, used),
-              finish = emitScalar(source.finish, lines, used),
-              step = emitScalar(source.step, lines, used)
+            const start = emitScalar(rowsScope, source.start, lines, used),
+              finish = emitScalar(rowsScope, source.finish, lines, used),
+              step = emitScalar(rowsScope, source.step, lines, used)
             if ([start, finish, step].some((value) => value.type !== source.type))
               throw new UnsupportedCheckRustExpression('Series argument type mismatch')
             const current = fresh('sublink_series')
@@ -11568,7 +11630,7 @@ export function emitCheckRustEvaluator(
             })
             return
           }
-          const array = emitScalar(source.array, lines, used)
+          const array = emitScalar(rowsScope, source.array, lines, used)
           if (!array.type.startsWith('array:'))
             throw new UnsupportedCheckRustExpression('Unnest needs an array')
           const count = fresh('sublink_count'),
@@ -11596,7 +11658,7 @@ export function emitCheckRustEvaluator(
           empty = fresh('sublink_empty')
         const stateType = rustType(aggregation.state)
         const initial = aggregation.initial
-          ? ownedOperand(emitScalar(aggregation.initial, bindings, used))
+          ? ownedOperand(emitScalar(rowsScope, aggregation.initial, bindings, used))
           : invoke(`${rustValuePrefix(stateType)}_null`)
         bindings.declare(state, stateType, initial)
         if (aggregation.transition.strict && !aggregation.initial)
@@ -11608,7 +11670,7 @@ export function emitCheckRustEvaluator(
       const advance = (): Step[] =>
         aggregates.map(({ aggregation, state, empty }) => (lines) => {
           const values = aggregation.arguments.map((argument) => {
-            const value = emitScalar(argument, lines, used)
+            const value = emitScalar(rowsScope, argument, lines, used)
             stopOn(value, lines)
             return value
           })
@@ -11618,6 +11680,7 @@ export function emitCheckRustEvaluator(
           values.forEach((value, index) => bindLocal(argumentInputs[index]!, value))
           const step = block()
           const next = emitScalar(
+            rowsScope,
             {
               kind: 'call',
               call: aggregation.transition.call,
@@ -11694,6 +11757,7 @@ export function emitCheckRustEvaluator(
               const stateInput = fresh('sublink_final_input')
               bindLocal(stateInput, value)
               value = emitScalar(
+                rowsScope,
                 {
                   kind: 'call',
                   call: aggregation.final.call,
@@ -11716,7 +11780,7 @@ export function emitCheckRustEvaluator(
         const filter = set.filter
         return [
           (lines) => {
-            const value = emitScalar(filter, lines, used)
+            const value = emitScalar(rowsScope, filter, lines, used)
             const guard = fresh('sublink_filter')
             lines.let(guard, invoke('check_from_bool', value.name))
             lines.when(invoke('case_guard_stops', guard), (stops) => {
@@ -11737,7 +11801,7 @@ export function emitCheckRustEvaluator(
         if (source.kind === 'rows')
           for (const row of source.rows) {
             const steps: Step[] = set.columns.map((column, index) => (lines) => {
-              const value = emitScalar(row[index]!, lines, used)
+              const value = emitScalar(rowsScope, row[index]!, lines, used)
               if (value.type !== column.type)
                 throw new UnsupportedCheckRustExpression('Row column type mismatch')
               bindLocal(column.name, value)
@@ -11777,7 +11841,7 @@ export function emitCheckRustEvaluator(
           scalar.let(rightValue, invoke(`array_element_to_${prefix}`, right))
           bindLocal(key.inputs[0], { name: leftValue, type: key.type })
           bindLocal(key.inputs[1], { name: rightValue, type: key.type })
-          const value = emitScalar(key.comparison, scalar, used)
+          const value = emitScalar(rowsScope, key.comparison, scalar, used)
           if (value.type !== 'pg_catalog.int4')
             throw new UnsupportedCheckRustExpression('Sort comparison must return int4')
           scalar.assign(
@@ -11845,7 +11909,6 @@ export function emitCheckRustEvaluator(
         if (sorter) sortRows()
         if (aggregates.length) bindings.when(invoke('case_guard_takes', running), nest(finish()))
       } finally {
-        arrayValidityScope = outerValidity
         scoped.forEach((key, index) => {
           const outer = outerInputs[index]
           if (outer) localInputs.set(key, outer)
@@ -11874,15 +11937,15 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(kind)
       const scrutineeLines = block()
       const scrutinee = node.scrutinee
-        ? emitScalar(node.scrutinee.expression, scrutineeLines, used)
+        ? emitScalar(scope, node.scrutinee.expression, scrutineeLines, used)
         : null
       const name = fresh('case_result')
       const requirement = diagnostics.declared(name, bindings)
       bindings.declare(name, kind, invoke(`${prefix}_unknown`))
-      const branchLines = (position: number): Block => {
+      const branchLines = (scope: LoweringScope, position: number): Block => {
         const lines = block()
         if (position === node.branches.length) {
-          const otherwise = emitScalar(node.otherwise, lines, used)
+          const otherwise = emitScalar(scope, node.otherwise, lines, used)
           if (otherwise.type !== node.type)
             throw new UnsupportedCheckRustExpression('CASE result type mismatch')
           const reason = diagnostics.reason(otherwise, lines)
@@ -11896,26 +11959,27 @@ export function emitCheckRustEvaluator(
           node.scrutinee?.binding && constantScalarExpression(node.scrutinee.expression)
             ? caseBoundExpression(node, branch.when)
             : branch.when
-        let condition = emitScalar(when, lines, used)
+        let condition = emitScalar(scope, when, lines, used)
         if (scrutinee && node.scrutinee && !node.scrutinee.binding) {
           if (!branch.equality)
             throw new UnsupportedCheckRustExpression('Simple CASE needs equality for each WHEN')
           const equality = branch.equality
           const compared = condition
-          condition = emitCall(equality, [scrutinee, compared], lines)
+          condition = emitCall(scope, equality, [scrutinee, compared], lines)
         }
         if (condition.type !== 'pg_catalog.bool')
           throw new UnsupportedCheckRustExpression('CASE guard must return bool')
         const guard = lines.bind('case_guard', invoke('check_from_bool', condition.name))
         const selectedLines = block()
-        const selectedPreparation = capturePreparation(() =>
-          emitScalar(branch.then, selectedLines, used),
+        const selectedPreparation = capturePreparation(scope, (scope) =>
+          emitScalar(scope, branch.then, selectedLines, used),
         )
         const selected = selectedPreparation.value
         if (selected.type !== node.type)
           throw new UnsupportedCheckRustExpression('CASE result type mismatch')
-        const otherwise = capturePreparation(() => branchLines(position + 1))
+        const otherwise = capturePreparation(scope, (scope) => branchLines(scope, position + 1))
         const prepared = prepareBranches(
+          scope,
           constantScalarExpression(caseBoundExpression(node, branch.when)) &&
             (!node.scrutinee || constantScalarExpression(node.scrutinee.expression)),
           lines,
@@ -11932,6 +11996,7 @@ export function emitCheckRustEvaluator(
         const branchBlock = block()
         if (!prepared) branchBlock.append(lines)
         unresolvedArrayChoice(
+          scope,
           conditionGuard,
           [branch.then, ...node.branches.slice(position + 1), node.otherwise],
           branchBlock,
@@ -11975,7 +12040,7 @@ export function emitCheckRustEvaluator(
         })
       let branches: ReturnType<typeof capturePreparation<Block>>
       try {
-        branches = capturePreparation(() => branchLines(0))
+        branches = capturePreparation(scope, (scope) => branchLines(scope, 0))
       } finally {
         if (key) {
           if (outer) localInputs.set(key, outer)
@@ -11987,9 +12052,9 @@ export function emitCheckRustEvaluator(
         node.scrutinee &&
         constantScalarExpression(node.scrutinee.expression)
       )
-        preparationLines.append(scrutineeLines)
+        scope.preparation.append(scrutineeLines)
       else bindings.append(scrutineeLines)
-      preparationLines.append(branches.preparation)
+      scope.preparation.append(branches.preparation)
       bindings.append(branches.value)
       return { name, type: node.type }
     }
@@ -11999,20 +12064,19 @@ export function emitCheckRustEvaluator(
   }
 
   type Emitted = { block: Block; name: string; inputs: Set<string> }
-  const emit = (node: EvalBoolExpression): Emitted => {
-    const outer: string | null = arrayValidityScope
-    if (outer !== null && constantCheckExpression(node)) arrayValidityScope = null
-    try {
-      const value = emitWithValidity(node)
-      diagnostics.outcome(value.name, diagnostics.reference(value.name), value.block)
-      return value
-    } finally {
-      arrayValidityScope = outer
-    }
+  const emit = (scope: LoweringScope, node: EvalBoolExpression): Emitted => {
+    const value = emitWithValidity(
+      scope.validity !== null && constantCheckExpression(node)
+        ? { ...scope, validity: null }
+        : scope,
+      node,
+    )
+    diagnostics.outcome(value.name, diagnostics.reference(value.name), value.block)
+    return value
   }
-  const emitWithValidity = (node: EvalBoolExpression): Emitted => {
+  const emitWithValidity = (scope: LoweringScope, node: EvalBoolExpression): Emitted => {
     if (node.kind === 'eval-test') {
-      const operand = emit(node.operand)
+      const operand = emit(scope, node.operand)
       const tested = fresh('test_result')
       const name = node.negated ? fresh('negated_test_result') : tested
       diagnostics.set(name, diagnostics.reference(operand.name))
@@ -12024,7 +12088,7 @@ export function emitCheckRustEvaluator(
       if (node.operation === 'not') {
         if (node.operands.length !== 1)
           throw new UnsupportedCheckRustExpression('Expected unary NOT')
-        const operand = emit(node.operands[0]!)
+        const operand = emit(scope, node.operands[0]!)
         const name = fresh('not_result')
         diagnostics.set(name, diagnostics.reference(operand.name))
         operand.block.let(name, invoke('not_finish', operand.name))
@@ -12032,25 +12096,21 @@ export function emitCheckRustEvaluator(
       }
       if (node.operands.length !== 2)
         throw new UnsupportedCheckRustExpression('Expected binary Boolean operation')
-      const operand = (expression: EvalBoolExpression): Emitted =>
+      const operand = (scope: LoweringScope, expression: EvalBoolExpression): Emitted =>
         expression.kind === 'eval-scalar' && expression.expression.kind === 'call'
-          ? emit({
+          ? emit(scope, {
               ...expression,
               expression: { ...expression.expression, strictNull: true },
             })
-          : emit(expression)
-      const left = operand(node.operands[0]!)
+          : emit(scope, expression)
+      const left = operand(scope, node.operands[0]!)
       const name = fresh(node.operation === 'and' ? 'and_result' : 'or_result')
-      const outerValidity: string | null = arrayValidityScope
-      const rightValidity =
-        outerValidity && preparationDepth === 0 ? fresh('array_right_validity') : null
-      if (rightValidity) arrayValidityScope = rightValidity
-      let rightPreparation: ReturnType<typeof capturePreparation<Emitted>>
-      try {
-        rightPreparation = capturePreparation(() => operand(node.operands[1]!))
-      } finally {
-        arrayValidityScope = outerValidity
-      }
+      const outerValidity = scope.validity
+      const rightValidity = outerValidity && !scope.preparing ? fresh('array_right_validity') : null
+      const rightPreparation = capturePreparation(
+        rightValidity ? { ...scope, validity: rightValidity } : scope,
+        (scope) => operand(scope, node.operands[1]!),
+      )
       const right = rightPreparation.value
       const stop = node.operation === 'and' ? 'and_stops' : 'or_stops'
       const finish = node.operation === 'and' ? 'and_finish' : 'or_finish'
@@ -12059,13 +12119,13 @@ export function emitCheckRustEvaluator(
       if (!rightPreparation.preparation.isEmpty() && constantCheckExpression(node.operands[0]!)) {
         // The right operand's preparation runs only when the hoisted left operand does not
         // already decide the result.
-        const guard = preparedGuard(left.block, left.name)
+        const guard = preparedGuard(scope, left.block, left.name)
         leftName = guard
         leftLines = block()
-        preparationLines.when(isFalse(invoke('case_guard_stops', guard)), (running) =>
+        scope.preparation.when(isFalse(invoke('case_guard_stops', guard)), (running) =>
           running.when(isFalse(invoke(stop, guard)), rightPreparation.preparation),
         )
-      } else preparationLines.append(rightPreparation.preparation)
+      } else scope.preparation.append(rightPreparation.preparation)
       const decided = leftName
       const rightLines = block()
       if (rightValidity) {
@@ -12143,9 +12203,9 @@ export function emitCheckRustEvaluator(
       const lines = block()
       const requirement = diagnostics.declared(name, lines)
       const used = new Set<string>()
-      const branchLines = (position: number): Block => {
+      const branchLines = (scope: LoweringScope, position: number): Block => {
         if (position === node.branches.length) {
-          const otherwise = emit(node.otherwise)
+          const otherwise = emit(scope, node.otherwise)
           for (const input of otherwise.inputs) used.add(input)
           otherwise.block.assign(name, otherwise.name)
           if (diagnostics.enabled)
@@ -12156,13 +12216,14 @@ export function emitCheckRustEvaluator(
           return otherwise.block
         }
         const branch = node.branches[position]!
-        const condition = emit(branch.when)
-        const selectedPreparation = capturePreparation(() => emit(branch.then))
+        const condition = emit(scope, branch.when)
+        const selectedPreparation = capturePreparation(scope, (scope) => emit(scope, branch.then))
         const selected = selectedPreparation.value
-        const otherwise = capturePreparation(() => branchLines(position + 1))
+        const otherwise = capturePreparation(scope, (scope) => branchLines(scope, position + 1))
         for (const input of condition.inputs) used.add(input)
         for (const input of selected.inputs) used.add(input)
         const prepared = prepareBranches(
+          scope,
           constantCheckExpression(branch.when),
           condition.block,
           condition.name,
@@ -12173,6 +12234,7 @@ export function emitCheckRustEvaluator(
         const branchBlock = block()
         if (!prepared) branchBlock.append(condition.block)
         unresolvedArrayChoice(
+          scope,
           guard,
           [branch.then, ...node.branches.slice(position + 1), node.otherwise],
           branchBlock,
@@ -12208,13 +12270,14 @@ export function emitCheckRustEvaluator(
         return branchBlock
       }
       lines.declare(name, 'CheckOutcome', invoke('check_unknown'))
-      lines.append(branchLines(0))
+      lines.append(branchLines(scope, 0))
       return { block: lines, name, inputs: used }
     }
     if (node.kind === 'eval-scalar' || node.kind === 'certain') {
       const used = new Set<string>()
       const lines = block()
       const result = emitScalar(
+        scope,
         node.kind === 'certain'
           ? { kind: 'certain', expression: node.expression }
           : node.expression,
@@ -12234,7 +12297,7 @@ export function emitCheckRustEvaluator(
     }
     if (node.kind === 'uncertain') {
       const name = fresh('unknown_result')
-      if (node.preparation !== 'runtime') prepareOpaque(node.reason === 'context' ? 1 : 2)
+      if (node.preparation !== 'runtime') prepareOpaque(scope, node.reason === 'context' ? 1 : 2)
       // An unbound expression is unimplemented unless its binder found it needs database context.
       const lines = block()
       lines.let(name, invoke('check_unresolved', int(node.reason === 'context' ? 1 : 2)))
@@ -12256,9 +12319,7 @@ export function emitCheckRustEvaluator(
       throw new UnsupportedCheckRustExpression('A Rust value entry needs a bound scalar')
     const used = new Set<string>()
     const bindings = block()
-    arrayValidityScope = validity
-    const result = emitScalar(expression.expression, bindings, used)
-    arrayValidityScope = null
+    const result = emitScalar({ ...rootScope, validity }, expression.expression, bindings, used)
     if (result.type !== valueEntry.type)
       throw new UnsupportedCheckRustExpression(
         `A Rust value entry of ${valueEntry.type} computed ${result.type}`,
@@ -12331,9 +12392,7 @@ export function emitCheckRustEvaluator(
       requiresRegex,
     }
   }
-  arrayValidityScope = validity
-  const emitted = emit(expression)
-  arrayValidityScope = null
+  const emitted = emit({ ...rootScope, validity }, expression)
   const validated = fresh('validated_expression')
   const entryRequirement = diagnostics.enabled
     ? bindingReason(fresh('entry_requirement'))
