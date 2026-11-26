@@ -82,6 +82,37 @@ try {
     )
       throw new Error(`B-tree comparison references an absent callable: ${key}`)
   }
+  const hashKeys = new Set<string>()
+  for (const comparison of catalog.hashComparisons) {
+    const key = JSON.stringify([comparison.operator, comparison.family])
+    if (hashKeys.has(key)) throw new Error(`Duplicate hash comparison: ${key}`)
+    hashKeys.add(key)
+    for (const identity of [comparison.operator, comparison.leftHash, comparison.rightHash])
+      if (identity !== null && !callableIds.has(identity))
+        throw new Error(`Hash comparison references an absent callable: ${key}`)
+  }
+  sources.set(
+    'hash-comparisons.generated.ts',
+    `export const PG18_HASH_COMPARISONS = ${JSON.stringify(catalog.hashComparisons)} as const`,
+  )
+  for (const { metadata } of catalog.operators)
+    if (metadata.negator !== null && !callableIds.has(metadata.negator))
+      throw new Error(`Operator negator is absent from the inventory: ${metadata.negator}`)
+  const sqlKeys = new Set<string>()
+  for (const routine of catalog.sqlFunctions) {
+    if (sqlKeys.has(routine.identity))
+      throw new Error(`Duplicate SQL function identity: ${routine.identity}`)
+    sqlKeys.add(routine.identity)
+    if (!callableIds.has(routine.identity))
+      throw new Error(`SQL function is absent from the inventory: ${routine.identity}`)
+  }
+  for (const { metadata } of catalog.functions)
+    if (metadata.sqlBody && !sqlKeys.has(callableIdentity(metadata)))
+      throw new Error(`SQL function body was not read: ${callableIdentity(metadata)}`)
+  sources.set(
+    'sql-functions.generated.ts',
+    `export const PG18_SQL_FUNCTIONS = ${JSON.stringify(Object.fromEntries(catalog.sqlFunctions.map((routine) => [routine.identity, routine])))} as const`,
+  )
   sources.set(
     'btree-comparisons.generated.ts',
     `export const PG18_BTREE_COMPARISONS = ${JSON.stringify(catalog.btreeComparisons)} as const`,

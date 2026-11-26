@@ -24,7 +24,15 @@ import {
   type DomainCoercionIdentity,
 } from './coercion-context.js'
 import { captureMoneyLiterals } from './money-literals.js'
-import { readBuiltinCatalog } from '../postgres/builtins/catalog.js'
+import {
+  btreeComparison,
+  btreeComparisonQuery,
+  hashComparison,
+  hashComparisonQuery,
+  readBuiltinCatalog,
+  type BtreeComparisonRow,
+  type HashComparisonRow,
+} from '../postgres/builtins/catalog.js'
 import type { PGlite } from '@electric-sql/pglite'
 import type {
   BuiltinSignature,
@@ -211,6 +219,8 @@ interface FunctionRow {
   provolatile: string
   procost: number
   prorows: number
+  proconfig: string[] | null
+  acl: string[] | null
   prosrc: string
   definition: string
   // Raw argument arrays:
@@ -647,6 +657,8 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     builtinOperatorVolatilities,
     builtinBtreeStrategies,
     builtinEqualityNegators,
+    operatorBtreeComparisons,
+    operatorHashComparisons,
     inheritsRows,
     triggerRows,
     rewriteRuleRows,
@@ -716,6 +728,8 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     ),
     queryBuiltinBtreeStrategies(pg),
     queryBuiltinEqualityNegators(pg),
+    queryOperatorBtreeComparisons(pg),
+    queryOperatorHashComparisons(pg),
     queryInherits(pg),
     queryTriggers(pg),
     queryRewriteRules(pg),
@@ -1297,6 +1311,8 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       volatile: mapVolatility(f.provolatile),
       cost: f.procost,
       rows: f.prorows,
+      config: f.proconfig,
+      acl: f.acl,
       body: f.prosrc,
       definition: f.definition,
     }))
@@ -1478,6 +1494,14 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     strict: o.strict,
     resultType: o.result_type,
     volatility: o.volatility,
+    identity: operatorIdentity(o.schema, o.name, o.left, o.right),
+    negator:
+      o.negator_name === null
+        ? null
+        : operatorIdentity(o.negator_schema!, o.negator_name, o.negator_left, o.negator_right),
+    cost: o.cost,
+    canHash: o.can_hash,
+    canMerge: o.can_merge,
   }))
 
   return {
@@ -1514,6 +1538,8 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     builtinOperatorVolatilities,
     builtinBtreeStrategies,
     builtinEqualityNegators,
+    operatorBtreeComparisons,
+    operatorHashComparisons,
     userTypeResolution,
   }
 }
@@ -1800,6 +1826,8 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
             p.provolatile,
             p.procost,
             p.prorows,
+            p.proconfig,
+            p.proacl::text[] AS acl,
             p.prosrc,
             -- pg_get_functiondef raises "is an aggregate function" (42809,
             -- ruleutils.c) for prokind 'a' — it supports only functions and
@@ -2251,7 +2279,28 @@ interface OperatorRow {
   strict: boolean
   result_type: string
   volatility: 'i' | 's' | 'v'
+  left: string | null
+  right: string | null
+  negator_schema: string | null
+  negator_name: string | null
+  negator_left: string | null
+  negator_right: string | null
+  cost: number
+  can_hash: boolean
+  can_merge: boolean
 }
+
+const typeIdentity = (
+  oid: string,
+) => `(SELECT ${catalogIdentifierSql('tn.nspname')} || '.' || ${catalogIdentifierSql('t.typname')}
+  FROM pg_type t JOIN pg_namespace tn ON tn.oid = t.typnamespace WHERE t.oid = ${oid})`
+
+const operatorIdentity = (
+  schema: string,
+  name: string,
+  left: string | null,
+  right: string | null,
+): string => `operator:${JSON.stringify([schema, name])}(${left ?? ''},${right ?? ''})`
 
 /**
  * User-defined operators, with the strictness of their backing function.
@@ -2269,15 +2318,39 @@ async function queryOperators(pg: PGlite): Promise<OperatorRow[]> {
             fn.nspname AS function_schema, p.proname AS function_name,
             p.proisstrict AS strict,
             format_type(o.oprresult, NULL) AS result_type,
-            p.provolatile AS volatility
+            p.provolatile AS volatility,
+            ${typeIdentity('o.oprleft')} AS left, ${typeIdentity('o.oprright')} AS right,
+            gn.nspname AS negator_schema, g.oprname AS negator_name,
+            ${typeIdentity('g.oprleft')} AS negator_left,
+            ${typeIdentity('g.oprright')} AS negator_right,
+            p.procost AS cost, o.oprcanhash AS can_hash, o.oprcanmerge AS can_merge
      FROM pg_operator o
      JOIN pg_namespace n ON n.oid = o.oprnamespace
      JOIN pg_proc p ON p.oid = o.oprcode
      JOIN pg_namespace fn ON fn.oid = p.pronamespace
+     LEFT JOIN pg_operator g ON g.oid = o.oprnegate
+     LEFT JOIN pg_namespace gn ON gn.oid = g.oprnamespace
      WHERE ${USER_NS}
      ORDER BY n.nspname, o.oprname, left_type, right_type;`,
   )
   return res.rows
+}
+
+// The operator-family rows the builtin inventory does not hold: a user operator's, or any
+// operator's in a user family.
+const USER_FAMILY_ROW = `(o.oprnamespace IN (SELECT n.oid FROM pg_namespace n WHERE ${USER_NS})
+  OR f.opfnamespace IN (SELECT n.oid FROM pg_namespace n WHERE ${USER_NS}))`
+
+async function queryOperatorBtreeComparisons(pg: PGlite) {
+  return (await pg.query<BtreeComparisonRow>(btreeComparisonQuery(USER_FAMILY_ROW))).rows.map(
+    btreeComparison,
+  )
+}
+
+async function queryOperatorHashComparisons(pg: PGlite) {
+  return (await pg.query<HashComparisonRow>(hashComparisonQuery(USER_FAMILY_ROW))).rows.map(
+    hashComparison,
+  )
 }
 
 async function queryEnumTypes(pg: PGlite): Promise<EnumTypeRow[]> {

@@ -466,6 +466,8 @@ export function emptyCatalogSnapshot(): CatalogSnapshot {
     builtinOperatorVolatilities: [],
     builtinBtreeStrategies: {},
     builtinEqualityNegators: [],
+    operatorBtreeComparisons: [],
+    operatorHashComparisons: [],
     builtinTableFunctions: {},
     builtinSetReturningFunctions: [],
     builtinAggregateFunctions: [],

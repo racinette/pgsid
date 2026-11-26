@@ -1,6 +1,7 @@
 import type { TsqueryConstantStorage } from './tsquery-constant-storage.js'
 import type { TsvectorConstantStorage } from './tsvector-constant-storage.js'
 import type { XmlStorageFacet } from './xml-container-constants.js'
+import type { BuiltinBtreeComparison, BuiltinHashComparison } from '../postgres/builtins/catalog.js'
 // ---------------------------------------------------------------------------
 // Catalog snapshot + diff: shared types.
 //
@@ -615,6 +616,10 @@ export interface FunctionInfo {
   volatile: Volatility
   cost: number
   rows: number
+  /** pg_proc.proconfig: the settings a call runs under, null when it sets none. */
+  config: string[] | null
+  /** pg_proc.proacl as text, null for the default privileges. */
+  acl: string[] | null
   /** Function body (`prosrc`) — for future dependency extraction. */
   body: string
   /** Full definition from `pg_get_functiondef`. */
@@ -829,6 +834,20 @@ export interface OperatorInfo {
    * for a user FUNCTION row.
    */
   volatility: 'i' | 's' | 'v'
+  /**
+   * `operator:["schema","name"](left,right)` over schema-qualified type
+   * identities, the form `negator` names an operator in.
+   */
+  identity: string
+  /**
+   * pg_operator.oprnegate as an identity of the same form. Read per row:
+   * a negator need not name this operator back.
+   */
+  negator: string | null
+  /** pg_proc.procost of the backing function. */
+  cost: number
+  canHash: boolean
+  canMerge: boolean
 }
 
 export interface RangeTypeMetadata {
@@ -1226,6 +1245,13 @@ export interface CatalogSnapshot {
    * ENVIRONMENT, not schema, exactly like `builtinStrictFunctions`.
    */
   builtinEqualityNegators: string[]
+  /**
+   * The B-tree and hash operator-family rows that name a user operator or
+   * belong to a user family. A row of a pg_catalog operator in a pg_catalog
+   * family is left out: it describes the server, not the schema.
+   */
+  operatorBtreeComparisons: BuiltinBtreeComparison[]
+  operatorHashComparisons: BuiltinHashComparison[]
   /**
    * Every type outside pg_catalog except arrays, with what PostgreSQL's
    * routine selection reads of it: the domain's base, the category and the

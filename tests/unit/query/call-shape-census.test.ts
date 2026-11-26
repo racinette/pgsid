@@ -125,7 +125,7 @@ const CENSUS: Record<string, ColumnVerdict> = {
   },
   'pg_proc.prosqlbody': {
     category: 'irrelevant',
-    why: 'the parsed body of a BEGIN ATOMIC function; no pg_catalog builtin has one',
+    why: 'the parsed body of a BEGIN ATOMIC function; like the source text, it says nothing about how a call is written',
   },
   'pg_proc.prolang': {
     category: 'irrelevant',

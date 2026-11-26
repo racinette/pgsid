@@ -2,6 +2,8 @@ import { PG18_BUILTIN_GROUPS } from './groups.generated.js'
 import { PG18_BUILTIN_CASTS } from './casts.generated.js'
 import { PG18_TYPE_RESOLUTION } from './type-resolution.generated.js'
 import { PG18_BTREE_COMPARISONS } from './btree-comparisons.generated.js'
+import { PG18_HASH_COMPARISONS } from './hash-comparisons.generated.js'
+import { PG18_SQL_FUNCTIONS } from './sql-functions.generated.js'
 import { PG18_TYPE_IO } from './type-io.generated.js'
 import { PG18_TYPE_COMPARISONS } from './type-comparisons.generated.js'
 import { PG18_RANGE_TYPES } from './type-ranges.generated.js'
@@ -12,6 +14,8 @@ import type {
   BuiltinTypeResolution,
   BuiltinTypeIO,
   BuiltinBtreeComparison,
+  BuiltinHashComparison,
+  BuiltinSqlFunction,
   FunctionMetadata,
   OperatorMetadata,
 } from './catalog.js'
@@ -22,6 +26,7 @@ const types: Readonly<Record<string, BuiltinTypeResolution>> = PG18_TYPE_RESOLUT
 const typeIO: Readonly<Record<string, BuiltinTypeIO>> = PG18_TYPE_IO
 const comparisons: Readonly<Record<string, BuiltinTypeComparison>> = PG18_TYPE_COMPARISONS
 const ranges: Readonly<Record<string, RangeTypeMetadata>> = PG18_RANGE_TYPES
+const sqlFunctions: Readonly<Record<string, BuiltinSqlFunction>> = PG18_SQL_FUNCTIONS
 const multiranges = new Map(
   Object.values(ranges).map((range) => [range.multirange, range] as const),
 )
@@ -50,6 +55,21 @@ for (const comparison of PG18_BTREE_COMPARISONS) {
 
 export function builtinBtreeComparisons(operator: string): readonly BuiltinBtreeComparison[] {
   return btree.get(operator) ?? []
+}
+
+const hash = new Map<string, BuiltinHashComparison[]>()
+for (const comparison of PG18_HASH_COMPARISONS) {
+  const entries = hash.get(comparison.operator) ?? []
+  entries.push(comparison)
+  hash.set(comparison.operator, entries)
+}
+
+export function builtinHashComparisons(operator: string): readonly BuiltinHashComparison[] {
+  return hash.get(operator) ?? []
+}
+
+export function builtinSqlFunction(identity: string): BuiltinSqlFunction | null {
+  return Object.hasOwn(sqlFunctions, identity) ? sqlFunctions[identity]! : null
 }
 
 export function builtinTypeResolution(identity: string): BuiltinTypeResolution | null {
