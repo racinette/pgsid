@@ -104,3 +104,24 @@ into source text. Fixed runtime source written by hand and parsed into
 statements, such as the CHECK adapter runtime, is the one exception; code whose
 shape depends on a type is generated beside it as nodes, not added to it as
 text.
+
+## Evaluation
+
+**27.** Where PostgreSQL has one answer, the evaluator gives that answer, whether
+it is run by a generated function or to fold an expression inside a query.
+Establish that it is the only answer from PostgreSQL's source: a rule the
+planner applies before it compares costs, such as dropping a constant sort key,
+leaves one.
+
+**28.** Where the answer depends on the plan PostgreSQL picks by cost, such as
+the order of rows that tie in a sort, which of the rows DISTINCT makes one is
+kept, or whether a plan that stops early ever computes a row that fails, the
+two uses differ. A generated function declares the choice the evaluator makes
+and returns one of the answers PostgreSQL can give, the same one every time.
+Folding declares nothing and leaves the result unknown, and only when the
+candidate plans would in fact disagree. Refusing the query shape is not the
+answer to a plan choice.
+
+**29.** Unknown means the value depends on the database: its catalog, session,
+settings, platform, or plan. A value the evaluator merely does not compute is a
+refusal or a defect, never an unknown.
