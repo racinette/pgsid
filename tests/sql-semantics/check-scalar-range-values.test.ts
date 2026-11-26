@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -273,7 +273,11 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
         constraint: 'probe',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=scalar_range_values_probe(mode);check_from_bool(result)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     const send = scalarRangeBackends
       .map((profile) => {
         const identity = builtinTypeIO(profile.type)!.send!,

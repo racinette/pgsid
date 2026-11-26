@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -282,8 +282,9 @@ it('detaches JSONB subtree nodes and characters before retaining array elements 
     const evaluatorSource = `pub fn ${entry}(input:TextValue,expected:TextValue,nodes:Int4Value,characters:Int4Value)->CheckOutcome {
       let result=json_array_owned_probe(input,expected,nodes,characters);check_from_bool(result)
     }`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__jsonb_eq__tfah'],
     })
     source.modules

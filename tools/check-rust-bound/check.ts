@@ -14,6 +14,7 @@ import {
   assembleCheckRust,
   prepareCheckRust,
   prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
   checkTypescriptArtifacts,
@@ -520,8 +521,13 @@ assert.deepEqual(
   evaluator.inputs.map((input) => input.name),
   ['amount', 'flag', 'note'],
 )
-await writeFile(directory + '/evaluator.rs', evaluator.source)
-const source = assembleCheckRust(evaluator)
+await writeFile(directory + '/evaluator.rs', printCheckRustItems(evaluator.items))
+const source = assembleCheckRust({
+  items: evaluator.items,
+  sharedDeclarations: evaluator.sharedDeclarations,
+  callables: evaluator.callables,
+  requiresRegex: evaluator.requiresRegex,
+})
 assert.equal(
   source.modules.some((module) => module.name === 'regex_engine'),
   true,

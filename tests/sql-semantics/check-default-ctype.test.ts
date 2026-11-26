@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
@@ -202,7 +202,11 @@ it('decides default-collation casing and regex only under a declared C ctype in 
       {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables,
+        }),
         requiresRegex: groups.some((g) => g.requiresRegex),
       },
       names,

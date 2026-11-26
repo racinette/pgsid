@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { captureRegexCharacterProfile } from '../../tools/check-rust/regex-profile.js'
@@ -156,8 +156,9 @@ it('uses supplied character facts through public JSONPath settings without repla
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,
       requiresRegex: true,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: groups.some((g) => g.callsTimezone),
         callables,
         requiresRegex: true,
         sharedDeclarations: [...declarations.values()],
@@ -435,8 +436,9 @@ it('shares supplied character facts across parent CHECKs and nested domain check
       checks: groups.flatMap((group) => group.checks),
       evaluatorSource,
       requiresRegex: true,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: groups.some((group) => group.callsTimezone),
         callables,
         requiresRegex: true,
         sharedDeclarations: [...declarations.values()],

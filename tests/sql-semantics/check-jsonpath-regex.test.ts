@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -84,8 +84,9 @@ it('executes JSONPath regex predicates, flags, sequences and declared character 
 }`,
       )
       .join('\n')
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: functions.map(([, sql, hash]) => `sql__pg_catalog__${sql}__${hash}`),
     })
     expect(source.modules.some((module) => module.name === 'regex_engine')).toBe(true)

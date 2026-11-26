@@ -15,7 +15,7 @@ const pruner = fileURLToPath(new URL('../tools/go-prune/', import.meta.url))
 
 export function buildGoNumericAsset(): string {
   const translated = transpileCheckRustGoFiles(
-    assembleCheckRust({ source: '', callables: [] }),
+    assembleCheckRust({ items: [], callables: [] }),
     `${goNumericPlaceholder}/pg_catalog`,
   )
   const root = mkdtempSync(join(tmpdir(), 'pgsid-go-numeric-'))

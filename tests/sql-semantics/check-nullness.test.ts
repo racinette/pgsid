@@ -13,10 +13,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { planCheckInputs } from '../../src/codegen/shared/check-inputs.js'
 import { parseSql } from '../../src/ast.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
-import {
-  assembleCheckRust,
-  printCheckRustItems,
-} from '../../src/codegen/shared/check-rust-source.js'
+import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
@@ -310,7 +307,7 @@ describe('CHECK input nullness', () => {
     writeCheckRustSources(
       join(native, 'evaluator.rs'),
       assembleCheckRust({
-        source: printCheckRustItems(evaluator.items),
+        items: evaluator.items,
         callables: evaluator.callables,
         requiresRegex: evaluator.requiresRegex,
         sharedDeclarations: evaluator.sharedDeclarations,

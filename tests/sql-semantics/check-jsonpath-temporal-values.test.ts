@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -38,7 +38,11 @@ it('owns typed ISO JSONPath temporal values and rendering in every target before
     )
     .join('\n')
   try {
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     expect(source.modules.some((module) => module.name === 'regex_engine')).toBe(false)
     source.modules
       .find((module) => module.name === 'pg_catalog')!

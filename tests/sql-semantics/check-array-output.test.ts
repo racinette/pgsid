@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -377,7 +377,11 @@ it('serializes already rendered box elements with semicolon delimiters and indep
     })
     const evaluatorSource = `pub fn evaluate_check(source:TextValue,expected:TextValue)->CheckOutcome {let result=array_box_serializer_probe(source,expected);check_from_bool(result)}
 pub fn ${ownershipEntry}()->CheckOutcome {let result=array_output_owner_probe();check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'checks')!
       .files.push({

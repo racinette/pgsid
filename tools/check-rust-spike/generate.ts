@@ -1,5 +1,8 @@
 import { writeFileSync } from 'node:fs'
-import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  assembleCheckRust,
+  printCheckRustItems,
+} from '../../src/codegen/shared/check-rust-source.js'
 import { writeCheckRustSources } from '../check-rust/sources.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
@@ -69,7 +72,12 @@ const expression: EvalBoolExpression = {
 }
 
 const evaluator = emitCheckRustEvaluator(expression)
-const source = assembleCheckRust(evaluator)
+const source = assembleCheckRust({
+  items: evaluator.items,
+  sharedDeclarations: evaluator.sharedDeclarations,
+  callables: evaluator.callables,
+  requiresRegex: evaluator.requiresRegex,
+})
 const catalogNames = new Set(
   builtinCallables()
     .filter((callable) => callable.kind === 'function')
@@ -94,4 +102,4 @@ const evaluatorOutput = process.argv[3]
 if (!output || !evaluatorOutput)
   throw new Error('usage: generate.ts OUTPUT_RUST OUTPUT_EVALUATOR_RUST')
 writeCheckRustSources(output, source)
-writeFileSync(evaluatorOutput, evaluator.source)
+writeFileSync(evaluatorOutput, printCheckRustItems(evaluator.items))

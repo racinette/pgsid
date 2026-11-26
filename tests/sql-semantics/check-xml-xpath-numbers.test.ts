@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -36,7 +36,11 @@ it('matches XPath numeric input and internal string output with explicit native 
     const evaluatorSource = `pub fn ${entry}(input: TextValue, expected: TextValue, bits: Int8Value, mode: Int4Value) -> CheckOutcome {
    let result = xpath_number_probe(input,expected,bits,mode); check_from_bool(result)
   }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_number.rs'))!.source += `

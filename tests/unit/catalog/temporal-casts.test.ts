@@ -538,7 +538,7 @@ it('assembles plain timestamp templates without timezone support and includes it
     ['sql__pg_catalog__to_char__m86d', false],
     ['sql__pg_catalog__to_char__ly1v', true],
   ] as const) {
-    const files = assembleCheckRust({ source: '', callables: [name] }).modules.flatMap((m) =>
+    const files = assembleCheckRust({ items: [], callables: [name] }).modules.flatMap((m) =>
       m.files.map((f) => f.path),
     )
     expect(files).toContain('crates/check-evaluator/src/operations/pg_catalog/timestamp_format.rs')

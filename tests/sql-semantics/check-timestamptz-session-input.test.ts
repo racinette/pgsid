@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
@@ -177,8 +177,9 @@ it('resolves timestamptz text through the configured session time zone and date 
     const group = {
       checks: groups.flatMap((group) => group.checks),
       evaluatorSource,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: groups.some((group) => group.callsTimezone),
         callables: [
           ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
         ],
@@ -322,8 +323,9 @@ it('reads short leading date fields in the configured date order for date and ti
     const group = {
       checks: groups.flatMap((group) => group.checks),
       evaluatorSource,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: groups.some((group) => group.callsTimezone),
         callables: [
           ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
         ],
@@ -408,8 +410,9 @@ it('gives timetz text without a zone the offset of a fixed session zone', async 
     const group = {
       checks: groups.flatMap((group) => group.checks),
       evaluatorSource,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: groups.some((group) => group.callsTimezone),
         callables: [
           ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
         ],

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -159,7 +159,11 @@ it.each([true, false])(
           return { name, entryName, source }
         }),
         evaluatorSource = checks.map((c) => c.source).join('\n'),
-        source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+        source = assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: false,
+          callables: [],
+        })
       source.modules
         .find((m) => m.name === 'checks')!
         .files.push({ path: 'test/tsvector_core.rs', source: comparisonHelpers })
@@ -386,7 +390,11 @@ it('retains tsvector ownership, validates logical payloads and separates compara
               `pub fn ${e.entryName}()->CheckOutcome {let value=tsvector_test_model(${i});check_from_bool(value)}`,
           )
           .join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

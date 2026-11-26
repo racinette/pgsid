@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -176,7 +176,11 @@ it('matches selected temporal casts through declared session zones, DST transiti
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables,
+        }),
         requiresRegex: false,
       }
     group.checks.forEach((check, i) =>
@@ -376,7 +380,11 @@ it('casts already-projected dates without repeating date input validation before
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables,
+        }),
         requiresRegex: false,
       }
     group.checks.forEach((check, i) => expect(check.kind, names[i]).toBe('supported'))

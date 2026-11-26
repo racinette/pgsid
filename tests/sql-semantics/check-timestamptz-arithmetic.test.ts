@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -141,7 +141,11 @@ it('applies calendar months and days in the declared session zone before elapsed
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables,
+        }),
         requiresRegex: false,
       }
     group.checks.forEach((check, i) =>

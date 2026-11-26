@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { gunzipSync } from 'node:zlib'
 import { parseSync } from 'libpg-query'
 import { checkRustAsset } from '../../src/codegen/shared/check-rust-assets.js'
-import { checkRustValueEntryName } from '../../src/codegen/shared/check-rust-names.js'
+import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { translateCheckRustTypescriptChecks } from '../../src/codegen/shared/check-rust-transpile.js'
 import { bindCatalogValue } from '../../src/sql-semantics/catalog-check-binder.js'
@@ -37,7 +37,7 @@ it('translates an evaluator module identically against reached and all declarati
       return {
         expression: bound.expression as never,
         type: bound.type!,
-        entryName: checkRustValueEntryName('reached', String(index)),
+        ...checkRustValueEntryNames('reached', String(index)),
       }
     }),
   )

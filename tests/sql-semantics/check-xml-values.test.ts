@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -48,7 +48,11 @@ it('preserves owned XML storage separately from rendered output, explicit parse 
     }`,
       )
       .join('\n')
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     const operations = source.modules.find((module) => module.name === 'pg_catalog')!
     operations.files.find((file) => file.path.endsWith('/xml_scalar.rs'))!.source += `
 fn xml_value_probe_error(error: SqlError) -> BoolValue {

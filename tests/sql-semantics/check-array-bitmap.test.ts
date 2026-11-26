@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -177,8 +177,9 @@ it('retains or reconstructs actual PostgreSQL NULL bitmaps independently of logi
       checkRustEntryName({ schema: 'public', kind: 'table', owner: 'array_bitmap', constraint }),
     )
     const evaluatorSource = `pub fn ${entryNames[0]}(mode:Int4Value,input:TextValue,other:TextValue,textual:BoolValue,retained:BoolValue)->CheckOutcome{let result=bitmap_probe(mode,input,other,textual,retained);check_from_bool(result)}\npub fn ${entryNames[1]}(family:Int4Value)->CheckOutcome{let result=bitmap_families(family);check_from_bool(result)}\npub fn ${entryNames[2]}(mode:Int4Value)->CheckOutcome{let result=bitmap_partial(mode);check_from_bool(result)}\n`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: [],
       requiresRegex: false,
     })

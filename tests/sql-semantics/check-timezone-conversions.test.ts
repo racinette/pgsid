@@ -5,7 +5,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
@@ -220,8 +220,9 @@ it('preserves fixed, dynamic and full-name timezone conversions with native forc
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],
@@ -424,8 +425,9 @@ it('keeps first-slot POSIX abbreviations fixed for calendar callers and retains 
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],

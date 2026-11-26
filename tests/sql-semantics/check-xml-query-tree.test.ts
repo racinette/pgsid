@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -45,7 +45,11 @@ it('preserves XPath-visible nodes, namespace identities and sibling navigation i
     }`,
       )
       .join('\n')
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_query_tree.rs'))!.source += String.raw`

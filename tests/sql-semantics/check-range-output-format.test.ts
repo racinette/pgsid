@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
@@ -41,8 +41,9 @@ it('quotes logical range bounds like PostgreSQL and preserves omitted bounds, pa
       let result = range_output_state_probe();
       check_from_bool(result)
     }`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__texteq__aet8'],
     })
     source.modules

@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -303,8 +303,9 @@ it('matches native date legacy fields and numeric epoch conversion with exact fl
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],

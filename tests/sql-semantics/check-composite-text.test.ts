@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -280,7 +280,11 @@ pub fn composite_text_kept_cursor(input:CompositeTextPlan)->CompositeTextPlan {i
         constraint: 'states',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=composite_text_state_probe(mode);check_from_bool(result)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.push({ path: 'tests/composite_text_states.rs', source: helper })

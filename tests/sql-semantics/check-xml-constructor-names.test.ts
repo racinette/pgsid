@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -56,7 +56,11 @@ it('matches PostgreSQL XML identifier mapping at every legacy character-range bo
     const evaluatorSource = `pub fn evaluate_check(input: TextValue, expected: TextValue) -> CheckOutcome {
     let result = xml_constructor_name_probe(input,expected); check_from_bool(result)
   }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_construct.rs'))!.source += `

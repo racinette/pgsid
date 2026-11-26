@@ -2,7 +2,7 @@ import { gunzipSync } from 'node:zlib'
 import ts from 'typescript'
 import type { Node } from 'libpg-query'
 import { checkRustAsset, checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
-import { checkRustValueEntryName } from '../codegen/shared/check-rust-names.js'
+import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../codegen/shared/check-rust-source.js'
 import {
   translateCheckRustTypescriptChecks,
@@ -375,7 +375,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
       candidates.map((candidate, index) => ({
         expression: candidate.expression,
         type: candidate.type,
-        entryName: checkRustValueEntryName('fold', String(index)),
+        ...checkRustValueEntryNames('fold', String(index)),
       })),
     )
     if (!group.source) return answers

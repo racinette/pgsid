@@ -393,7 +393,7 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
     }
     const evaluatorSource = printCheckRustItems(evaluators.flatMap((item) => item.items))
     const source = assembleCheckRust({
-      source: evaluatorSource,
+      items: evaluators.flatMap((item) => item.items),
       callables: [...new Set(evaluators.flatMap((item) => item.callables))],
     })
     const group: ReturnType<typeof prepareCheckRustGroup> = {

@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
@@ -297,7 +297,11 @@ it('preserves explicit and missing storage facets, partial state words, strict s
     if (numericEqual.kind !== 'function') throw new Error('Numeric equality function required')
     const evaluatorSource =
         'pub fn evaluate_check(mode:Int4Value,operation:Int4Value)->CheckOutcome{let result=integer_state_probe(mode,operation);check_from_bool(result)}',
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((module) => module.name === 'checks')!
       .files.push({

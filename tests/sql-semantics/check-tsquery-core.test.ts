@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -276,7 +276,11 @@ it('parses owned raw tsquery trees with native text, node count, wire, error and
       source: `pub fn ${payloadEntry}(${inputs.map((i) => i.name + ':' + i.rustType).join(',')})->CheckOutcome {let mut result:CheckOutcome=check_unknown();let guard=check_from_bool(bypass);if case_guard_takes(guard){let yes=make_bool_value(true);result=check_from_bool(yes);}else{let actual=tsquery_test_payload(expected_number);result=check_from_bool(actual);};result}`,
     })
     const evaluatorSource = checks.map((c) => c.source).join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'test/tsquery_core.rs', source: helpers + testInput + payloadHelper })

@@ -1,6 +1,5 @@
 import {
   assembleCheckRust,
-  printCheckRustItems,
   type CheckRustParts,
   type CheckRustSource,
 } from '../../shared/check-rust-source.js'
@@ -19,7 +18,7 @@ export function combineCheckRustParts(parts: readonly CheckRustParts[]): CheckRu
     parts.flatMap((part) => part.sharedDeclarations.map((item) => [item.name, item] as const)),
   )
   return assembleCheckRust({
-    source: printCheckRustItems([...entries.values()]),
+    items: [...entries.values()],
     callables: [...new Set(parts.flatMap((part) => part.callables))],
     requiresRegex: parts.some((part) => part.requiresRegex),
     sharedDeclarations: [...declarations.values()],

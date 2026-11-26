@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { rangeProfileSupport } from '../../src/sql-semantics/range-profiles.js'
@@ -111,7 +111,11 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
       group = {
         ...parts[0]!.group,
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource!, callables: [] }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource!,
+          callsTimezone: parts.some((p) => p.group.callsTimezone),
+          callables: [],
+        }),
         checks: parts.flatMap((p) => p.group.checks),
       }
     for (const p of profiles) {

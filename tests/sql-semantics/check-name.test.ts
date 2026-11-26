@@ -10,7 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
@@ -251,8 +251,9 @@ describe('SQL-coerced name values', () => {
     const evaluatorSource =
       'pub fn evaluate_check(input: TextValue, limit: Int4Value, expected: TextValue) -> CheckOutcome { let converted = name_from_text_with_limit(input, limit); let matched = sql__pg_catalog__texteq__aet8(converted, expected); check_from_bool(matched) }'
     const group = {
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: false,
         callables: ['sql__pg_catalog__texteq__aet8'],
       }),
       evaluatorSource,

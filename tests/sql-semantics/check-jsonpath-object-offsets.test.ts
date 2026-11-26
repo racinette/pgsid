@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -29,8 +29,9 @@ it('derives JSONPath object offsets from logical JSONB values in every target', 
  check_from_bool(result)
 }`
   try {
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__jsonb_path_query_first__w0y6'],
     })
     expect(source.modules.some((module) => module.name === 'regex_engine')).toBe(true)

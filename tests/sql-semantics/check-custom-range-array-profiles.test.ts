@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -227,7 +227,11 @@ it('attaches compiled custom range profiles throughout owned arrays while preser
       })
     }
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'tests/custom_range_array_profile.rs', source: probe })
@@ -548,7 +552,11 @@ pub fn profile_state_case(mode:Int4Value)->BoolValue {
         constraint: 'states',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let value=profile_state_case(mode);check_from_bool(value)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'tests/custom_range_array_profile_state.rs', source: edgeProbe })

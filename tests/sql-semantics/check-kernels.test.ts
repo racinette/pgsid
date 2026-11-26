@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -139,7 +139,11 @@ it('computes exact digit products, quotients and factorials alike natively and i
   const evaluatorSource = `pub fn ${entry}(operation:Int4Value,left:TextValue,right:TextValue,expected:TextValue)->CheckOutcome {
  let result=kernel_probe(operation,left,right,expected);check_from_bool(result)
 }`
-  const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+  const source = assembleWrittenCheckRust({
+    source: evaluatorSource,
+    callsTimezone: false,
+    callables: [],
+  })
   source.modules
     .find((module) => module.name === 'checks')!
     .files.push({ path: 'test/kernels.rs', source: probe })

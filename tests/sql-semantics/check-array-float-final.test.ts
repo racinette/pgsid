@@ -11,7 +11,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -374,7 +374,11 @@ it('retains partial floating states, known NULL guards and supplied NaN payloads
     }
     const evaluatorSource =
       'pub fn evaluate_check(mode:Int4Value,operation:Int4Value,expected:Int8Value)->CheckOutcome{let result=float_final_probe(mode,operation,expected);check_from_bool(result)}'
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

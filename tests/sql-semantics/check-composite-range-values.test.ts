@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -557,7 +557,11 @@ fn record_multirange_count(input:MultirangeValue,expected:i32)->BoolValue{
         constraint: 'probe',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome{let result=composite_range_probe(mode);check_from_bool(result)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     const chunks = Array.from(
       { length: Math.ceil(cases.length / 64) },
       (_, part) =>

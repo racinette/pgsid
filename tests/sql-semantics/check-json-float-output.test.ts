@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -170,7 +170,11 @@ it('shares float formatting context across JSON values, keys, arrays, records an
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables: [] }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables: [],
+        }),
         requiresRegex: false,
       },
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],

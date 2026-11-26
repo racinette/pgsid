@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -54,8 +55,9 @@ pub fn ${entries[2]}(input: TextValue, expected: TextValue) -> CheckOutcome {
  let result = jsonpath_numeric_probe(input, expected); check_from_bool(result)
 }
 `
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: [],
       requiresRegex: true,
     })
@@ -95,7 +97,7 @@ pub fn jsonpath_numeric_probe(input: TextValue, expected: TextValue) -> BoolValu
       requiresRegex: true,
     }
     expect(valueRepresentation('pg_catalog.jsonpath').represented).toBe(true)
-    const scalar = assembleCheckRust({ source: '', callables: [] })
+    const scalar = assembleCheckRust({ items: [], callables: [] })
     expect(scalar.modules.find((module) => module.name === 'regex_engine')).toBeUndefined()
     expect(
       scalar.modules

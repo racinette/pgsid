@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -60,8 +60,9 @@ it('preserves output state precedence, reached member errors, partial bounds and
       })
     const evaluatorSource = `pub fn ${entryName}(payload:MultirangeValue,expected:TextValue)->CheckOutcome {let actual=multirange_to_text(payload);let result=sql__pg_catalog__texteq__aet8(actual,expected);check_from_bool(result)}
  pub fn ${partial}(mode:Int4Value)->CheckOutcome {let result=multirange_output_partial(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__texteq__aet8'],
     })
     source.modules

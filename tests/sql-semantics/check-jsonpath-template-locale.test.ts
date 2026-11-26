@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { jsonValueRequirements } from '../../scripts/check-measurements/catalog.js'
@@ -135,7 +135,12 @@ it('uses declared C time locale and default collation for reached JSONPath trans
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,
       requiresRegex: true,
-      source: assembleCheckRust({ source: evaluatorSource, callables, requiresRegex: true }),
+      source: assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: groups.some((g) => g.callsTimezone),
+        callables,
+        requiresRegex: true,
+      }),
     }
     const names = plans.flat().map((p) => p.identity.constraint)
     type Case = {

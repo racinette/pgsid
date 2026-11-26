@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -426,7 +426,11 @@ it('establishes owned integer/OID vector backends, native grammar, specialized o
             `pub fn ${entry}(${parameters})->CheckOutcome {let value=vector_probe(mode,a,b,expected,number,flag,shape,other,seed,order,${i === 1});check_from_bool(value)}`,
         )
         .join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.push({

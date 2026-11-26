@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { builtinCallables, builtinMultirangeType } from '../../src/postgres/builtins/inventory.js'
 import { type RangeType } from '../../src/sql-semantics/expressions.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -179,8 +179,9 @@ it('retains exact canonical members and numeric scales for every builtin multira
       }
     }
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({
+      source = assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: false,
         callables: constructors.map((c) => c.rustName),
       })
     source.modules
@@ -227,7 +228,11 @@ it('preserves constructor states, shape error order, partial bounds and independ
       constraint: 'state',
     })
     const evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=multirange_construct_state_probe(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

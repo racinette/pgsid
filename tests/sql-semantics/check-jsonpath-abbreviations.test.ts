@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import {
@@ -109,7 +109,12 @@ it('resolves declared JSONPath abbreviations without confusing missing registry 
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,
       requiresRegex: true,
-      source: assembleCheckRust({ source: evaluatorSource, callables, requiresRegex: true }),
+      source: assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: groups.some((g) => g.callsTimezone),
+        callables,
+        requiresRegex: true,
+      }),
     }
     const names = plans.flat().map((p) => p.identity.constraint)
     type Case = {

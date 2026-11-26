@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -48,7 +48,11 @@ it('matches XPath axis positions and node tests over regular, attribute and name
     const evaluatorSource = `pub fn ${entry}(input: TextValue, expected: TextValue, owner: Int4Value, context_kind: Int4Value, context_position: Int4Value, step: TextValue) -> CheckOutcome {
       let result = xpath_axes_probe(input,expected,owner,context_kind,context_position,step); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'pg_catalog')!
       .files.find((file) => file.path.endsWith('/xml_xpath_axes.rs'))!.source += String.raw`

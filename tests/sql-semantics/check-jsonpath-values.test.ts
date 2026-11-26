@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -41,8 +41,9 @@ it('normalizes owned JSONPath graphs and canonical output in every target', asyn
 }`,
       )
       .join('\n')
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: [],
       requiresRegex: true,
     })
@@ -296,7 +297,11 @@ pub fn jsonpath_value_probe(input: TextValue, expected: TextValue, mode: i32) ->
     const scalarEvaluator = `pub fn ${entries[1]}(input: TextValue, expected: TextValue) -> CheckOutcome {
  let result = jsonpath_coerced_probe(input, expected); check_from_bool(result)
 }`
-    const scalarSource = assembleCheckRust({ source: scalarEvaluator, callables: [] })
+    const scalarSource = assembleWrittenCheckRust({
+      source: scalarEvaluator,
+      callsTimezone: false,
+      callables: [],
+    })
     expect(scalarSource.modules.some((module) => module.name === 'regex_engine')).toBe(false)
     scalarSource.modules
       .find((module) => module.name === 'pg_catalog')!

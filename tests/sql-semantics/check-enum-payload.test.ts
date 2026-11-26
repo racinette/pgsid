@@ -27,7 +27,7 @@ describe('CHECK enum catalog payload', () => {
   it('preserves ordinals and all unsigned OID bits without changing equality in Rust, Go and TypeScript', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-enum-payload-'))
     try {
-      const source = assembleCheckRust({ source: '', callables: [] })
+      const source = assembleCheckRust({ items: [], callables: [] })
       source.modules = source.modules.filter((module) => module.name !== 'checks')
       const generated = transpileCheckRust(source)
       const context = createContext({ exports: {} })

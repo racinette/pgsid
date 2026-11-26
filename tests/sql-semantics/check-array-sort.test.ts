@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -471,7 +471,11 @@ it('demonstrates session-dependent tied representations and independently owns m
     expect(references[0]!.hash).not.toBe(references[1]!.hash)
     const evaluatorSource =
         'pub fn evaluate_check()->CheckOutcome {let result=array_sort_owned_probe();check_from_bool(result)}',
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((module) => module.name === 'checks')!
       .files.push({

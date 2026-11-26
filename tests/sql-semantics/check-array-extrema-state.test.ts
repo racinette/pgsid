@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -188,8 +188,9 @@ it('owns selected dimensions and nested JSONB graphs independently of the origin
   try {
     const evaluatorSource =
       'pub fn evaluate_check() -> CheckOutcome {let value=array_extrema_owned_probe();check_from_bool(value)}'
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__array_larger__9l3m', 'sql__pg_catalog__array_smaller__xp88'],
     })
     source.modules

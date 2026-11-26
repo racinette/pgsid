@@ -9,7 +9,7 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { go, printGoFile, type GoStatement } from '../../src/codegen/go/ast.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
@@ -227,7 +227,11 @@ ${singlePatterns.map((bits) => `println!("{} {}", single_roundtrip(${bits}), wid
     };
     result
 }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'checks')!
       .files.push({

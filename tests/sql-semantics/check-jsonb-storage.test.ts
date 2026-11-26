@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -44,8 +44,9 @@ pub fn ${entries[3]}(extra:Int4Value,unicode:BoolValue,discard:BoolValue)->Check
  let nullness=jsonb_is_null(result);
  check_from_bool(nullness)
 }`
-  const source = assembleCheckRust({
+  const source = assembleWrittenCheckRust({
     source: evaluatorSource,
+    callsTimezone: false,
     callables: ['sql__pg_catalog__jsonb_concat__j7e0'],
   })
   source.modules

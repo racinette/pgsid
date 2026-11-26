@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -176,7 +176,11 @@ it('preserves strict algebra states, empty identities, partial hulls and indepen
         expected: { kind: mode === 9 ? 'Unknown' : 'True' },
       })
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'tests/multirange_set_state_probe.rs', source: probe })

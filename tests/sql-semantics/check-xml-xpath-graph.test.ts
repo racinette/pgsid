@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -33,7 +33,11 @@ it('matches finite XPath selections through shared entity declaration graphs in 
     const evaluatorSource = `pub fn ${entry}(input: TextValue, expected: TextValue, owner: Int4Value, step: TextValue, position: Int4Value, after: TextValue, after_position: Int4Value) -> CheckOutcome {
       let result = xpath_graph_probe(input,expected,owner,step,position,after,after_position); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'pg_catalog')!
       .files.find((file) => file.path.endsWith('/xml_xpath_walk.rs'))!.source += String.raw`

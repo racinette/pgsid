@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -274,8 +274,9 @@ it('retains exact scalar cells and owned JSONB arenas when constructing flattene
   try {
     const evaluatorSource =
       'pub fn evaluate_check() -> CheckOutcome {let result=array_constructor_payload_probe();check_from_bool(result)}'
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__cardinality__m1rn'],
     })
     source.modules

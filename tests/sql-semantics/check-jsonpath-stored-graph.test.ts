@@ -7,7 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -108,8 +108,9 @@ it('builds captured JSONPath node families and recursive containers without repa
         evaluatorSource,
         requiresRegex: false,
         checks: groups.flatMap((g) => g.checks),
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],
@@ -250,8 +251,9 @@ it('executes captured grouping without a text round trip while retaining source-
         evaluatorSource,
         requiresRegex: true,
         checks: groups.flatMap((g) => g.checks),
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           requiresRegex: true,
           callables: [
             executor.rustName,

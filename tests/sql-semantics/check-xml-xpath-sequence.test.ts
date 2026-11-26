@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -34,7 +34,11 @@ it('converts XPath scalars and sequences while keeping existence, shape and outp
       let value=xpath_sequence_probe(input,expression,projection,extra,available,expected);check_from_bool(value)
     }
     pub fn ${entries[1]}(code: Int4Value, expected: TextValue) -> CheckOutcome {let value=xpath_sequence_synthetic(code,expected);check_from_bool(value)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_result.rs'))!.source += `

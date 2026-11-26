@@ -294,7 +294,7 @@ describe('CHECK JSONPath lexical foundation', () => {
       'crates/check-evaluator/src/operations/pg_catalog/jsonpath_scan.rs',
       'utf8',
     )
-    const packaged = assembleCheckRust({ source: '', callables: [] })
+    const packaged = assembleCheckRust({ items: [], callables: [] })
     expect(
       packaged.modules
         .flatMap((module) => module.files)

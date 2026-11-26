@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -130,8 +130,9 @@ it('checks every effective money scale against native numeric formulas without a
         checks,
         evaluatorSource,
         requiresRegex: false,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: false,
           callables: definitions.map((d) => d.call),
         }),
       }

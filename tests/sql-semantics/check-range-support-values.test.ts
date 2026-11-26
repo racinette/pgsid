@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -125,7 +125,11 @@ CREATE TYPE unavailable AS RANGE(subtype=integer,canonical=unavailable_canonical
       constraint: 'values',
     })
     const evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let value=support_values_probe(mode);check_from_bool(value)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.push({

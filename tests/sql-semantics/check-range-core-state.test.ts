@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity } from '../../tools/check-rust/parity.js'
@@ -19,7 +19,11 @@ it('retains owned partial range results, reached bounds and strict argument-erro
       constraint: 'partial_owned',
     })
     const evaluatorSource = `pub fn ${entry}() -> CheckOutcome { let result = range_core_state_probe(); check_from_bool(result) }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

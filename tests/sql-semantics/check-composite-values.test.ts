@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -251,7 +251,11 @@ fn composite_snapshot()->BoolValue {
 pub fn composite_probe(mode:Int4Value)->BoolValue {if let Int4Value::Value(n)=mode {${probes.map((p, i) => `if n==${i}{return ${p.rust};};`).join('\n')}};BoolValue::Unknown}
 `
     const evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=composite_probe(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'tests/composite_values.rs', source: helperSource })

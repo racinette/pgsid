@@ -652,3 +652,154 @@ export function printRustFile(
     .filter(Boolean)
     .join('\n\n')}\n`
 }
+
+// The names the items' expressions use as a path of one segment: the functions they call or pass
+// by name, and their local bindings. A longer path, such as `Vec::new`, reaches its target through
+// a module or type and is left out, and so are patterns, which bind names rather than use them.
+export function rustBareExpressionNames(items: readonly RustItem[]): Set<string> {
+  const names = new Set<string>()
+  const statements = (list: readonly RustStatement[]): void => {
+    for (const statement of list)
+      switch (statement.kind) {
+        case 'let':
+          if (statement.value) expression(statement.value)
+          if (statement.else) statements(statement.else)
+          break
+        case 'expression':
+          expression(statement.value)
+          break
+        case 'item':
+          item(statement.item)
+          break
+        case 'for':
+          expression(statement.iterable)
+          statements(statement.body)
+          break
+        case 'while':
+          expression(statement.condition)
+          statements(statement.body)
+          break
+        default:
+          unreachable(statement)
+      }
+  }
+  const expression = (node: RustExpression): void => {
+    switch (node.kind) {
+      case 'path':
+        if (node.path.length === 1) names.add(node.path[0]!)
+        return
+      case 'string':
+      case 'number':
+      case 'bool':
+      case 'char':
+      case 'qualified':
+        return
+      case 'call':
+        expression(node.callee)
+        node.arguments.forEach(expression)
+        return
+      case 'method':
+        expression(node.receiver)
+        node.arguments.forEach(expression)
+        return
+      case 'field':
+        expression(node.receiver)
+        return
+      case 'index':
+        expression(node.receiver)
+        expression(node.index)
+        return
+      case 'struct':
+        // A field written without a value takes the binding of its own name.
+        for (const field of node.fields)
+          if (field.value) expression(field.value)
+          else names.add(field.name)
+        if (node.base) expression(node.base)
+        return
+      case 'tuple':
+      case 'array':
+        node.items.forEach(expression)
+        return
+      case 'macro':
+        node.arguments.forEach(expression)
+        return
+      case 'unary':
+        expression(node.operand)
+        return
+      case 'binary':
+        expression(node.left)
+        expression(node.right)
+        return
+      case 'cast':
+      case 'try':
+      case 'await':
+      case 'paren':
+        expression(node.value)
+        return
+      case 'closure':
+        expression(node.body)
+        return
+      case 'block':
+        statements(node.statements)
+        return
+      case 'if':
+        expression(node.condition)
+        statements(node.then)
+        if (Array.isArray(node.else)) statements(node.else)
+        else if (node.else) expression(node.else)
+        return
+      case 'if-let':
+        expression(node.value)
+        statements(node.then)
+        if (node.else) statements(node.else)
+        return
+      case 'match':
+        expression(node.value)
+        for (const arm of node.arms) {
+          if (arm.guard) expression(arm.guard)
+          expression(arm.body)
+        }
+        return
+      case 'return':
+        if (node.value) expression(node.value)
+        return
+      case 'range':
+        if (node.from) expression(node.from)
+        if (node.to) expression(node.to)
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  const item = (node: RustItem): void => {
+    switch (node.kind) {
+      case 'use':
+      case 'struct':
+      case 'enum':
+      case 'type':
+        return
+      case 'impl':
+        for (const member of node.items)
+          if (member.kind === 'fn') item(member)
+          else if (member.kind === 'const') expression(member.value)
+        return
+      case 'fn':
+        if (node.body) statements(node.body)
+        return
+      case 'const':
+        expression(node.value)
+        return
+      case 'mod':
+        node.items?.forEach(item)
+        return
+      default:
+        unreachable(node)
+    }
+  }
+  items.forEach(item)
+  return names
+}
+
+const unreachable = (node: never): never => {
+  throw new Error(`Unhandled Rust syntax node: ${JSON.stringify(node)}`)
+}

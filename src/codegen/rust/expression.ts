@@ -4,7 +4,7 @@ import type { DescribedType } from '../../contract-gate.js'
 import { builtinMetadata } from '../../postgres/builtins/inventory.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import type { BinaryExpressionFunction } from '../../query/expression-functions.js'
-import { checkRustValueEntryName } from '../shared/check-rust-names.js'
+import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import {
   checkRustJsonpathTextInput,
   checkRustValuePrefix,
@@ -187,7 +187,7 @@ export function renderRustExpressionModule(
     ordered.map((analysis, index) => ({
       expression: bound[index]!.expression,
       type: 'pg_catalog.bytea',
-      entryName: checkRustValueEntryName('expression', analysis.query.name),
+      ...checkRustValueEntryNames('expression', analysis.query.name),
     })),
     executionContext,
   )

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { assertEvaluatorDialect } from '../../tools/check-transpiler/typescript/evaluator-dialect.js'
-import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import { assembleWrittenCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import {
   checkTypescriptArtifacts,
   transpileCheckRustFiles,
@@ -264,8 +264,9 @@ it('preserves SQL-coerced range shapes, exact bounds, owned snapshots and struct
       )
       .join('\n')
     await assertEvaluatorDialect(evaluator)
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluator,
+      callsTimezone: false,
       callables: metadata.map((m) => m.rustName),
     })
     writeCheckRustSources(join(directory, 'checks.rs'), source)

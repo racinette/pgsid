@@ -3,6 +3,8 @@ import { readdirSync } from 'node:fs'
 import {
   assertUniqueCheckEntryNames,
   checkRustEntryName,
+  checkRustValueEntryName,
+  checkRustValueEntryNames,
   type CheckConstraintIdentity,
 } from '../../src/codegen/shared/check-rust-names.js'
 import {
@@ -29,9 +31,9 @@ const names = (constraints: Parameters<typeof prepareCheckRustGroup>[0]): string
 
 describe('CHECK evaluator identity names', () => {
   it('includes timezone sources only when a bundle calls timezone', () => {
-    const withoutZones = assembleCheckRust({ source: '', callables: [] })
+    const withoutZones = assembleCheckRust({ items: [], callables: [] })
     const withZones = assembleCheckRust({
-      source: '',
+      items: [],
       callables: ['sql__pg_catalog__timezone__9nbk'],
     })
     const sources = (graph: typeof withoutZones) =>
@@ -50,21 +52,21 @@ describe('CHECK evaluator identity names', () => {
     const paths = (graph: ReturnType<typeof assembleCheckRust>) =>
       graph.modules.flatMap((module) => module.files.map((file) => file.path))
     const scalar = assembleCheckRust({
-      source: '',
+      items: [],
       callables: ['sql__pg_catalog__regexp_like__k08m'],
     })
     expect(scalar.modules.some((module) => module.name === 'regex_engine')).toBe(true)
     expect(paths(scalar).some((path) => path.endsWith('/jsonpath_execute.rs'))).toBe(false)
-    const bare = assembleCheckRust({ source: '', callables: [] })
+    const bare = assembleCheckRust({ items: [], callables: [] })
     expect(bare.modules.some((module) => module.name === 'regex_engine')).toBe(false)
     expect(paths(bare).some((path) => path.endsWith('/jsonpath_execute.rs'))).toBe(false)
-    const values = assembleCheckRust({ source: '', callables: [], requiresRegex: true })
+    const values = assembleCheckRust({ items: [], callables: [], requiresRegex: true })
     expect(paths(values)).toContain(
       'crates/check-evaluator/src/operations/pg_catalog/jsonpath_input.rs',
     )
     expect(paths(values).some((path) => path.endsWith('/jsonpath_execute.rs'))).toBe(false)
     const execution = assembleCheckRust({
-      source: '',
+      items: [],
       callables: ['sql__pg_catalog__jsonb_path_query_first__w0y6'],
     })
     expect(execution.modules.some((module) => module.name === 'regex_engine')).toBe(true)
@@ -145,5 +147,22 @@ describe('CHECK evaluator identity names', () => {
       checkRustEntryName({ ...own, declaredOn: { schema: own.schema, owner: own.owner } }),
     ).toBe(checkRustEntryName(own))
     expect(() => assertUniqueCheckEntryNames([own, inherited])).not.toThrow()
+  })
+  it('names a boolean value entry’s CHECK twin from the value’s parts, sharing its hash', () => {
+    expect(checkRustValueEntryNames('expression', 'GetUser')).toEqual({
+      entryName: 'evaluate_value_expression_getuser_h1yft',
+      checkEntryNames: {
+        entry: 'evaluate_check_value_expression_getuser_h1yft',
+        diagnostic: 'evaluate_check_value_expression_getuser_diagnostic_h1yft',
+      },
+    })
+    expect(checkRustValueEntryNames('fold', '0')).toEqual({
+      entryName: 'evaluate_value_fold_0_h5ora',
+      checkEntryNames: {
+        entry: 'evaluate_check_value_fold_0_h5ora',
+        diagnostic: 'evaluate_check_value_fold_0_diagnostic_h5ora',
+      },
+    })
+    expect(checkRustValueEntryName('fold', '0')).toBe('evaluate_value_fold_0_h5ora')
   })
 })

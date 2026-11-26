@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -190,8 +190,9 @@ it('parses ordered array text events, dimensions and escapes with explicit NULL-
  let result=array_text_probe(source,expected,index,mode,nulls);check_from_bool(result)
 }
 pub fn ${ownershipEntry}()->CheckOutcome {let result=array_text_ownership_probe();check_from_bool(result)}`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__cardinality__m1rn'],
     })
     source.modules

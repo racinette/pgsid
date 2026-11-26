@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -704,7 +704,11 @@ pub fn record_frame_probe(mode:Int4Value)->BoolValue {if let Int4Value::Value(n)
         constraint: 'states',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=record_frame_probe(mode);check_from_bool(result)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.push({ path: 'tests/record_frame_states.rs', source: helper })

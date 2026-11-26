@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -123,7 +123,11 @@ it('uses interval input context across precision, domains and containers while p
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables: [] }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables: [],
+        }),
         requiresRegex: false,
       }
     group.checks.forEach((k, i) =>

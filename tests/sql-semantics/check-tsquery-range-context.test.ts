@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
@@ -75,8 +75,9 @@ it('keeps structural and ASCII range ordering known while deferring reached CRC 
       ...programs[0]!,
       checks: programs.flatMap((p) => p.checks),
       evaluatorSource,
-      source: assembleCheckRust({
+      source: assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: programs.some((p) => p.callsTimezone),
         callables: [
           ...new Set([...evaluatorSource.matchAll(/\b(sql__[a-z0-9_]+)\(/gu)].map((m) => m[1]!)),
         ],

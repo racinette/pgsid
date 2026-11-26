@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { domainElementType, type ArrayType } from '../../src/sql-semantics/expressions.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -142,7 +142,11 @@ it('retains exact owned range cells inside bounded arrays and array-valued domai
       })
     }
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({ path: 'tests/range_array_probe.rs', source: probe })
@@ -254,7 +258,11 @@ it('preserves recursive range cell snapshots, partial bounds, malformed input de
       constraint: 'state',
     })
     const evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=range_array_state_probe(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

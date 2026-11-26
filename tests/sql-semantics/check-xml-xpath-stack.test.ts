@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -68,7 +68,11 @@ it('preserves XPath pending values and error order with a bounded test stack in 
     const evaluatorSource = `pub fn ${entry}(expression: TextValue, fault: Int4Value, expected: BoolValue) -> CheckOutcome {
       let result=xpath_stack_probe(expression,fault,expected); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     const schema = source.modules.find((m) => m.name === 'pg_catalog')!
     const state = schema.files.find((f) => f.path.endsWith('/xml_xpath_eval_machine_state.rs'))!
     expect(state.source).toContain('const XPATH_VALUE_STACK_LIMIT: i32 = 1000000;')

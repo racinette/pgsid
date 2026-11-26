@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readLiteralFields, type LiteralFields } from '../../src/catalog/literal-fields.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -96,7 +96,11 @@ it('decodes stored range, multirange and flattened array fields with shared gram
         constraint: 'probe',
       }),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=literal_fields_probe(mode);check_from_bool(result)}`,
-      source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+      source = assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: false,
+        callables: [],
+      })
     const probes = cases.map(({ kind, text, result }) => {
       const input = `literal_text_fields(make_text_value(${rustStringLiteral(text)}),${['range', 'multirange', 'array'].indexOf(kind)})`
       if (result.kind === 'Error')

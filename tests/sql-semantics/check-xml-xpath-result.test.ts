@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -32,7 +32,11 @@ it('copies XPath result nodes with namespace, entity and storage/output provenan
       constraint: 'matches',
     })
     const evaluatorSource = `pub fn ${entry}(input: TextValue, expression: TextValue, expected: TextValue, projection: Int4Value) -> CheckOutcome { let result=xpath_result_probe(input,expression,expected,projection); check_from_bool(result) }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_result.rs'))!.source += `

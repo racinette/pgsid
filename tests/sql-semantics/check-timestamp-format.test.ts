@@ -9,7 +9,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -340,8 +340,9 @@ it('matches local and instant timestamp templates with explicit locale and timez
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],
@@ -617,8 +618,9 @@ it.skipIf(!functions.some((fn) => fn.args[0] === 'pg_catalog.timestamptz'))(
         group = {
           checks: groups.flatMap((g) => g.checks),
           evaluatorSource,
-          source: assembleCheckRust({
+          source: assembleWrittenCheckRust({
             source: evaluatorSource,
+            callsTimezone: groups.some((g) => g.callsTimezone),
             callables: [
               ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
             ],

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -533,7 +533,11 @@ CREATE TYPE ranges_span AS RANGE(subtype=int4range,multirange_type_name=ranges_s
       },
       entryName = checkRustEntryName(identity),
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=nested_probe(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'checks')!
       .files.push({

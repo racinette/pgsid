@@ -11,7 +11,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -398,8 +398,9 @@ it('retains partial non-NULL words, bitmap requirements, copied NaN precision an
     const nan = BigInt.asIntN(64, 0xfff800000000002an)
     const evaluatorSource =
       'pub fn evaluate_check(mode:Int4Value,operation:Int4Value)->CheckOutcome {let result=transition_probe(mode,operation);check_from_bool(result)}\n'
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: functions.map((fn) => fn.rustName),
     })
     source.modules

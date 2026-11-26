@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -31,7 +31,11 @@ it('matches native query input-window boundaries across chunks and markup frames
       constraint: 'matches',
     })
     const evaluatorSource = `pub fn ${entry}(input: TextValue, expected: BoolValue) -> CheckOutcome { let result=query_buffer_probe(input,expected); check_from_bool(result) }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     const schema = source.modules.find((m) => m.name === 'pg_catalog')!
     const path = 'crates/check-evaluator/src/operations/pg_catalog/xml_query_stream.rs'
     const stream = schema.files.find((f) => f.path === path)!

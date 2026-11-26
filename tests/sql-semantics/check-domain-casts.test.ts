@@ -345,7 +345,7 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
       }
     const evaluatorSource = printCheckRustItems(evaluators.flatMap((item) => item.items))
     const source = assembleCheckRust({
-      source: evaluatorSource,
+      items: evaluators.flatMap((item) => item.items),
       callables: [...new Set(evaluators.flatMap((item) => item.callables))],
     })
     const group: ReturnType<typeof prepareCheckRustGroup> = {

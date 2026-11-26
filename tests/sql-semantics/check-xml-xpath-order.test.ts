@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -32,7 +32,11 @@ it('matches native XPath union identity and document sorting across namespace no
     const evaluatorSource = `pub fn ${entry}(input: TextValue, left: TextValue, right: TextValue, expected: TextValue, mode: Int4Value) -> CheckOutcome {
       let result = xpath_order_probe(input,left,right,expected,mode); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_order.rs'))!.source += String.raw`

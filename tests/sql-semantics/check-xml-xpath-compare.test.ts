@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -51,7 +51,11 @@ it('matches XPath scalar conversions and existential comparisons without confusi
     const evaluatorSource = `pub fn ${entry}(input: TextValue, a: TextValue, b: TextValue, ak: Int4Value, bk: Int4Value, op: Int4Value, profile: Int4Value, expected: TextValue) -> CheckOutcome {
       let result = xpath_comparison_probe(input,a,b,ak,bk,op,profile,expected); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_compare.rs'))!.source += `

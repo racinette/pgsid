@@ -9,7 +9,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { rangeTypeProfile } from '../../src/sql-semantics/range-profiles.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
@@ -83,7 +83,11 @@ it('retains complete byte-order alternatives when hashing vector record bounds w
       expect(group.checks.filter((c) => c.kind === 'unsupported')).toEqual([])
     const evaluatorSource = groups.map((g) => g.evaluatorSource).join('\n')
     const group = {
-      source: assembleCheckRust({ source: evaluatorSource, callables: [] }),
+      source: assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: groups.some((g) => g.callsTimezone),
+        callables: [],
+      }),
       evaluatorSource,
       checks: groups.flatMap((g) => g.checks),
       requiresRegex: false,

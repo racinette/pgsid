@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -505,8 +505,9 @@ it('retains default and explicit array collations and resolves context-independe
     const group = prepareCheckRustGroup(plans, { arrayNulls: true })
     group.evaluatorSource = groups.map((item) => item.evaluatorSource).join('\n')
     group.checks = groups.flatMap((item) => item.checks)
-    group.source = assembleCheckRust({
+    group.source = assembleWrittenCheckRust({
       source: group.evaluatorSource,
+      callsTimezone: groups.some((item) => item.callsTimezone),
       callables: [],
       requiresRegex: false,
     })
@@ -638,7 +639,11 @@ it('preserves decisive prefixes, unknown cells and independent nested comparison
   try {
     const evaluatorSource =
       'pub fn evaluate_check()->CheckOutcome {let result=array_comparison_owned_probe();check_from_bool(result)}'
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'checks')!
       .files.push({

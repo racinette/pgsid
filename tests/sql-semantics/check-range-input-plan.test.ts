@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -38,7 +38,11 @@ it('separates range grammar from ordered subtype input, skips omitted domain bou
       constraint: 'states',
     })
     const evaluatorSource = `pub fn ${entry}(mode:Int4Value,input:TextValue,expected:TextValue)->CheckOutcome {let result=range_input_plan_probe(mode,input,expected);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'pg_catalog')!
       .files.push({

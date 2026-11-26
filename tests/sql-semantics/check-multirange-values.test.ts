@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -75,8 +75,9 @@ it('retains SQL-coerced multirange members and structural CHECK outcomes in Rust
       })
     }
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({
+      source = assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: false,
         callables: multirangeMetadataNames.map((name) => multirangeMetadata(name).rustName),
       })
     source.modules

@@ -136,7 +136,7 @@ describe('CHECK JSONPath grammar and query graph foundation', () => {
       '--check',
     ])
     const source = constants + '\n' + scanner + tables + parser + projection
-    const packaged = assembleCheckRust({ source: '', callables: [] })
+    const packaged = assembleCheckRust({ items: [], callables: [] })
     for (const [name, text] of [
       ['jsonpath.rs', values],
       ['jsonpath_scan.rs', scanner],

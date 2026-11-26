@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -508,7 +508,11 @@ it('owns typed array bounds through range construction, relations, sets and mult
       constraint: 'probe',
     })
     const evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=bag_probe(mode);check_from_bool(result)}`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     const sample = spanSource(await readSpan(profiles[0]!, '[{1},{3}]'))
     const enumSample = spanSource(await readSpan(profiles[5]!, '[{z},{a}]'))
     context(profiles[5]!, true)

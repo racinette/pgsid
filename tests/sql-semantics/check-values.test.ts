@@ -12,6 +12,7 @@ import {
 import {
   checkRustEntryName,
   checkRustValueEntryName,
+  checkRustValueEntryNames,
 } from '../../src/codegen/shared/check-rust-names.js'
 import { checkRustValueType } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
@@ -250,7 +251,7 @@ it('evaluates closed expressions to the values and states PostgreSQL computes in
   }
   await pg.close()
 
-  const values: { expression: never; type: string; entryName: string }[] = []
+  const values: Parameters<typeof prepareCheckRustValueGroup>[0][number][] = []
   const typeOf: string[] = []
   all.forEach((sql, index) => {
     const typed = bindCatalogValue(expressionOf(sql))
@@ -262,12 +263,12 @@ it('evaluates closed expressions to the values and states PostgreSQL computes in
       {
         expression: typed.expression as never,
         type: typed.type!,
-        entryName: checkRustValueEntryName('typed', String(index)),
+        ...checkRustValueEntryNames('typed', String(index)),
       },
       {
         expression: text.expression as never,
         type: 'pg_catalog.text',
-        entryName: checkRustValueEntryName('text', String(index)),
+        ...checkRustValueEntryNames('text', String(index)),
       },
     )
   })

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -343,7 +343,11 @@ it('preserves exact signed integer, boolean, numeric and enum input values and e
     }
     const evaluatorSource =
       'pub fn evaluate_check(source:TextValue,expected:TextValue,mode:Int4Value)->CheckOutcome {let result=scalar_input_probe(source,expected,mode);check_from_bool(result)}'
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((module) => module.name === 'pg_catalog')!
       .files.push({ path: 'test/scalar_input.rs', source: probe })

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -54,7 +54,11 @@ it('normalizes JSONB logical values with shared JSON grammar/decoding, exact num
   }`,
     )
     .join('\n')
-  const source = assembleCheckRust({ source: evaluatorSource, callables: [equal, kind] })
+  const source = assembleWrittenCheckRust({
+    source: evaluatorSource,
+    callsTimezone: false,
+    callables: [equal, kind],
+  })
   source.modules
     .find((m) => m.name === 'checks')!
     .files.push({

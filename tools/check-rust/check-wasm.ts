@@ -27,10 +27,17 @@ const evaluator = emitCheckRustEvaluator({
     ],
   },
 })
-const standalone = transpileCheckRust(assembleCheckRust(evaluator))
+const assembled = () =>
+  assembleCheckRust({
+    items: evaluator.items,
+    sharedDeclarations: evaluator.sharedDeclarations,
+    callables: evaluator.callables,
+    requiresRegex: evaluator.requiresRegex,
+  })
+const standalone = transpileCheckRust(assembled())
 assert.match(standalone.typescript, /function evaluateCheck\(/u)
 assert.match(standalone.go, /func EvaluateCheck\(/u)
-const standaloneFiles = transpileCheckRustFiles(assembleCheckRust(evaluator))
+const standaloneFiles = transpileCheckRustFiles(assembled())
 assert.equal(standaloneFiles.typescript.regex, '')
 assert.equal(standaloneFiles.go.regex, '')
 assert.match(standaloneFiles.typescript.checks, /function evaluateCheck\(/u)

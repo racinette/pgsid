@@ -10,6 +10,19 @@ export function checkRustSourceCallables(source: CheckRustSource): Set<string> {
   )
 }
 
+// Every function the maintained sources define, callables among them, read from their declarations.
+export function checkRustSourceFunctions(source: CheckRustSource): Set<string> {
+  return new Set(
+    source.modules.flatMap((module) =>
+      module.files.flatMap((file) =>
+        [...file.source.matchAll(/\bfn ([A-Za-z_][A-Za-z0-9_]*)\s*[<(]/gu)].map(
+          (match) => match[1]!,
+        ),
+      ),
+    ),
+  )
+}
+
 function copySource(source: CheckRustSource): CheckRustSource {
   return {
     ...source,

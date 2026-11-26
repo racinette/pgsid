@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   prepareCheckRustGroup,
-  assembleCheckRust,
+  assembleWrittenCheckRust,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
@@ -259,8 +259,9 @@ it('preserves native child send error order when an earlier encoding-dependent r
         checks: groups.flatMap((g) => g.checks),
         requiresRegex: false,
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),
           ],
@@ -474,8 +475,9 @@ it('retains geometry and JSONPath binary lengths through casts, semantic NaNs, m
         checks: groups.flatMap((g) => g.checks),
         requiresRegex: groups.some((g) => g.requiresRegex),
         evaluatorSource,
-        source: assembleCheckRust({
+        source: assembleWrittenCheckRust({
           source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
           requiresRegex: groups.some((g) => g.requiresRegex),
           callables: [
             ...new Set([...evaluatorSource.matchAll(/\b(sql__\w+)\(/gu)].map((m) => m[1]!)),

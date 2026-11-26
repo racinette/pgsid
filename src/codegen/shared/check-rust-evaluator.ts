@@ -144,8 +144,8 @@ import {
 } from './check-array-types.js'
 import {
   checkRustEntryNames,
-  checkRustValueCheckEntryNames,
   type CheckConstraintIdentity,
+  type CheckRustValueEntryNames,
 } from './check-rust-names.js'
 import { rangeConstructorImplementation } from '../../sql-semantics/range-callables.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
@@ -1085,7 +1085,7 @@ export function emitCheckRustEvaluator(
   executionContext: CheckExecutionContext = {},
   preparationOnly = false,
   // An entry that returns the expression's value of this type instead of a CHECK outcome.
-  value?: { entryName: string; type: string },
+  value?: CheckRustValueEntryNames & { type: string },
 ): {
   items: readonly RustFunction[]
   sharedDeclarations: readonly { name: string; items: readonly RustItem[] }[]
@@ -1131,7 +1131,7 @@ export function emitCheckRustEvaluator(
   const entryNames = value
     ? valueEntry
       ? { entry: value.entryName, diagnostic: undefined }
-      : checkRustValueCheckEntryNames(value.entryName)
+      : value.checkEntryNames
     : checkRustEntryNames(identity)
   const entryName = entryNames.entry
   const fresh = (prefix: string): string => `${prefix}_${next++}`

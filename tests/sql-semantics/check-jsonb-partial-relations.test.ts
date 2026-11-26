@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -72,8 +72,9 @@ pub fn jsonb_root_probe_compare(${signature})->CheckOutcome {
  let equal=sql__pg_catalog__int4eq__lrxe(result,expected);
  check_from_bool(equal)
 }`
-  const source = assembleCheckRust({
+  const source = assembleWrittenCheckRust({
     source: evaluatorSource,
+    callsTimezone: false,
     callables: [
       'sql__pg_catalog__jsonb_eq__tfah',
       'sql__pg_catalog__jsonb_contains__x4n2',

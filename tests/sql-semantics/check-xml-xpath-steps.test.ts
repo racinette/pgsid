@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -163,7 +163,11 @@ it('matches native XPath compiler allocation boundaries and emission error order
     const evaluatorSource = `pub fn ${entry}(input: TextValue, terms: Int4Value, tail: TextValue, valid: BoolValue, steps: Int4Value, fault: Int4Value) -> CheckOutcome {
       let result=xpath_steps_probe(input,terms,tail,valid,steps,fault); check_from_bool(result)
     }`
-    const source = assembleCheckRust({ source: evaluatorSource, callables: [] })
+    const source = assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [],
+    })
     source.modules
       .find((m) => m.name === 'pg_catalog')!
       .files.find((f) => f.path.endsWith('/xml_xpath_parse.rs'))!.source += `

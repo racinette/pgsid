@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -53,7 +53,11 @@ it('preserves SQL-coerced json source, cached root type, SQL NULL and incoming e
   const group: ReturnType<typeof prepareCheckRustGroup> = {
     evaluatorSource,
     requiresRegex: false,
-    source: assembleCheckRust({ source: evaluatorSource, callables: [typeofFn, equal] }),
+    source: assembleWrittenCheckRust({
+      source: evaluatorSource,
+      callsTimezone: false,
+      callables: [typeofFn, equal],
+    }),
     checks: definitions.map((d, index) => ({
       kind: 'supported',
       entryName: entries[index]!,

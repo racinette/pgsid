@@ -101,7 +101,7 @@ CREATE OPERATOR CLASS custom_hash DEFAULT FOR TYPE custom USING hash AS OPERATOR
         evaluatorSource,
         requiresRegex: false,
         source: assembleCheckRust({
-          source: evaluatorSource,
+          items: evaluators.flatMap((e) => e.items),
           callables: [...new Set(evaluators.flatMap((e) => e.callables))],
         }),
       },

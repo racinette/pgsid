@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -114,8 +114,9 @@ it('preserves supplied snapshot grammar, full-width words, canonicalization, sen
         type: type!,
       })),
     })),
-    source: assembleCheckRust({
+    source: assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: definitions.flatMap((d) => [...d.body.matchAll(/sql__\w+/gu)].map((m) => m[0])),
     }),
   }

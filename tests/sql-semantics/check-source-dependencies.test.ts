@@ -3,8 +3,10 @@ import type { FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import {
   assembleCheckRust,
+  assembleWrittenCheckRust,
   type CheckRustSource,
 } from '../../src/codegen/shared/check-rust-source.js'
+import { rust, type RustExpression, type RustItem } from '../../src/codegen/rust/ast.js'
 
 vi.mock('../../src/codegen/shared/check-rust-assets.js', () => ({
   checkRustAsset: () => Buffer.from(JSON.stringify(fixture())),
@@ -62,6 +64,15 @@ function fixture(): CheckRustSource {
           },
           { path: 'operations/pg_catalog/timezone_named.rs', source: 'fn resolve_named_zone() {}' },
           {
+            path: 'operations/pg_catalog/timezone_output.rs',
+            source:
+              'pub fn timestamptz_output_context() {}\npub fn jsonb_input_from_timestamptz_context() {}',
+          },
+          {
+            path: 'operations/pg_catalog/timezone_format_output.rs',
+            source: 'pub(crate) fn format_accept_timezone() {}',
+          },
+          {
             path: 'operations/pg_catalog/timezone_tables.rs',
             source: 'const ZONES: &[i32] = &[0];',
           },
@@ -82,13 +93,29 @@ function fixture(): CheckRustSource {
   }
 }
 
+// An evaluator whose body is one call of a runtime function by name.
+const calling = (name: string, ...arguments_: RustExpression[]): RustItem[] => [
+  {
+    kind: 'fn',
+    name: 'evaluate_check',
+    parameters: [],
+    body: [rust.expression(rust.call(rust.ident(name), ...arguments_))],
+  },
+]
+
 describe('CHECK operation source dependencies', () => {
   it('retains timezone helpers and facts for contextual SQL and JSON output expressions', () => {
-    for (const source of [
-      'timestamptz_output_context(value,1,"UTC",false)',
-      'jsonb_input_from_timestamptz_context(value,"UTC")',
+    for (const items of [
+      calling(
+        'timestamptz_output_context',
+        rust.ident('value'),
+        rust.number(1),
+        rust.string('UTC'),
+        rust.bool(false),
+      ),
+      calling('jsonb_input_from_timestamptz_context', rust.ident('value'), rust.string('UTC')),
     ]) {
-      const selected = assembleCheckRust({ source, callables: [] })
+      const selected = assembleCheckRust({ items, callables: [] })
       const files = selected.modules.find((m) => m.name === 'pg_catalog')!.files
       expect(files.some((f) => f.path.endsWith('/timezone_named.rs'))).toBe(true)
       expect(files.some((f) => f.path.endsWith('/timezone_tables.rs'))).toBe(true)
@@ -100,7 +127,7 @@ describe('CHECK operation source dependencies', () => {
     for (const file of timezoneFiles) {
       const name = /pub fn (sql__[a-z0-9_]+)\(/u.exec(file.source)?.[1]
       if (!name) continue
-      const assembled = assembleCheckRust({ source: '', callables: [name] })
+      const assembled = assembleCheckRust({ items: [], callables: [name] })
       expect(assembled.modules.find((module) => module.name === 'pg_catalog')?.files).toEqual(
         source.modules[2]!.files.filter(
           (file) =>
@@ -113,7 +140,7 @@ describe('CHECK operation source dependencies', () => {
   })
 
   it('omits the timezone group when no requested callable depends on it', () => {
-    const assembled = assembleCheckRust({ source: '', callables: [] })
+    const assembled = assembleCheckRust({ items: [], callables: [] })
     expect(assembled.modules.find((module) => module.name === 'pg_catalog')?.files).toEqual(
       fixture().modules[2]!.files.filter(
         (file) =>
@@ -125,8 +152,9 @@ describe('CHECK operation source dependencies', () => {
     )
   })
   it('retains timezone sources only for a selected timezone formatting helper', () => {
+    const accepting = ['state', 'value', 'original'].map((name) => rust.ident(name))
     const timezone = assembleCheckRust({
-      source: 'format_accept_timezone(state, value, original, 0, "UTC")',
+      items: calling('format_accept_timezone', ...accepting, rust.number(0), rust.string('UTC')),
       callables: [],
     })
     expect(
@@ -135,7 +163,7 @@ describe('CHECK operation source dependencies', () => {
         .files.some((file) => file.path.includes('/timezone')),
     ).toBe(true)
     const scalar = assembleCheckRust({
-      source: 'format_accept_typed(state, value, original, 20, 0)',
+      items: calling('format_accept_typed', ...accepting, rust.number(20), rust.number(0)),
       callables: [],
     })
     expect(
@@ -144,6 +172,42 @@ describe('CHECK operation source dependencies', () => {
         .files.some((file) => file.path.includes('/timezone')),
     ).toBe(false)
   })
+  it('finds a timezone call wherever it sits in the tree', () => {
+    const call = rust.call(rust.ident('timestamptz_output_context'), rust.ident('value'))
+    const nested: RustItem[] = [
+      {
+        kind: 'fn',
+        name: 'evaluate_check',
+        parameters: [],
+        body: [
+          rust.let('flag', rust.bool(true)),
+          rust.if(rust.ident('flag'), [
+            rust.let('rendered', rust.method(rust.ident('values'), 'map', call)),
+          ]),
+        ],
+      },
+    ]
+    // A function passed by name rather than called needs its source all the same.
+    const passed = calling('apply', rust.ident('jsonb_input_from_timestamptz_context'))
+    for (const items of [nested, passed])
+      expect(
+        assembleCheckRust({ items, callables: [] })
+          .modules.find((module) => module.name === 'pg_catalog')!
+          .files.some((file) => file.path.endsWith('/timezone_output.rs')),
+      ).toBe(true)
+  })
+  it('keeps timezone sources for written evaluators exactly as their writer states', () => {
+    const timezoneFiles = (callsTimezone: boolean) =>
+      assembleWrittenCheckRust({
+        source: 'pub fn evaluate_check() {}',
+        callsTimezone,
+        callables: [],
+      })
+        .modules.find((module) => module.name === 'pg_catalog')!
+        .files.filter((file) => file.path.includes('/timezone'))
+    expect(timezoneFiles(true).length).toBeGreaterThan(0)
+    expect(timezoneFiles(false)).toEqual([])
+  })
 
   it('retains shared Unicode tables and helpers only for a Unicode catalog callable', () => {
     const original = fixture()
@@ -151,7 +215,7 @@ describe('CHECK operation source dependencies', () => {
       file.path.endsWith('/text_unicode.rs'),
     )!
     const name = /pub fn (sql__[a-z0-9_]+)\(/u.exec(operation.source)![1]!
-    const selected = assembleCheckRust({ source: '', callables: [name] })
+    const selected = assembleCheckRust({ items: [], callables: [name] })
     expect(selected.modules.find((module) => module.name === 'checkruntime')).toEqual(
       original.modules[0],
     )
@@ -160,7 +224,7 @@ describe('CHECK operation source dependencies', () => {
         .find((module) => module.name === 'pg_catalog')!
         .files.map((file) => file.path),
     ).toEqual(['operations/pg_catalog/integer.rs', 'operations/pg_catalog/text_unicode.rs'])
-    const unrelated = assembleCheckRust({ source: '', callables: [] })
+    const unrelated = assembleCheckRust({ items: [], callables: [] })
     expect(
       unrelated.modules
         .find((module) => module.name === 'checkruntime')!
@@ -171,7 +235,7 @@ describe('CHECK operation source dependencies', () => {
     const source = fixture()
     for (const file of source.modules[2]!.files.filter((file) => file.path.includes('/regex'))) {
       const name = /pub fn (sql__[a-z0-9_]+)\(/u.exec(file.source)![1]!
-      const assembled = assembleCheckRust({ source: '', callables: [name] })
+      const assembled = assembleCheckRust({ items: [], callables: [name] })
       expect(assembled.modules.find((module) => module.name === 'regex_engine')).toEqual(
         source.modules[1],
       )
@@ -183,14 +247,14 @@ describe('CHECK operation source dependencies', () => {
     }
   })
   it('retains regex support for legacy evaluator expressions and omits it otherwise', () => {
-    const legacy = assembleCheckRust({ source: '', callables: [], requiresRegex: true })
+    const legacy = assembleCheckRust({ items: [], callables: [], requiresRegex: true })
     expect(legacy.modules.find((module) => module.name === 'regex_engine')).toBeDefined()
     expect(
       legacy.modules
         .find((module) => module.name === 'pg_catalog')!
         .files.some((file) => file.path.endsWith('/jsonpath_input.rs')),
     ).toBe(true)
-    const scalar = assembleCheckRust({ source: '', callables: [] })
+    const scalar = assembleCheckRust({ items: [], callables: [] })
     expect(scalar.modules.find((module) => module.name === 'regex_engine')).toBeUndefined()
     expect(scalar.modules.find((module) => module.name === 'pg_catalog')!.dependencies).toEqual([
       'checkruntime',

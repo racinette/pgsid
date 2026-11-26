@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -115,8 +115,9 @@ it('preserves strict state precedence for all multirange predicates and retains 
     })
     names.push(name)
     const evaluatorSource = entries.join('\n'),
-      source = assembleCheckRust({
+      source = assembleWrittenCheckRust({
         source: evaluatorSource,
+        callsTimezone: false,
         callables: multirangeComparisonCallables.map((c) => c.rustName),
       })
     source.modules

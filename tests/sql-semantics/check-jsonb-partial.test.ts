@@ -8,7 +8,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -270,7 +270,11 @@ it('retains nonnull JSONB builders through owned carriers without hiding convers
     const group = {
       checks: groups.flatMap((g) => g.checks),
       evaluatorSource,
-      source: assembleCheckRust({ source: evaluatorSource, callables }),
+      source: assembleWrittenCheckRust({
+        source: evaluatorSource,
+        callsTimezone: groups.some((g) => g.callsTimezone),
+        callables,
+      }),
       requiresRegex: false,
     }
     await mkdir(packet, { recursive: true })
@@ -451,8 +455,9 @@ pub fn ${helpers[10]}(maximum:Int8Value)->CheckOutcome {
         `pub fn ${entry}(maximum:Int8Value)->CheckOutcome { ${helpers[index]}(maximum) }`,
     )
     .join('\n')
-  const source = assembleCheckRust({
+  const source = assembleWrittenCheckRust({
     source: evaluatorSource,
+    callsTimezone: false,
     callables: [
       'sql__pg_catalog__jsonb_build_array__gfm5',
       'sql__pg_catalog__jsonb_concat__j7e0',

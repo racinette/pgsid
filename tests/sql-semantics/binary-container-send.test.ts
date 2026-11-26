@@ -16,6 +16,7 @@ import {
 import {
   checkRustEntryName,
   checkRustValueEntryName,
+  checkRustValueEntryNames,
 } from '../../src/codegen/shared/check-rust-names.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
 
@@ -97,7 +98,7 @@ it('writes array and record bytes the server writes, element and field types inc
     return { oid }
   }
   const { bind } = valueBinding()
-  const entries: { expression: never; type: string; entryName: string }[] = []
+  const entries: Parameters<typeof prepareCheckRustValueGroup>[0][number][] = []
   const expected: string[] = []
   for (const [index, sql] of values.entries()) {
     const typed = await pg.query<{ oid: number; category: string }>(
@@ -125,7 +126,7 @@ it('writes array and record bytes the server writes, element and field types inc
         expression: { ...call, call: { ...call.call, binaryTypes: await named(oid) } },
       } as never,
       type: 'pg_catalog.bytea',
-      entryName: checkRustValueEntryName('sent', String(index)),
+      ...checkRustValueEntryNames('sent', String(index)),
     })
   }
   await pg.close()

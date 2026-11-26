@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -58,8 +58,9 @@ it('interleaves owned multirange member scans with subtype conversion and normal
       constraint: 'ownership',
     })
     const snapshotSource = `pub fn ${snapshotEntry}(input:TextValue)->CheckOutcome {let result=multirange_plan_snapshot(input);check_from_bool(result)}`
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource + '\n' + snapshotSource,
+      callsTimezone: false,
       callables: [],
     })
     source.modules

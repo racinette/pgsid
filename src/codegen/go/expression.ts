@@ -10,7 +10,7 @@ import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import type { ExpressionFunction } from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
-import { checkRustValueEntryName } from '../shared/check-rust-names.js'
+import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { transpileCheckRustGoFiles } from '../shared/check-rust-transpile.js'
 import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
@@ -219,7 +219,7 @@ export function renderGoExpressionPackage(
     ordered.map((analysis, index) => ({
       expression: bound[index]!.expression,
       type: 'pg_catalog.text',
-      entryName: checkRustValueEntryName('expression', analysis.query.name),
+      ...checkRustValueEntryNames('expression', analysis.query.name),
     })),
     // An expression function returns one answer, so rows whose order SQL leaves open take the
     // evaluator's.

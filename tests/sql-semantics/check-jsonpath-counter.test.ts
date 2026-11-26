@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   type prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
@@ -28,8 +28,9 @@ pub fn ${entries[1]}(identity:Int8Value,expected:Int8Value)->CheckOutcome {let r
 pub fn ${entries[2]}(identity:Int8Value,path:TextValue,expected:TextValue)->CheckOutcome {let result=jsonpath_counter_walk_probe(identity,path,expected);check_from_bool(result)}
 `
   try {
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: ['sql__pg_catalog__jsonb_path_query_array__qidf'],
     })
     expect(source.modules.some((module) => module.name === 'regex_engine')).toBe(true)

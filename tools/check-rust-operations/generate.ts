@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
-import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import { assembleWrittenCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { writeCheckRustSources } from '../check-rust/sources.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 
@@ -550,7 +550,10 @@ const wrappers = fixtures
     return `pub fn ${item.wrapper}(${parameters.join(', ')}) -> ${resultType(item.shape)} {\n    ${item.rustName}(${arguments_.join(', ')})\n}`
   })
   .join('\n\n')
-writeCheckRustSources(rustOutput, assembleCheckRust({ source: wrappers, callables: names }))
+writeCheckRustSources(
+  rustOutput,
+  assembleWrittenCheckRust({ source: wrappers, callsTimezone: false, callables: names }),
+)
 writeFileSync(fixtureOutput, JSON.stringify(fixtures, null, 2) + '\n')
 
 const rustString = (input: string): string => {

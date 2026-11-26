@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assembleCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import { assembleWrittenCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import { captureRegexCharacterProfile } from '../../tools/check-rust/regex-profile.js'
 import {
@@ -38,8 +38,9 @@ it('matches captured Unicode regex properties, directional cases, ranges, bounda
 }`,
       )
       .join('\n')
-    const source = assembleCheckRust({
+    const source = assembleWrittenCheckRust({
       source: evaluatorSource,
+      callsTimezone: false,
       callables: [],
       requiresRegex: true,
     })

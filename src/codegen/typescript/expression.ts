@@ -7,7 +7,7 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
-import { checkRustValueEntryName } from '../shared/check-rust-names.js'
+import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
@@ -89,7 +89,7 @@ export function renderTypescriptExpressionArtifacts(
       {
         expression: bound.expression,
         type: 'pg_catalog.text',
-        entryName: checkRustValueEntryName('expression', analysis.query.name),
+        ...checkRustValueEntryNames('expression', analysis.query.name),
       },
     ],
     // An expression function returns one answer, so rows whose order SQL leaves open take the

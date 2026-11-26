@@ -16,7 +16,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import {
-  assembleCheckRust,
+  assembleWrittenCheckRust,
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
@@ -166,7 +166,11 @@ it('preserves stored timestamps across scalar and container consumers with nativ
       group = {
         checks: groups.flatMap((g) => g.checks),
         evaluatorSource,
-        source: assembleCheckRust({ source: evaluatorSource, callables }),
+        source: assembleWrittenCheckRust({
+          source: evaluatorSource,
+          callsTimezone: groups.some((g) => g.callsTimezone),
+          callables,
+        }),
         requiresRegex: false,
       },
       samples = (
