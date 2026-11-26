@@ -21,7 +21,7 @@ import {
 // Expression trees reduced to what both sides can state: node kinds, the operators and functions
 // they call by catalog identity, result types where the bound tree has them, constants with their
 // nullness and, for booleans, integers and text, their values, and columns by name. Type
-// modifiers and collations are left out, since the bound tree carries neither.
+// modifiers and collations are left out.
 export type Shape =
   | {
       readonly k: 'const'

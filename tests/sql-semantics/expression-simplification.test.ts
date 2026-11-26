@@ -2,6 +2,8 @@ import { PGlite } from '@electric-sql/pglite'
 import { loadModule, parseSync } from 'libpg-query'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { DomainInfo } from '../../src/catalog/types.js'
+import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { bindCatalogValue, type CheckColumn } from '../../src/sql-semantics/catalog-check-binder.js'
 import {
   simplifiedByOrigin,
@@ -91,14 +93,76 @@ const handWritten: readonly string[] = [
   'SELECT a FROM t ORDER BY CASE WHEN c THEN 1 ELSE 1 END',
   'SELECT a FROM t ORDER BY a > 1 OR true, a',
   "SELECT a FROM t ORDER BY b || 'x'",
+  // COLLATE: on a column, on a literal, on an expression, nested, and under a coercion.
+  'SELECT b COLLATE "default" FROM t',
+  'SELECT bc COLLATE "C" FROM tm',
+  'SELECT bc COLLATE "POSIX" FROM tm',
+  'SELECT \'x\'::text COLLATE "C"',
+  'SELECT (\'x\' COLLATE "C") || b FROM t',
+  'SELECT (b || \'x\') COLLATE "C" FROM t',
+  'SELECT (b COLLATE "C") COLLATE "POSIX" FROM t',
+  'SELECT (b COLLATE "C") || \'x\' FROM t',
+  'SELECT lower(b COLLATE "C") FROM t',
+  'SELECT (b COLLATE "C")::varchar FROM t',
+  'SELECT (b COLLATE "C")::int FROM t',
+  'SELECT b COLLATE "C" IS NULL FROM t',
+  // Untyped literals passed to "any" and to polymorphic parameters.
+  "SELECT concat('a', 1, NULL)",
+  "SELECT format('%s-%s', 'a', b) FROM t",
+  "SELECT num_nulls(NULL, 'a', a) FROM t",
+  "SELECT array_append(d, '7') FROM t",
+  // Casts to a type with and without a modifier, to the operand's own type and through relabels.
+  'SELECT v::varchar FROM tm',
+  'SELECT v::varchar(5) FROM tm',
+  'SELECT v::varchar(3) FROM tm',
+  'SELECT v::text FROM tm',
+  'SELECT v::varchar::text FROM tm',
+  'SELECT b::text FROM t',
+  'SELECT b::varchar::text::varchar FROM t',
+  'SELECT a::varchar FROM t',
+  'SELECT n::numeric FROM tm',
+  'SELECT n::numeric(10,2) FROM tm',
+  'SELECT n::numeric(12,2) FROM tm',
+  'SELECT a::numeric(10,2) FROM t',
+  'SELECT ch::bpchar FROM tm',
+  'SELECT ch::char(3) FROM tm',
+  'SELECT ch::char(5) FROM tm',
+  'SELECT ts::timestamp FROM tm',
+  'SELECT ts::timestamp(2) FROM tm',
+  'SELECT ts::timestamp(4) FROM tm',
+  'SELECT bt::bit(4) FROM tm',
+  'SELECT bt::bit(2) FROM tm',
+  'SELECT bt::varbit FROM tm',
+  // A literal the parser reads itself against a cast through text at run time.
+  "SELECT '1.5'::float8",
+  "SELECT ('1.5'::text)::float8",
+  'SELECT b::float8 FROM t',
+  'SELECT v::float8 FROM tm',
+  "SELECT 'abc'::bytea",
+  'SELECT b::bytea FROM t',
+  "SELECT '101'::bit(3)",
+  'SELECT b::varbit FROM t',
+  'SELECT b::date FROM t',
+  // Domains over domains, with and without constraints.
+  'SELECT a::dfree2 FROM t',
+  'SELECT a::dpos2 FROM t',
+  'SELECT 1::dfree2',
+  'SELECT (a + 1)::dfree FROM t',
+  'SELECT (a::dfree) IS NULL FROM t',
 ]
 
-const tableColumns: readonly CheckColumn[] = [
-  { name: 'a', typeName: 'integer', collationIsC: false },
-  { name: 'b', typeName: 'text', collationIsC: false },
-  { name: 'c', typeName: 'boolean', collationIsC: false },
-  { name: 'd', typeName: 'integer[]', collationIsC: false },
-]
+// Relations and domains for statements the corpus does not reach.
+const extraSetup = `
+CREATE TABLE tm (v varchar(5), n numeric(10,2), ch char(3), ts timestamp(2), bt bit(4),
+  bc text COLLATE "C");
+CREATE DOMAIN dfree2 AS dfree;
+CREATE DOMAIN dpos2 AS dpos;
+`
+
+// The relations statements may read, with their columns and the domains as the catalog has them.
+const boundRelations = ['t', 'tm']
+let relationColumns: ReadonlyMap<string, readonly CheckColumn[]>
+let domains: readonly DomainInfo[]
 
 type Category = 'claimed' | 'value-not-computed' | 'cant-tell' | 'not-bindable' | 'planning-failed'
 
@@ -119,6 +183,14 @@ beforeAll(async () => {
   await loadModule()
   pg = await PGlite.create()
   await pg.exec(corpus.setup)
+  await pg.exec(extraSetup)
+  const catalog = await snapshotCatalog(pg)
+  relationColumns = new Map(
+    catalog.tables
+      .filter((table) => table.schema === 'public' && boundRelations.includes(table.name))
+      .map((table) => [table.name, table.columns]),
+  )
+  domains = catalog.domains
   const rows = await pg.query<{
     schema: string
     name: string
@@ -158,8 +230,8 @@ const allowedSelectKeys = new Set([
   'op',
 ])
 
-// The statements bound here: one SELECT over table t or over nothing, without grouping, windows,
-// DISTINCT or set operations.
+// The statements bound here: one SELECT over one of the bound relations or over nothing, without
+// grouping, windows, DISTINCT or set operations.
 function boundColumns(select: Raw): readonly CheckColumn[] | null {
   for (const [key, value] of Object.entries(select)) {
     if (allowedSelectKeys.has(key)) continue
@@ -171,11 +243,12 @@ function boundColumns(select: Raw): readonly CheckColumn[] | null {
   if (from === undefined) return []
   if (from.length !== 1) return null
   const range = from[0]!['RangeVar'] as Raw | undefined
-  return range?.['relname'] === 't' && range['schemaname'] === undefined ? tableColumns : null
+  if (range === undefined || range['schemaname'] !== undefined) return null
+  return relationColumns.get(String(range['relname'])) ?? null
 }
 
 function bind(node: unknown, columns: readonly CheckColumn[]): IrNode | null {
-  const bound = bindCatalogValue(node, columns).expression
+  const bound = bindCatalogValue(node, columns, { domains }, { parseFacts: true }).expression
   return bound.kind === 'uncertain' ? null : bound
 }
 
@@ -281,25 +354,11 @@ const statements: readonly { readonly sql: string; readonly params?: readonly un
   ...handWritten.map((sql) => ({ sql })),
 ]
 
-// Claims that differ from the plan because the bound tree states something PostgreSQL's parser
-// does not: an untyped literal passed to a parameter of type "any" stays of unknown type there,
-// and COLLATE leaves no node in the bound tree.
-const knownDivergences: Readonly<Record<string, readonly string[]>> = {
-  "SELECT concat_ws(',', 'a', 'b') target 1": [
-    '$.1: type pg_catalog.text vs pg_catalog.unknown',
-    '$.2: type pg_catalog.text vs pg_catalog.unknown',
-  ],
-  'SELECT b COLLATE "C" FROM t target 1': ['$: var vs relabel'],
-}
-
 describe('against the planner', () => {
   it.each(statements)('$sql', async ({ sql, params }) => {
     const outcomes = await examine(sql, params)
     results.push(...outcomes)
-    for (const outcome of outcomes) {
-      const key = `${sql} ${outcome.unit}`
-      expect(outcome.mismatches, key).toEqual(knownDivergences[key] ?? [])
-    }
+    for (const outcome of outcomes) expect(outcome.mismatches, outcome.unit).toEqual([])
   })
 
   it('covers what it covers', () => {
@@ -317,15 +376,58 @@ describe('against the planner', () => {
     }
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 230,
-      claimed: 143,
-      valueNotComputed: 22,
-      cantTell: 17,
-      notBindable: 46,
+      statements: 281,
+      claimed: 193,
+      valueNotComputed: 24,
+      cantTell: 21,
+      notBindable: 41,
       planningFailed: 9,
-      innerHoles: 17,
-      innerPending: 35,
+      innerHoles: 21,
+      innerPending: 37,
     })
+  })
+})
+
+const parseFactKeys = new Set(['facts', 'parsed', 'untyped', 'omitted'])
+
+function withoutParseFacts(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutParseFacts)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !parseFactKeys.has(key))
+      .map(([key, item]) => [key, withoutParseFacts(item)]),
+  )
+}
+
+describe('parse facts', () => {
+  it('claims nothing for a COLLATE the parser rejects', () => {
+    const result = simplifyExpression(bound('a COLLATE "C"'), facts)
+    if (result.outcome !== 'simplified') throw new Error(result.outcome)
+    expect(result.tree).toMatchObject({ kind: 'unknown', reason: 'typmod-or-collation' })
+  })
+
+  it.each(statements)('only add to the tree bound without them: $sql', ({ sql, params }) => {
+    const select = (parseSync(sql) as { stmts: { stmt: Raw }[] }).stmts[0]!.stmt[
+      'SelectStmt'
+    ] as Raw
+    const columns = params === undefined ? boundColumns(select) : null
+    if (columns === null) return
+    const roots = [
+      ...((select['targetList'] as Raw[] | undefined) ?? []).map(
+        (target) => (target['ResTarget'] as Raw)['val'],
+      ),
+      ...((select['sortClause'] as Raw[] | undefined) ?? []).map(
+        (item) => (item['SortBy'] as Raw)['node'],
+      ),
+      ...['whereClause', 'limitCount', 'limitOffset'].flatMap((key) =>
+        select[key] === undefined ? [] : [select[key]],
+      ),
+    ]
+    for (const root of roots)
+      expect(
+        withoutParseFacts(bindCatalogValue(root, columns, { domains }, { parseFacts: true })),
+      ).toEqual(bindCatalogValue(root, columns, { domains }))
   })
 })
 
@@ -334,7 +436,7 @@ function bound(expression: string): IrNode {
     'SelectStmt'
   ] as Raw
   const target = ((select['targetList'] as Raw[])[0]!['ResTarget'] as Raw)['val']
-  const ir = bind(target, tableColumns)
+  const ir = bind(target, relationColumns.get('t')!)
   if (ir === null) throw new Error(`${expression} did not bind`)
   return ir
 }
@@ -421,7 +523,11 @@ describe('with an engine', () => {
   })
 
   it('records a failure behind a node it cannot tell without claiming it', () => {
-    const result = simplifyExpression(bound("(b::text = 'x') OR (1 / 0 = 1)"), facts, arithmetic)
+    const result = simplifyExpression(
+      bound("(b::varchar(3) = 'x') OR (1 / 0 = 1)"),
+      facts,
+      arithmetic,
+    )
     if (result.outcome !== 'simplified') throw new Error(result.outcome)
     expect(result.tree.kind).toBe('unknown')
     expect(

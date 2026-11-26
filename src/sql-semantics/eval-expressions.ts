@@ -16,7 +16,55 @@ import type {
 import type { EvalBoolExpression } from './check-expressions.js'
 import type { RangeCallInfo } from '../catalog/types.js'
 
-export type EvalExpression =
+// Facts of PostgreSQL's parse tree that evaluation does not read, recorded only when the binder is
+// asked for them.
+
+// The collation parse analysis assigns to a node.
+export type CollationFact =
+  // InvalidOid: the type has no collation, or implicit collations conflict.
+  | { readonly form: 'none' }
+  // The collation of that name, schema first where one is written.
+  | { readonly form: 'named'; readonly names: readonly string[] }
+  // A collation the catalog gives by OID.
+  | { readonly form: 'oid'; readonly oid: number }
+  // A column's collation, of which the catalog says nothing more.
+  | { readonly form: 'column'; readonly column: string }
+
+// A node's type modifier and collation, as exprTypmod and exprCollation report them.
+export type ModifierFacts = { readonly typmod: number; readonly collation: CollationFact }
+
+// A node of the parse tree directly above a bound node, which the bound tree leaves out because
+// evaluation reads the same value without it.
+export type OmittedNode =
+  // A CollateExpr.
+  | { readonly form: 'collate'; readonly collation: CollationFact }
+  // A RelabelType to the node's own type that changes only the type modifier.
+  | { readonly form: 'relabel'; readonly typmod: number; readonly collation: CollationFact }
+  // A CoerceToDomain to a domain that has no constraints, named as a domain element type.
+  | { readonly form: 'domain'; readonly domain: string }
+  // Whatever the parser builds here, or the error it raises, which the binder does not tell.
+  | { readonly form: 'unknown' }
+
+// What the parser built where the bound tree has a cast or a length coercion.
+export type CastForm =
+  // Nothing: the operand is the parser's node.
+  | { readonly form: 'none' }
+  | { readonly form: 'relabel'; readonly typmod: number; readonly collation: CollationFact }
+  // A FuncExpr in cast form that coerces to this type modifier.
+  | { readonly form: 'length'; readonly typmod: number }
+  // One of these, depending on a fact the binder does not have.
+  | { readonly form: 'unknown' }
+
+// Whether the parser computed a text input's value itself, which it does for an untyped literal,
+// or left a CoerceViaIO to run.
+export type InputForm = 'constant' | 'coerce-via-io'
+
+// The omitted nodes above a bound node, innermost first.
+export type ParseFacts = { readonly omitted?: readonly OmittedNode[] }
+
+export type EvalExpression = EvalNode & ParseFacts
+
+type EvalNode =
   | {
       kind: 'range-constant'
       type: RangeType
@@ -84,8 +132,20 @@ export type EvalExpression =
       expanded: boolean
     }
   | { kind: 'check'; type: 'pg_catalog.bool'; expression: EvalBoolExpression }
-  | { kind: 'input'; type: ScalarType; name: string; enum?: EnumDefinition }
-  | { kind: 'certain'; expression: SqlExpression }
+  | {
+      kind: 'input'
+      type: ScalarType
+      name: string
+      enum?: EnumDefinition
+      // A table column's, where the catalog gives them.
+      facts?: ModifierFacts
+    }
+  | {
+      kind: 'certain'
+      expression: SqlExpression
+      // A literal the parser leaves of type unknown, passed to a parameter of type "any".
+      untyped?: true
+    }
   | { kind: 'uncertain'; type: string; preparation?: 'constant'; reason?: 'context' }
   | {
       kind: 'domain-cast'
@@ -290,6 +350,7 @@ export type EvalExpression =
       kind: 'text-to-float'
       type: 'pg_catalog.float4' | 'pg_catalog.float8'
       operand: EvalExpression
+      parsed?: InputForm
     }
   | {
       kind: 'text-to-integer'
@@ -360,7 +421,7 @@ export type EvalExpression =
   | { kind: 'text-to-circle'; type: 'pg_catalog.circle'; operand: EvalExpression }
   | { kind: 'text-to-box'; type: 'pg_catalog.box'; operand: EvalExpression }
   | { kind: 'text-to-uuid'; type: 'pg_catalog.uuid'; operand: EvalExpression }
-  | { kind: 'text-to-bytea'; type: 'pg_catalog.bytea'; operand: EvalExpression }
+  | { kind: 'text-to-bytea'; type: 'pg_catalog.bytea'; operand: EvalExpression; parsed?: InputForm }
   | { kind: 'uuid-to-text'; type: 'pg_catalog.text'; operand: EvalExpression }
   | { kind: 'bit-to-text'; type: 'pg_catalog.text'; operand: EvalExpression }
   | {
@@ -368,6 +429,7 @@ export type EvalExpression =
       type: 'pg_catalog."bit"' | 'pg_catalog.varbit'
       inputModifier?: number
       operand: EvalExpression
+      parsed?: InputForm
     }
   | {
       kind: 'text-to-clock'
@@ -382,9 +444,19 @@ export type EvalExpression =
     }
   | { kind: 'interval-literal'; type: 'pg_catalog."interval"'; value: string; modifier: number }
   | { kind: 'clock-to-text'; type: 'pg_catalog.text'; operand: EvalExpression }
-  | { kind: 'text-to-date'; type: 'pg_catalog.date'; operand: EvalExpression }
-  | { kind: 'text-to-timestamp'; type: 'pg_catalog."timestamp"'; operand: EvalExpression }
-  | { kind: 'text-to-timestamptz'; type: 'pg_catalog.timestamptz'; operand: EvalExpression }
+  | { kind: 'text-to-date'; type: 'pg_catalog.date'; operand: EvalExpression; parsed?: InputForm }
+  | {
+      kind: 'text-to-timestamp'
+      type: 'pg_catalog."timestamp"'
+      operand: EvalExpression
+      parsed?: InputForm
+    }
+  | {
+      kind: 'text-to-timestamptz'
+      type: 'pg_catalog.timestamptz'
+      operand: EvalExpression
+      parsed?: InputForm
+    }
   | {
       kind: 'case'
       type: ScalarType
@@ -413,6 +485,9 @@ export type EvalExpression =
       operands: readonly EvalExpression[]
       inputConversion?: EvalExpression
       strictNull?: true
+      parsed?: CastForm
+      // A call the parser built as written, as a function or an operator.
+      facts?: ModifierFacts
     }
 
 // The rows of a table-free query. Each source row's values are bound to the column inputs, in

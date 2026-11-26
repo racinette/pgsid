@@ -1,7 +1,21 @@
 import type { EvalBoolExpression } from './check-expressions.js'
-import type { EvalExpression } from './eval-expressions.js'
-import type { SqlCallableExpression, SqlExpression } from './expressions.js'
+import type {
+  CollationFact,
+  EvalExpression,
+  ModifierFacts,
+  OmittedNode,
+} from './eval-expressions.js'
 import {
+  domainElementDefinition,
+  domainElementType,
+  type DomainElementType,
+  type ScalarType,
+  type SqlCallableExpression,
+  type SqlExpression,
+} from './expressions.js'
+import { typeCollation } from './catalog-check-binder.js'
+import {
+  builtinCast,
   builtinMetadata,
   builtinSqlFunction,
   builtinTypeIO,
@@ -45,7 +59,8 @@ export type UnknownReason =
   | 'unported-node'
   // A bound form that stands for something other than the node PostgreSQL's parser builds.
   | 'binder-form'
-  // The bound tree does not carry a type modifier or collation the decision reads.
+  // The bound tree does not record a type modifier, a collation or a node of the parser's that
+  // the decision reads.
   | 'typmod-or-collation'
   // A catalog fact the decision reads is not available.
   | 'catalog-fact'
@@ -64,6 +79,7 @@ export type Simplified =
       readonly kind: 'var'
       readonly type: string | null
       readonly name: string
+      readonly facts?: ModifierFacts
       readonly origins: Origins
     }
   // A value the subquery of an ANY or ALL sublink supplies to its comparison.
@@ -79,18 +95,22 @@ export type Simplified =
       readonly kind: 'call'
       readonly type: string
       readonly call: SqlCallableExpression & { readonly signature: string }
+      readonly facts?: ModifierFacts
       readonly operands: readonly Simplified[]
       readonly origins: Origins
     }
+  // Type modifier and collation are given where known.
   | {
       readonly kind: 'relabel'
       readonly type: string
+      readonly facts?: ModifierFacts
       readonly operand: Simplified
       readonly origins: Origins
     }
   | {
       readonly kind: 'coerce-io'
       readonly type: string
+      readonly facts?: ModifierFacts
       readonly operand: Simplified
       readonly origins: Origins
     }
@@ -393,15 +413,19 @@ function withOrigins(node: Simplified, more: Origins): Simplified {
   return { ...node, origins: [...more, ...node.origins] } as Simplified
 }
 
+// type_is_rowtype: a composite or record type, or a domain over a composite.
 function isRowType(type: string | null): boolean | null {
-  if (type === null || type.startsWith('domain:')) return null
+  if (type === null) return null
+  const domain = domainElementDefinition(type)
+  if (domain) return isRowType(domain.base)
+  if (type.startsWith('domain:')) return null
   return type.startsWith('composite:') || type.startsWith('anonymous-record:')
 }
 
 function irType(node: IrNode): string | null {
   switch (node.kind) {
     case 'certain':
-      return node.expression.type
+      return 'untyped' in node && node.untyped ? 'pg_catalog.unknown' : node.expression.type
     case 'call':
       return node.call.type
     case 'check':
@@ -444,8 +468,35 @@ function negatorOf(signature: string): string | null | undefined {
   }
 }
 
+// Whether two collations are the same catalog row. A collation is known by one name, so two
+// different names are two rows; anything less than that is not told.
+function sameCollation(left: CollationFact, right: CollationFact): boolean | null {
+  if (left.form === 'none' || right.form === 'none') return left.form === right.form
+  if (left.form === 'named' && right.form === 'named') {
+    if (
+      left.names.length === right.names.length &&
+      left.names.every((n, i) => n === right.names[i])
+    )
+      return true
+    return left.names.at(-1) === right.names.at(-1) ? null : false
+  }
+  if (left.form === 'oid' && right.form === 'oid') return left.oid === right.oid
+  if (left.form === 'column' && right.form === 'column' && left.column === right.column) return true
+  return null
+}
+
+// The IR type the parser's node has where the bound tree has a cast the parser did not build.
+function parsedType(node: IrNode): string | null {
+  return node.kind === 'call' && node.parsed?.form === 'none'
+    ? parsedType(node.operands[0]!)
+    : irType(node)
+}
+
 class Simplifier {
   private caseValue: SimplifiedConstant | null = null
+  // Bound nodes whose COLLATE stands where the bound tree has it: where the parser coerced the
+  // collated expression, it moved the COLLATE above the coercion or dropped it.
+  private readonly collateInPlace = new Set<IrNode>()
   private reached: 'certain' | 'maybe' = 'certain'
   private readonly params = new Set<string>()
   readonly evaluations: Evaluation[] = []
@@ -522,10 +573,59 @@ class Simplifier {
     }
   }
 
+  // Reads a COLLATE on the node as standing where the bound tree has it.
+  inPlace(node: IrNode): IrNode {
+    this.collateInPlace.add(node)
+    return node
+  }
+
+  // The operand of a node that is no coercion of the parser's or a RelabelType, which the pass
+  // collapses whichever side of it a COLLATE stands: in place where the node itself is.
+  private passThrough(node: IrNode, operand: IrNode): IrNode {
+    return this.collateInPlace.has(node) ? this.inPlace(operand) : operand
+  }
+
+  // The node, then the nodes of the parse tree the bound tree leaves out above it.
   simplify(node: IrNode): Simplified {
+    const omitted = 'omitted' in node ? (node.omitted ?? []) : []
+    if (omitted.some((above) => above.form === 'collate') && !this.collateInPlace.has(node))
+      return this.unknown(irType(node), 'binder-form', 'a COLLATE under a coercion', [node])
+    return omitted.reduce(
+      (result, above) => this.omittedNode(above, result, node),
+      this.simplifyNode(node),
+    )
+  }
+
+  // A CollateExpr and a RelabelType become a RelabelType or nothing, and a CoerceToDomain to a
+  // domain without constraints a RelabelType, as the pass applies them.
+  private omittedNode(above: OmittedNode, operand: Simplified, node: IrNode): Simplified {
+    switch (above.form) {
+      case 'collate':
+        return this.applyRelabel(
+          operand,
+          operand.type,
+          this.modifiers(operand)?.typmod ?? null,
+          above.collation,
+          [node],
+        )
+      case 'relabel':
+        return this.applyRelabel(operand, operand.type, above.typmod, above.collation, [node])
+      case 'domain':
+        return this.applyRelabel(operand, above.domain, -1, null, [node])
+      case 'unknown':
+        return this.unknown(
+          operand.type,
+          'typmod-or-collation',
+          'whether the parser built a node above this one',
+          [node],
+        )
+    }
+  }
+
+  private simplifyNode(node: IrNode): Simplified {
     switch (node.kind) {
       case 'eval-scalar':
-        return withOrigins(this.simplify(node.expression), [node])
+        return withOrigins(this.simplify(this.inPlace(node.expression)), [node])
       case 'check':
         return withOrigins(this.simplify(node.expression), [node])
       case 'certain':
@@ -535,7 +635,13 @@ class Simplifier {
       case 'input':
         return this.params.has(node.name)
           ? { kind: 'param', type: node.type, name: node.name, origins: [node] }
-          : { kind: 'var', type: node.type, name: node.name, origins: [node] }
+          : {
+              kind: 'var',
+              type: node.type,
+              name: node.name,
+              ...(node.facts ? { facts: node.facts } : {}),
+              origins: [node],
+            }
       case 'input-null-test':
         // Bound only for a column known not to be a composite, so the test reads it as a scalar.
         return this.nullTest(node, node.negated, false, () => ({
@@ -574,7 +680,7 @@ class Simplifier {
           node,
           node.negated,
           node.datum ? false : isRowType(irType(node.operand)),
-          () => this.simplify(node.operand),
+          () => this.simplify(this.inPlace(node.operand)),
         )
       case 'coalesce':
         return this.coalesce(node)
@@ -663,6 +769,21 @@ class Simplifier {
       case 'text-to-enum':
         if (node.literal) return this.literalCoercion(node)
         return this.unknown(node.type, 'unported-node', node.kind, [node])
+      case 'text-to-float':
+      case 'text-to-bytea':
+      case 'text-to-bit':
+      case 'text-to-date':
+      case 'text-to-timestamp':
+      case 'text-to-timestamptz':
+        if (node.parsed === 'constant') return this.literalCoercion(node)
+        if (node.parsed === 'coerce-via-io')
+          return this.coerceViaIo(
+            node,
+            node.operand,
+            builtinTypeIO(parsedType(node.operand) ?? '')?.output ?? null,
+            node.type,
+          )
+        return this.unknown(node.type, 'unported-node', node.kind, [node])
       case 'array-text-literal':
       case 'interval-literal':
         return {
@@ -682,7 +803,7 @@ class Simplifier {
       return this.unknown(expression.type, 'binder-form', `a bound ${expression.kind}`, [node])
     return {
       kind: 'constant',
-      type: expression.type,
+      type: irType(node),
       value: { kind: 'literal', literal: node, isNull: literalNullness(expression) },
       origins: [node],
     }
@@ -715,11 +836,46 @@ class Simplifier {
         [node],
       )
     if (call.signature === null) return this.relabel(node, node.operands[0]!)
+    if (node.parsed?.form === 'none')
+      return withOrigins(this.simplify(this.passThrough(node, node.operands[0]!)), [node])
+    if (node.parsed?.form === 'unknown')
+      return this.unknown(call.type, 'typmod-or-collation', 'whether the parser built this call', [
+        node,
+      ])
+    const signature = call.signature
     return this.routineCall(
       call,
-      call.signature,
-      () => node.operands.map((operand) => this.simplify(operand)),
+      signature,
+      () =>
+        node.operands.map((operand, index) =>
+          this.simplify(
+            node.parsed === undefined && this.readsAsWritten(signature, index, operand)
+              ? this.inPlace(operand)
+              : operand,
+          ),
+        ),
       [node],
+      node.facts,
+    )
+  }
+
+  // Whether the call reads an argument as the parser built it, so that a COLLATE on it stands
+  // where the bound tree has it: the parameter has the argument's type, and the function is not
+  // one a cast between those types names, which the parser would have built from a cast written
+  // around the COLLATE.
+  private readsAsWritten(signature: string, index: number, operand: IrNode): boolean {
+    let metadata
+    try {
+      metadata = builtinMetadata(signature)
+    } catch {
+      return false
+    }
+    const parameter = metadata.args[index]
+    const type = irType(operand)
+    if (parameter === undefined || type === null || parameter !== type) return false
+    return (
+      metadata.kind === 'operator' ||
+      builtinCast(type, metadata.result)?.implementation !== signature
     )
   }
 
@@ -730,6 +886,7 @@ class Simplifier {
     signature: string,
     operands: () => readonly Simplified[],
     origins: Origins,
+    facts?: ModifierFacts,
   ): Simplified {
     const type = call.type
     const routine = routineOf(signature)
@@ -740,6 +897,7 @@ class Simplifier {
       kind: 'call',
       type,
       call: { ...call, signature } as SqlCallableExpression & { readonly signature: string },
+      ...(facts ? { facts } : {}),
       operands: built,
       origins,
     })
@@ -1480,12 +1638,13 @@ class Simplifier {
   }
 
   // A domain cast stays a check unless the domain has no constraints, which the bound node shows
-  // only when it lists one.
+  // only when it lists one. The bound node has the base type; the parser's has the domain.
   private domain(node: Extract<EvalExpression, { kind: 'domain-cast' }>): Simplified {
+    const type = domainElementType(node, node.type as Exclude<ScalarType, DomainElementType>)
     const operand = this.simplify(node.operand)
     if (!node.notNull && node.checks.length === 0)
-      return this.unknown(node.type, 'catalog-fact', 'whether the domain has constraints', [node])
-    return { kind: 'coerce-domain', type: node.type, operand, origins: [node] }
+      return this.unknown(type, 'catalog-fact', 'whether the domain has constraints', [node])
+    return { kind: 'coerce-domain', type, operand, origins: [node] }
   }
 
   // An array cast whose element conversion is a function: folded over a constant array when the
@@ -1576,6 +1735,7 @@ class Simplifier {
     output: string | null,
     type: string,
   ): Simplified {
+    const facts = this.coerceViaIoFacts(parsedType(operandIr), type)
     const input = builtinTypeIO(type)?.input ?? null
     const outputRoutine = output === null ? null : routineOf(output)
     const inputRoutine = input === null ? null : routineOf(input)
@@ -1603,7 +1763,8 @@ class Simplifier {
       [node],
     )
     if (first.kind === 'undecided') return this.unknown(type, first.reason, first.detail, [node])
-    if (first.kind === 'kept') return { kind: 'coerce-io', type, operand, origins: [node] }
+    if (first.kind === 'kept')
+      return { kind: 'coerce-io', type, ...facts, operand, origins: [node] }
     const text = first.node
     const inputArguments: Simplified[] = [
       text,
@@ -1622,31 +1783,106 @@ class Simplifier {
     ])
     if (second.kind === 'undecided') return this.unknown(type, second.reason, second.detail, [node])
     if (second.kind === 'replaced') return second.node
-    return { kind: 'coerce-io', type, operand: text, origins: [node] }
+    return { kind: 'coerce-io', type, ...facts, operand: text, origins: [node] }
   }
 
-  // A binary-compatible cast. Stacked ones collapse to the top one; over a constant the constant
-  // takes the new type; one whose type, modifier and collation equal its operand's disappears.
-  // The bound tree records no modifiers or collations, so a cast to the operand's own type, which
-  // the parser emits only to change the modifier, cannot be told from no node at all.
+  // A CoerceViaIO has no type modifier. Its collation, from an input without one, is its type's;
+  // from a collatable input it is that input's, which is not recorded.
+  private coerceViaIoFacts(input: string | null, type: string): { readonly facts?: ModifierFacts } {
+    const inputCollation = typeCollation(input)
+    const collation = typeCollation(type)
+    return inputCollation?.form === 'none' && collation !== null
+      ? { facts: { typmod: -1, collation } }
+      : {}
+  }
+
+  // A binary-compatible cast, as the parser recorded it: no node, a RelabelType, or one of these
+  // depending on a fact not recorded. Without the record, a cast to the operand's own type cannot
+  // be told from no node, which the parser builds only to change the type modifier.
   private relabel(
     node: Extract<EvalExpression, { kind: 'call' }>,
     operandIr: EvalExpression,
   ): Simplified {
     const type = node.call.type
-    let operand = this.simplify(operandIr)
+    const parsed = node.parsed
+    if (parsed?.form === 'none')
+      return withOrigins(this.simplify(this.passThrough(node, operandIr)), [node])
+    if (parsed !== undefined && parsed.form !== 'relabel')
+      return this.unknown(type, 'typmod-or-collation', 'whether the parser built this cast', [node])
+    const operand = this.simplify(this.passThrough(node, operandIr))
+    if (parsed) return this.applyRelabel(operand, type, parsed.typmod, parsed.collation, [node])
+    let stripped = operand
     const origins: IrNode[] = [node]
-    while (operand.kind === 'relabel') {
-      origins.push(...operand.origins)
-      operand = operand.operand
+    while (stripped.kind === 'relabel') {
+      origins.push(...stripped.origins)
+      stripped = stripped.operand
     }
-    if (operand.kind === 'unknown')
+    if (stripped.kind === 'unknown')
       return this.unknown(type, 'undecided-child', 'the relabelled node', origins)
-    if (operand.kind === 'constant')
-      return { ...operand, type, origins: [...origins, ...operand.origins] }
-    if (operand.type === null || operand.type === type)
+    if (stripped.kind === 'constant')
+      return { ...stripped, type, origins: [...origins, ...stripped.origins] }
+    if (stripped.type === null || stripped.type === type)
       return this.unknown(type, 'typmod-or-collation', 'a cast to the type of its operand', origins)
-    return { kind: 'relabel', type, operand, origins }
+    return { kind: 'relabel', type, operand: stripped, origins }
+  }
+
+  // applyRelabelType: stacked RelabelTypes collapse to the new one; a constant takes the new type
+  // in place; a node whose type, modifier and collation already are the new ones stands alone.
+  // A modifier or collation given as null is not known, which the decision may not need.
+  private applyRelabel(
+    operand: Simplified,
+    type: string | null,
+    typmod: number | null,
+    collation: CollationFact | null,
+    origins: Origins,
+  ): Simplified {
+    let stripped = operand
+    const passed: IrNode[] = [...origins]
+    while (stripped.kind === 'relabel') {
+      passed.push(...stripped.origins)
+      stripped = stripped.operand
+    }
+    if (stripped.kind === 'unknown')
+      return this.unknown(type, 'undecided-child', 'the relabelled node', passed)
+    if (stripped.kind === 'constant')
+      return { ...stripped, type, origins: [...passed, ...stripped.origins] }
+    if (type === null || stripped.type === null)
+      return this.unknown(type, 'catalog-fact', 'the type a relabel gives', passed)
+    const operandNode = stripped
+    const relabelled = (): Simplified => ({
+      kind: 'relabel',
+      type,
+      ...(typmod !== null && collation !== null ? { facts: { typmod, collation } } : {}),
+      operand: operandNode,
+      origins: passed,
+    })
+    if (stripped.type !== type) return relabelled()
+    const facts = this.modifiers(stripped)
+    if (facts === null || typmod === null || collation === null)
+      return this.unknown(
+        type,
+        'typmod-or-collation',
+        'whether a relabel changes the type modifier or collation',
+        passed,
+      )
+    if (facts.typmod !== typmod) return relabelled()
+    const same = sameCollation(facts.collation, collation)
+    if (same === null)
+      return this.unknown(type, 'typmod-or-collation', 'whether two collations are one', passed)
+    return same ? withOrigins(stripped, passed) : relabelled()
+  }
+
+  // exprTypmod and exprCollation of a simplified node, where established.
+  private modifiers(node: Simplified): ModifierFacts | null {
+    switch (node.kind) {
+      case 'var':
+      case 'call':
+      case 'relabel':
+      case 'coerce-io':
+        return node.facts ?? null
+      default:
+        return null
+    }
   }
 }
 
@@ -1658,7 +1894,7 @@ export function simplifyExpression(
 ): Simplification {
   const simplifier = new Simplifier(engine, facts)
   try {
-    const tree = simplifier.simplify(root)
+    const tree = simplifier.simplify(simplifier.inPlace(root))
     return {
       outcome: 'simplified',
       tree,

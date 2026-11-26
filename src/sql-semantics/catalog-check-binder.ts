@@ -103,8 +103,13 @@ import { figureColumnName } from '../query/column-names.js'
 import type { BuiltinCallable } from '../postgres/builtins/taxonomy.js'
 import type {
   Aggregation,
+  CastForm,
+  CollationFact,
   EvalExpression,
+  InputForm,
   FunctionRows,
+  ModifierFacts,
+  OmittedNode,
   RowSet,
   RowSource,
 } from './eval-expressions.js'
@@ -162,7 +167,10 @@ const strings = (value: unknown): string[] | null => {
 
 export type CheckColumn = Pick<ColumnInfo, 'name' | 'typeName' | 'collationIsC' | 'isRowType'> &
   Partial<
-    Pick<ColumnInfo, 'typeOid' | 'collationDeterministic' | 'collationIsDefault' | 'collationOid'>
+    Pick<
+      ColumnInfo,
+      'typeOid' | 'typeMod' | 'collationDeterministic' | 'collationIsDefault' | 'collationOid'
+    >
   >
 
 export type RowFieldBinding =
@@ -817,6 +825,174 @@ let assumeCollationProvider = false
 // Whether the assumption reached anything but a strict scalar call, which cannot be evaluated row by
 // row and so keeps the whole expression waiting on the provider.
 let collationAssumedBeyondStrictCalls = false
+// Set while the caller asks for the parse facts evaluation does not read.
+let parseFacts = false
+
+// The collation a type gives its values (typcollation), where that is known. An array type has its
+// element's; ranges, multiranges, enums and composites have none. A domain may declare its own.
+export const typeCollation = (type: string | null): CollationFact | null => {
+  if (type === null || type.startsWith('domain:')) return null
+  if (type.startsWith('array:')) return typeCollation(type.slice(6))
+  if (
+    type.startsWith('enum:') ||
+    compositeProfile(type) ||
+    anonymousRecordProfile(type) ||
+    isRangeType(type) ||
+    isMultirangeType(type)
+  )
+    return { form: 'none' }
+  const collation = builtinTypeComparison(type)?.collation
+  if (collation === undefined) return null
+  if (collation === null) return { form: 'none' }
+  // The catalog names it as quote_ident writes the schema and the name.
+  const parts = /^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/u.exec(collation)
+  return parts
+    ? {
+        form: 'named',
+        names: [parts[1]!, parts[2]!].map((part) =>
+          part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part,
+        ),
+      }
+    : null
+}
+const typeCollatable = (type: string | null): boolean | null => {
+  const collation = typeCollation(type)
+  return collation === null ? null : collation.form !== 'none'
+}
+
+// The collation PostgreSQL assigns to a node of the type, given the one this binder derived for
+// it; null where either is not known.
+const collationFact = (
+  type: string | null,
+  collation: BoundCollation | undefined,
+): CollationFact | null => {
+  const collatable = typeCollatable(type)
+  if (collatable === null) return null
+  if (!collatable) return { form: 'none' }
+  return collation ? identityFact(collation.identity) : null
+}
+
+// A collation by the identity this binder gives it: the C and default collations are pg_catalog's,
+// as the binder resolves them, and a conflict leaves none.
+const identityFact = (identity: string | number): CollationFact | null => {
+  if (identity === 'conflict') return { form: 'none' }
+  if (typeof identity === 'number') return { form: 'oid', oid: identity }
+  if (identity === 'C' || identity === 'default')
+    return { form: 'named', names: ['pg_catalog', identity] }
+  if (identity.startsWith('column:')) return { form: 'column', column: identity.slice(7) }
+  try {
+    const names: unknown = JSON.parse(
+      identity.startsWith('explicit:') ? identity.slice('explicit:'.length) : identity,
+    )
+    return Array.isArray(names) &&
+      names.length > 0 &&
+      names.every((name): name is string => typeof name === 'string')
+      ? { form: 'named', names }
+      : null
+  } catch {
+    return null
+  }
+}
+
+// Whether the parser computes a cast through text itself, as it does for an untyped literal, or
+// leaves it to run.
+const inputForm = (operand: Bound): InputForm =>
+  operand.type === null && operand.literal ? 'constant' : 'coerce-via-io'
+
+// A cast through text reads a string operand as it is: the bound tree's conversion of it to text
+// is no node of the parser's.
+const ioInput = (operand: Bound, text: EvalExpression): EvalExpression =>
+  parseFacts &&
+  text.kind === 'call' &&
+  text.call.kind === 'cast' &&
+  text.call.signature === null &&
+  text.operands[0] === operand.value
+    ? { ...text, parsed: { form: 'none' } }
+    : text
+
+// The bound value with a node of the parse tree above it that evaluation does not read; a literal
+// not yet given a type has no value to carry it.
+const withOmitted = (bound: Bound, node: OmittedNode): Bound =>
+  bound.value
+    ? { ...bound, value: { ...bound.value, omitted: [...(bound.value.omitted ?? []), node] } }
+    : bound
+
+// A column's type modifier and collation, recorded on its input where the catalog gives the
+// modifier. A column of a domain type is left without: its Var has the domain's type, and the
+// input has the base type.
+const columnFacts = (
+  column: CheckColumn,
+  type: ScalarType,
+  domain: DomainInfo | undefined,
+  collation: BoundCollation | undefined,
+): { facts?: ModifierFacts } => {
+  if (!parseFacts || column.typeMod === undefined || domain) return {}
+  const fact = collationFact(type, collation)
+  return fact ? { facts: { typmod: column.typeMod ?? -1, collation: fact } } : {}
+}
+
+// A function or operator call as written has no type modifier, and the collation of its collatable
+// arguments where it has any, otherwise its type's.
+const callFacts = (
+  type: ScalarType,
+  collation: BoundCollation | undefined,
+): { facts?: ModifierFacts } => {
+  const fact = collation ? collationFact(type, collation) : typeCollation(type)
+  return fact ? { facts: { typmod: -1, collation: fact } } : {}
+}
+
+// exprTypmod of a bound node, where the node and its facts establish it: that of the topmost
+// node the bound tree leaves out above it, if any.
+const parsedTypmod = (value: EvalExpression): number | null =>
+  (value.omitted ?? []).reduce<number | null>(
+    (typmod, node) =>
+      node.form === 'unknown'
+        ? null
+        : node.form === 'relabel'
+          ? node.typmod
+          : node.form === 'domain'
+            ? -1
+            : typmod,
+    nodeTypmod(value),
+  )
+const nodeTypmod = (value: EvalExpression): number | null => {
+  switch (value.kind) {
+    case 'input':
+      return value.facts?.typmod ?? null
+    case 'certain':
+      return -1
+    case 'interval-literal':
+      return value.modifier
+    case 'io-to-text':
+    case 'text-to-integer':
+    case 'text-to-numeric':
+    case 'text-to-boolean':
+    case 'text-to-float':
+    case 'text-to-bytea':
+    case 'text-to-bit':
+      return -1
+    case 'call': {
+      if (value.facts) return value.facts.typmod
+      const parsed = value.parsed
+      if (parsed?.form === 'none') return parsedTypmod(value.operands[0]!)
+      if (parsed?.form === 'unknown') return null
+      if (parsed) return parsed.typmod
+      if (value.call.kind === 'operator') return -1
+      if (value.call.signature === null) return null
+      // A call in cast form with an int4 constant second argument reports that argument, and the
+      // bound tree does not say whether a call was written as a cast.
+      const second = value.operands[1]
+      return value.operands.length >= 2 &&
+        value.operands.length <= 3 &&
+        second?.kind === 'certain' &&
+        second.expression.type === 'pg_catalog.int4'
+        ? null
+        : -1
+    }
+    default:
+      return null
+  }
+}
 // Only provider-defined behavior needs the database: nondeterministic or foreign collations, and
 // ordering or character classification under a non-C collation. A conflict raises 42P22 and a
 // deterministic comparison is bytewise, so neither depends on the provider.
@@ -1130,6 +1306,7 @@ const materialize = (
           kind: 'certain',
           expression: { kind: 'text', type: 'pg_catalog.text', value: bound.literal.value },
         },
+        ...(parseFacts ? { parsed: 'constant' as const } : {}),
       }
 
     if (type === 'pg_catalog.bytea' && bound.literal.kind === 'string')
@@ -1140,6 +1317,7 @@ const materialize = (
           kind: 'certain',
           expression: { kind: 'text', type: 'pg_catalog.text', value: bound.literal.value },
         },
+        ...(parseFacts ? { parsed: 'constant' as const } : {}),
       }
     if (type.startsWith('enum:') && definition && enumType(definition) === type) {
       const value = bound.literal.value
@@ -1215,6 +1393,11 @@ type ResolvedCallable = {
 }
 const boundType = (arg: Bound): ScalarType | null =>
   arg.type ?? (arg.literal?.kind === 'integer' ? 'pg_catalog.int4' : null)
+// An untyped literal passed to a parameter of type "any", which the parser leaves of type unknown.
+const untypedLiteral = (arg: Bound, value: EvalExpression | null): EvalExpression | null =>
+  parseFacts && value?.kind === 'certain' && boundType(arg) === null && arg.literal
+    ? { ...value, untyped: true }
+    : value
 const isIntegerType = (
   type: string | null,
 ): type is 'pg_catalog.int2' | 'pg_catalog.int4' | 'pg_catalog.int8' =>
@@ -1652,7 +1835,7 @@ const candidate = (
           ? materialize(arg, boundType(arg)!, arg.enum)
           : null
         : variadicAny && index >= item.args.length - 1
-          ? materialize(arg, boundType(arg) ?? 'pg_catalog.text', arg.enum)
+          ? untypedLiteral(arg, materialize(arg, boundType(arg) ?? 'pg_catalog.text', arg.enum))
           : item.args[index] === 'pg_catalog.anycompatiblearray'
             ? coerce(arg, compatibleArray!, definition)
             : item.args[index] === 'pg_catalog.anycompatible'
@@ -2323,7 +2506,8 @@ const containsColumn = (node: unknown): boolean => {
   )
 }
 
-// An expression as a value of whatever type it binds to, over the given columns.
+// An expression as a value of whatever type it binds to, over the given columns. With parse facts,
+// the tree also records what PostgreSQL's parser builds that evaluation does not read.
 export function bindCatalogValue(
   root: unknown,
   columns: readonly CheckColumn[] = [],
@@ -2333,6 +2517,26 @@ export function bindCatalogValue(
     rangeTypes?: readonly RangeTypeInfo[]
     compositeGraph?: CompositeTypeGraph
   } = {},
+  options: { parseFacts?: boolean } = {},
+): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
+  const outerParseFacts = parseFacts
+  parseFacts = options.parseFacts === true
+  try {
+    return bindCatalogValueTree(root, columns, catalog)
+  } finally {
+    parseFacts = outerParseFacts
+  }
+}
+
+function bindCatalogValueTree(
+  root: unknown,
+  columns: readonly CheckColumn[],
+  catalog: {
+    enums?: readonly EnumInfo[]
+    domains?: readonly DomainInfo[]
+    rangeTypes?: readonly RangeTypeInfo[]
+    compositeGraph?: CompositeTypeGraph
+  },
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
   const bound = bindCatalogCheck(
     columns,
@@ -2771,6 +2975,78 @@ export function bindCatalogCheck(
             ]
           : []),
       ],
+    }
+  }
+  // What coerce_type_typmod leaves where a cast's target has a type modifier: nothing when the
+  // operand already has it, otherwise the length-coercion call.
+  const lengthForm = (operand: EvalExpression, typmod: number): CastForm => {
+    const known = parsedTypmod(operand)
+    if (known === null) return { form: 'unknown' }
+    return known === typmod ? { form: 'none' } : { form: 'length', typmod }
+  }
+  // What coerce_type_typmod adds over a node of the target type where the target has no type
+  // modifier: nothing when the node has none either, otherwise a RelabelType to none, which a
+  // constant takes in place.
+  const unmodifiedStep = (bound: Bound, value: EvalExpression): EvalExpression => {
+    if (value.kind === 'certain') return value
+    const known = parsedTypmod(value)
+    if (known === -1) return value
+    const collation = collationFact(bound.type, bound.collation)
+    return withOmitted(
+      { ...bound, value },
+      known === null || collation === null
+        ? { form: 'unknown' }
+        : { form: 'relabel', typmod: -1, collation },
+    ).value!
+  }
+  // The facts of a cast to a type without a modifier, over the operand as the cast read it. A
+  // binary-compatible cast to another type is a RelabelType with the result's collation; to the
+  // operand's own type the parser builds no node, and the modifier step follows unless the cast
+  // is the inner step of a cast whose target has a modifier.
+  const castFacts = (result: Bound, operand: Bound, modifierStep: boolean): Bound => {
+    if (!parseFacts || !result.value || !operand.value) return result
+    const value = result.value
+    // A value of a domain has the domain's type in the parser's tree, which a cast to the base
+    // type relabels; the bound tree gives it the base type.
+    const domainValue = operand.nominalDomain !== undefined
+    if (value === operand.value)
+      return domainValue
+        ? withOmitted(result, { form: 'unknown' })
+        : modifierStep
+          ? { ...result, value: unmodifiedStep(operand, value) }
+          : result
+    if (
+      value.kind !== 'call' ||
+      value.call.kind !== 'cast' ||
+      value.call.signature !== null ||
+      value.operands[0] !== operand.value ||
+      value.parsed
+    )
+      return result
+    if (result.type !== operand.type) {
+      const collation = collationFact(result.type, result.collation)
+      return {
+        ...result,
+        value: {
+          ...value,
+          parsed: collation ? { form: 'relabel', typmod: -1, collation } : { form: 'unknown' },
+        },
+      }
+    }
+    const stepped = modifierStep ? unmodifiedStep(operand, operand.value) : operand.value
+    const step = stepped.omitted?.at(-1)
+    return {
+      ...result,
+      value: {
+        ...value,
+        parsed: domainValue
+          ? { form: 'unknown' }
+          : stepped === operand.value
+            ? { form: 'none' }
+            : step?.form === 'relabel'
+              ? step
+              : { form: 'unknown' },
+      },
     }
   }
   const bindArray = (
@@ -6289,6 +6565,10 @@ export function bindCatalogCheck(
       }
     const cast = fields(wrapper['TypeCast'])
     if (cast) {
+      // A cast whose target has a type modifier binds as the cast without it under a coercion to
+      // the modifier, where the parser checks the modifier once, against the target's.
+      const modifierStep = cast['__pgsid_modifier_step'] !== false
+      const innerModifierStep = parseFacts ? { __pgsid_modifier_step: false } : {}
       const capturedCoercion = storedCoercions?.get(wrapper)
       const castInput = implicitDomainInput ?? domainInput ?? capturedCoercion?.input
       let castType = fields(cast['typeName'])
@@ -7158,6 +7438,21 @@ export function bindCatalogCheck(
               checks.push({ name: check.name, expression })
             }
           const notNull = chain.some((item) => item.notNull)
+          // Without constraints the bound tree keeps no node for the domain; the parser keeps a
+          // CoerceToDomain, which planning turns into a RelabelType.
+          const unconstrained =
+            parseFacts && !native
+              ? withOmitted(
+                  { ...base, value },
+                  {
+                    form: 'domain',
+                    domain: domainElementType(
+                      target,
+                      scalarType as Exclude<ScalarType, `domain:${string}`>,
+                    ),
+                  },
+                ).value!
+              : value
           return {
             ...base,
             type: scalarType,
@@ -7174,7 +7469,7 @@ export function bindCatalogCheck(
                     checks,
                     operand: value,
                   }
-                : value,
+                : unconstrained,
           }
         }
         return unbound()
@@ -7513,7 +7808,9 @@ export function bindCatalogCheck(
           scale > 1000
         )
           return unbound()
-        const operand = bind({ TypeCast: { ...cast, typeName: { ...castType, typmods: [] } } })
+        const operand = bind({
+          TypeCast: { ...cast, typeName: { ...castType, typmods: [] }, ...innerModifierStep },
+        })
         const conversion = builtinCast(type, type)
         if (!operand.value || conversion?.method !== 'f' || !conversion.implementation)
           return unbound()
@@ -7523,6 +7820,7 @@ export function bindCatalogCheck(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
+            ...(parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
             operands: [
               operand.value,
               {
@@ -7559,7 +7857,9 @@ export function bindCatalogCheck(
             type,
             value: { kind: 'interval-literal', type, value: original.literal.value, modifier },
           }
-        const operand = bind({ TypeCast: { ...cast, typeName: { ...castType, typmods: [] } } })
+        const operand = bind({
+          TypeCast: { ...cast, typeName: { ...castType, typmods: [] }, ...innerModifierStep },
+        })
         const conversion = builtinCast(type, type)
         if (!operand.value || conversion?.method !== 'f' || !conversion.implementation)
           return unbound()
@@ -7568,6 +7868,7 @@ export function bindCatalogCheck(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
+            ...(parseFacts ? { parsed: lengthForm(operand.value, modifier) } : {}),
             operands: [
               operand.value,
               {
@@ -7596,6 +7897,7 @@ export function bindCatalogCheck(
           TypeCast: {
             ...cast,
             typeName: { ...castType, typmods: [] },
+            ...innerModifierStep,
           },
         })
         const conversion = builtinCast(type, type)
@@ -7606,6 +7908,7 @@ export function bindCatalogCheck(
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
+            ...(parseFacts ? { parsed: lengthForm(operand.value, Math.min(precision, 6)) } : {}),
             operands: [
               operand.value,
               {
@@ -7631,6 +7934,8 @@ export function bindCatalogCheck(
           : unbound()
       }
       let operand = castOperand()
+      // The operand as written, before a conversion to text below stands in for it.
+      const written = operand
       const source = boundType(operand)
       if (type === 'pg_catalog.xml') {
         if (Array.isArray(modifiers) && modifiers.length) return unbound()
@@ -7933,18 +8238,32 @@ export function bindCatalogCheck(
           }
         }
         if (!value) return unbound()
+        // The parser casts a non-string operand to varchar or bpchar in one step, which the bound
+        // tree takes through text; whether that step is a CoerceViaIO or a RelabelType is not
+        // recorded.
+        if (
+          parseFacts &&
+          operand !== written &&
+          value.kind === 'call' &&
+          value.call.kind === 'cast' &&
+          value.call.signature === null &&
+          value.operands[0] === operand.value
+        )
+          value = { ...value, parsed: { form: 'unknown' } }
         const collation = operand.collation ?? defaultCollation
-        if (width === null) return { type, value, collation }
+        if (width === null) return castFacts({ type, value, collation }, operand, modifierStep)
         const conversion = builtinCast(type, type)
         if (conversion?.method !== 'f' || !conversion.implementation) return unbound()
+        const coerced = castFacts({ type, value, collation }, operand, false).value!
         return {
           type,
           collation,
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
+            ...(parseFacts ? { parsed: lengthForm(coerced, width + 4) } : {}),
             operands: [
-              value,
+              coerced,
               {
                 kind: 'certain',
                 expression: { kind: 'integer', type: 'pg_catalog.int4', value: String(width + 4) },
@@ -7989,6 +8308,8 @@ export function bindCatalogCheck(
             value: {
               kind: 'call',
               call: { kind: 'function', signature: conversion.implementation, type },
+              // The cast function takes the target modifier, so the call reports it.
+              ...(parseFacts ? { parsed: { form: 'length' as const, typmod: width } } : {}),
               operands: [
                 input,
                 {
@@ -8005,19 +8326,27 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog."varchar"'
         ) {
           const text = materialize(operand, 'pg_catalog.text')
-          if (text) value = { kind: 'text-to-bit', type, operand: text }
+          if (text)
+            value = {
+              kind: 'text-to-bit',
+              type,
+              operand: ioInput(operand, text),
+              ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+            }
         } else if (operand.type === 'pg_catalog."bit"' || operand.type === 'pg_catalog.varbit') {
           value = materialize(operand, type)
         }
         if (!value) return unbound()
-        if (width === -1) return { type, value }
+        if (width === -1) return castFacts({ type, value }, operand, modifierStep)
         const conversion = builtinCast(type, type)
         if (conversion?.method !== 'f' || !conversion.implementation) return unbound()
+        value = castFacts({ type, value }, operand, false).value!
         return {
           type,
           value: {
             kind: 'call',
             call: { kind: 'function', signature: conversion.implementation, type },
+            ...(parseFacts ? { parsed: lengthForm(value, width) } : {}),
             operands: [
               value,
               {
@@ -8108,7 +8437,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-bytea', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-bytea',
+                type,
+                operand: ioInput(operand, text),
+                ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+              },
+            }
+          : unbound()
       }
       if (
         isIntegerType(type) &&
@@ -8149,7 +8488,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-float', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-float',
+                type,
+                operand: ioInput(operand, text),
+                ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+              },
+            }
+          : unbound()
       }
       if (
         (isRangeType(type) || isMultirangeType(type)) &&
@@ -8425,17 +8774,21 @@ export function bindCatalogCheck(
           : unbound()
       }
       if (operand.type && operand.value && isBinaryBitRelabel(operand.type, type))
-        return { type, value: materialize(operand, type) }
+        return castFacts({ type, value: materialize(operand, type) }, operand, modifierStep)
       if (operand.type && operand.value && isBinaryTextRelabel(operand.type, type))
-        return {
-          type,
-          value: {
-            kind: 'call',
-            call: { kind: 'cast', signature: null, type },
-            operands: [operand.value],
+        return castFacts(
+          {
+            type,
+            value: {
+              kind: 'call',
+              call: { kind: 'cast', signature: null, type },
+              operands: [operand.value],
+            },
+            collation: operand.collation ?? defaultCollation,
           },
-          collation: operand.collation ?? defaultCollation,
-        }
+          operand,
+          modifierStep,
+        )
       if (
         (type === 'pg_catalog.inet' || type === 'pg_catalog.cidr') &&
         (operand.type === 'pg_catalog.text' || operand.type === 'pg_catalog."varchar"') &&
@@ -8463,17 +8816,32 @@ export function bindCatalogCheck(
       if (type === 'pg_catalog.date' && operand.type === 'pg_catalog.text' && operand.value)
         return {
           type,
-          value: { kind: 'text-to-date', type, operand: operand.value },
+          value: {
+            kind: 'text-to-date',
+            type,
+            operand: operand.value,
+            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+          },
         }
       if (type === 'pg_catalog."timestamp"' && operand.type === 'pg_catalog.text' && operand.value)
         return {
           type,
-          value: { kind: 'text-to-timestamp', type, operand: operand.value },
+          value: {
+            kind: 'text-to-timestamp',
+            type,
+            operand: operand.value,
+            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+          },
         }
       if (type === 'pg_catalog.timestamptz' && operand.type === 'pg_catalog.text' && operand.value)
         return {
           type,
-          value: { kind: 'text-to-timestamptz', type, operand: operand.value },
+          value: {
+            kind: 'text-to-timestamptz',
+            type,
+            operand: operand.value,
+            ...(parseFacts ? { parsed: inputForm(operand) } : {}),
+          },
         }
       if (
         (type === 'pg_catalog.int2' || type === 'pg_catalog.int4' || type === 'pg_catalog.int8') &&
@@ -8499,18 +8867,22 @@ export function bindCatalogCheck(
       }
       const expression = materialize(operand, type)
       if (expression)
-        return {
-          type,
-          value: expression,
-          ...([
-            'pg_catalog.name',
-            'pg_catalog.text',
-            'pg_catalog."varchar"',
-            'pg_catalog.bpchar',
-          ].includes(type)
-            ? { collation: operand.collation ?? defaultCollation }
-            : {}),
-        }
+        return castFacts(
+          {
+            type,
+            value: expression,
+            ...([
+              'pg_catalog.name',
+              'pg_catalog.text',
+              'pg_catalog."varchar"',
+              'pg_catalog.bpchar',
+            ].includes(type)
+              ? { collation: operand.collation ?? defaultCollation }
+              : {}),
+          },
+          operand,
+          modifierStep,
+        )
       const conversionSource =
         operand.type ?? (operand.literal?.kind === 'integer' ? 'pg_catalog.int4' : null)
       if (conversionSource) {
@@ -8518,14 +8890,18 @@ export function bindCatalogCheck(
         if (!value) return unbound()
         const conversion = builtinCast(conversionSource, type)
         if (conversion?.method === 'b' && (isOidType(conversionSource) || isOidType(type)))
-          return {
-            type,
-            value: {
-              kind: 'call',
-              call: { kind: 'cast', signature: null, type },
-              operands: [value],
+          return castFacts(
+            {
+              type,
+              value: {
+                kind: 'call',
+                call: { kind: 'cast', signature: null, type },
+                operands: [value],
+              },
             },
-          }
+            operand,
+            modifierStep,
+          )
         if (conversion?.method === 'f' && conversion.implementation !== null) {
           const implementation = builtinMetadata(conversion.implementation)
           const result = catalogScalarType(implementation.result)
@@ -8746,7 +9122,13 @@ export function bindCatalogCheck(
           enum: definition,
           enumDomain: domains.find((domain) => domain.oid === column.typeOid)?.oid,
           nominalDomain,
-          value: { kind: 'input', type, name: column.name, enum: definition },
+          value: {
+            kind: 'input',
+            type,
+            name: column.name,
+            enum: definition,
+            ...columnFacts(column, type, domain, undefined),
+          },
         }
       }
       const type =
@@ -8769,61 +9151,73 @@ export function bindCatalogCheck(
         const enumDefinition = element?.startsWith('enum:')
           ? enums.find((item) => enumType(item) === element)
           : undefined
-        return {
-          type,
-          value: { kind: 'input', type, name: column.name },
-          nominalDomain,
-          ...(enumDefinition ? { enum: enumDefinition } : {}),
-          ...(type === 'pg_catalog.name' ||
+        const collation: BoundCollation | undefined =
+          type === 'pg_catalog.name' ||
           type === 'pg_catalog.text' ||
           type === 'pg_catalog."varchar"' ||
           type === 'pg_catalog.bpchar' ||
           (type.startsWith('array:') &&
             arrayElementCollation(type.slice(6) as ArrayElementType) !== undefined)
             ? {
-                collation: {
-                  kind:
-                    column.collationIsC === true
-                      ? ('C' as const)
-                      : column.collationDeterministic === true
-                        ? ('deterministic' as const)
-                        : ('other' as const),
-                  ...(column.collationIsC !== true && column.collationDeterministic === false
-                    ? { nondeterministic: true as const }
-                    : {}),
-                  identity:
-                    column.collationIsC === true
-                      ? 'C'
-                      : column.collationIsDefault === true
-                        ? 'default'
-                        : (column.collationOid ?? `column:${column.name}`),
-                  ...(column.collationIsDefault === true ? { default: true as const } : {}),
-                },
+                kind:
+                  column.collationIsC === true
+                    ? ('C' as const)
+                    : column.collationDeterministic === true
+                      ? ('deterministic' as const)
+                      : ('other' as const),
+                ...(column.collationIsC !== true && column.collationDeterministic === false
+                  ? { nondeterministic: true as const }
+                  : {}),
+                identity:
+                  column.collationIsC === true
+                    ? 'C'
+                    : column.collationIsDefault === true
+                      ? 'default'
+                      : (column.collationOid ?? `column:${column.name}`),
+                ...(column.collationIsDefault === true ? { default: true as const } : {}),
               }
-            : {}),
+            : undefined
+        return {
+          type,
+          value: {
+            kind: 'input',
+            type,
+            name: column.name,
+            ...columnFacts(column, type, domain, collation),
+          },
+          nominalDomain,
+          ...(enumDefinition ? { enum: enumDefinition } : {}),
+          ...(collation ? { collation } : {}),
         }
       }
     }
     const collate = fields(wrapper['CollateClause'])
     if (collate) {
-      const inner = bind(collate['arg'])
       const names = strings(collate['collname'])
-      if ((names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'default')
-        return { ...inner, collation: { ...defaultCollation, explicit: true } }
-      return {
-        ...inner,
-        collation: {
-          kind:
-            (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
-              ? 'C'
-              : 'other',
-          identity:
-            (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
-              ? 'C'
-              : `explicit:${JSON.stringify(names)}`,
-          explicit: true,
-        },
-      }
+      const collation: BoundCollation =
+        (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'default'
+          ? { ...defaultCollation, explicit: true }
+          : {
+              kind:
+                (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
+                  ? 'C'
+                  : 'other',
+              identity:
+                (names?.length === 1 || names?.[0] === 'pg_catalog') && names.at(-1) === 'C'
+                  ? 'C'
+                  : `explicit:${JSON.stringify(names)}`,
+              explicit: true,
+            }
+      const inner = bind(collate['arg'])
+      const fact = parseFacts ? identityFact(collation.identity) : null
+      // The parser rejects COLLATE on a type without collations, which this binder does not.
+      const omitted: OmittedNode | null =
+        fact === null
+          ? null
+          : typeCollatable(inner.type) === false
+            ? { form: 'unknown' }
+            : { form: 'collate', collation: fact }
+      return { ...(omitted ? withOmitted(inner, omitted) : inner), collation }
     }
     const operator = fields(wrapper['A_Expr'])
     if (
@@ -10163,6 +10557,7 @@ export function bindCatalogCheck(
           ...callDefaultCollation(resolved.signature, collation),
         },
         operands: quoteArgument ? [quoteArgument.value!] : resolved.operands,
+        ...(parseFacts ? callFacts(type, collation) : {}),
       },
     }
     if (isJsonPopulateCallable(resolved.item)) return jsonPopulateDomainResult(result, args[0])
