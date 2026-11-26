@@ -843,6 +843,54 @@ describe('evaluation protocol', () => {
     ).toEqual([bool(true)])
   })
 
+  it('a membership test the server may hash is open only where a row after the match fails', async () => {
+    // A hashed subplan reads every row before it compares, one that compares row by row stops at
+    // the match; which the planner takes depends on its estimate against a memory setting.
+    expect(
+      await answers('SELECT 5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x) AS g'),
+    ).toEqual([])
+    expect(
+      await answers('SELECT 5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x) AS g'),
+    ).toEqual([])
+    expect(
+      await answers('SELECT 5 IN (SELECT 10 / x FROM generate_series(2, 1, -1) x) AS g'),
+    ).toEqual([bool(true)])
+    // Without a match before it, the failing row is read by both plans.
+    expect(
+      await answers('SELECT 2 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x) AS g'),
+    ).toEqual([])
+    expect(
+      await answers('SELECT 3 IN (SELECT 10 / x FROM generate_series(2, 1, -1) x) AS g'),
+    ).toEqual([bool(false)])
+    // ALL is never hashed, nor is an operator the catalog does not mark hashable.
+    expect(
+      await answers('SELECT 5 <> ALL (SELECT 10 / x FROM generate_series(2, 0, -1) x) AS g'),
+    ).toEqual([bool(false)])
+    expect(
+      await answers('SELECT 2 <= ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x) AS g'),
+    ).toEqual([bool(true)])
+    expect(
+      await answers(
+        "SELECT B'0101' = ANY (SELECT (10 / x)::bit(4) FROM generate_series(2, 0, -1) x) AS g",
+      ),
+    ).toEqual([bool(true)])
+    // An array's equality hashes as its element type does, which is not modelled.
+    expect(
+      await answers(
+        'SELECT ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 0, -1) x) AS g',
+      ),
+    ).toEqual([])
+    expect(
+      await answers(
+        'SELECT ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 1, -1) x) AS g',
+      ),
+    ).toEqual([bool(true)])
+    // Rows that compute nothing per row cannot fail, so the match decides however many follow.
+    expect(await answers('SELECT 5 IN (SELECT generate_series(1, 10000000000)) AS g')).toEqual([
+      bool(true),
+    ])
+  })
+
   it('a sublink that raises contributes nothing', async () => {
     // A second row for a scalar subquery, and an error in the one row there is.
     expect(await answers('SELECT (VALUES (1), (2)) AS r')).toEqual([])

@@ -714,6 +714,25 @@ const setReturningCallables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
     .map(([signature, item]) => ({ signature, item })),
 )
 
+// The equalities whose hashing PostgreSQL decides from the compared type rather than the
+// operator's catalog row (hash_ok_operator): ARRAY_EQ_OP, RECORD_EQ_OP, RANGE_EQ_OP and
+// MULTIRANGE_EQ_OP.
+const typeHashedEqualities = new Set([
+  'operator:["pg_catalog","="](pg_catalog.anyarray,pg_catalog.anyarray)',
+  'operator:["pg_catalog","="](pg_catalog.record,pg_catalog.record)',
+  'operator:["pg_catalog","="](pg_catalog.anyrange,pg_catalog.anyrange)',
+  'operator:["pg_catalog","="](pg_catalog.anymultirange,pg_catalog.anymultirange)',
+])
+
+// Whether an uncorrelated ANY over this comparison may be run as a hashed subplan: only a single
+// operator that hashes and is strict qualifies (testexpr_is_hashable).
+const anyHashing = (comparison: EvalExpression): 'plan' | 'unmodelled' | undefined => {
+  if (comparison.kind !== 'call' || comparison.call.kind !== 'operator') return 'unmodelled'
+  if (typeHashedEqualities.has(comparison.call.signature)) return 'unmodelled'
+  const operator = builtinMetadata(comparison.call.signature)
+  return operator.kind === 'operator' && operator.canHash && operator.strict ? 'plan' : undefined
+}
+
 type Literal = {
   kind: 'string' | 'integer' | 'null'
   value: string | null
@@ -4717,6 +4736,10 @@ export function bindCatalogCheck(
       }),
     )
     if (comparison.type !== 'pg_catalog.bool' || !comparison.value) return unbound()
+    // A closed ANY is never pulled up into a join, whose test must read the outer query
+    // (convert_ANY_sublink_to_join), and is hashed when its comparison allows and the rows'
+    // estimated size fits hash_mem (build_subplan); ALL never is.
+    const hashed = sublink === 'any' ? anyHashing(comparison.value) : undefined
     return {
       type: 'pg_catalog.bool',
       value: {
@@ -4724,7 +4747,7 @@ export function bindCatalogCheck(
         type: 'pg_catalog.bool',
         sublink,
         rows,
-        combine: { inputs: [name], comparison: comparison.value },
+        combine: { inputs: [name], comparison: comparison.value, ...(hashed ? { hashed } : {}) },
       },
     }
   }

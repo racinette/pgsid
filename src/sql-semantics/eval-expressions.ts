@@ -477,7 +477,18 @@ type EvalNode =
       sublink: 'exists' | 'expr' | 'array' | 'any' | 'all'
       rows: RowSet
       // ANY and ALL: the combining comparison, reading each row's targets as these inputs.
-      combine?: { inputs: readonly string[]; comparison: EvalExpression }
+      combine?: {
+        inputs: readonly string[]
+        comparison: EvalExpression
+        // ANY the server may run by hashing every row before it compares, where the plan that
+        // compares row by row stops at the first match, which a failure in a later row tells
+        // apart. 'plan': the planner hashes by its estimate of the rows' size against a memory
+        // setting, and a context that declares the evaluator's own choice takes the hashed plan,
+        // otherwise the result is unknown. 'unmodelled': whether it may hash at all turns on the
+        // compared type's hash support, which this does not model, and the result is not
+        // computed in any context.
+        hashed?: 'plan' | 'unmodelled'
+      }
     }
   | {
       kind: 'call'

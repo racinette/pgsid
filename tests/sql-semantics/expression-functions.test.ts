@@ -81,6 +81,11 @@ const expressions: Record<string, string> = {
     '(SELECT 10 / x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1)',
   // DISTINCT a WHERE equality may make one row: a LIMIT 1 or a hash of every row, as cost picks.
   Equated: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1)',
+  // A membership test the server may hash reads every row, as the evaluator's choice does; ALL
+  // stops at the first row that decides it.
+  Hashed: '@n::integer = ANY (SELECT 10 / x FROM unnest(@items::integer[]) x)',
+  Excluded: '@n::integer NOT IN (SELECT 10 / x FROM unnest(@items::integer[]) x)',
+  Unequal: '@n::integer <> ALL (SELECT 10 / x FROM unnest(@items::integer[]) x)',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -348,6 +353,14 @@ describe('expression functions in TypeScript', () => {
     ['Expanded', [{ items: [1, 0] }]],
     ['Once', [{ items: [1, 0] }]],
     ['Pinned', [{ items: [3, 1] }]],
+    ['Hashed', [{ n: 5, items: [2, 1] }]],
+    ['Hashed', [{ n: 5, items: [2, 0] }]],
+    ['Hashed', [{ n: 10, items: [2, 1] }]],
+    ['Hashed', [{ n: 3, items: [2, 0] }]],
+    ['Hashed', [{ n: 3, items: [2, null] }]],
+    ['Excluded', [{ n: 5, items: [2, 0] }]],
+    ['Excluded', [{ n: 3, items: [2, null] }]],
+    ['Unequal', [{ n: 5, items: [2, 0] }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -361,7 +374,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 70, errors: 12 })
+    expect(outcomes).toEqual({ values: 75, errors: 15 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -596,6 +609,11 @@ const goCases: [string, (string | null)[]][] = [
   ['Expanded', ['{1,0}']],
   ['Once', ['{1,0}']],
   ['Pinned', ['{3,1}']],
+  ['Hashed', ['5', '{2,1}']],
+  ['Hashed', ['5', '{2,0}']],
+  ['Hashed', ['10', '{2,1}']],
+  ['Excluded', ['5', '{2,0}']],
+  ['Unequal', ['5', '{2,0}']],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -653,7 +671,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 68, errors: 11 })
+    expect(outcomes).toEqual({ values: 71, errors: 13 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

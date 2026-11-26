@@ -193,9 +193,7 @@ whatever the locale. Order over a collatable column is never transferred.
 
 The evaluator runs with no setting declared, so a value a setting decides is
 unknown. A settings contract — pinning date and time-zone settings by promise
-— is CLOSED, not deferred. Its trust model is unverifiable and silently
-breakable, since changing a setting anywhere invalidates every claim with no
-signal.
+— is CLOSED, not deferred: nothing would signal a claim a changed setting broke.
 
 The general rule, stated once: **a session setting enters the engine only as
 an explicit caller-declared input, and only where analysis is impossible
@@ -263,21 +261,23 @@ and ALL, or a limit under any consumer but EXISTS, over two such rows stays
 open. A generated expression function returns one answer, and takes the
 evaluator's order.
 
-Cost also picks which rows some plans compute. A DISTINCT whose outputs are each
+Cost also picks which rows some plans compute: a DISTINCT whose outputs are each
 one value across the rows, reading no column of the row or equated with a
-constant by WHERE, keeps its first row by a plan that reads no further, or hashes
-every row; an arm of a UNION with such outputs is merged lazily or read whole.
-Only a failing row after the first parts the plans, and leaves the subtree open.
-A generated expression function takes the plan that stops for a DISTINCT of
-constants, which the planner always offers, and the plan that reads every row
-otherwise. A WHERE equality may also leave an ORDER BY no key, and the server
-then reads lazily; which equalities do is not modelled, so a failing row after
-the first stays open there in every context, unless an ARRAY reads every row.
+constant by WHERE, keeps its first row or hashes every row, an arm of a UNION
+with such outputs is merged lazily or read whole, and IN or ANY over one strict
+operator that hashes stops at the match or, when the planner's estimate of the
+rows' size fits a memory setting, hashes every row. A failing row past where a
+plan stops leaves the subtree open. A generated expression function takes the
+plan that stops for a DISTINCT of constants, which the planner always offers,
+and the plan that reads every row otherwise. A WHERE equality may also leave an
+ORDER BY no key, and the server then reads lazily, and an equality such as an
+array's looks its hashing up on the compared type; neither is modelled, so a
+failure in a row past the first, or past the match, stays open there in every
+context, unless an ARRAY reads every row.
 
-The rows are evaluated as written. The planner may compute a subquery's
-constant parts before the first row, and so raise an error from a row the scan
-never reaches or from outputs a filter rejects. That is the behaviour of a
-plan, not of the expression, and it is not reproduced.
+The rows are evaluated as written: that the planner may compute a subquery's
+constant parts first, and so raise an error from a row the scan never reaches or
+from outputs a filter rejects, is a plan's behaviour and is not reproduced.
 
 ## Not evaluated
 

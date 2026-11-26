@@ -244,7 +244,27 @@ const expressions = [
   'ARRAY(SELECT x FROM unnest(ARRAY[1, 2]) x UNION SELECT 2 UNION SELECT 3 ORDER BY 1 DESC LIMIT 2)',
   'EXISTS (SELECT 10 / x FROM generate_series(0, 1) x UNION SELECT 1)',
   'ARRAY(SELECT 1 UNION SELECT 1.5 UNION SELECT 1.0 ORDER BY 1)',
+  // IN and ANY whose comparison hashes take the hashed plan, which reads every row before it
+  // compares, as the server does for rows this few; ALL, and a comparison that does not hash,
+  // stop at the row that decides.
+  '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '10 = ANY (SELECT 10 / x FROM generate_series(2, 1, -1) x)',
+  '3 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '3 = ANY (SELECT nullif(10 / x, 10) FROM generate_series(2, 1, -1) x)',
+  '5 = ANY (SELECT nullif(10 / x, 10) FROM generate_series(2, 0, -1) x)',
+  '3 NOT IN (SELECT nullif(10 / x, 10) FROM generate_series(2, 1, -1) x)',
+  '5.0 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '5 = ANY (SELECT 10 / x FROM (VALUES (2), (1), (0)) v(x))',
+  '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x LIMIT 2)',
+  '3 = ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  'ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 1, -1) x)',
+  '5 <> ALL (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  "B'0101' = ANY (SELECT (10 / x)::bit(4) FROM generate_series(2, 0, -1) x)",
 ]
+// Whether the server may hash an equality that looks its hashing up on the compared type is not
+// modelled, so a row after the match that fails leaves the answer not computed in every context.
+const typeHashed = ['ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 0, -1) x)']
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.
 const contextual = ["upper('x')", "lower('Ä')"]
@@ -404,7 +424,7 @@ const verify = async (
 }
 
 it('evaluates closed expressions to the values and states PostgreSQL computes in every target', async () => {
-  await verify([...expressions, ...contextual], contextual, context)
+  await verify([...expressions, ...contextual, ...typeHashed], contextual, context, typeHashed)
 }, 900_000)
 
 // Where cost picks between plans that compute different rows, a context that does not declare
@@ -417,12 +437,25 @@ const planned = [
   'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
   'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1)',
   'ARRAY(SELECT DISTINCT x FROM generate_series(1, 3) x WHERE x = 2)',
+  '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '3 = ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  '10 = ANY (SELECT 10 / x FROM generate_series(2, 1, -1) x)',
+  '3 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '5 <> ALL (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  "B'0101' = ANY (SELECT (10 / x)::bit(4) FROM generate_series(2, 0, -1) x)",
+  'ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 1, -1) x)',
+  ...typeHashed,
 ]
 // A plan that stops after the first row and one that reads every row part where a later row
-// fails: a LIMIT 1 or a hash for DISTINCT, a merge or a hash for a UNION arm.
+// fails: a LIMIT 1 or a hash for DISTINCT, a merge or a hash for a UNION arm, and a comparison
+// row by row or a hash for IN and ANY.
 const parted = [
   'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
   'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
+  '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
+  '3 = ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
 ]
 // Whether the WHERE equality leaves those plans, or one that reads every row, is not modelled.
 const equated = [
@@ -430,5 +463,5 @@ const equated = [
 ]
 it('leaves open what the plan cost picks decides, unless the context takes its own', async () => {
   const { rowOrder: _rowOrder, ...undeclared } = context
-  await verify(planned, parted, undeclared, equated)
+  await verify(planned, parted, undeclared, [...equated, ...typeHashed])
 }, 900_000)

@@ -1133,6 +1133,20 @@ type LoweringScope = {
   } | null
 }
 
+// Whether reading a set's rows computes anything for each row, which a row after the first may
+// then fail: a written row, a filter, an output or sort value other than a column as read, or a
+// set-returning call's arguments for each source row. The rows of a series or an array compute
+// nothing, and an aggregate's rows are one.
+const computesPerRow = (set: RowSet): boolean =>
+  set.union
+    ? set.union.some(computesPerRow)
+    : !set.aggregates?.length &&
+      (set.filter !== null ||
+        !!set.junk?.length ||
+        !!set.order?.extras.length ||
+        set.targets.some((target) => target.kind !== 'input') ||
+        (set.source.kind === 'rows' ? set.source.rows.length > 1 : !!set.expand))
+
 export function emitCheckRustEvaluator(
   expression: EvalBoolExpression,
   identity?: CheckConstraintIdentity,
@@ -11494,6 +11508,35 @@ export function emitCheckRustEvaluator(
       // it has passed the filter and been fed on.
       const pasts = new Map<RowSet, string>()
       const chosen = executionContext.rowOrder === 'sorted'
+      // An ANY the server may hash reads on past its match, which rows that compute nothing as
+      // they are read have nothing to fail at. The evaluator's own choice is the hashed plan, the
+      // server's only one for rows few enough; otherwise whether the match has been found tells a
+      // failure that parts the plans.
+      const hashed = node.sublink === 'any' ? node.combine?.hashed : undefined
+      const drains = !!hashed && computesPerRow(node.rows)
+      const matched =
+        drains && (hashed === 'unmodelled' || !chosen) ? fresh('sublink_matched') : null
+      if (matched) bindings.declare(matched, 'CheckOutcome', proceeds)
+      // A failure past where a plan that stops early stops is computed only by a plan that reads
+      // on: the result is then the plan's, or, where which plans the server has is not modelled,
+      // not computed.
+      const leaveLate = (past: string, unmodelled: boolean): void => {
+        const nullness = fresh('sublink_late_nullness'),
+          failed = fresh('sublink_late')
+        bindings.when(isFalse(invoke('case_guard_takes', past)), (late) => {
+          late.let(
+            nullness,
+            invoke(`${prefix}_is_null`, ownedOperand({ name: result, type: node.type })),
+          )
+          late.let(failed, invoke('check_from_bool', nullness))
+          late.when(invoke('case_guard_stops', failed), (open) =>
+            open.assign(
+              result,
+              unmodelled ? invoke(`${prefix}_unresolved`, int(2)) : invoke(`${prefix}_unknown`),
+            ),
+          )
+        })
+      }
       const hold = (lines: Block, values: readonly { name: string; type: string }[]): void => {
         values.forEach((value, index) => {
           if (arrayElementFamily(value.type as ArrayElementType) === null)
@@ -11614,18 +11657,20 @@ export function emitCheckRustEvaluator(
           }
           if (!node.combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
           targets.forEach((target, index) => bindLocal(node.combine!.inputs[index]!, target))
-          const comparison = emitScalar(rowsScope, node.combine.comparison, lines, used)
+          // Past the match a row is only read, as a hashed plan reads it into its table.
+          const compared = drains ? block() : lines
+          const comparison = emitScalar(rowsScope, node.combine.comparison, compared, used)
           const outcome = fresh('sublink_comparison'),
             decisive = fresh('sublink_decisive'),
             nullness = fresh('sublink_null_row'),
             absent = fresh('sublink_absent')
           // ANY stops at the first true row and ALL at the first false one; a NULL row only
           // decides the result when no row does.
-          lines.let(outcome, invoke('check_from_bool', comparison.name))
-          lines.let(decisive, node.sublink === 'any' ? outcome : invoke('not_finish', outcome))
-          lines.let(nullness, invoke('bool_is_null', comparison.name))
-          lines.let(absent, invoke('check_from_bool', nullness))
-          lines.when(
+          compared.let(outcome, invoke('check_from_bool', comparison.name))
+          compared.let(decisive, node.sublink === 'any' ? outcome : invoke('not_finish', outcome))
+          compared.let(nullness, invoke('bool_is_null', comparison.name))
+          compared.let(absent, invoke('check_from_bool', nullness))
+          compared.when(
             invoke('case_guard_stops', outcome),
             (stops) => {
               stops.assign(result, invoke('bool_from_check', outcome))
@@ -11635,13 +11680,16 @@ export function emitCheckRustEvaluator(
               invoke('case_guard_takes', decisive),
               (decided) => {
                 decided.assign(result, invoke('make_bool_value', bool(node.sublink === 'any')))
-                stopAll(decided)
+                if (!drains) return stopAll(decided)
+                decided.assign(running, stopped)
+                if (matched) decided.assign(matched, stopped)
               },
               elseWhen(invoke('case_guard_takes', absent), (nullRow) =>
                 nullRow.assign(flag, proceeds),
               ),
             ),
           )
+          if (drains) lines.when(invoke('case_guard_takes', running), compared)
         }
       }
       // A set-returning call's rows, fetched one at a time while the consumer wants another,
@@ -11848,27 +11896,7 @@ export function emitCheckRustEvaluator(
           pasts.set(set, past)
         }
         scanRows(set)
-        // A row past the first fails only under a plan that reads it: the result is then the
-        // plan's, or, where which plans the server has is not modelled, not computed.
-        if (past && parting) {
-          const nullness = fresh('sublink_late_nullness'),
-            failed = fresh('sublink_late')
-          bindings.when(isFalse(invoke('case_guard_takes', past)), (late) => {
-            late.let(
-              nullness,
-              invoke(`${prefix}_is_null`, ownedOperand({ name: result, type: node.type })),
-            )
-            late.let(failed, invoke('check_from_bool', nullness))
-            late.when(invoke('case_guard_stops', failed), (open) =>
-              open.assign(
-                result,
-                set.lazy === 'plan'
-                  ? invoke(`${prefix}_unknown`)
-                  : invoke(`${prefix}_unresolved`, int(2)),
-              ),
-            )
-          })
-        }
+        if (past && parting) leaveLate(past, set.lazy !== 'plan')
       }
       const scanRows = (set: RowSet): void => {
         const source = set.source
@@ -12039,6 +12067,7 @@ export function emitCheckRustEvaluator(
           else localInputs.delete(key)
         })
       }
+      if (matched) leaveLate(matched, hashed === 'unmodelled')
       if (node.sublink === 'any' || node.sublink === 'all')
         bindings.when(invoke('case_guard_takes', running), (decided) =>
           decided.when(invoke('case_guard_takes', flag), (nullRow) =>

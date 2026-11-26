@@ -92,6 +92,11 @@ const expressions: Record<string, string> = {
     '(SELECT 10 / x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1)',
   // DISTINCT a WHERE equality may make one row: a LIMIT 1 or a hash of every row, as cost picks.
   Equated: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1)',
+  // A membership test the server may hash reads every row, as the evaluator's choice does; ALL
+  // stops at the first row that decides it.
+  Hashed: '@n::integer = ANY (SELECT 10 / x FROM unnest(@items::integer[]) x)',
+  Excluded: '@n::integer NOT IN (SELECT 10 / x FROM unnest(@items::integer[]) x)',
+  Unequal: '@n::integer <> ALL (SELECT 10 / x FROM unnest(@items::integer[]) x)',
   Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
 }
@@ -212,6 +217,14 @@ const cases: [string, Parameter[]][] = [
   ['Expanded', ['{1,0}']],
   ['Once', ['{1,0}']],
   ['Pinned', ['{3,1}']],
+  ['Hashed', ['5', '{2,1}']],
+  ['Hashed', ['5', '{2,0}']],
+  ['Hashed', ['10', '{2,1}']],
+  ['Hashed', ['3', '{2,0}']],
+  ['Hashed', ['3', '{2,NULL}']],
+  ['Excluded', ['5', '{2,0}']],
+  ['Excluded', ['3', '{2,NULL}']],
+  ['Unequal', ['5', '{2,0}']],
   ['Coded', [{ rust: 'Some(db::public::Tagged { code: Some("abcd".to_owned()), n: Some(1) })' }]],
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
@@ -420,7 +433,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 88 15 1')
+    expect(result.stdout).toContain('outcomes 93 18 1')
   },
   1_000_000,
 )
