@@ -23,6 +23,12 @@ import {
   type Simplified,
 } from '../../src/sql-semantics/expression-simplification.js'
 import type { SqlExpression } from '../../src/sql-semantics/expressions.js'
+import {
+  executableByEveryone,
+  snapshotRoutineResolver,
+  type RoutineFacts,
+  type RoutineResolver,
+} from '../../src/sql-semantics/sql-function-bodies.js'
 import type { EvalExpression } from '../../src/sql-semantics/eval-expressions.js'
 import {
   compareShapes,
@@ -48,16 +54,20 @@ import {
 } from '../../src/postgres/builtins/inventory.js'
 import { callableIdentity } from '../../src/postgres/builtins/catalog.js'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
-import { planExpressions, queryExpressions } from '../support/planner-oracle/extract.js'
+import {
+  planExpressions,
+  queryExpressions,
+  type PlanNodeExpressions,
+} from '../support/planner-oracle/extract.js'
+import type { PgNode } from '../support/planner-oracle/node-string.js'
 import { runOracle } from '../support/planner-oracle/run.js'
 
 // Each statement is bound, its expressions simplified, and the simplified trees compared with the
-// plan PostgreSQL makes of the same statement in PGlite. Only the outermost query's output
-// columns are compared, written ones and the hidden ones ORDER BY adds: PostgreSQL rewrites
-// WHERE, HAVING and LIMIT further after this pass (qualification canonical form, equivalence
-// classes, cost order, pull-ups), and plans each subquery on its own. A plan node's references to
-// its child's columns are replaced by the child's expressions before comparing, which undoes the
-// planner's final renumbering.
+// plan PostgreSQL makes of the same statement in PGlite: the outermost query's output columns,
+// written ones and the hidden ones ORDER BY adds, and its WHERE, LIMIT and OFFSET where nothing
+// the planner does after this pass rewrites them. Each subquery is planned on its own and not
+// followed. A plan node's references to its child's columns are replaced by the child's
+// expressions before comparing, which undoes the planner's final renumbering.
 
 const corpus = readOracleCorpus(fileURLToPath(new URL('./planner-oracle.test.ts', import.meta.url)))
 
@@ -273,6 +283,116 @@ const handWritten: readonly string[] = [
   "SELECT CASE 'x'::varchar(3) WHEN 'a' THEN 1 ELSE 2 END",
   'SELECT (v::varchar(10))::text FROM tm',
   'SELECT lpad(b, 3) FROM t',
+  // SQL functions expanded in place, and kept, by each check in turn: builtins first.
+  'SELECT rpad(b, 3) FROM t',
+  "SELECT lpad('x', 3)",
+  'SELECT lpad(b COLLATE "C", 3) FROM t',
+  'SELECT lpad(b, 3) COLLATE "C" FROM t',
+  'SELECT round(n) FROM tm',
+  'SELECT trunc(n) FROM tm',
+  'SELECT log(n) FROM tm',
+  'SELECT bit_length(b) FROM t',
+  'SELECT bit_length(bt) FROM tm',
+  'SELECT 1 + dt FROM tf',
+  'SELECT tt + dt FROM tf',
+  "SELECT date_part('year', dt) FROM tf",
+  "SELECT substring(b similar 'x' escape '#') FROM t",
+  "SELECT a || 'x' FROM t",
+  "SELECT 'x' || a FROM t",
+  "SELECT ts || 'x' FROM tf",
+  'SELECT n || bc FROM tm',
+  'SELECT bc || n FROM tm',
+  'SELECT (ts, iv) OVERLAPS (ts, iv) FROM tf',
+  'SELECT (tz, iv) OVERLAPS (tz, iv) FROM tf',
+  'SELECT quote_literal(a) FROM t',
+  'SELECT quote_nullable(a) FROM t',
+  'SELECT quote_literal(1)',
+  // User SQL functions.
+  'SELECT fi_strict(a) FROM t',
+  'SELECT fi_strict_coalesce(a) FROM t',
+  'SELECT fi_strict_unused(a) FROM t',
+  'SELECT fi_unused(a) FROM t',
+  'SELECT fi_imm_stable(tz) FROM tf',
+  'SELECT fi_stable_random(a) FROM t',
+  'SELECT fi_vol(1)',
+  'SELECT fi_vol(a) FROM t',
+  'SELECT a FROM t ORDER BY fi_vol(1)',
+  'SELECT fi_twice(a) FROM t',
+  'SELECT fi_twice(a + 1) FROM t',
+  'SELECT fi_twice(a + a + a + a + a + a + a + a + a + a + a + a) FROM t',
+  'SELECT fi_twice(random()::int)',
+  'SELECT fi_twice((SELECT 1))',
+  'SELECT fi_secdef(a) FROM t',
+  'SELECT fi_config(a) FROM t',
+  'SELECT fi_poly(a) FROM t',
+  'SELECT fi_poly(b) FROM t',
+  'SELECT fi_outer(a) FROM t',
+  'SELECT fi_rec(a) FROM t',
+  'SELECT fi_rec(1)',
+  'SELECT fi_div(1)',
+  'SELECT fi_div(a) FROM t',
+  'SELECT fi_revoked(a) FROM t',
+  'SELECT fi_from(a) FROM t',
+  'SELECT fi_atomic(a) FROM t',
+  'SELECT fi_two(a) FROM t',
+  'SELECT fi_collate(b) FROM t',
+  'SELECT fi_case(a) FROM t',
+  'SELECT fi_bigint(a) FROM t',
+  'SELECT fi_strict(NULL)',
+  'SELECT fi_strict(1)',
+  // Qualifications, which parse analysis coerces to boolean, and counts, coerced to bigint.
+  'SELECT a FROM t WHERE a > 1',
+  'SELECT a FROM t WHERE c',
+  'SELECT a FROM t WHERE NOT c',
+  "SELECT a FROM t WHERE a > 1 AND b <> 'x'",
+  'SELECT a FROM t WHERE c AND true',
+  "SELECT a FROM t WHERE a + (1 + 1) > 2 AND lower(b) <> 'x'",
+  'SELECT a FROM t WHERE 1 + 1 = 2',
+  'SELECT a FROM t WHERE a > 1 OR c',
+  'SELECT a FROM t WHERE a = 1',
+  'SELECT a FROM t WHERE fi_strict(a) > 2',
+  'SELECT a FROM t WHERE (a > 1) IS TRUE',
+  'SELECT a FROM t WHERE a <> 1 AND random() > 0.5',
+  'SELECT dt FROM tf WHERE db',
+  'SELECT dt FROM tf WHERE NOT db',
+  "SELECT dt FROM tf WHERE db AND dt > '2020-01-01'",
+  'SELECT a FROM t WHERE a > 1 LIMIT 2',
+  'SELECT a FROM t LIMIT 1 + 1',
+  'SELECT a FROM t LIMIT 2 OFFSET 1',
+  // Columns of domain types where the parser coerces them, or reads them as they are.
+  'SELECT COALESCE(x, x) FROM td',
+  'SELECT COALESCE(x, y) FROM td',
+  'SELECT CASE WHEN x > 1 THEN x ELSE 0 END FROM td',
+  'SELECT CASE WHEN x > 1 THEN x ELSE x END FROM td',
+  'SELECT ARRAY[x, 1] FROM td',
+  'SELECT ARRAY[x, x] FROM td',
+  'SELECT ROW(x, 1) FROM td',
+  'SELECT GREATEST(x, 1) FROM td',
+  'SELECT GREATEST(x, x) FROM td',
+  'SELECT x::numeric FROM td',
+  'SELECT x::text FROM td',
+  'SELECT x::int8 FROM td',
+  'SELECT fi_strict(x) FROM td',
+  'SELECT x IN (1, 2) FROM td',
+  'SELECT x IN (1, y) FROM td',
+  'SELECT NOT db FROM tf',
+  'SELECT db IS TRUE FROM tf',
+  'SELECT db OR db FROM tf',
+  'SELECT CASE WHEN db THEN 1 ELSE 2 END FROM tf',
+  'SELECT CASE x WHEN 1 THEN 1 ELSE 2 END FROM td',
+  'SELECT CASE a WHEN 1.5 THEN 1 ELSE 2 END FROM t',
+  "SELECT CASE b WHEN 'x' THEN 1 ELSE 2 END FROM t",
+  // Collations a node takes from the inputs it chooses among.
+  "SELECT COALESCE(bc, 'x') FROM tm",
+  "SELECT CASE WHEN bc > 'a' THEN bc ELSE 'x' END FROM tm",
+  'SELECT GREATEST(bc, bc) FROM tm',
+  'SELECT ARRAY[bc] FROM tm',
+  'SELECT y IN (1::dfree, 2::dfree) FROM td',
+  'SELECT x IS DISTINCT FROM y FROM td',
+  'SELECT ROW(x, 1) < ROW(y, 2) FROM td',
+  // A COLLATE under a cast to a type with collations, which the parser moves above the cast.
+  'SELECT (b COLLATE "C")::name FROM t',
+  'SELECT (b COLLATE "POSIX")::name FROM t',
 ]
 
 // Relations and domains for statements the corpus does not reach.
@@ -287,12 +407,46 @@ CREATE TABLE td (x dpos, y dfree, z dpos2, w dvar, u dtext);
 INSERT INTO td VALUES (1, 2, 3, 'ab', 'cd');
 CREATE TABLE tl (vb varbit(4), tt time(2), tz timetz(3), tsz timestamptz(1),
   iv interval day to second(2), iy interval year);
+CREATE DOMAIN dbool AS bool;
+CREATE TABLE tf (dt date, tt time, ts timestamp, iv interval, tz timestamptz, db dbool);
+CREATE FUNCTION fi_strict(x int) RETURNS int LANGUAGE sql IMMUTABLE STRICT RETURN x + 1;
+CREATE FUNCTION fi_strict_coalesce(x int) RETURNS int LANGUAGE sql IMMUTABLE STRICT
+  RETURN COALESCE(x, 0);
+CREATE FUNCTION fi_strict_unused(x int) RETURNS int LANGUAGE sql IMMUTABLE STRICT RETURN 1;
+CREATE FUNCTION fi_unused(x int) RETURNS int LANGUAGE sql IMMUTABLE RETURN 1;
+CREATE FUNCTION fi_imm_stable(x timestamptz) RETURNS text LANGUAGE sql IMMUTABLE RETURN x::text;
+CREATE FUNCTION fi_stable_random(x int) RETURNS float8 LANGUAGE sql STABLE RETURN random() + x;
+CREATE FUNCTION fi_vol(x int) RETURNS int LANGUAGE sql VOLATILE RETURN x + 1;
+CREATE FUNCTION fi_twice(x int) RETURNS int LANGUAGE sql IMMUTABLE RETURN x * x;
+CREATE FUNCTION fi_secdef(x int) RETURNS int LANGUAGE sql IMMUTABLE SECURITY DEFINER
+  RETURN x + 1;
+CREATE FUNCTION fi_config(x int) RETURNS int LANGUAGE sql IMMUTABLE SET search_path = public
+  RETURN x + 1;
+CREATE FUNCTION fi_poly(anyelement) RETURNS anyelement LANGUAGE sql IMMUTABLE AS 'SELECT $1';
+CREATE FUNCTION fi_outer(x int) RETURNS int LANGUAGE sql IMMUTABLE RETURN fi_strict(x) * 2;
+CREATE FUNCTION fi_rec(int) RETURNS int LANGUAGE sql AS 'SELECT CASE
+  WHEN $1 OPERATOR(pg_catalog.>) 0 THEN public.fi_rec($1 OPERATOR(pg_catalog.-) 1) ELSE 0 END';
+CREATE FUNCTION fi_div(x int) RETURNS int LANGUAGE sql STABLE RETURN x / 0;
+CREATE FUNCTION fi_revoked(x int) RETURNS int LANGUAGE sql IMMUTABLE RETURN x + 1;
+REVOKE EXECUTE ON FUNCTION fi_revoked(int) FROM PUBLIC;
+CREATE FUNCTION fi_from(x int) RETURNS int LANGUAGE sql STABLE
+  BEGIN ATOMIC SELECT a FROM t WHERE a = x; END;
+CREATE FUNCTION fi_atomic(x int) RETURNS int LANGUAGE sql IMMUTABLE
+  BEGIN ATOMIC SELECT x + 1; END;
+CREATE FUNCTION fi_two(x int) RETURNS int LANGUAGE sql IMMUTABLE
+  BEGIN ATOMIC SELECT x; SELECT x + 1; END;
+CREATE FUNCTION fi_collate(x text) RETURNS text LANGUAGE sql IMMUTABLE RETURN x COLLATE "C";
+CREATE FUNCTION fi_case(x int) RETURNS int LANGUAGE sql IMMUTABLE
+  RETURN CASE WHEN x > 0 THEN x ELSE 0 END;
+CREATE FUNCTION fi_bigint(x int) RETURNS bigint LANGUAGE sql IMMUTABLE RETURN x + 1;
 `
 
 // The relations statements may read, with their columns and the domains as the catalog has them.
-const boundRelations = ['t', 'tm', 'td', 'tl']
+const boundRelations = ['t', 'tm', 'td', 'tl', 'tf']
 let relationColumns: ReadonlyMap<string, readonly CheckColumn[]>
 let domains: readonly DomainInfo[]
+// The deployment's routines a call resolves to, under the default search path.
+let resolve: RoutineResolver
 
 type Category =
   | 'claimed'
@@ -306,6 +460,8 @@ type Category =
   // PostgreSQL failed while planning, and planned a subquery, whose own simplification is not
   // followed here, before anything told here raises.
   | 'planning-failed-in-subquery'
+  // A WHERE, LIMIT or OFFSET that steps after this pass rewrite, so the plan does not show it.
+  | 'later-rewritten'
 
 type UnitResult = {
   readonly sql: string
@@ -340,8 +496,10 @@ beforeAll(async () => {
       .map((table) => [table.name, table.columns]),
   )
   domains = catalog.domains
+  resolve = snapshotRoutineResolver(catalog.functions, ['public'])
   facts = catalogSimplificationFacts(
     new Map(catalog.functions.map((routine) => [routine.identity, routine])),
+    { domains, resolve },
   )
 })
 
@@ -379,9 +537,9 @@ function boundColumns(select: Raw): readonly CheckColumn[] | null {
   return relationColumns.get(String(range['relname'])) ?? null
 }
 
+// A root bound with parse facts as the facts bind a SQL body, a typed literal alone included.
 function bind(node: unknown, columns: readonly CheckColumn[]): IrNode | null {
-  const bound = bindCatalogValue(node, columns, { domains }, { parseFacts: true }).expression
-  return bound.kind === 'uncertain' ? null : bound
+  return facts.bindBody(node, columns)?.expression ?? null
 }
 
 function selectOf(sql: string): Raw {
@@ -469,11 +627,13 @@ async function examine(
     const ir = bind(item.raw, columns)
     return { ...item, simplification: ir === null ? null : simplifyExpression(ir, facts, engine) }
   })
-  const others = laterClauses.flatMap((key) => {
+  const clauses = laterClauses.flatMap((key) => {
     if (select[key] === undefined) return []
     const ir = bind(select[key], columns)
-    return [ir === null ? null : simplifyExpression(ir, facts, engine)]
+    const context = key === 'whereClause' ? 'qual' : 'limit'
+    return [{ key, simplification: ir && simplifyExpression(ir, facts, engine, context) }]
   })
+  const others = clauses.map((clause) => clause.simplification)
   const parts = [...simplified.map((item) => item.simplification), ...others]
   if (run.outcome === 'planning-error') {
     if (engine === noEngine) {
@@ -508,13 +668,13 @@ async function examine(
     (select['fromClause'] as Raw[] | undefined)?.[0]?.['RangeVar'] as Raw | undefined
   )?.['relname']
   const outcomes: UnitResult[] = []
-  for (const item of simplified) {
-    if (item.simplification === null) {
-      outcomes.push(unit(item.label, 'not-bindable'))
-      continue
-    }
-    if (item.simplification.outcome !== 'simplified') throw new Error(`${sql} raised`)
-    const tree = item.simplification.tree
+  // Each simplified part against PostgreSQL's nodes in its place, matched in any order.
+  const compared = async (
+    label: string,
+    tree: Simplified,
+    ours: readonly Simplified[],
+    actual: readonly PgNode[],
+  ): Promise<UnitResult> => {
     const category: Category =
       tree.kind === 'unknown'
         ? 'cant-tell'
@@ -523,32 +683,124 @@ async function examine(
             ? 'value-database'
             : 'value-unsupported'
           : 'claimed'
-    const actual = planTargetExpression(plan.root.node, item.resno)
-    if (actual === null) throw new Error(`${sql}: the plan has no column ${item.resno}`)
-    const catalog = await readCatalog(pg, [actual])
+    const catalog = await readCatalog(pg, actual)
     const collations = await readCollations(
       pg,
       statedCollations(tree),
       typeof relation === 'string' ? relation : null,
     )
-    const comparison = compareShapes(
-      simplifiedShape(tree, collations),
-      pgShape(actual, catalog, columnName),
+    const theirs = actual.map((node) => pgShape(node, catalog, columnName))
+    const comparisons = []
+    const mismatches: string[] =
+      ours.length === actual.length ? [] : [`${ours.length} parts vs ${actual.length}`]
+    const unused = new Set(theirs.keys())
+    // A part not told matches any node, so it takes one once every other part has its own.
+    const order = [...ours.entries()].sort(
+      ([, left], [, right]) => Number(left.kind === 'unknown') - Number(right.kind === 'unknown'),
     )
-    outcomes.push({
+    for (const [index, part] of order) {
+      const shape = simplifiedShape(part, collations)
+      const match = [...unused]
+        .map((at) => ({ at, comparison: compareShapes(shape, theirs[at]!) }))
+        .find((candidate) => candidate.comparison.mismatches.length === 0)
+      if (match === undefined) {
+        const same = theirs[index]
+        mismatches.push(
+          ...(same === undefined
+            ? [`part ${index}: matches no node of PostgreSQL's`]
+            : compareShapes(shape, same).mismatches.map((text) => `part ${index}: ${text}`)),
+        )
+        continue
+      }
+      unused.delete(match.at)
+      comparisons.push(match.comparison)
+    }
+    return {
       sql,
-      unit: item.label,
+      unit: label,
       category,
       reason: tree.kind === 'unknown' ? tree.reason : null,
-      mismatches: comparison.mismatches,
-      holes: comparison.holes,
-      pending: comparison.pending,
-      computed: comparison.computed,
-      unstatedTypmods: comparison.unstatedTypmods,
-      unstatedCollations: comparison.unstatedCollations,
-    })
+      mismatches,
+      holes: comparisons.flatMap((comparison) => comparison.holes),
+      pending: comparisons.reduce((sum, comparison) => sum + comparison.pending, 0),
+      computed: comparisons.flatMap((comparison) => comparison.computed),
+      unstatedTypmods: comparisons.reduce((sum, item) => sum + item.unstatedTypmods, 0),
+      unstatedCollations: comparisons.reduce((sum, item) => sum + item.unstatedCollations, 0),
+    }
+  }
+  for (const item of simplified) {
+    if (item.simplification === null) {
+      outcomes.push(unit(item.label, 'not-bindable'))
+      continue
+    }
+    if (item.simplification.outcome !== 'simplified') throw new Error(`${sql} raised`)
+    const tree = item.simplification.tree
+    const actual = planTargetExpression(plan.root.node, item.resno)
+    if (actual === null) throw new Error(`${sql}: the plan has no column ${item.resno}`)
+    outcomes.push(await compared(item.label, tree, [tree], [actual]))
+  }
+  const nodes = planNodes(plan.root)
+  for (const { key, simplification } of clauses) {
+    const label = key === 'whereClause' ? 'where' : key === 'limitCount' ? 'limit' : 'offset'
+    if (simplification === null) {
+      outcomes.push(unit(label, 'not-bindable'))
+      continue
+    }
+    if (simplification.outcome !== 'simplified') throw new Error(`${sql} raised`)
+    const tree = simplification.tree
+    if (key === 'whereClause') {
+      if (tree.kind === 'unknown') {
+        outcomes.push({ ...unit(label, 'cant-tell'), reason: tree.reason, holes: [tree.reason] })
+        continue
+      }
+      const conjuncts = qualConjuncts(tree)
+      if (conjuncts === null) outcomes.push(unit(label, 'later-rewritten'))
+      else
+        outcomes.push(
+          await compared(
+            label,
+            tree,
+            conjuncts,
+            nodes.flatMap((node) => [...node.quals, ...node.oneTimeQuals]),
+          ),
+        )
+      continue
+    }
+    // A LIMIT node keeps its counts as the pass left them; without one, the planner found the
+    // counts need none.
+    const limit = plan.root.node.name === 'LIMIT' ? plan.root : null
+    const actual = limit && (key === 'limitCount' ? limit.limitCount : limit.limitOffset)
+    if (!actual) outcomes.push(unit(label, 'later-rewritten'))
+    else outcomes.push(await compared(label, tree, [tree], [actual]))
   }
   return outcomes
+}
+
+// The plan's nodes of the statement's own tree, not its subplans'.
+function planNodes(node: PlanNodeExpressions): PlanNodeExpressions[] {
+  return [node, ...node.children.flatMap(planNodes)]
+}
+
+// The conjuncts the planner keeps of a simplified WHERE where nothing it does after this pass
+// rewrites them, which it then places, each unchanged, as a filter on the scan or, reading no
+// column, once before it; null otherwise. After the pass, canonicalize_qual drops constants and
+// factors ORs in the top AND/OR structure, an equality whose operator can merge may become part
+// of an equivalence class that states it again, a NULL test of a column may be found always true
+// or false from the column's NOT NULL, a subquery may be pulled up into a join, and a constant
+// qualification decides the scan as a whole.
+function qualConjuncts(tree: Simplified): readonly Simplified[] | null {
+  if (tree.kind === 'constant') return null
+  if ([...simplifiedNodes(tree)].some((node) => node.kind === 'sublink')) return null
+  const conjuncts = tree.kind === 'bool' && tree.operation === 'and' ? tree.operands : [tree]
+  for (const conjunct of conjuncts) {
+    if (conjunct.kind === 'constant' || conjunct.kind === 'null-test') return null
+    if (conjunct.kind === 'bool' && conjunct.operation === 'or') return null
+    if (conjunct.kind === 'call' && conjunct.call.kind === 'operator') {
+      const metadata = operatorMetadata(conjunct.call.signature)
+      if (metadata.canMerge) return null
+    }
+  }
+  return conjuncts
 }
 
 const statements: readonly { readonly sql: string; readonly params?: readonly unknown[] }[] = [
@@ -572,6 +824,7 @@ function tally(units: readonly UnitResult[]): Counts {
     cantTell: count('cant-tell'),
     notBindable: count('not-bindable'),
     planningFailed: count('planning-failed'),
+    laterRewritten: count('later-rewritten'),
     ...(units.some((unit) => unit.category === 'planning-failed-in-subquery')
       ? { planningFailedInSubquery: count('planning-failed-in-subquery') }
       : {}),
@@ -593,17 +846,18 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 372,
-      claimed: 255,
+      statements: 476,
+      claimed: 365,
       valueDatabase: 0,
-      valueUnsupported: 32,
-      cantTell: 31,
-      notBindable: 41,
-      planningFailed: 21,
-      innerHoles: 31,
-      innerPending: 47,
+      valueUnsupported: 43,
+      cantTell: 36,
+      notBindable: 39,
+      planningFailed: 22,
+      laterRewritten: 11,
+      innerHoles: 36,
+      innerPending: 60,
       unstatedTypmods: 0,
-      unstatedCollations: 7,
+      unstatedCollations: 0,
     })
   })
 })
@@ -646,18 +900,19 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 372,
-      claimed: 313,
+      statements: 476,
+      claimed: 437,
       valueDatabase: 1,
-      valueUnsupported: 0,
-      cantTell: 4,
-      notBindable: 41,
-      planningFailed: 19,
+      valueUnsupported: 1,
+      cantTell: 5,
+      notBindable: 39,
+      planningFailed: 20,
+      laterRewritten: 11,
       planningFailedInSubquery: 2,
-      innerHoles: 4,
-      innerPending: 1,
+      innerHoles: 5,
+      innerPending: 3,
       unstatedTypmods: 0,
-      unstatedCollations: 7,
+      unstatedCollations: 0,
     })
     const before = new Map(results.map((result) => [`${result.sql} | ${result.unit}`, result]))
     for (const result of engineResults) {
@@ -674,15 +929,26 @@ describe("with the evaluator's constants", () => {
         .sort(),
     ).toEqual([
       "constant-value: SELECT CASE WHEN 'a' < 'B' THEN 1 ELSE a END FROM t | target 1",
-      'sql-function-inlining: SELECT lpad(b, 3) FROM t | target 1',
-      'undecided-child: SELECT COALESCE(x, 1) FROM td | target 1',
-      "undecided-child: SELECT x = ANY('{1,2}') FROM td | target 1",
+      'execute-privilege: SELECT fi_revoked(a) FROM t | target 1',
+      'planner-setting: SELECT fi_twice(a + a + a + a + a + a + a + a + a + a + a + a) FROM t | target 1',
+      'search-path: SELECT f_add1(a) FROM t | target 1',
+      'search-path: SELECT f_vol_add1(1) | target 1',
       "value-database: SELECT 'a' < 'B' | target 1",
+      'value-unsupported: SELECT fi_strict(1) | target 1',
     ])
   })
 })
 
-const parseFactKeys = new Set(['facts', 'parsed', 'untyped', 'omitted', 'nominalType'])
+const parseFactKeys = new Set([
+  'facts',
+  'parsed',
+  'untyped',
+  'omitted',
+  'nominalType',
+  'parsedCollation',
+  'parsedOperand',
+  'parsedCall',
+])
 
 function withoutParseFacts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutParseFacts)
@@ -1136,6 +1402,83 @@ describe('a second pass over spliced arguments', () => {
         expect(routine.plannerSupport, identity!).toBeUndefined()
         expect(routine.sqlBody, identity!).toBeUndefined()
       }
+  })
+})
+
+// Checks of inline_function that no statement here reaches through the binder, which binds only
+// calls of plain functions of one result.
+describe('expanding a SQL function', () => {
+  const strictAddOne = 'function:["public","fi_strict"](pg_catalog.int4)'
+  const changed = (change: Partial<RoutineFacts>): SimplificationFacts => ({
+    ...facts,
+    routine: (identity) => {
+      const routine = facts.routine(identity)
+      return identity === strictAddOne && routine ? { ...routine, ...change } : routine
+    },
+  })
+  const treeOf = (expression: string, using: SimplificationFacts): Simplified => {
+    const result = simplifyExpression(bound(expression), using)
+    if (result.outcome !== 'simplified') throw new Error(result.outcome)
+    return result.tree
+  }
+
+  it('expands a call that passes every check', () => {
+    expect(treeOf('fi_strict(a)', facts)).toMatchObject({
+      kind: 'call',
+      call: { signature: operator('+') },
+      operands: [{ kind: 'var', name: 'a' }, { kind: 'constant' }],
+    })
+  })
+
+  it.each<[string, Partial<RoutineFacts>]>([
+    ['a set-returning function', { returnsSet: true }],
+    ['a function returning record', { returnsRecord: true }],
+    ['a procedure', { kind: 'procedure' }],
+    ['a function of another parameter count', { args: [] }],
+  ])('keeps %s', (_, change) => {
+    expect(treeOf('fi_strict(a)', changed(change))).toMatchObject({
+      kind: 'call',
+      call: { signature: strictAddOne },
+    })
+  })
+
+  it('cannot tell where the body is not read', () => {
+    expect(treeOf('fi_strict(a)', changed({ sql: undefined }))).toMatchObject({
+      kind: 'unknown',
+      reason: 'catalog-fact',
+    })
+  })
+
+  it.each([
+    [null, true],
+    [['=X/postgres'], true],
+    [['=X*/postgres', 'postgres=X/postgres'], true],
+    [['postgres=X/postgres'], false],
+    [['=r/postgres'], false],
+  ])('reads EXECUTE for PUBLIC in %j', (acl, everyone) => {
+    expect(executableByEveryone(acl)).toBe(everyone)
+  })
+
+  // An array cast's element conversion reads its element through a placeholder, which
+  // contain_context_dependent_node finds bare among the arguments.
+  it('keeps a function converting the elements of an array cast', () => {
+    const array = bound('d')
+    const node = {
+      kind: 'array-coerce',
+      type: 'array:pg_catalog.int4',
+      sourceElementType: 'pg_catalog.int4',
+      elementType: 'pg_catalog.int4',
+      conversion: { kind: 'function', signature: strictAddOne, type: int4 },
+      explicit: true,
+      modifier: -1,
+      operand: array.kind === 'eval-scalar' ? array.expression : array,
+    } as EvalExpression
+    const result = simplifyExpression(node, facts)
+    if (result.outcome !== 'simplified') throw new Error(result.outcome)
+    expect(result.tree).toMatchObject({
+      kind: 'array-coerce',
+      element: { kind: 'call', call: { signature: strictAddOne } },
+    })
   })
 })
 

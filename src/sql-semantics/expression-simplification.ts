@@ -7,18 +7,28 @@ import {
   type ScalarType,
   type SqlCallableExpression,
   type SqlExpression,
+  catalogScalarType,
 } from './expressions.js'
-import { typeCollation } from './catalog-check-binder.js'
+import { bindCatalogValue, typeCollation, type CheckColumn } from './catalog-check-binder.js'
 import {
   builtinBtreeComparisonRows,
   builtinCast,
   builtinMetadata,
   builtinRangeType,
-  builtinSqlFunction,
   builtinTypeIO,
   functionMetadata,
 } from '../postgres/builtins/inventory.js'
-import type { FunctionMetadata } from '../postgres/builtins/catalog.js'
+import type { DomainInfo, FunctionInfo } from '../catalog/types.js'
+import {
+  bodyParseFacts,
+  bodyQuery,
+  builtinRoutineFacts,
+  executableByEveryone,
+  userRoutineFacts,
+  withParameterColumns,
+  type RoutineFacts,
+  type RoutineResolver,
+} from './sql-function-bodies.js'
 
 // The expression PostgreSQL's planner executes in place of a bound one: its constant-folding pass
 // replayed case by case over the binder's tree, in the order PostgreSQL visits the nodes and with
@@ -75,8 +85,10 @@ export type UnknownReason =
   | 'catalog-fact'
   // The function's planner support may rewrite the call, and that rewrite is not replayed.
   | 'support-function'
-  // PostgreSQL may expand a SQL-language function in place, which is not replayed.
-  | 'sql-function-inlining'
+  // Whether a SQL function is expanded in place turns on the session's user holding EXECUTE.
+  | 'execute-privilege'
+  // A SQL function's body is parsed when the call is planned, under the session's search path.
+  | 'search-path'
   // The decision reads the value of a constant whose value is not computed.
   | 'constant-value'
   // The decision reads whether a child that cannot be told is a constant or which node it is.
@@ -296,11 +308,21 @@ export type SimplificationFacts = {
   // The planner support function a routine names, null for none, undefined where the fact is
   // not known.
   readonly support: (identity: string) => string | null | undefined
+  // The pg_proc facts of a routine, undefined where they are not known.
+  readonly routine: (identity: string) => RoutineFacts | undefined
+  // A SQL function body's target bound with parse facts, its parameters the given columns; null
+  // where the binder does not bind it.
+  readonly bindBody: (
+    target: unknown,
+    columns: readonly CheckColumn[],
+  ) => { readonly expression: IrNode; readonly type: string | null } | null
 }
 
-// The facts the builtin inventory holds, and a user catalog's routines by identity.
+// The facts the builtin inventory holds, and a user catalog's routines by identity. A body binds
+// under the catalog's domains, and a call names a user routine where `resolve` finds one.
 export function catalogSimplificationFacts(
-  routines: ReadonlyMap<string, { readonly support: string | null }> = new Map(),
+  routines: ReadonlyMap<string, { readonly support: string | null } | FunctionInfo> = new Map(),
+  catalog: { readonly domains?: readonly DomainInfo[]; readonly resolve?: RoutineResolver } = {},
 ): SimplificationFacts {
   return {
     support(identity) {
@@ -312,6 +334,57 @@ export function catalogSimplificationFacts(
         return undefined
       }
     },
+    routine(identity) {
+      const routine = routines.get(identity)
+      if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
+      return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
+    },
+    bindBody(target, columns) {
+      const bindTarget = (node: unknown) =>
+        bindCatalogValue(
+          node,
+          columns,
+          { domains: catalog.domains ?? [] },
+          { parseFacts: true, ...(catalog.resolve ? { routines: catalog.resolve } : {}) },
+        )
+      let bound = bindTarget(target)
+      // The binder leaves a typed literal alone unbound; cast to its own type, the parser builds
+      // the same constant.
+      const literal = literalType(target)
+      const name = literal === null ? null : pgCatalogTypeName(literal)
+      if (bound.expression.kind === 'uncertain' && name !== null)
+        bound = bindTarget({ TypeCast: { arg: target, typeName: name } })
+      return bound.expression.kind === 'uncertain'
+        ? null
+        : { expression: bound.expression, type: bound.type }
+    },
+  }
+}
+
+// The type make_const gives a literal that has one: an integer that fits in int4 is one, a wider
+// one an int8 where it fits, any other number a numeric, and a boolean a bool.
+function literalType(node: unknown): string | null {
+  const constant =
+    node !== null && typeof node === 'object' && 'A_Const' in node
+      ? (node as { A_Const: Record<string, unknown> }).A_Const
+      : null
+  if (constant === null) return null
+  if (constant['ival'] !== undefined) return 'pg_catalog.int4'
+  if (constant['boolval'] !== undefined) return 'pg_catalog.bool'
+  const float = (constant['fval'] as { fval?: unknown } | undefined)?.fval
+  if (typeof float !== 'string') return null
+  if (!/^-?\d+$/u.test(float)) return 'pg_catalog."numeric"'
+  const value = BigInt(float)
+  return value >= -(2n ** 63n) && value < 2n ** 63n ? 'pg_catalog.int8' : 'pg_catalog."numeric"'
+}
+
+// A scalar pg_catalog type as the parser's type name.
+function pgCatalogTypeName(type: string): unknown {
+  const match = /^pg_catalog\.(?:"([^"]+)"|([a-z_0-9]+))$/u.exec(type)
+  if (match === null) return null
+  return {
+    names: ['pg_catalog', match[1] ?? match[2]!].map((sval) => ({ String: { sval } })),
+    typemod: -1,
   }
 }
 
@@ -392,8 +465,100 @@ const booleanEqual = 'operator:["pg_catalog","="](pg_catalog.bool,pg_catalog.boo
 const booleanNotEqual = 'operator:["pg_catalog","<>"](pg_catalog.bool,pg_catalog.bool)'
 const bool = 'pg_catalog.bool'
 const int4 = 'pg_catalog.int4'
+const int8 = 'pg_catalog.int8'
+
+// A domain's base type, through every domain it is over; any other type itself.
+function baseType(type: string): string {
+  const domain = domainElementDefinition(type)
+  return domain ? baseType(domain.base) : type
+}
+
+// The node under the wrappers that are no node of PostgreSQL's.
+function unwrapped(node: IrNode): IrNode {
+  return node.kind === 'eval-scalar' || node.kind === 'check' ? unwrapped(node.expression) : node
+}
+
+// exprType of a bound node as the parser built it, where a consumer coerces it: a column of a
+// domain type, and a cast to a domain, have the domain.
+function parsedTypeOf(node: IrNode): string | null {
+  const above = ('omitted' in node ? (node.omitted ?? []) : []).at(-1)
+  if (above?.form === 'domain') return above.domain
+  if (above?.form === 'unknown') return null
+  switch (node.kind) {
+    case 'eval-scalar':
+    case 'check':
+      return parsedTypeOf(node.expression)
+    case 'input':
+      return node.nominalType ?? node.type
+    case 'domain-cast':
+      return domainElementType(node, node.type as Exclude<ScalarType, DomainElementType>)
+    case 'call':
+      return node.parsed?.form === 'none' ? parsedTypeOf(node.operands[0]!) : irType(node)
+    default:
+      return irType(node)
+  }
+}
 
 const noCollation: CollationFact = { form: 'none' }
+
+// The facts parse analysis saw for a node that now stands where another was parsed: an argument
+// in place of the parameter of an expanded SQL body.
+const parsedFacts = new WeakMap<Simplified, NodeFacts>()
+
+const polymorphicTypes: ReadonlySet<string> = new Set(
+  [
+    'anyelement',
+    'anyarray',
+    'anynonarray',
+    'anyenum',
+    'anyrange',
+    'anymultirange',
+    'anycompatible',
+    'anycompatiblearray',
+    'anycompatiblenonarray',
+    'anycompatiblerange',
+    'anycompatiblemultirange',
+  ].map((name) => `pg_catalog.${name}`),
+)
+
+// A collation as a column's flags name it to the binder: only the default and C collations.
+function collationFlags(
+  collation: CollationFact,
+): Pick<CheckColumn, 'collationIsC' | 'collationIsDefault'> | null {
+  if (collation.form === 'none') return { collationIsC: false, collationIsDefault: true }
+  if (collation.form !== 'named' || collation.names.length !== 2) return null
+  if (collation.names[0] !== 'pg_catalog') return null
+  if (collation.names[1] === 'default') return { collationIsC: false, collationIsDefault: true }
+  if (collation.names[1] === 'C') return { collationIsC: true, collationIsDefault: false }
+  return null
+}
+
+// exprCollation of a bound node as the parser built it, where its facts establish it.
+function parsedCollation(node: IrNode): CollationFact | null {
+  const above = ('omitted' in node ? (node.omitted ?? []) : []).at(-1)
+  if (above !== undefined)
+    switch (above.form) {
+      case 'collate':
+      case 'relabel':
+        return above.collation
+      case 'domain':
+        return fixedCollation(above.domain)
+      case 'unknown':
+        return null
+    }
+  switch (node.kind) {
+    case 'call':
+      if (node.parsed?.form === 'none') return parsedCollation(node.operands[0]!)
+      if (node.parsed?.form === 'relabel') return node.parsed.collation
+      return node.facts?.collation ?? fixedCollation(node.call.type)
+    case 'certain':
+      return 'untyped' in node && node.untyped ? noCollation : typeCollation(node.expression.type)
+    case 'input':
+      return node.facts?.collation ?? null
+    default:
+      return fixedCollation(irType(node))
+  }
+}
 const plainFacts: NodeFacts = { typmod: -1, collation: noCollation }
 const unknownFacts: NodeFacts = { typmod: null, collation: null }
 
@@ -549,7 +714,7 @@ function bubbledCollation(
   if (own === null) return null
   let found: CollationFact | null = null
   for (const child of children) {
-    const collation = child.facts.collation
+    const collation = (parsedFacts.get(child) ?? child.facts).collation
     if (collation === null) return null
     if (collation.form === 'none') {
       if (collatable(child.type) !== false) return null
@@ -600,21 +765,21 @@ export function irType(node: IrNode): string | null {
   }
 }
 
-type Routine = { readonly identity: string; readonly metadata: FunctionMetadata }
+type Routine = { readonly identity: string; readonly metadata: RoutineFacts }
 
-// The function a builtin call executes: an operator's implementation, or the function itself.
-function routineOf(signature: string): Routine | null {
+// The function a call executes: an operator's implementation, or the function itself, a builtin
+// or a routine of the catalog the facts hold.
+function routineOf(signature: string, facts: SimplificationFacts): Routine | null {
+  let identity = signature
   try {
     const metadata = builtinMetadata(signature)
-    if (metadata.kind === 'operator')
-      return {
-        identity: metadata.implementation,
-        metadata: functionMetadata(metadata.implementation),
-      }
-    return metadata.kind === 'function' ? { identity: signature, metadata } : null
+    if (metadata.kind === 'operator') identity = metadata.implementation
+    else if (metadata.kind !== 'function') return null
   } catch {
-    return null
+    // Not a builtin: a routine of the catalog.
   }
+  const metadata = facts.routine(identity)
+  return metadata === undefined ? null : { identity, metadata }
 }
 
 function negatorOf(signature: string): string | null | undefined {
@@ -659,8 +824,14 @@ function topCollates(node: IrNode): number {
 }
 
 // contain_volatile_functions and contain_mutable_functions over a simplified tree, for the node
-// kinds whose functions this tree names; 'maybe' where a node cannot be told.
-function containsFunctions(node: Simplified, volatilities: ReadonlySet<string>): Three {
+// kinds whose functions this tree names; 'maybe' where a node cannot be told. A subscript, a field
+// selection and an XML node name no function of their own; an array cast's element conversion is
+// one of its children.
+function containsFunctions(
+  node: Simplified,
+  volatilities: ReadonlySet<string>,
+  facts: SimplificationFacts,
+): Three {
   const routines: string[] = []
   switch (node.kind) {
     case 'unknown':
@@ -682,30 +853,62 @@ function containsFunctions(node: Simplified, volatilities: ReadonlySet<string>):
     }
     case 'sublink':
     case 'row-compare':
-    case 'xml':
-    case 'subscript':
-    case 'field':
-    case 'array-coerce':
       return 'maybe'
   }
   let result: Three = 'no'
   for (const signature of routines) {
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, facts)
     if (routine === null) result = 'maybe'
     else if (volatilities.has(routine.metadata.volatility)) return 'yes'
   }
   for (const child of simplifiedChildren(node)) {
     if (child === null) continue
-    const inner = containsFunctions(child, volatilities)
+    const inner = containsFunctions(child, volatilities, facts)
     if (inner === 'yes') return 'yes'
     if (inner === 'maybe') result = 'maybe'
   }
   return result
 }
 
+// contain_subplans over a simplified tree.
+function containsSubplans(node: Simplified): Three {
+  let result: Three = 'no'
+  for (const item of simplifiedNodes(node)) {
+    if (item.kind === 'sublink') return 'yes'
+    if (item.kind === 'unknown') result = 'maybe'
+  }
+  return result
+}
+
+// contain_context_dependent_node: a CASE placeholder outside the CASE that has a test value, or
+// outside an array cast's element conversion, which supply its value.
+function containsContextDependent(node: Simplified, allowed = false): Three {
+  if (node.kind === 'unknown') return 'maybe'
+  if (node.kind === 'case-test') return allowed ? 'no' : 'yes'
+  const parts: [Simplified | null, boolean][] =
+    node.kind === 'array-coerce'
+      ? [
+          [node.operand, allowed],
+          [node.element, true],
+        ]
+      : simplifiedChildren(node).map((child) => [
+          child,
+          allowed || (node.kind === 'case' && node.arg !== null),
+        ])
+  let result: Three = 'no'
+  for (const [child, inside] of parts) {
+    if (child === null) continue
+    const found = containsContextDependent(child, inside)
+    if (found === 'yes') return 'yes'
+    if (found === 'maybe') result = 'maybe'
+  }
+  return result
+}
+
 // cost_qual_eval of an expression in units of cpu_operator_cost, for the node kinds whose cost is
-// a sum of their functions' procost; null for any other.
-function operatorCost(node: Simplified): number | null {
+// a sum of their functions' procost; null for any other. A function's planner support could give
+// its own cost; no builtin one does.
+function operatorCost(node: Simplified, facts: SimplificationFacts): number | null {
   let own = 0
   switch (node.kind) {
     case 'constant':
@@ -718,15 +921,21 @@ function operatorCost(node: Simplified): number | null {
     case 'nullif': {
       const routine = routineOf(
         node.kind === 'call' ? node.call.signature : node.comparison.signature,
+        facts,
       )
       if (routine === null) return null
+      const support = facts.support(routine.identity)
+      if (support === undefined || (support !== null && plannerSupportHandling(support) === null))
+        return null
       own = routine.metadata.cost
       break
     }
     case 'coerce-io': {
       const output = node.operand.type === null ? null : builtinTypeIO(node.operand.type)?.output
       const input = builtinTypeIO(node.type)?.input
-      const routines = [output, input].map((signature) => (signature ? routineOf(signature) : null))
+      const routines = [output, input].map((signature) =>
+        signature ? routineOf(signature, facts) : null,
+      )
       if (routines.some((routine) => routine === null)) return null
       own = routines.reduce((sum, routine) => sum + routine!.metadata.cost, 0)
       break
@@ -751,7 +960,7 @@ function operatorCost(node: Simplified): number | null {
   }
   for (const child of simplifiedChildren(node)) {
     if (child === null) continue
-    const inner = operatorCost(child)
+    const inner = operatorCost(child, facts)
     if (inner === null) return null
     own += inner
   }
@@ -772,6 +981,12 @@ class Simplifier {
   private readonly domainAsBase = new Map<IrNode, string>()
   private reached: 'certain' | 'maybe' = 'certain'
   private readonly params = new Set<string>()
+  // The SQL functions being expanded, innermost last, and the arguments each one's parameters
+  // stand for.
+  private readonly active: string[] = []
+  // Bound nodes that stand for a placeholder while a coercion of them is replayed over it.
+  private readonly standIns = new Map<IrNode, Simplified>()
+  private readonly substitutions: ReadonlyMap<string, Simplified>[] = []
   readonly evaluations: Evaluation[] = []
   readonly sublinks: Simplified[] = []
 
@@ -919,10 +1134,122 @@ class Simplifier {
     return operand
   }
 
+  // The COLLATE nodes topmost above the operand of a coercion to a type with collations, which
+  // coerce_type moves above the coercion it builds, innermost first; null where whether the type
+  // has collations is not known.
+  private moveCollates(operand: IrNode, type: string | null): CollationFact[] | null {
+    const count = topCollates(operand)
+    if (count === 0 || collatable(type) === false) return []
+    if (collatable(type) === null) return null
+    this.collatesDropped.set(operand, count)
+    const omitted = 'omitted' in operand ? (operand.omitted ?? []) : []
+    return omitted
+      .slice(omitted.length - count)
+      .map((above) => (above as Extract<OmittedNode, { form: 'collate' }>).collation)
+  }
+
+  // The coercion with the COLLATE nodes moved above it, each simplified as a RelabelType.
+  private collated(
+    node: Simplified,
+    collations: readonly CollationFact[],
+    origin: IrNode,
+  ): Simplified {
+    return collations.reduce(
+      (result, collation) =>
+        this.applyRelabel(result, result.type, result.facts.typmod, collation, [origin]),
+      node,
+    )
+  }
+
   // A column of a domain type read as it is.
   asWritten(node: IrNode): IrNode {
     if (node.kind === 'input' && node.nominalType !== undefined) this.domainAsIs.add(node)
     return node
+  }
+
+  // An operand read as the parser left it, a column of a domain type as that domain.
+  private written(node: IrNode): Simplified {
+    this.asWritten(unwrapped(node))
+    return this.simplify(node)
+  }
+
+  // An operand the parser coerces to the type (coerce_type, coerce_to_boolean, make_fn_arguments):
+  // an expression of a domain over that type, a column of one among them, gets the RelabelType
+  // coerce_type builds; any other is read as it is.
+  private coercedOperand(node: IrNode, type: string | null | undefined): Simplified {
+    const simplified = this.written(node)
+    return type ? this.toBase(simplified, type) : simplified
+  }
+
+  private toBase(simplified: Simplified, type: string): Simplified {
+    if (simplified.kind === 'unknown' || simplified.type === null || simplified.type === type)
+      return simplified
+    if (domainElementDefinition(simplified.type) === null || baseType(simplified.type) !== type)
+      return simplified
+    return this.applyRelabel(simplified, type, -1, bubbledCollation(type, [simplified]), [])
+  }
+
+  // The type of a comparison's parameter, as the bound tree names types.
+  private parameterType(comparison: SqlCallableExpression, index: number): string | null {
+    if (comparison.signature === null) return null
+    let parameter: string | undefined
+    try {
+      parameter = builtinMetadata(comparison.signature).args[index]
+    } catch {
+      parameter = undefined
+    }
+    return parameter === undefined ? null : catalogScalarType(parameter)
+  }
+
+  // select_common_type over a construct's inputs: inputs all of one type keep it, which is how a
+  // construct comes to have a domain's type; otherwise domains count as their base types, and the
+  // type resolved over them, which the bound node has, is the one each input is coerced to.
+  private common(
+    nodes: readonly IrNode[],
+    resolved: string,
+  ): { readonly type: string; readonly read: (node: IrNode) => Simplified } {
+    const types = nodes.map(parsedTypeOf)
+    const first = types[0]
+    if (
+      first !== undefined &&
+      first !== null &&
+      domainElementDefinition(first) !== null &&
+      types.every((type) => type === first)
+    )
+      return { type: first, read: (node) => this.written(node) }
+    return { type: resolved, read: (node) => this.coercedOperand(node, resolved) }
+  }
+
+  // The root as the clause it roots has it: a target as written; a qualification through
+  // coerce_to_boolean, and a count through coerce_to_specific_type to bigint, each a coercion in
+  // assignment context, which relabels a domain to its base type and calls an assignment cast.
+  root(root: IrNode, context: RootContext): Simplified {
+    const top = root.kind === 'eval-scalar' ? root.expression : root
+    const target = context === 'qual' ? bool : context === 'limit' ? int8 : null
+    if (target === null) this.asWritten(top)
+    else if (top.kind === 'input' && top.nominalType !== undefined) {
+      const domain = domainElementDefinition(top.nominalType)
+      if (domain && baseType(domain.base) === target) this.domainAsBase.set(top, target)
+    }
+    const tree = this.simplify(this.inPlace(root))
+    if (target === null || tree.type === target) return tree
+    if (tree.type === null)
+      return this.unknown(target, 'undecided-child', "the root's type", [root])
+    if (baseType(tree.type) === target)
+      return this.applyRelabel(tree, target, -1, noCollation, [root])
+    const cast = builtinCast(tree.type, target)
+    if (cast === null || cast.context === 'e')
+      return this.unknown(target, 'unported-node', "a coercion of a clause's root", [root])
+    if (cast.method === 'b') return this.applyRelabel(tree, target, -1, noCollation, [root])
+    if (cast.method !== 'f' || cast.implementation === null)
+      return this.unknown(target, 'unported-node', "a coercion of a clause's root", [root])
+    return this.routineCall(
+      { kind: 'cast', signature: cast.implementation, type: target },
+      cast.implementation,
+      () => [tree],
+      [root],
+      () => plainFacts,
+    )
   }
 
   // An argument the parser coerces to the parameter's type: a column of a domain type read as its
@@ -937,6 +1264,8 @@ class Simplifier {
 
   // The node, then the nodes of the parse tree the bound tree leaves out above it.
   simplify(node: IrNode): Simplified {
+    const standIn = this.standIns.get(node)
+    if (standIn !== undefined) return standIn
     const all = 'omitted' in node ? (node.omitted ?? []) : []
     const omitted = all.slice(0, all.length - (this.collatesDropped.get(node) ?? 0))
     if (omitted.some((above) => above.form === 'collate') && !this.collateInPlace.has(node))
@@ -1011,11 +1340,12 @@ class Simplifier {
           node,
           null,
           node.branches.map((branch) => ({
-            condition: () => this.simplify(branch.when),
+            condition: () => this.coercedOperand(branch.when, bool),
             result: branch.then,
           })),
           node.otherwise,
           bool,
+          (result) => this.coercedOperand(result, bool),
         )
       case 'eval-test':
         return this.booleanTest(node, node.test, node.negated, node.operand)
@@ -1032,41 +1362,52 @@ class Simplifier {
         return this.distinct(node)
       case 'nullif':
         return this.nullif(node)
-      case 'array-quantifier':
+      case 'array-quantifier': {
+        const left = this.parameterType(node.comparison, 0)
         return this.scalarArrayOp(
           node.comparison,
           node.any,
-          () => this.simplify(node.operands[0]),
+          () => this.coercedOperand(node.operands[0], left),
           () => this.simplify(node.operands[1]),
           [node],
         )
+      }
       case 'membership':
         return this.membership(node)
-      case 'minmax':
+      case 'minmax': {
+        const { type, read } = this.common(node.operands, node.type)
         return this.generic(
-          node.operands.map((operand) => this.simplify(operand)),
+          node.operands.map(read),
           (operands) => ({
             kind: 'minmax',
-            type: node.type,
+            type,
             operation: node.operation,
             operands,
             origins: [node],
             facts: {
-              typmod: sharedTypmod(node.type, operands),
-              collation: fixedCollation(node.type),
+              typmod: sharedTypmod(type, operands),
+              collation: node.parsedCollation ?? fixedCollation(type),
             },
           }),
-          node.type,
+          type,
           [node],
         )
+      }
       case 'array-constructor': {
         const sharedType = node.multidimensional
           ? node.type
           : node.type.startsWith('array:')
             ? node.type.slice('array:'.length)
             : null
+        // The elements take a common type, the array's element type; one of a domain is that of
+        // elements all of that domain.
+        const element = node.multidimensional ? null : sharedType
         return this.generic(
-          node.operands.map((operand) => this.simplify(operand)),
+          node.operands.map((operand) =>
+            element !== null && domainElementDefinition(element) === null
+              ? this.coercedOperand(operand, element)
+              : this.written(operand),
+          ),
           (operands) => ({
             kind: 'array',
             type: node.type,
@@ -1074,7 +1415,7 @@ class Simplifier {
             origins: [node],
             facts: {
               typmod: sharedType === null ? null : sharedTypmod(sharedType, operands),
-              collation: fixedCollation(node.type),
+              collation: node.parsedCollation ?? fixedCollation(node.type),
             },
           }),
           node.type,
@@ -1087,7 +1428,7 @@ class Simplifier {
             node,
           ])
         return this.generic(
-          node.operands.map((operand) => this.simplify(operand)),
+          node.operands.map((operand) => this.written(operand)),
           (operands) => ({
             kind: 'row',
             type: node.type,
@@ -1110,7 +1451,7 @@ class Simplifier {
         return {
           kind: 'xml',
           type: node.type,
-          operands: node.operands.map((operand) => this.simplify(operand)),
+          operands: node.operands.map((operand) => this.coercedOperand(operand, node.type)),
           origins: [node],
           facts: plainFacts,
         }
@@ -1183,6 +1524,15 @@ class Simplifier {
   // base type through the RelabelType the parser adds, which has no modifier and the column's
   // collation; anywhere else its node is not told.
   private input(node: Extract<EvalExpression, { kind: 'input' }>): Simplified {
+    // A parameter of an expanded body is its argument, which the pass already simplified and
+    // which a second pass leaves as it is. The body's nodes above it took their collations from
+    // the parameter when the body was parsed.
+    const argument = this.substitutions.at(-1)?.get(node.name)
+    if (argument !== undefined) {
+      const copy = withOrigins(argument, [node])
+      parsedFacts.set(copy, node.facts ?? unknownFacts)
+      return copy
+    }
     if (this.params.has(node.name))
       return {
         kind: 'param',
@@ -1254,7 +1604,10 @@ class Simplifier {
     operands: readonly Simplified[],
   ): NodeFacts {
     if (node.facts) return node.facts
-    const castForm = node.call.kind === 'cast' || node.parsed?.form === 'length'
+    const castForm =
+      node.call.kind === 'cast' ||
+      node.parsed?.form === 'length' ||
+      node.parsed?.form === 'function'
     let typmod: number | null = -1
     if (castForm && operands.length >= 2 && operands.length <= 3) {
       const second = operands[1]!
@@ -1290,21 +1643,44 @@ class Simplifier {
     try {
       parameters = builtinMetadata(signature).args
     } catch {
-      parameters = []
+      parameters = this.facts.routine(signature)?.args ?? []
     }
+    const cast = call.kind === 'cast' || node.parsed?.form === 'function'
+    const moved = cast ? this.moveCollates(node.operands[0]!, call.type) : []
+    if (moved === null)
+      return this.unknown(call.type, 'catalog-fact', 'whether a cast target has collations', [node])
+    if (moved.length > 0)
+      return this.collated(
+        this.routineCall(
+          call,
+          signature,
+          () => [
+            this.simplify(this.asWritten(node.operands[0]!)),
+            ...node.operands.slice(1).map((operand) => this.simplify(operand)),
+          ],
+          [node],
+          (operands) => this.callFacts(node, call.type, operands),
+        ),
+        moved,
+        node,
+      )
     return this.routineCall(
       call,
       signature,
       () =>
         node.operands.map((operand, index) => {
+          // A cast is built over its operand as it is; a call coerces each argument to its
+          // parameter's type, a domain's to its base type by a RelabelType.
+          if (cast) return this.simplify(this.coerced(this.asWritten(operand), call.type))
           const argument = this.argument(operand, parameters[index])
-          return this.simplify(
+          const simplified = this.simplify(
             node.parsed === undefined && this.readsAsWritten(signature, index, operand)
               ? this.inPlace(argument)
-              : call.kind === 'cast'
-                ? this.coerced(argument, call.type)
-                : argument,
+              : argument,
           )
+          const parameter = parameters[index]
+          const type = parameter === undefined ? null : catalogScalarType(parameter)
+          return type === null ? simplified : this.toBase(simplified, type)
         }),
       [node],
       (operands) => this.callFacts(node, call.type, operands),
@@ -1320,7 +1696,10 @@ class Simplifier {
     try {
       metadata = builtinMetadata(signature)
     } catch {
-      return false
+      // A routine of the catalog is never the cast between two types the binder binds.
+      const parameter = this.facts.routine(signature)?.args[index]
+      const type = irType(operand)
+      return parameter !== undefined && type !== null && catalogScalarType(parameter) === type
     }
     const parameter = metadata.args[index]
     const type = irType(operand)
@@ -1341,7 +1720,7 @@ class Simplifier {
     factsOf: (operands: readonly Simplified[]) => NodeFacts,
   ): Simplified {
     const type = call.type
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, this.facts)
     if (routine === null)
       return this.unknown(type, 'catalog-fact', `no builtin ${signature}`, origins)
     const args = operands()
@@ -1391,22 +1770,258 @@ class Simplifier {
       } else if (!otherSupport.has(support))
         return { kind: 'undecided', reason: 'support-function', detail: support }
     }
-    if (builtinSqlFunction(identity))
-      return { kind: 'undecided', reason: 'sql-function-inlining', detail: identity }
-    return evaluated
+    return this.inline(routine, operands, type, facts, origins)
+  }
+
+  // inline_function: a SQL function whose body is one plain SELECT of one expression, passing
+  // every check in the source's order, becomes that expression over the call's arguments, given
+  // the call's collation where the expression has another, and simplified again with the
+  // function active, which keeps it from expanding itself.
+  private inline(
+    routine: Routine,
+    args: readonly Simplified[],
+    type: string | null,
+    facts: NodeFacts,
+    origins: Origins,
+  ): CallOutcome {
+    const kept: CallOutcome = { kind: 'kept' }
+    const undecided = (reason: UnknownReason, detail: string): CallOutcome => ({
+      kind: 'undecided',
+      reason,
+      detail,
+    })
+    const { identity, metadata } = routine
+    const sql = metadata.sql
+    if (sql === null) return kept
+    if (sql === undefined) return undecided('catalog-fact', `the SQL body of ${identity}`)
+    if (
+      metadata.kind !== 'function' ||
+      sql.securityDefiner ||
+      metadata.returnsSet ||
+      metadata.returnsRecord ||
+      sql.config !== null ||
+      metadata.args.length !== args.length
+    )
+      return kept
+    if (this.active.includes(identity)) return kept
+    if (!executableByEveryone(sql.acl))
+      return undecided('execute-privilege', `whether the session may execute ${identity}`)
+    if (type === null) return undecided('catalog-fact', 'the type of a SQL function call')
+    const query = bodyQuery(sql)
+    if (query.kind === 'kept') return kept
+    if (query.kind === 'undecided') return undecided(query.reason, query.detail)
+    const target = withParameterColumns(query.target, sql)
+    if (target === null) return undecided('unbound', 'a parameter reference in a SQL body')
+    const columns = this.parameterColumns(metadata, args, type, facts, query.text)
+    if (!Array.isArray(columns)) return columns as CallOutcome
+    let body = this.facts.bindBody(target, columns)
+    // check_sql_fn_retval coerces the expression to the declared type where they differ, in
+    // assignment context: an untyped literal becomes a constant of that type, and a type with an
+    // implicit or assignment cast takes the cast an explicit one would pick.
+    const literal = target !== null && typeof target === 'object' && 'A_Const' in target
+    const context =
+      body === null || body.type === null || body.type === type
+        ? null
+        : builtinCast(body.type, type)?.context
+    const typeName = pgCatalogTypeName(type)
+    if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
+      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns)
+    if (body === null) return undecided('unbound', 'a SQL body the binder does not bind')
+    if (body.type !== type)
+      return undecided('unported-node', 'a SQL body of a type its function result coerces')
+    const names = new Set(columns.map((column) => column.name))
+    const parsed = bodyParseFacts(body.expression, names)
+    const fails: string[] = []
+    const maybes: { reason: UnknownReason; detail: string }[] = []
+    const judge = (answer: Three, fail: string, reason: UnknownReason, detail: string) => {
+      if (answer === 'yes') fails.push(fail)
+      else if (answer === 'maybe') maybes.push({ reason, detail })
+    }
+    const called = parsed.routines.map((signature) => routineOf(signature, this.facts))
+    const anyCalled = (test: (routine: RoutineFacts) => boolean): Three =>
+      called.some((routine) => routine !== null && test(routine.metadata))
+        ? 'yes'
+        : called.some((routine) => routine === null) || parsed.untold !== null
+          ? 'maybe'
+          : 'no'
+    // Not told where a node of the body is not, or a routine it calls is not known.
+    const bodyReason: UnknownReason = parsed.untold !== null ? 'unported-node' : 'catalog-fact'
+    // The body may not be more volatile than the function is declared.
+    if (metadata.volatility === 'i')
+      judge(
+        anyCalled((routine) => routine.volatility !== 'i'),
+        'mutable',
+        bodyReason,
+        'whether a SQL body calls a function that is not immutable',
+      )
+    else if (metadata.volatility === 's')
+      judge(
+        anyCalled((routine) => routine.volatility === 'v'),
+        'volatile',
+        bodyReason,
+        'whether a SQL body calls a volatile function',
+      )
+    // A strict function's body must be strict in every node.
+    if (metadata.strict) {
+      const called = anyCalled((routine) => !routine.strict)
+      judge(
+        parsed.nonStrict === true || called === 'yes'
+          ? 'yes'
+          : parsed.nonStrict === null || called === 'maybe'
+            ? 'maybe'
+            : 'no',
+        'non-strict',
+        bodyReason,
+        'whether a SQL body is strict in every node',
+      )
+    }
+    for (const arg of args)
+      judge(
+        containsContextDependent(arg),
+        'context',
+        'undecided-child',
+        'whether an argument holds a CASE placeholder',
+      )
+    columns.forEach((column, index) => {
+      const uses = parsed.uses.get(column.name) ?? 0
+      if (parsed.untold !== null && uses <= 1)
+        return judge('maybe', '', 'unported-node', 'how often a SQL body reads a parameter')
+      if (uses === 0) {
+        if (metadata.strict) fails.push('unused')
+        return
+      }
+      if (uses === 1) return
+      // A parameter read more than once must be cheap and not volatile.
+      const arg = args[index]!
+      judge(
+        containsSubplans(arg),
+        'subplan',
+        'undecided-child',
+        'whether an argument holds a subquery',
+      )
+      const cost = operatorCost(arg, this.facts)
+      if (cost === null)
+        judge('maybe', '', 'undecided-child', 'the cost of an argument read more than once')
+      // Over ten operators' cost, the argument is costly unless the session costs operators at 0.
+      else if (cost > 10)
+        judge('maybe', '', 'planner-setting', 'whether an argument read more than once is costly')
+      judge(
+        containsFunctions(arg, new Set(['v']), this.facts),
+        'volatile argument',
+        'undecided-child',
+        'whether an argument read more than once is volatile',
+      )
+    })
+    if (fails.length > 0) return kept
+    if (maybes.length > 0) return undecided(maybes[0]!.reason, maybes[0]!.detail)
+    // The expression's collation before it is simplified: a parameter's is its argument's.
+    const top =
+      body.expression.kind === 'eval-scalar' ? body.expression.expression : body.expression
+    const own =
+      top.kind === 'input' && names.has(top.name) && (top.omitted ?? []).length === 0
+        ? args[Number(top.name.slice(1)) - 1]!.facts.collation
+        : parsedCollation(top)
+    if (facts.collation === null)
+      return undecided('typmod-or-collation', 'the collation of a SQL function call')
+    let collate: CollationFact | null = null
+    if (facts.collation.form !== 'none') {
+      if (own === null)
+        return undecided('typmod-or-collation', 'the collation of an expanded SQL body')
+      if (own.form !== 'none') {
+        const same = sameCollation(own, facts.collation)
+        if (same === null) return undecided('typmod-or-collation', 'whether two collations are one')
+        if (!same) collate = facts.collation
+      }
+    }
+    this.active.push(identity)
+    this.substitutions.push(new Map(columns.map((column, index) => [column.name, args[index]!])))
+    let expanded: Simplified
+    try {
+      // The body is the target of its own query, read as a target is.
+      this.asWritten(top)
+      expanded = this.simplify(this.inPlace(body.expression))
+    } finally {
+      this.active.pop()
+      this.substitutions.pop()
+    }
+    if (collate !== null)
+      expanded = this.applyRelabel(expanded, expanded.type, expanded.facts.typmod, collate, [])
+    return { kind: 'replaced', node: withOrigins(expanded, origins) }
+  }
+
+  // The columns a SQL body's parameters bind as: each of its declared type, or of its argument's
+  // where the declared type is polymorphic, with no modifier, and with the type's collation or,
+  // for a body parsed at the call, the call's input collation.
+  private parameterColumns(
+    metadata: RoutineFacts,
+    args: readonly Simplified[],
+    type: string,
+    facts: NodeFacts,
+    text: boolean,
+  ): CheckColumn[] | CallOutcome {
+    const undecided = (reason: UnknownReason, detail: string): CallOutcome => ({
+      kind: 'undecided',
+      reason,
+      detail,
+    })
+    const columns: CheckColumn[] = []
+    let input: CollationFact | null | undefined
+    for (const [index, declared] of metadata.args.entries()) {
+      const actual = args[index]!.type
+      const name = polymorphicTypes.has(declared)
+        ? actual?.startsWith('array:')
+          ? `${actual.slice('array:'.length)}[]`
+          : actual
+        : declared
+      const scalar = name === null ? null : catalogScalarType(name)
+      if (
+        scalar === null ||
+        !(scalar.startsWith('pg_catalog.') || scalar.startsWith('array:pg_catalog.'))
+      )
+        return undecided('catalog-fact', 'the type of a SQL function parameter')
+      let collation = typeCollation(scalar)
+      if (collation === null)
+        return undecided('catalog-fact', 'the collation of a SQL function parameter type')
+      if (collation.form !== 'none' && text) {
+        // sql_fn_make_param: the call's input collation, where it has one, overrides the type's.
+        if (input === undefined) {
+          // A call of a collatable type has its input collation as its own, where an argument
+          // gives one.
+          if (collatable(type) !== true || facts.collation === null)
+            return undecided('typmod-or-collation', 'the input collation of a SQL function call')
+          input =
+            args.some((arg) => collatable(arg.type) === true) && facts.collation.form !== 'none'
+              ? facts.collation
+              : null
+        }
+        if (input !== null) collation = input
+      }
+      const flags = collationFlags(collation)
+      if (flags === null)
+        return undecided('typmod-or-collation', 'the collation of a SQL function parameter')
+      columns.push({
+        name: `$${index + 1}`,
+        typeName: name!,
+        typeMod: -1,
+        isRowType: false,
+        collationDeterministic: true,
+        ...flags,
+      })
+    }
+    return columns
   }
 
   // A strict function with a NULL constant argument is never called, whatever its volatility and
   // its other arguments; otherwise only an immutable one over constants alone is executed.
   private evaluateFunction(
-    metadata: FunctionMetadata,
+    metadata: RoutineFacts,
     operands: readonly Simplified[],
     type: string | null,
     facts: NodeFacts,
     build: (operands: readonly Simplified[]) => Simplified,
     origins: Origins,
   ): CallOutcome {
-    if (metadata.returnsSet || metadata.result === 'pg_catalog.record') return { kind: 'kept' }
+    if (metadata.returnsSet || metadata.returnsRecord) return { kind: 'kept' }
     const nullArgument = this.anyNullConstant(operands)
     const nonConstant = this.anyNonConstant(operands)
     if (metadata.strict && nullArgument === 'yes')
@@ -1579,11 +2194,11 @@ class Simplifier {
     if (lowerInfinite && upperInfinite)
       return { kind: 'replaced', node: this.made(bool, false, true, origins) }
     if (!lowerInfinite && !upperInfinite) {
-      const volatile = containsFunctions(element, new Set(['v']))
+      const volatile = containsFunctions(element, new Set(['v']), this.facts)
       if (volatile === 'yes') return { kind: 'kept' }
       const sublink = [...simplifiedNodes(element)].some((node) => node.kind === 'sublink')
       if (sublink) return { kind: 'kept' }
-      const cost = operatorCost(element)
+      const cost = operatorCost(element, this.facts)
       if (volatile === 'maybe' || cost === null)
         return {
           kind: 'undecided',
@@ -1708,7 +2323,7 @@ class Simplifier {
   // operator or array comparison takes its negator, AND and OR swap with their arguments negated,
   // a double NOT cancels, and scalar NULL and boolean tests flip.
   private not(node: IrNode, operand: IrNode): Simplified {
-    return this.negate(this.simplify(operand), [node])
+    return this.negate(this.coercedOperand(operand, bool), [node])
   }
 
   private negate(node: Simplified, origins: Origins): Simplified {
@@ -1814,7 +2429,7 @@ class Simplifier {
       // decision reads the node's own fields, the catalog facts of the functions it names and
       // which children are constants, and a negated operator's function has the facts of the
       // function it replaced.
-      const argument = source.kind === 'ir' ? this.simplify(source.node) : source.node
+      const argument = source.kind === 'ir' ? this.coercedOperand(source.node, bool) : source.node
       if (argument.kind === 'bool' && argument.operation === operation) {
         all.push(...argument.origins)
         queue.unshift(...argument.operands.map((node): Source => ({ kind: 'done', node })))
@@ -1857,6 +2472,7 @@ class Simplifier {
   }
 
   private caseExpression(node: Extract<EvalExpression, { kind: 'case' }>): Simplified {
+    if (node.parsedCall) return withOrigins(this.simplify(node.parsedCall), [node])
     const scrutinee = node.scrutinee
     if (scrutinee?.binding !== undefined)
       return this.unknown(
@@ -1867,20 +2483,39 @@ class Simplifier {
       )
     if (scrutinee && node.branches.some((branch) => !branch.equality))
       return this.unknown(node.type, 'binder-form', 'a simple CASE without its equality', [node])
-    // The parser keeps the test value as written and coerces the placeholder to the equality's
-    // input in each WHEN. The bound tree applies a binary-compatible coercion to the test value
-    // instead, which is moved into each WHEN here; any other coercion is not told.
-    const written = scrutinee?.expression
-    const coercion =
-      written?.kind === 'call' &&
-      written.call.signature === null &&
-      written.parsed === undefined &&
-      (written.omitted ?? []).length === 0
-        ? { node: written, operand: written.operands[0]!, type: written.call.type }
-        : null
-    const compared = coercion ? coercion.type : written === undefined ? null : irType(written)
+    // The results take a common type, and each WHEN of a searched CASE is a boolean.
+    const { type, read } = this.common(
+      [...node.branches.map((branch) => branch.then), node.otherwise],
+      node.type,
+    )
+    const collation = node.parsedCollation ?? fixedCollation(type)
+    if (!scrutinee)
+      return this.caseBranches(
+        node,
+        null,
+        node.branches.map((branch) => ({
+          condition: () => this.coercedOperand(branch.when, bool),
+          result: branch.then,
+        })),
+        node.otherwise,
+        type,
+        read,
+        collation,
+      )
+    // The parser keeps the test value as written and coerces the placeholder to each equality's
+    // input in its WHEN. The bound test value is the coerced one; the written one is recorded
+    // beside it, and the coercion is replayed over the placeholder. A column of a domain type is
+    // coerced to its base type by a RelabelType the bound tree does not show.
+    const coerced = scrutinee.expression
+    const written = scrutinee.parsedOperand
+    const legacy =
+      written === undefined &&
+      coerced.kind === 'call' &&
+      coerced.call.signature === null &&
+      coerced.parsed === undefined &&
+      (coerced.omitted ?? []).length === 0
+    const compared = legacy ? (coerced as { call: { type: string } }).call.type : irType(coerced)
     if (
-      scrutinee &&
       node.branches.some((branch) => {
         const signature = branch.equality!.signature
         if (signature === null) return false
@@ -1894,27 +2529,37 @@ class Simplifier {
       return this.unknown(
         node.type,
         'binder-form',
-        'a simple CASE whose test value the parser coerces',
+        'a simple CASE whose WHENs coerce the test value to different types',
         [node],
       )
-    const placeholder = (value: Simplified): Simplified =>
-      coercion
-        ? this.applyRelabel(value, coercion.type, -1, bubbledCollation(coercion.type, [value]), [
-            coercion.node,
-          ])
-        : value
+    const argument =
+      written ?? (legacy ? (coerced as { operands: readonly IrNode[] }).operands[0]! : coerced)
+    const placeholder = (value: Simplified): Simplified => {
+      if (legacy)
+        return this.applyRelabel(value, compared, -1, bubbledCollation(compared, [value]), [
+          coerced,
+        ])
+      if (written === undefined || written === coerced)
+        return compared === null ? value : this.toBase(value, compared)
+      this.standIns.set(written, value)
+      try {
+        return this.simplify(coerced)
+      } finally {
+        this.standIns.delete(written)
+      }
+    }
     return this.caseBranches(
       node,
-      coercion ? coercion.operand : (written ?? null),
+      argument,
       node.branches.map((branch) => ({
         condition: () =>
-          scrutinee
-            ? this.caseEquality(branch.equality!, branch.when, [branch.when], placeholder)
-            : this.simplify(branch.when),
+          this.caseEquality(branch.equality!, branch.when, [branch.when], placeholder),
         result: branch.then,
       })),
       node.otherwise,
-      node.type,
+      type,
+      read,
+      collation,
     )
   }
 
@@ -1951,13 +2596,15 @@ class Simplifier {
     branches: readonly { readonly condition: () => Simplified; readonly result: IrNode }[],
     otherwise: IrNode,
     type: string | null,
+    read: (result: IrNode) => Simplified,
+    collation: CollationFact | null = fixedCollation(type),
   ): Simplified {
     const saved = this.caseValue
     const savedTest = this.caseTest
     let arg: Simplified | null = null
     this.caseTest = null
     if (argument !== null) {
-      const simplified = this.simplify(argument)
+      const simplified = this.written(argument)
       if (simplified.kind === 'unknown')
         return this.unknown(type, 'undecided-child', 'whether the CASE test value is a constant', [
           node,
@@ -1986,12 +2633,12 @@ class Simplifier {
           if (known === null)
             return this.unknown(type, 'constant-value', 'the value of a constant WHEN', [node])
           if (known.isNull || !known.truth) continue
-          defaultResult = this.simplify(branch.result)
+          defaultResult = read(branch.result)
           break
         }
-        kept.push({ condition, result: this.simplify(branch.result) })
+        kept.push({ condition, result: read(branch.result) })
       }
-      defaultResult ??= this.simplify(otherwise)
+      defaultResult ??= read(otherwise)
       if (kept.length === 0) return withOrigins(defaultResult, [node])
       return {
         kind: 'case',
@@ -2002,7 +2649,7 @@ class Simplifier {
         origins: [node],
         facts: {
           typmod: sharedTypmod(type, [defaultResult, ...kept.map((branch) => branch.result)]),
-          collation: fixedCollation(type),
+          collation,
         },
       }
     } finally {
@@ -2015,8 +2662,9 @@ class Simplifier {
   // it, and otherwise the last argument, the rest never simplified.
   private coalesce(node: Extract<EvalExpression, { kind: 'coalesce' }>): Simplified {
     const kept: Simplified[] = []
+    const { type, read } = this.common(node.operands, node.type)
     for (const operand of node.operands) {
-      const argument = this.simplify(operand)
+      const argument = read(operand)
       if (argument.kind === 'unknown')
         return this.unknown(
           node.type,
@@ -2037,15 +2685,14 @@ class Simplifier {
       }
       kept.push(argument)
     }
-    const collation = fixedCollation(node.type)
-    if (kept.length === 0)
-      return this.made(node.type, true, null, [node], { typmod: -1, collation })
+    const collation = node.parsedCollation ?? fixedCollation(type)
+    if (kept.length === 0) return this.made(type, true, null, [node], { typmod: -1, collation })
     return {
       kind: 'coalesce',
-      type: node.type,
+      type,
       operands: kept,
       origins: [node],
-      facts: { typmod: sharedTypmod(node.type, kept), collation },
+      facts: { typmod: sharedTypmod(type, kept), collation },
     }
   }
 
@@ -2127,7 +2774,7 @@ class Simplifier {
     negated: boolean,
     operand: IrNode,
   ): Simplified {
-    const argument = this.simplify(operand)
+    const argument = this.coercedOperand(operand, bool)
     if (argument.kind === 'unknown')
       return this.unknown(bool, 'undecided-child', 'whether a boolean test operand is a constant', [
         node,
@@ -2156,15 +2803,9 @@ class Simplifier {
     comparison: SqlCallableExpression,
     operands: readonly [IrNode, IrNode],
   ): readonly [Simplified, Simplified] {
-    let parameters: readonly string[] = []
-    try {
-      if (comparison.signature !== null) parameters = builtinMetadata(comparison.signature).args
-    } catch {
-      parameters = []
-    }
     return [
-      this.simplify(this.argument(operands[0], parameters[0])),
-      this.simplify(this.argument(operands[1], parameters[1])),
+      this.coercedOperand(operands[0], this.parameterType(comparison, 0)),
+      this.coercedOperand(operands[1], this.parameterType(comparison, 1)),
     ]
   }
 
@@ -2188,7 +2829,7 @@ class Simplifier {
     if (comparison.kind === 'cast' || comparison.signature === null)
       return this.unknown(bool, 'binder-form', 'a distinct test through a cast', [origin])
     const signature = comparison.signature
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, this.facts)
     if (routine === null)
       return this.unknown(bool, 'catalog-fact', `no builtin ${signature}`, [origin])
     const metadata = routine.metadata
@@ -2206,8 +2847,7 @@ class Simplifier {
     if (nonConstant === 'maybe')
       return this.unknown(bool, 'undecided-child', 'whether both sides are constants', [origin])
     const known = operands.map((operand) => constantKnown(operand as SimplifiedConstant))
-    const immutable =
-      metadata.volatility === 'i' && !metadata.returnsSet && metadata.result !== 'pg_catalog.record'
+    const immutable = metadata.volatility === 'i' && !metadata.returnsSet && !metadata.returnsRecord
     if (known.some((value) => value === null)) {
       if (immutable) return this.pending(bool, this.uncomputedReason(operands), origins, plainFacts)
       return this.unknown(bool, 'constant-value', 'whether a distinct side is NULL', [origin])
@@ -2239,7 +2879,7 @@ class Simplifier {
     if (comparison.kind === 'cast' || comparison.signature === null)
       return this.unknown(node.type, 'binder-form', 'a NULLIF through a cast', [node])
     const signature = comparison.signature
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, this.facts)
     if (routine === null)
       return this.unknown(node.type, 'catalog-fact', `no builtin ${signature}`, [node])
     const metadata = routine.metadata
@@ -2292,7 +2932,7 @@ class Simplifier {
     if (comparison.kind === 'cast' || comparison.signature === null)
       return this.unknown(bool, 'binder-form', 'an array comparison through a cast', origins)
     const signature = comparison.signature
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, this.facts)
     if (routine === null)
       return this.unknown(bool, 'catalog-fact', `no builtin ${signature}`, origins)
     const metadata = routine.metadata
@@ -2327,37 +2967,63 @@ class Simplifier {
       return this.unknown(bool, 'binder-form', 'an IN list through a cast', [node])
     const signature = comparison.signature
     const memberType = irType(node.groups[0]?.[0] ?? node.subject)
-    const arrayType = memberType === null ? null : `array:${memberType}`
+    // Each comparison coerces the left side and a lone member to its parameters' types; the
+    // members compared as one array are coerced to the type common to them and the left side,
+    // which is a domain only where all of them have it.
+    const left = () => this.coercedOperand(node.subject, this.parameterType(comparison, 0))
+    const arrayed = node.groups.flatMap((group) => (group.length > 1 ? group : []))
+    const types = [node.subject, ...arrayed].map(parsedTypeOf)
+    // Where those all have one domain, the array is of the domain, and the comparison casts it to
+    // an array of the base type, each element relabelled.
+    const shared =
+      arrayed.length > 0 && types.every((type) => type === types[0])
+        ? domainElementDefinition(types[0] ?? '') && types[0]!
+        : null
+    const array = (group: readonly IrNode[]): Simplified => {
+      const elementType = shared || memberType
+      const type = elementType === null ? null : `array:${elementType}`
+      const built = this.generic(
+        group.map((member) =>
+          shared ? this.written(member) : this.coercedOperand(member, memberType),
+        ),
+        (operands) => ({
+          kind: 'array',
+          type: type ?? 'array',
+          operands,
+          origins: [node],
+          facts: {
+            typmod: elementType === null ? null : sharedTypmod(elementType, operands),
+            collation: fixedCollation(type),
+          },
+        }),
+        type,
+        [node],
+      )
+      if (!shared || memberType === null) return built
+      return this.arrayCast(
+        node,
+        `array:${memberType}`,
+        built,
+        (placeholder) =>
+          this.applyRelabel(
+            placeholder,
+            memberType,
+            -1,
+            bubbledCollation(memberType, [placeholder]),
+            [node],
+          ),
+        shared,
+      )
+    }
     const parts = node.groups.map((group): Simplified | (() => Simplified) => {
       if (group.length > 1)
         return () =>
-          this.scalarArrayOp(
-            comparison,
-            node.operation === 'or',
-            () => this.simplify(node.subject),
-            () =>
-              this.generic(
-                group.map((member) => this.simplify(member)),
-                (operands) => ({
-                  kind: 'array',
-                  type: arrayType ?? 'array',
-                  operands,
-                  origins: [node],
-                  facts: {
-                    typmod: memberType === null ? null : sharedTypmod(memberType, operands),
-                    collation: fixedCollation(arrayType),
-                  },
-                }),
-                arrayType,
-                [node],
-              ),
-            [node],
-          )
+          this.scalarArrayOp(comparison, node.operation === 'or', left, () => array(group), [node])
       return () =>
         this.routineCall(
           comparison,
           signature,
-          () => [this.simplify(node.subject), this.simplify(group[0]!)],
+          () => [left(), this.coercedOperand(group[0]!, this.parameterType(comparison, 1))],
           [node],
           (operands) => ({ typmod: -1, collation: bubbledCollation(comparison.type, operands) }),
         )
@@ -2374,9 +3040,11 @@ class Simplifier {
 
   private subscript(node: Extract<EvalExpression, { kind: 'array-subscript' }>): Simplified {
     // Index lists are visited before the subscripted value.
-    const upper = node.upper.map((index) => (index === null ? null : this.simplify(index)))
-    const lower = node.lower.map((index) => (index === null ? null : this.simplify(index)))
-    const operand = this.simplify(node.operand)
+    // Each index is coerced to int4; a container of a domain type is subscripted as it is.
+    const index = (item: IrNode | null) => (item === null ? null : this.coercedOperand(item, int4))
+    const upper = node.upper.map(index)
+    const lower = node.lower.map(index)
+    const operand = this.written(node.operand)
     return this.generic(
       [operand],
       ([value]) => ({
@@ -2398,7 +3066,7 @@ class Simplifier {
   // A field of a row constructor is that field only when its type, modifier and collation match
   // the selection's, which the bound tree records only in part; a field of a constant is executed.
   private field(node: Extract<EvalExpression, { kind: 'composite-field' }>): Simplified {
-    const operand = this.simplify(node.operand)
+    const operand = this.written(node.operand)
     const build: Simplified = {
       kind: 'field',
       type: node.type,
@@ -2425,8 +3093,12 @@ class Simplifier {
   }
 
   private rowCompare(node: Extract<EvalExpression, { kind: 'row-compare' }>): Simplified {
-    const left = node.pairs.map((pair) => this.simplify(pair.operands[0]))
-    const right = node.pairs.map((pair) => this.simplify(pair.operands[1]))
+    const left = node.pairs.map((pair) =>
+      this.coercedOperand(pair.operands[0], this.parameterType(pair.comparison, 0)),
+    )
+    const right = node.pairs.map((pair) =>
+      this.coercedOperand(pair.operands[1], this.parameterType(pair.comparison, 1)),
+    )
     return { kind: 'row-compare', type: bool, left, right, origins: [node], facts: plainFacts }
   }
 
@@ -2487,7 +3159,7 @@ class Simplifier {
     if (operand.kind === 'unknown')
       return this.unknown(type, 'undecided-child', 'whether the array is a constant', [node])
     if (operand.kind !== 'constant' || converted.kind === 'coerce-domain') return build
-    const mutable = containsFunctions(converted, new Set(['s', 'v']))
+    const mutable = containsFunctions(converted, new Set(['s', 'v']), this.facts)
     if (mutable === 'maybe')
       return this.unknown(type, 'undecided-child', 'whether an element conversion is immutable', [
         node,
@@ -2507,7 +3179,7 @@ class Simplifier {
         [node],
       )
     const signature = conversion.signature
-    const routine = routineOf(signature)
+    const routine = routineOf(signature, this.facts)
     if (routine === null)
       return this.unknown(node.type, 'catalog-fact', `no builtin ${signature}`, [node])
     const operand = this.simplify(node.operand)
@@ -2669,9 +3341,17 @@ class Simplifier {
         'the input and output functions of a cast through text',
         [node],
       )
-    return this.ioConversion(node, this.simplify(this.coerced(operandIr, type)), output, type, [
+    const moved = this.moveCollates(operandIr, type)
+    if (moved === null)
+      return this.unknown(type, 'catalog-fact', 'whether a cast target has collations', [node])
+    const converted = this.ioConversion(
       node,
-    ])
+      this.simplify(this.coerced(this.asWritten(operandIr), type)),
+      output,
+      type,
+      [node],
+    )
+    return this.collated(converted, moved, node)
   }
 
   // A CoerceViaIO: the source's output function and the target's input function, each
@@ -2685,8 +3365,8 @@ class Simplifier {
     origins: Origins,
   ): Simplified {
     const input = builtinTypeIO(type)?.input ?? null
-    const outputRoutine = routineOf(output)
-    const inputRoutine = input === null ? null : routineOf(input)
+    const outputRoutine = routineOf(output, this.facts)
+    const inputRoutine = input === null ? null : routineOf(input, this.facts)
     if (outputRoutine === null || inputRoutine === null)
       return this.unknown(
         type,
@@ -2930,17 +3610,24 @@ function rangeBoundOperator(
   return members.length === 1 ? members[0]!.operator : null
 }
 
-// Replays PostgreSQL's constant-folding pass over a bound expression, read as a target list entry
-// reads it: a column of a domain type at its top is the column as it is.
+// The clause an expression roots, as preprocess_expression's kinds tell them apart for the parse
+// tree they receive: a target list entry, which a sort or grouping key is too; a qualification
+// (WHERE, HAVING, JOIN ON), which parse analysis coerces to boolean; and a LIMIT or OFFSET count,
+// which it coerces to bigint. The pass itself is the same for each; what preprocess_expression
+// does after it by kind (canonicalize_qual, hashed array comparisons, subplans, the implicit-AND
+// list) is not replayed here.
+export type RootContext = 'target' | 'qual' | 'limit'
+
+// Replays PostgreSQL's constant-folding pass over a bound expression rooting the given clause.
 export function simplifyExpression(
   root: IrNode,
   facts: SimplificationFacts,
   engine: ConstantEngine = noEngine,
+  context: RootContext = 'target',
 ): Simplification {
   const simplifier = new Simplifier(engine, facts)
   try {
-    simplifier.asWritten(root.kind === 'eval-scalar' ? root.expression : root)
-    const tree = simplifier.simplify(simplifier.inPlace(root))
+    const tree = simplifier.root(root, context)
     return {
       outcome: 'simplified',
       tree,

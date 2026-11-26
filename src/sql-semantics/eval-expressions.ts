@@ -52,6 +52,8 @@ export type CastForm =
   | { readonly form: 'relabel'; readonly typmod: number; readonly collation: CollationFact }
   // A FuncExpr in cast form that coerces to this type modifier.
   | { readonly form: 'length'; readonly typmod: number }
+  // A FuncExpr in cast form over the operand as it is.
+  | { readonly form: 'function' }
   // One CoerceViaIO from the input of the operand's conversion to text, which the parser does not
   // build.
   | { readonly form: 'coerce-via-io' }
@@ -62,8 +64,12 @@ export type CastForm =
 // or left a CoerceViaIO to run.
 export type InputForm = 'constant' | 'coerce-via-io'
 
-// The omitted nodes above a bound node, innermost first.
-export type ParseFacts = { readonly omitted?: readonly OmittedNode[] }
+// The omitted nodes above a bound node, innermost first; and exprCollation of a CASE, COALESCE,
+// GREATEST or LEAST and an array constructor, which parse analysis fixed from their inputs.
+export type ParseFacts = {
+  readonly omitted?: readonly OmittedNode[]
+  readonly parsedCollation?: CollationFact
+}
 
 export type EvalExpression = EvalNode & ParseFacts
 
@@ -466,7 +472,10 @@ type EvalNode =
   | {
       kind: 'case'
       type: ScalarType
-      scrutinee?: { expression: EvalExpression; binding?: string }
+      // The test value as the comparisons read it, and, among parse facts, as written.
+      scrutinee?: { expression: EvalExpression; binding?: string; parsedOperand?: EvalExpression }
+      // Among parse facts: the call this CASE stands for, which the parser builds instead.
+      parsedCall?: EvalExpression
       branches: readonly {
         when: EvalExpression
         then: EvalExpression

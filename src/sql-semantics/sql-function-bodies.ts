@@ -1,0 +1,671 @@
+import { parseSync } from 'libpg-query'
+import type { FunctionInfo } from '../catalog/types.js'
+import {
+  builtinCallables,
+  builtinMetadata,
+  builtinSqlFunction,
+  builtinTypeIO,
+  functionMetadata,
+} from '../postgres/builtins/inventory.js'
+import type { EvalBoolExpression } from './check-expressions.js'
+import type { EvalExpression } from './eval-expressions.js'
+import { catalogScalarType, type ScalarType } from './expressions.js'
+
+type IrNode = EvalExpression | EvalBoolExpression
+type Raw = Record<string, unknown>
+
+// What the planner reads of a routine's pg_proc row.
+export type RoutineFacts = {
+  readonly kind: 'function' | 'aggregate' | 'window' | 'procedure'
+  // The parameter types, as the builtin inventory names types.
+  readonly args: readonly string[]
+  readonly returnsRecord: boolean
+  readonly strict: boolean
+  readonly volatility: 'i' | 's' | 'v'
+  readonly returnsSet: boolean
+  readonly cost: number
+  // The body of a LANGUAGE sql routine; null for another language, undefined where it is not read.
+  readonly sql: SqlRoutine | null | undefined
+}
+
+export type SqlRoutine = {
+  readonly name: string
+  // The names of the input parameters, an empty string for one without a name.
+  readonly argNames: readonly string[]
+  // prosrc: the text parsed at each use, empty for a body stored as a parsed tree.
+  readonly source: string
+  // The definition as pg_get_functiondef renders it under an empty search path.
+  readonly definition: string
+  readonly securityDefiner: boolean
+  readonly config: readonly string[] | null
+  readonly acl: readonly string[] | null
+}
+
+// A routine of pg_catalog as the inventory holds it; null for one it does not hold. Its ACL is
+// the inventory's, as every other fact of pg_catalog the pass reads is.
+export function builtinRoutineFacts(identity: string): RoutineFacts | null {
+  let metadata
+  try {
+    metadata = functionMetadata(identity)
+  } catch {
+    return null
+  }
+  const body = metadata.sqlBody ? builtinSqlFunction(identity) : null
+  return {
+    kind: metadata.kind,
+    args: metadata.args,
+    returnsRecord: metadata.result === 'pg_catalog.record',
+    strict: metadata.strict,
+    volatility: metadata.volatility,
+    returnsSet: metadata.returnsSet,
+    cost: metadata.cost,
+    sql: !metadata.sqlBody
+      ? null
+      : body === null
+        ? undefined
+        : {
+            name: metadata.name,
+            argNames: metadata.args.map(() => ''),
+            source: body.source,
+            definition: body.definition,
+            securityDefiner: body.securityDefiner,
+            config: body.config,
+            acl: body.acl,
+          },
+  }
+}
+
+const volatilities = { immutable: 'i', stable: 's', volatile: 'v' } as const
+
+// The parameter types an identity lists, in the inventory's names.
+function identityArguments(identity: string): readonly string[] | null {
+  const open = identity.indexOf('](')
+  if (open < 0 || !identity.endsWith(')')) return null
+  const list = identity.slice(open + 2, -1)
+  return list === '' ? [] : list.split(',')
+}
+
+// A routine of the deployment's catalog as the snapshot holds it.
+export function userRoutineFacts(routine: FunctionInfo): RoutineFacts | null {
+  const args = identityArguments(routine.identity)
+  if (args === null) return null
+  const inputs = routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table')
+  return {
+    kind: routine.isProcedure
+      ? 'procedure'
+      : routine.isAggregate
+        ? 'aggregate'
+        : routine.isWindow
+          ? 'window'
+          : 'function',
+    args,
+    returnsRecord: routine.returnTypeOid === recordOid,
+    strict: routine.strict,
+    volatility: volatilities[routine.volatile],
+    returnsSet: routine.returnsSet,
+    cost: routine.cost,
+    sql:
+      routine.language !== 'sql'
+        ? null
+        : {
+            name: routine.name,
+            argNames: inputs.map((arg) => arg.name),
+            source: routine.body,
+            definition: routine.definition,
+            securityDefiner: routine.securityDefiner,
+            config: routine.config,
+            acl: routine.acl,
+          },
+  }
+}
+
+const recordOid = 2249
+
+// The user routine a call names, where PostgreSQL's resolution can only pick it: a routine of the
+// deployment, the only one of its name the searched schemas hold with as many parameters, none of
+// them with defaults or variadic, whose parameter types equal the arguments' (an untyped literal
+// takes any), with no routine of that name in pg_catalog, which is searched first, and with
+// parameter and result types of pg_catalog.
+export type UserRoutine = {
+  readonly identity: string
+  readonly args: readonly ScalarType[]
+  readonly result: ScalarType
+}
+
+export type RoutineResolver = (
+  names: readonly string[],
+  argumentTypes: readonly (string | null)[],
+) => UserRoutine | null
+
+export function snapshotRoutineResolver(
+  functions: readonly FunctionInfo[],
+  searchPath: readonly string[],
+): RoutineResolver {
+  const builtinNames = new Set(
+    builtinCallables().flatMap((callable) => (callable.kind === 'operator' ? [] : [callable.name])),
+  )
+  return (names, argumentTypes) => {
+    const name = names.at(-1)
+    if (name === undefined || names.length > 2) return null
+    const schemas = names.length === 2 ? [names[0]!] : searchPath
+    if (schemas.includes('pg_catalog') || (names.length === 1 && builtinNames.has(name)))
+      return null
+    const named = functions.filter(
+      (routine) => schemas.includes(routine.schema) && routine.name === name,
+    )
+    if (
+      named.some((routine) => routine.args.some((arg) => arg.hasDefault || arg.mode === 'variadic'))
+    )
+      return null
+    const candidates = named.filter(
+      (routine) =>
+        routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table').length ===
+        argumentTypes.length,
+    )
+    if (candidates.length !== 1) return null
+    const routine = candidates[0]!
+    if (routine.isProcedure || routine.isAggregate || routine.isWindow || routine.returnsSet)
+      return null
+    const declared = identityArguments(routine.identity)
+    if (declared === null) return null
+    // anyelement and anynonarray take the one type their arguments have.
+    const polymorphic = new Set(['pg_catalog.anyelement', 'pg_catalog.anynonarray'])
+    const resolved = new Set(
+      argumentTypes.filter((type, index) => type !== null && polymorphic.has(declared[index]!)),
+    )
+    if (resolved.size > 1) return null
+    const actual = (resolved.size === 1 ? [...resolved][0] : null) as ScalarType | null
+    const typeOf = (name: string): ScalarType | null =>
+      polymorphic.has(name) || ['anyelement', 'anynonarray'].includes(name)
+        ? actual !== null && !actual.startsWith('array:')
+          ? actual
+          : null
+        : name.startsWith('pg_catalog.') || !name.includes('.')
+          ? catalogScalarType(name)
+          : null
+    const args = declared.map(typeOf)
+    const result = typeOf(routine.returnType)
+    if (args.some((arg) => arg === null) || result === null) return null
+    if (argumentTypes.some((type, index) => type !== null && type !== args[index])) return null
+    return { identity: routine.identity, args: args as ScalarType[], result }
+  }
+}
+
+// Whether every role may execute the routine: the default privileges of a function grant EXECUTE
+// to PUBLIC, and an ACL that lists PUBLIC (an empty grantee) with EXECUTE grants it too. Otherwise
+// the answer is the current user's, which the session decides.
+export function executableByEveryone(acl: readonly string[] | null): boolean {
+  if (acl === null) return true
+  return acl.some((item) => {
+    if (!item.startsWith('=')) return false
+    const slash = item.indexOf('/')
+    return item.slice(1, slash < 0 ? undefined : slash).includes('X')
+  })
+}
+
+const fieldsOf = (value: unknown): Raw | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null
+
+const stringsOf = (value: unknown): string[] | null =>
+  Array.isArray(value)
+    ? value.map((item) => String(fieldsOf(fieldsOf(item)?.['String'])?.['sval'] ?? ''))
+    : null
+
+// Visits every raw node under the value, objects before their children.
+function* rawNodes(value: unknown): Generator<Raw> {
+  if (Array.isArray(value)) {
+    for (const item of value) yield* rawNodes(item)
+    return
+  }
+  const node = fieldsOf(value)
+  if (node === null) return
+  yield node
+  for (const child of Object.values(node)) yield* rawNodes(child)
+}
+
+// The parse of a SQL body as inline_function obtains its Query: the stored tree's query, or the
+// text parsed into exactly one statement.
+export type BodyQuery =
+  // The body is no single plain SELECT of one expression, so the call stays.
+  | { readonly kind: 'kept'; readonly detail: string }
+  | {
+      readonly kind: 'undecided'
+      readonly reason: 'search-path' | 'unbound'
+      readonly detail: string
+    }
+  | { readonly kind: 'select'; readonly target: unknown; readonly text: boolean }
+
+// The SELECT clauses whose presence keeps the call: each fills a Query field inline_function
+// rejects.
+const rejectedClauses = [
+  'intoClause',
+  'fromClause',
+  'whereClause',
+  'groupClause',
+  'havingClause',
+  'windowClause',
+  'distinctClause',
+  'sortClause',
+  'limitOffset',
+  'limitCount',
+  'withClause',
+  'valuesLists',
+] as const
+
+const present = (value: unknown): boolean =>
+  value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)
+
+export function bodyQuery(sql: SqlRoutine): BodyQuery {
+  const text = sql.source !== ''
+  let statements: unknown[]
+  try {
+    if (text) {
+      statements = (parseSync(sql.source).stmts ?? []).map(
+        (statement: { stmt?: unknown }) => statement.stmt,
+      )
+    } else {
+      const created = fieldsOf(
+        fieldsOf(parseSync(sql.definition).stmts?.[0]?.stmt)?.['CreateFunctionStmt'],
+      )
+      const body = fieldsOf(created?.['sql_body'])
+      // RETURN is stored as the Query of a SELECT of its expression; BEGIN ATOMIC as a list of
+      // the statements' Queries.
+      const returned = fieldsOf(body?.['ReturnStmt'])
+      const outer = fieldsOf(body?.['List'])?.['items']
+      const inner =
+        Array.isArray(outer) && outer.length === 1 ? fieldsOf(fieldsOf(outer[0])?.['List']) : null
+      if (returned)
+        statements = [
+          { SelectStmt: { targetList: [{ ResTarget: { val: returned['returnval'] } }] } },
+        ]
+      else if (inner) statements = Array.isArray(inner['items']) ? inner['items'] : []
+      else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
+    }
+  } catch {
+    return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body that does not parse' }
+  }
+  // A body parsed at each use resolves its names through the session's search path then.
+  if (text && statements.some((statement) => searchedName(statement)))
+    return {
+      kind: 'undecided',
+      reason: 'search-path',
+      detail: 'a SQL body whose names the search path resolves',
+    }
+  const kept = (detail: string): BodyQuery =>
+    !text || statements.every(namesOnlyPgCatalog)
+      ? { kind: 'kept', detail }
+      : // Parsing a body that names other objects fails while planning if one is gone.
+        { kind: 'undecided', reason: 'unbound', detail: `${detail}, if it parses` }
+  if (statements.length !== 1) return kept('a SQL body of other than one statement')
+  const select = fieldsOf(fieldsOf(statements[0])?.['SelectStmt'])
+  if (select === null) return kept('a SQL body that is not a SELECT')
+  if (rejectedClauses.some((clause) => present(select[clause])))
+    return kept('a SQL body with a clause besides its target')
+  if (present(select['op']) && select['op'] !== 'SETOP_NONE')
+    return kept('a SQL body with a set operation')
+  if (present(select['lockingClause']))
+    return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body with a locking clause' }
+  const targets = Array.isArray(select['targetList']) ? select['targetList'] : []
+  if (targets.length !== 1) return kept('a SQL body of other than one target')
+  const target = fieldsOf(fieldsOf(targets[0])?.['ResTarget'])?.['val']
+  const rejected = rejectedTarget(target)
+  return rejected === null ? { kind: 'select', target, text } : kept(rejected)
+}
+
+// Whether the statement spells a name the search path resolves: an unqualified function,
+// operator, type or relation.
+function searchedName(statement: unknown): boolean {
+  for (const node of rawNodes(statement)) {
+    const call = fieldsOf(node['FuncCall'])
+    if (call && (stringsOf(call['funcname'])?.length ?? 0) < 2) return true
+    const operation = fieldsOf(node['A_Expr'])
+    if (operation && (stringsOf(operation['name'])?.length ?? 2) < 2) return true
+    const sublink = fieldsOf(node['SubLink'])
+    if (
+      sublink &&
+      present(sublink['operName']) &&
+      (stringsOf(sublink['operName'])?.length ?? 0) < 2
+    )
+      return true
+    const type = fieldsOf(node['TypeName'])
+    if (type && (stringsOf(type['names'])?.length ?? 0) < 2) return true
+    const cast = fieldsOf(node['TypeCast'])
+    if (cast && (stringsOf(fieldsOf(cast['typeName'])?.['names'])?.length ?? 0) < 2) return true
+    const range = fieldsOf(node['RangeVar'])
+    if (range && !present(range['schemaname'])) return true
+  }
+  return false
+}
+
+// Whether every name the statement spells is pg_catalog's, whose objects are fixed.
+function namesOnlyPgCatalog(statement: unknown): boolean {
+  for (const node of rawNodes(statement)) {
+    if (node['RangeVar']) return false
+    for (const names of [
+      stringsOf(fieldsOf(node['FuncCall'])?.['funcname']),
+      stringsOf(fieldsOf(node['A_Expr'])?.['name']),
+      stringsOf(fieldsOf(node['TypeName'])?.['names']),
+      stringsOf(fieldsOf(fieldsOf(node['TypeCast'])?.['typeName'])?.['names']),
+    ])
+      if (names !== null && names[0] !== 'pg_catalog') return false
+  }
+  return true
+}
+
+// What fills a Query flag inline_function rejects, read from the target before it is bound:
+// a subquery, a window, an aggregate, or a call of a name that has only aggregates or only
+// set-returning functions.
+function rejectedTarget(target: unknown): string | null {
+  for (const node of rawNodes(target)) {
+    if (node['SubLink']) return 'a SQL body with a subquery'
+    const call = fieldsOf(node['FuncCall'])
+    if (!call) continue
+    if (present(call['over'])) return 'a SQL body with a window function'
+    if (
+      ['agg_star', 'agg_distinct', 'agg_order', 'agg_filter', 'agg_within_group'].some(
+        (key) => present(call[key]) && call[key] !== false,
+      )
+    )
+      return 'a SQL body with an aggregate'
+    const names = stringsOf(call['funcname']) ?? []
+    if (names.length === 2 && names[0] !== 'pg_catalog') continue
+    const candidates = builtinCallables().filter(
+      (callable) => callable.kind !== 'operator' && callable.name === names.at(-1),
+    )
+    if (candidates.length === 0) continue
+    if (candidates.every((callable) => callable.kind === 'aggregate' || callable.kind === 'window'))
+      return 'a SQL body with an aggregate'
+    if (candidates.every((callable) => callable.returnsSet))
+      return 'a SQL body with a set-returning call'
+  }
+  return null
+}
+
+// The target with each parameter reference made a column named $n, as sql_fn_post_column_ref and
+// sql_fn_param_ref resolve one: $n, a parameter's name, or the routine's name and a parameter's.
+// Null where a reference is not one of these.
+export function withParameterColumns(target: unknown, sql: SqlRoutine): unknown | null {
+  let failed = false
+  const column = (number: number) => ({
+    ColumnRef: { fields: [{ String: { sval: `$${number}` } }] },
+  })
+  const byName = (name: string): number => sql.argNames.indexOf(name) + 1
+  const rewrite = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rewrite)
+    const node = fieldsOf(value)
+    if (node === null) return value
+    const parameter = fieldsOf(node['ParamRef'])
+    if (parameter) {
+      const number = Number(parameter['number'])
+      if (!(number >= 1 && number <= sql.argNames.length)) failed = true
+      return column(number)
+    }
+    const reference = fieldsOf(node['ColumnRef'])
+    if (reference) {
+      const names = stringsOf(reference['fields'])
+      const number =
+        names?.length === 1
+          ? byName(names[0]!)
+          : names?.length === 2 && names[0] === sql.name
+            ? byName(names[1]!)
+            : 0
+      if (number === 0 || names!.some((name) => name === '')) failed = true
+      return column(number)
+    }
+    return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]))
+  }
+  const rewritten = rewrite(target)
+  return failed ? null : rewritten
+}
+
+// The facts of a bound body's parse tree inline_function reads: the routines its nodes call,
+// whether a node is one contain_nonstrict_functions rejects (before the routines' own
+// strictness), how often each parameter is read, and the first node whose parse-tree form is not
+// told here.
+export type BodyParseFacts = {
+  readonly routines: readonly string[]
+  readonly nonStrict: boolean | null
+  readonly uses: ReadonlyMap<string, number>
+  readonly untold: string | null
+}
+
+export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): BodyParseFacts {
+  const routines: string[] = []
+  const uses = new Map<string, number>()
+  let nonStrict: boolean | null = false
+  let untold: string | null = null
+  const fail = (detail: string) => {
+    untold ??= detail
+  }
+  const lenient = () => {
+    nonStrict = true
+  }
+  const maybeLenient = () => {
+    if (nonStrict === false) nonStrict = null
+  }
+  const callee = (signature: string | null): void => {
+    if (signature === null) return fail('a call without a function')
+    try {
+      const item = builtinMetadata(signature)
+      routines.push(item.kind === 'operator' ? item.implementation : signature)
+    } catch {
+      routines.push(signature)
+    }
+  }
+  const io = (operand: IrNode, type: string): void => {
+    const output = operandType(operand)
+    const functions = [
+      output === null ? null : builtinTypeIO(output)?.output,
+      builtinTypeIO(type)?.input,
+    ]
+    if (functions.some((item) => !item)) return fail('the functions of a cast through text')
+    routines.push(...(functions as string[]))
+    visit(operand)
+  }
+  const visit = (node: IrNode | null): void => {
+    if (node === null) return
+    const omitted = 'omitted' in node ? (node.omitted ?? []) : []
+    if (omitted.some((above) => above.form === 'unknown'))
+      return fail('a node the parser may have built above another')
+    switch (node.kind) {
+      case 'eval-scalar':
+      case 'check':
+        return visit(node.expression)
+      case 'certain':
+      case 'array-text-literal':
+      case 'interval-literal':
+        return
+      case 'uncertain':
+        return fail('an unbound node')
+      case 'input':
+        if (!parameters.has(node.name)) return fail('a column')
+        uses.set(node.name, (uses.get(node.name) ?? 0) + 1)
+        return
+      case 'input-null-test':
+        if (!parameters.has(node.name)) return fail('a column')
+        uses.set(node.name, (uses.get(node.name) ?? 0) + 1)
+        return lenient()
+      case 'call': {
+        if (node.inputConversion) return fail('a call reading its input through a conversion')
+        const parsed = node.parsed
+        if (parsed?.form === 'none') return visit(node.operands[0]!)
+        if (parsed?.form === 'unknown') return fail('whether the parser built a call')
+        if (node.call.signature === null) {
+          if (parsed?.form === 'coerce-via-io') {
+            const inner = node.operands[0]!
+            if (inner.kind !== 'io-to-text') return fail('a cast through text')
+            return io(inner.operand, node.call.type)
+          }
+          return visit(node.operands[0]!)
+        }
+        if (parsed?.form === 'coerce-via-io') return fail('a cast through text')
+        callee(node.call.signature)
+        return node.operands.forEach(visit)
+      }
+      case 'boolean-logic':
+      case 'eval-boolean-logic':
+        if (node.operation !== 'not') lenient()
+        return (node.operands as readonly IrNode[]).forEach(visit)
+      case 'case':
+        if (node.parsedCall) return visit(node.parsedCall)
+        lenient()
+        if (node.scrutinee?.binding !== undefined) return fail('a CASE read through a binding')
+        if (node.scrutinee) visit(node.scrutinee.expression)
+        for (const branch of node.branches) {
+          if (node.scrutinee) callee(branch.equality?.signature ?? null)
+          visit(branch.when)
+          visit(branch.then)
+        }
+        return visit(node.otherwise)
+      case 'eval-case':
+        lenient()
+        for (const branch of node.branches) {
+          visit(branch.when)
+          visit(branch.then)
+        }
+        return visit(node.otherwise)
+      case 'row-compare':
+        lenient()
+        for (const pair of node.pairs)
+          callee(pair.comparison.kind === 'cast' ? null : pair.comparison.signature)
+        break
+      case 'eval-test':
+      case 'null-test':
+      case 'coalesce':
+      case 'minmax':
+      case 'array-constructor':
+      case 'xml-constructor':
+        lenient()
+        break
+      case 'composite-constructor':
+        if (node.physical || node.wholeRow) return fail('a row over stored fields')
+        lenient()
+        break
+      case 'distinct':
+      case 'nullif':
+        lenient()
+        callee(node.comparison.kind === 'cast' ? null : node.comparison.signature)
+        return node.operands.forEach(visit)
+      case 'array-quantifier': {
+        callee(node.comparison.kind === 'cast' ? null : node.comparison.signature)
+        // is_strict_saop: besides a strict operator, the array must be a one-dimensional
+        // constructor or a constant with elements.
+        const array = node.operands[1]
+        const elements =
+          array.kind === 'array-constructor'
+            ? !array.multidimensional && array.operands.length > 0
+            : array.kind === 'certain' && array.expression.kind === 'array'
+              ? (array.expression.elements?.length ?? 0) > 0
+              : array.kind === 'array-text-literal'
+                ? array.value.trim() === '{}'
+                  ? false
+                  : null
+                : false
+        if (elements === false) lenient()
+        else if (elements === null) maybeLenient()
+        return node.operands.forEach(visit)
+      }
+      case 'membership': {
+        if (node.groupComparisons) return fail('an IN list under several collations')
+        if (node.groups.length > 1) lenient()
+        for (const group of node.groups) {
+          callee(node.comparison.kind === 'cast' ? null : node.comparison.signature)
+          visit(node.subject)
+          group.forEach(visit)
+        }
+        return
+      }
+      case 'array-subscript':
+      case 'composite-field':
+      case 'domain-cast':
+        break
+      case 'array-coerce':
+        if (node.conversion.signature === null || node.modifier !== -1)
+          return fail('an array cast without a plain element function')
+        callee(node.conversion.signature)
+        return visit(node.operand)
+      case 'array-io-coerce': {
+        if (node.modifier !== -1) return fail('an array cast through text with a modifier')
+        const functions = [node.output, builtinTypeIO(node.elementType)?.input]
+        if (functions.some((item) => !item)) return fail('the functions of a cast through text')
+        routines.push(...(functions as string[]))
+        return visit(node.operand)
+      }
+      case 'array-domain-coerce':
+        return visit(node.operand)
+      case 'sublink':
+        return fail('a subquery')
+      case 'io-to-text': {
+        const input = builtinTypeIO('pg_catalog.text')?.input
+        if (!input) return fail('the functions of a cast through text')
+        routines.push(node.output, input)
+        return visit(node.operand)
+      }
+      case 'text-to-integer':
+      case 'text-to-numeric':
+      case 'text-to-boolean':
+        if (node.literal) return
+        return io(node.operand, node.type)
+      case 'text-to-float':
+      case 'text-to-bytea':
+      case 'text-to-bit':
+      case 'text-to-date':
+      case 'text-to-timestamp':
+      case 'text-to-timestamptz':
+        if (node.parsed === 'constant') return
+        if (node.parsed === 'coerce-via-io') return io(node.operand, node.type)
+        return fail(node.kind)
+      case 'text-to-composite':
+      case 'text-to-range':
+      case 'text-to-multirange':
+      case 'text-to-vector':
+      case 'text-to-enum':
+        if (node.literal) return
+        return fail(node.kind)
+      default:
+        return fail(node.kind)
+    }
+    for (const child of childrenOf(node)) visit(child)
+  }
+  visit(root)
+  const found = nonStrict as boolean | null
+  return { routines, nonStrict: untold !== null && found !== true ? null : found, uses, untold }
+}
+
+// The type a bound operand has as the parser built it: a cast the parser did not build is seen
+// through.
+function operandType(node: IrNode): string | null {
+  if (node.kind === 'call' && node.parsed?.form === 'none') return operandType(node.operands[0]!)
+  switch (node.kind) {
+    case 'certain':
+      return 'untyped' in node && node.untyped ? 'pg_catalog.unknown' : node.expression.type
+    case 'call':
+      return node.call.type
+    case 'eval-scalar':
+      return operandType(node.expression)
+    default:
+      return 'type' in node ? (node.type as string) : null
+  }
+}
+
+function childrenOf(node: IrNode): readonly (IrNode | null)[] {
+  switch (node.kind) {
+    case 'eval-test':
+    case 'null-test':
+    case 'composite-field':
+    case 'domain-cast':
+      return [node.operand]
+    case 'coalesce':
+    case 'minmax':
+    case 'array-constructor':
+    case 'composite-constructor':
+    case 'xml-constructor':
+      return node.operands
+    case 'row-compare':
+      return node.pairs.flatMap((pair) => pair.operands)
+    case 'array-subscript':
+      return [...node.upper, ...node.lower, node.operand]
+    default:
+      return []
+  }
+}

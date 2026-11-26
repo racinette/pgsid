@@ -13,7 +13,7 @@ import {
   type SimplifiedConstant,
 } from '../sql-semantics/expression-simplification.js'
 import { arrayLikeElementType, domainElementDefinition } from '../sql-semantics/expressions.js'
-import { builtinTypeIO } from '../postgres/builtins/inventory.js'
+import { builtinMetadata, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { evaluateBound, evaluatorError, type EvaluatedResult } from './expression-evaluation.js'
 
 // Constants the planner's simplification computes, computed by the CHECK evaluator: each node the
@@ -114,6 +114,15 @@ function typeName(type: string): unknown {
     names: ['pg_catalog', match[1] ?? match[2]!].map((sval) => ({ String: { sval } })),
     typemod: -1,
     ...(array ? { arrayBounds: [{ Integer: { ival: -1 } }] } : {}),
+  }
+}
+
+function builtinCall(signature: string): boolean {
+  try {
+    builtinMetadata(signature)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -257,6 +266,8 @@ export function createEvaluatorEngine(): EvaluatorEngine {
     let expression: EvalExpression | null = null
     switch (node.kind) {
       case 'call': {
+        // A routine of the deployment's catalog is not computed here.
+        if (!builtinCall(node.call.signature)) break
         if (coercionCall(node)) {
           expression = coercion(node)
           break

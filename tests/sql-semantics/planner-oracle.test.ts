@@ -1238,10 +1238,20 @@ describe('runner', () => {
   })
 
   // An immutable SQL function with constant arguments is executed while planning, before
-  // inlining is tried, and its body's own trees are printed too.
-  it('refuses a statement that prints trees of statements it runs', async () => {
-    await expect(runOracle(pg, 'SELECT f_add1(41)')).rejects.toThrow(
-      new OracleRefusal('statement printed 2 rewritten trees and 2 plans'),
+  // inlining is tried, and its body's own trees are printed too, before the statement's plan.
+  it("takes the statement's own trees among those of statements it runs", async () => {
+    const run = await runOracle(pg, 'SELECT f_add1(41)')
+    if (run.outcome !== 'rows') throw new Error(run.outcome)
+    expect(await renderQueryTree(pg, run.query)).toBe(
+      'targets: FUNCEXPR[f_add1(integer)](CONST[41])',
+    )
+    expect(await renderPlanTree(pg, run.statement)).toBe('RESULT{targets: CONST[42]}')
+    expect(run.rows).toEqual([[42]])
+  })
+
+  it('refuses a statement whose plan another printed plan could be', async () => {
+    await expect(runOracle(pg, 'SELECT f_add1(41) AS "?column?"')).rejects.toThrow(
+      new OracleRefusal('statement printed 2 plans with its own target names'),
     )
   })
 })

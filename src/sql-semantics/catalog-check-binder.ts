@@ -1,4 +1,5 @@
 import { isTextFormatCallable } from './text-format-callables.js'
+import type { RoutineResolver } from './sql-function-bodies.js'
 import { isJsonPopulateCallable } from './json-populate-callables.js'
 import { isCollationMetadataCallable } from './metadata-callables.js'
 import { isTextConcatCallable } from './text-concat-callables.js'
@@ -848,6 +849,8 @@ let assumeCollationProvider = false
 let collationAssumedBeyondStrictCalls = false
 // Set while the caller asks for the parse facts evaluation does not read.
 let parseFacts = false
+// The deployment's routines a call may name, while parse facts are asked for.
+let parseRoutines: RoutineResolver | undefined
 
 // The collation a type gives its values (typcollation), where that is known. An array type has its
 // element's; ranges, multiranges, enums and composites have none. A domain may declare its own.
@@ -1004,7 +1007,7 @@ const nodeTypmod = (value: EvalExpression): number | null => {
       const parsed = value.parsed
       if (parsed?.form === 'none') return parsedTypmod(value.operands[0]!)
       if (parsed?.form === 'unknown') return null
-      if (parsed?.form === 'coerce-via-io') return -1
+      if (parsed?.form === 'coerce-via-io' || parsed?.form === 'function') return -1
       if (parsed) return parsed.typmod
       if (value.call.kind === 'operator') return -1
       if (value.call.signature === null) return null
@@ -2561,14 +2564,18 @@ export function bindCatalogValue(
     rangeTypes?: readonly RangeTypeInfo[]
     compositeGraph?: CompositeTypeGraph
   } = {},
-  options: { parseFacts?: boolean } = {},
+  // `routines` names the deployment's routines a call may resolve to, read only with parse facts.
+  options: { parseFacts?: boolean; routines?: RoutineResolver } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
   const outerParseFacts = parseFacts
+  const outerRoutines = parseRoutines
   parseFacts = options.parseFacts === true
+  parseRoutines = parseFacts ? options.routines : undefined
   try {
     return bindCatalogValueTree(root, columns, catalog)
   } finally {
     parseFacts = outerParseFacts
+    parseRoutines = outerRoutines
   }
 }
 
@@ -3610,6 +3617,7 @@ export function bindCatalogCheck(
           },
         ],
         otherwise: { ...result.value, operands: [converted.value] },
+        ...(parseFacts ? { parsedCall: { ...result.value, operands: [operand.value] } } : {}),
       },
     }
   }
@@ -4869,6 +4877,42 @@ export function bindCatalogCheck(
             : { kind: 'uncertain' },
         inputs: [],
       })
+    // A cast the parser builds as a call of the cast's function over the operand as it is.
+    const value = result.value
+    if (
+      parseFacts &&
+      fields(node)?.['TypeCast'] &&
+      value?.kind === 'call' &&
+      value.call.kind === 'function' &&
+      value.parsed === undefined &&
+      value.facts === undefined &&
+      value.operands.length === 1
+    ) {
+      const operand = value.operands[0]!
+      const source =
+        operand.kind === 'call'
+          ? operand.call.type
+          : operand.kind === 'certain'
+            ? operand.expression.type
+            : 'type' in operand
+              ? String(operand.type)
+              : null
+      if (
+        source !== null &&
+        builtinCast(source, value.call.type)?.implementation === value.call.signature
+      )
+        result = { ...result, value: { ...value, parsed: { form: 'function' } } }
+    }
+    // The collation parse analysis fixed for a node that chooses among its inputs.
+    if (
+      parseFacts &&
+      result.value &&
+      result.value.parsedCollation === undefined &&
+      ['case', 'coalesce', 'minmax', 'array-constructor'].includes(result.value.kind)
+    ) {
+      const fact = collationFact(result.type, result.collation)
+      if (fact) result = { ...result, value: { ...result.value, parsedCollation: fact } }
+    }
     return result
   }
   const bindNode = (
@@ -6562,7 +6606,10 @@ export function bindCatalogCheck(
           ]),
         )
         if (resolved.some((match) => !match)) return unbound()
-        simple = { expression: resolved[0]!.operands[0]! }
+        simple = {
+          expression: resolved[0]!.operands[0]!,
+          ...(parseFacts ? { parsedOperand: value } : {}),
+        }
         equalities = resolved.map((match) => ({
           kind: 'operator',
           signature: match!.signature,
@@ -9728,6 +9775,10 @@ export function bindCatalogCheck(
       const names = strings(call['funcname'])
       const args0 = call['args'],
         selected = rowFieldBindings?.get(call)
+      if (parseRoutines && !selected && names) {
+        const user = bindUserCall(call, names, parseRoutines)
+        if (user) return user
+      }
       if (
         selected?.kind === 'function' &&
         selected.names.length > 1 &&
@@ -10161,6 +10212,59 @@ export function bindCatalogCheck(
         operands,
         expanded: selection.expanded,
       },
+    }
+  }
+  // A call of a routine the deployment defines, which only parse facts record: positional
+  // arguments of the routine's parameter types, or untyped literals that take them.
+  const bindUserCall = (
+    call: Fields,
+    names: readonly string[],
+    resolve: RoutineResolver,
+  ): Bound | null => {
+    if (
+      [
+        'func_variadic',
+        'agg_order',
+        'agg_filter',
+        'agg_star',
+        'agg_distinct',
+        'over',
+        'agg_within_group',
+      ].some((key) => call[key] !== undefined && call[key] !== false)
+    )
+      return null
+    const nodes = call['args'] ?? []
+    if (!Array.isArray(nodes) || nodes.some((node) => fields(node)?.['NamedArgExpr'])) return null
+    const args = nodes.map((node) => bind(node))
+    if (args.some((arg) => !arg.value && !arg.literal)) return null
+    const routine = resolve(
+      names,
+      args.map((arg) => (arg.value ? arg.type : null)),
+    )
+    if (routine === null) return null
+    const operands: EvalExpression[] = []
+    const collations: (BoundCollation | undefined)[] = []
+    for (const [index, arg] of args.entries()) {
+      const type = routine.args[index]!
+      const value = arg.value && arg.type === type ? arg.value : materialize(arg, type)
+      if (!value) return null
+      operands.push(value)
+      collations.push(
+        arg.value ? arg.collation : typeCollatable(type) === true ? defaultCollation : undefined,
+      )
+    }
+    const combined = combineCollations(collations)
+    return {
+      type: routine.result,
+      value: {
+        kind: 'call',
+        call: { kind: 'function', signature: routine.identity, type: routine.result },
+        operands,
+        ...callFacts(routine.result, combined),
+      },
+      ...(typeCollatable(routine.result) === true
+        ? { collation: combined ?? defaultCollation }
+        : {}),
     }
   }
   const bindCall = (

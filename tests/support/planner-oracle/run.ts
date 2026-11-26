@@ -1,5 +1,16 @@
 import type { PGlite } from '@electric-sql/pglite'
-import { NodeStringError, isNode, parseNodeDump, type PgNode, type PgValue } from './node-string.js'
+import {
+  NodeStringError,
+  intField,
+  isNode,
+  listField,
+  nodeItems,
+  parseNodeDump,
+  planField,
+  stringField,
+  type PgNode,
+  type PgValue,
+} from './node-string.js'
 
 // A node tree PostgreSQL printed: `text` is the node string with the log wrapping undone, `tree`
 // is that string parsed.
@@ -40,9 +51,11 @@ const planMessage = 'plan:'
 export class OracleRefusal extends Error {}
 
 // Runs one statement with the rewritten tree and the plan printed. `setup` runs first with
-// nothing printed. A statement that runs further statements of its own (a non-inlined SQL or
-// PL/pgSQL function) prints their trees too, and nothing in the log says which tree is whose,
-// so such a statement is refused.
+// nothing printed. A statement that runs further statements of its own (a SQL function executed
+// while planning, or one not inlined when it runs) prints their trees too. Its own rewritten tree
+// is printed first, since it is rewritten before anything runs. Its plan is the one printed whose
+// top node has its target list's names and whose command is its own; where another printed plan
+// has those too, which plan is the statement's is not told, and the statement is refused.
 export async function runOracle(
   pg: PGlite,
   sql: string,
@@ -76,31 +89,46 @@ export async function runOracle(
   }
   const rewrittenDumps = dumps.filter((dump) => dump.message === rewrittenMessage)
   const planDumps = dumps.filter((dump) => dump.message === planMessage)
-  if (rewrittenDumps.length > 1 || planDumps.length > 1) {
-    throw new OracleRefusal(
-      `statement printed ${rewrittenDumps.length} rewritten trees and ${planDumps.length} plans`,
-    )
-  }
   if (rewrittenDumps.length === 0) {
     if (planDumps.length > 0) throw new OracleRefusal('a plan was printed without a rewritten tree')
     if (error === undefined) throw new OracleRefusal('statement printed nothing and did not fail')
     return { outcome: 'analysis-error', error }
   }
+  if (dumps[0]!.message !== rewrittenMessage)
+    throw new OracleRefusal('a plan was printed before the rewritten tree')
   const rewritten = readDump(rewrittenDumps[0]!.detail)
   const query = onlyQuery(rewritten.tree)
-  if (planDumps.length === 0) {
+  const plans = planDumps.map((dump) => readDump(dump.detail))
+  for (const plan of plans)
+    if (!isNode(plan.tree, 'PLANNEDSTMT'))
+      throw new NodeStringError('plan dump is not a PLANNEDSTMT')
+  const own = plans.filter((plan) => plansQuery(plan.tree as PgNode, query))
+  if (own.length > 1)
+    throw new OracleRefusal(`statement printed ${own.length} plans with its own target names`)
+  if (own.length === 0) {
     if (error === undefined) throw new OracleRefusal('statement printed no plan and did not fail')
     return { outcome: 'planning-error', rewritten, query, error }
   }
-  const plan = readDump(planDumps[0]!.detail)
-  const statement = plan.tree
-  if (!isNode(statement, 'PLANNEDSTMT')) {
-    throw new NodeStringError('plan dump is not a PLANNEDSTMT')
-  }
+  const plan = own[0]!
+  const statement = plan.tree as PgNode
   if (error !== undefined) {
     return { outcome: 'execution-error', rewritten, query, plan, statement, error }
   }
   return { outcome: 'rows', rewritten, query, plan, statement, rows: rows! }
+}
+
+// Whether a printed plan can be the query's: of its command, with its top node's targets named
+// as the query's targets are.
+function plansQuery(statement: PgNode, query: PgNode): boolean {
+  if (intField(statement, 'commandType') !== intField(query, 'commandType')) return false
+  const top = planField(statement, 'planTree')
+  if (!isNode(top)) return false
+  const names = (entries: readonly PgNode[]) =>
+    entries.map((entry) => stringField(entry, 'resname'))
+  return (
+    JSON.stringify(names(nodeItems(planField(top, 'targetlist'), 'plan targetlist'))) ===
+    JSON.stringify(names(listField(query, 'targetList')))
+  )
 }
 
 function readDump(detail: string | undefined): NodeDump {
