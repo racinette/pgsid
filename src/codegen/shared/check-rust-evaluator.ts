@@ -48,7 +48,32 @@ import {
   isTemporalSessionExtraction,
   isTemporalExplicitZoneLookup,
 } from '../../sql-semantics/temporal-casts.js'
-import { CheckRustDiagnostics } from './check-rust-diagnostics.js'
+import {
+  CheckRustDiagnostics,
+  bindingReason,
+  codeReason,
+  reasonOperand,
+  requirementBinding,
+  requirementValue,
+  type Reason,
+} from './check-rust-diagnostics.js'
+import {
+  Block,
+  bool,
+  borrow,
+  cloned,
+  elseWhen,
+  entryFunction,
+  int,
+  int4Minimum,
+  invoke,
+  isFalse,
+  str,
+  type Call,
+  type OperandLike,
+  type Value,
+} from './check-rust-block.js'
+import type { RustFunction, RustItem } from '../rust/ast.js'
 import {
   isXmlOptionPredicate,
   isXmlPreparationCallable,
@@ -117,7 +142,11 @@ import {
   arrayRangeProfile,
   arrayMultirangeProfile,
 } from './check-array-types.js'
-import { checkRustEntryName, type CheckConstraintIdentity } from './check-rust-names.js'
+import {
+  checkRustEntryNames,
+  checkRustValueCheckEntryNames,
+  type CheckConstraintIdentity,
+} from './check-rust-names.js'
 import { rangeConstructorImplementation } from '../../sql-semantics/range-callables.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import {
@@ -143,7 +172,6 @@ import {
   isTextOrderingCallable,
   isCtypeCallable,
 } from '../../sql-semantics/collation.js'
-import { rustStringLiteral } from './rust-literals.js'
 import {
   constantCheckExpression,
   constantScalarExpression,
@@ -185,6 +213,39 @@ const rustValuePrefix = (kind: string): string =>
     .slice(0, -'Value'.length)
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
+
+// The runtime value types that are not Copy, so a binding of one is cloned where it is passed by
+// value and used again later.
+const ownedRustTypes = new Set([
+  'JsonValue',
+  'JsonbValue',
+  'JsonpathValue',
+  'XmlValue',
+  'ArrayValue',
+  'TsvectorValue',
+  'TsqueryValue',
+  'SnapshotValue',
+  'RangeValue',
+  'MultirangeValue',
+  'CompositeValue',
+  'PolygonValue',
+  'PathValue',
+  'TextValue',
+  'ByteaValue',
+  'BitValue',
+  'NumericValue',
+])
+const ownedRustType = (kind: string): boolean => ownedRustTypes.has(kind)
+
+// The nullness test of a hoisted binding, whose type is a Rust type: a guard outcome reads as a
+// bool, a value through its type's null test.
+const preparedBindingNullness = (binding: { name: string; type: string }): Call =>
+  invoke(
+    binding.type === 'CheckOutcome'
+      ? 'bool_from_check'
+      : `${rustValuePrefix(binding.type)}_is_null`,
+    ownedRustType(binding.type) ? cloned(binding.name) : binding.name,
+  )
 
 const jsonbConversionHelpers = new Map<string, string>(
   (
@@ -363,36 +424,57 @@ export class UnsupportedCheckRustExpression extends Error {
 const rangeContextExpression = (
   profile: RangeProfile,
   context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
-  bind: (call: string) => string,
+  bind: (value: Value) => string,
 ): string => {
   const nodes = rangeBoundProfiles(profile, context)
   if (!nodes)
     throw new UnsupportedCheckRustExpression(
       'Range subtype dependencies need a concrete owned context',
     )
-  let current = bind('empty_range_bound_context()')
+  let current = bind(invoke('empty_range_bound_context'))
   for (const node of nodes)
     current = bind(
-      `append_range_bound_profile_with_canonical(${current},${rustStringLiteral(node.typeName)},${node.kind},${node.comparison},${node.canonical},${node.missingComparison},${rustStringLiteral(node.elementType)},${node.child},${rustStringLiteral(node.enumLabels)},${node.enumCount})`,
+      invoke(
+        'append_range_bound_profile_with_canonical',
+        current,
+        str(node.typeName),
+        int(node.kind),
+        int(node.comparison),
+        int(node.canonical),
+        bool(node.missingComparison),
+        str(node.elementType),
+        int(node.child),
+        str(node.enumLabels),
+        int(node.enumCount),
+      ),
     )
   for (const [index, node] of nodes.entries())
     for (const field of node.fields ?? [])
       current = bind(
-        `append_range_bound_field(${current},${index},${field.child},${rustStringLiteral(field.typeName)},${field.comparisonAvailable})`,
+        invoke(
+          'append_range_bound_field',
+          current,
+          int(index),
+          int(field.child),
+          str(field.typeName),
+          bool(field.comparisonAvailable),
+        ),
       )
   return current
 }
 
+// The arguments a range helper takes after its own to know the subtype's definition: the owned
+// context of a container subtype, or an enum subtype's labels.
 const rangeDefinitionArguments = (
   profile: RangeProfile,
   context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
-  bind: (call: string) => string,
-): string =>
+  bind: (value: Value) => string,
+): OperandLike[] =>
   rangeContainerKind(profile.elementType) !== null
-    ? `,${rangeContextExpression(profile, context, bind)}.clone()`
+    ? [cloned(rangeContextExpression(profile, context, bind))]
     : profile.subtypeEnum
-      ? `,${rustStringLiteral(profile.subtypeEnum.values.join('\0'))},${profile.subtypeEnum.values.length}`
-      : ''
+      ? [str(profile.subtypeEnum.values.join('\0')), int(profile.subtypeEnum.values.length)]
+      : []
 
 export const isJsonbSetLax = (item: ReturnType<typeof builtinMetadata>): boolean =>
   item.kind === 'function' &&
@@ -419,9 +501,9 @@ const oidAliasGrammar = (type: string): { dash: boolean; grammar: number } => ({
           ? 3
           : 0,
 })
-const oidAliasFromText = (text: string, type: string): string => {
+const oidAliasFromText = (text: OperandLike, type: string): Call => {
   const { dash, grammar } = oidAliasGrammar(type)
-  return `oid_alias_from_text(${text}, ${dash}, ${grammar})`
+  return invoke('oid_alias_from_text', text, bool(dash), int(grammar))
 }
 
 const dateStyleOrderCode = (context: Pick<CheckExecutionContext, 'dateStyle'>): number =>
@@ -450,7 +532,7 @@ const calendarOutputStyle = (context: Pick<CheckExecutionContext, 'dateStyle'>):
 const arrayElementOutput = (
   elementType: string,
   definition: EnumDefinition | undefined,
-  element: string,
+  element: OperandLike,
   scalar: string,
   context: Pick<
     CheckExecutionContext,
@@ -462,7 +544,7 @@ const arrayElementOutput = (
     | 'timeZone'
     | 'intervalStyle'
   >,
-): { prefix: string; conversion: string; scalarRequired: boolean } => {
+): { prefix: string; conversion: Value; scalarRequired: boolean } => {
   elementType = arrayElementBaseType(elementType)
   const family = arrayElementFamily(elementType)
   if (family === null)
@@ -508,43 +590,72 @@ const arrayElementOutput = (
       !!elementOutput && !metadata,
     )
   const prefix = rustValuePrefix(rustType(elementType))
-  let conversion: string | null = null
+  let conversion: Value | null = null
   if (isGeometryConstantType(elementType))
-    conversion = `geometry_${prefix}_output_context(${scalar},${context.extraFloatDigits ?? 0},${context.extraFloatDigits !== undefined})`
+    conversion = invoke(
+      `geometry_${prefix}_output_context`,
+      scalar,
+      int(context.extraFloatDigits ?? 0),
+      bool(context.extraFloatDigits !== undefined),
+    )
   else if (isCatalogVectorType(elementType))
-    conversion = `catalog_vector_to_text(${scalar},${elementType === 'pg_catalog.oidvector'})`
-  else if (family <= 3) conversion = `${prefix}_to_text(${scalar})`
+    conversion = invoke(
+      'catalog_vector_to_text',
+      scalar,
+      bool(elementType === 'pg_catalog.oidvector'),
+    )
+  else if (family <= 3) conversion = invoke(`${prefix}_to_text`, scalar)
   else if (family === 6) {
     if (!definition || definition.values.some((label) => label.includes('\0')))
       throw new UnsupportedCheckRustExpression('Array enum output requires captured labels')
-    conversion = `enum_to_text(${scalar}, ${rustStringLiteral(definition.values.join('\0'))}, ${definition.values.length})`
+    conversion = invoke(
+      'enum_to_text',
+      scalar,
+      str(definition.values.join('\0')),
+      int(definition.values.length),
+    )
   } else if (family === 8) conversion = scalar
   else if (family === 31)
-    conversion = `money_to_text_context(${scalar},${moneyTextCLocale(context)})`
-  else if (family === 45) conversion = `xml_to_output_text(${scalar})`
-  else if (family === 9) conversion = `array_boolean_output(${scalar})`
-  else if (family === 10) conversion = `array_numeric_output(${scalar})`
+    conversion = invoke('money_to_text_context', scalar, bool(moneyTextCLocale(context)))
+  else if (family === 45) conversion = invoke('xml_to_output_text', scalar)
+  else if (family === 9) conversion = invoke('array_boolean_output', scalar)
+  else if (family === 10) conversion = invoke('array_numeric_output', scalar)
   else if (family === 4 || family === 7)
-    conversion = `${family === 4 ? 'timestamp' : 'date'}_output_context(${scalar},${calendarOutputStyle(context)})`
+    conversion = invoke(
+      `${family === 4 ? 'timestamp' : 'date'}_output_context`,
+      scalar,
+      int(calendarOutputStyle(context)),
+    )
   else if (family === 23)
-    conversion = `interval_output_context(${scalar},${intervalStyleCode(context)})`
+    conversion = invoke('interval_output_context', scalar, int(intervalStyleCode(context)))
   else if (family === 5)
     conversion =
       context.timeZone === undefined
-        ? `timestamptz_output_without_context(${scalar})`
-        : `timestamptz_output_context(${scalar},${calendarOutputStyle(context)},${rustStringLiteral(context.timeZone)},false)`
+        ? invoke('timestamptz_output_without_context', scalar)
+        : invoke(
+            'timestamptz_output_context',
+            scalar,
+            int(calendarOutputStyle(context)),
+            str(context.timeZone),
+            bool(false),
+          )
   else if (family === 15)
-    conversion = `bytea_output_context(${scalar},${context.byteaOutput === 'hex' ? 1 : context.byteaOutput === 'escape' ? 2 : 0},false)`
+    conversion = invoke(
+      'bytea_output_context',
+      scalar,
+      int(context.byteaOutput === 'hex' ? 1 : context.byteaOutput === 'escape' ? 2 : 0),
+      bool(false),
+    )
   else if ([11, 12, 14, 16, 17, 18, 34, 35, 37, 38, 39, 40, 42, 43, 46, 47, 48].includes(family))
-    conversion = `${prefix}_to_text(${scalar})`
+    conversion = invoke(`${prefix}_to_text`, scalar)
   else if (family === 13)
-    conversion = `array_network_output(${scalar}, ${elementType === 'pg_catalog.cidr'})`
+    conversion = invoke('array_network_output', scalar, bool(elementType === 'pg_catalog.cidr'))
   else if (family === 19 || family === 20)
     conversion =
       context.extraFloatDigits === undefined
-        ? `array_${prefix}_output(${scalar})`
-        : `${prefix}_output_context(${scalar},${context.extraFloatDigits},true)`
-  else if (family === 21 || family === 22) conversion = `clock_${prefix}_to_text(${scalar})`
+        ? invoke(`array_${prefix}_output`, scalar)
+        : invoke(`${prefix}_output_context`, scalar, int(context.extraFloatDigits), bool(true))
+  else if (family === 21 || family === 22) conversion = invoke(`clock_${prefix}_to_text`, scalar)
   else if (family === 32) {
     const cast = builtinCast(elementType, 'pg_catalog.text')
     if (!cast?.implementation)
@@ -554,15 +665,19 @@ const arrayElementOutput = (
     const implementation = builtinMetadata(cast.implementation)
     if (implementation.kind !== 'function')
       throw new UnsupportedCheckRustExpression('Internal char output requires a catalog function')
-    conversion = `${implementation.rustName}(${scalar})`
+    conversion = invoke(implementation.rustName, scalar)
   } else if (family === 33)
     conversion = isOidAliasType(elementType)
-      ? `oid_alias_to_text(${scalar}, ${!['pg_catalog.regoper', 'pg_catalog.regoperator'].includes(elementType)})`
-      : `oid_to_text(${scalar})`
-  else if (family === 36) conversion = `snapshot_to_text(${scalar})`
+      ? invoke(
+          'oid_alias_to_text',
+          scalar,
+          bool(!['pg_catalog.regoper', 'pg_catalog.regoperator'].includes(elementType)),
+        )
+      : invoke('oid_to_text', scalar)
+  else if (family === 36) conversion = invoke('snapshot_to_text', scalar)
   return {
     prefix,
-    conversion: conversion ?? `array_contextual_output(${element})`,
+    conversion: conversion ?? invoke('array_contextual_output', element),
     scalarRequired: conversion !== null,
   }
 }
@@ -972,8 +1087,8 @@ export function emitCheckRustEvaluator(
   // An entry that returns the expression's value of this type instead of a CHECK outcome.
   value?: { entryName: string; type: string },
 ): {
-  source: string
-  sharedDeclarations: readonly { name: string; source: string }[]
+  items: readonly RustFunction[]
+  sharedDeclarations: readonly { name: string; items: readonly RustItem[] }[]
   entryName: string
   diagnosticEntryName?: string
   inputs: readonly Input[]
@@ -998,10 +1113,10 @@ export function emitCheckRustEvaluator(
   }
   collectBinaryEnums(expression)
   const callables = new Set<string>()
-  const domainHelpers: string[] = []
-  const sharedDeclarations = new Map<string, { name: string; source: string }>()
+  const domainHelpers: RustFunction[] = []
+  const sharedDeclarations = new Map<string, { name: string; items: readonly RustItem[] }>()
   let domainPreparationState: string | null = null
-  let domainInputPreparation: { lines: string[]; status: string } | null = null
+  let domainInputPreparation: { lines: Block; status: string } | null = null
   let jsonPopulateHardError: string | null = null
   let jsonPopulateInput: {
     input: string
@@ -1013,23 +1128,27 @@ export function emitCheckRustEvaluator(
   let requiresRegex = false
   const valueEntry = value && value.type !== 'pg_catalog.bool' ? value : undefined
   // A boolean value keeps the CHECK lowering under its own name and reads the outcome back.
-  const entryName = value
+  const entryNames = value
     ? valueEntry
-      ? value.entryName
-      : value.entryName.replace(/^evaluate_value_/u, 'evaluate_check_value_')
-    : identity
-      ? checkRustEntryName(identity)
-      : 'evaluate_check'
+      ? { entry: value.entryName, diagnostic: undefined }
+      : checkRustValueCheckEntryNames(value.entryName)
+    : checkRustEntryNames(identity)
+  const entryName = entryNames.entry
   const fresh = (prefix: string): string => `${prefix}_${next++}`
-  const indent = (lines: readonly string[]): string[] => lines.map((line) => `    ${line}`)
-  const constantDeclarations: string[] = []
-  const constantBindings: { name: string; type: string }[] = []
-  const declareConstant = (name: string, type: string, initializer: string): void => {
-    constantBindings.push({ name, type })
-    constantDeclarations.push(`let mut ${name}: ${type} = ${initializer};`)
+  const block = (): Block => new Block(fresh)
+  const blockOf = (fill: (block: Block) => void): Block => {
+    const filled = block()
+    fill(filled)
+    return filled
   }
-  const constantLines: string[] = []
-  const literalLines: string[] = []
+  const constantDeclarations = block()
+  const constantBindings: { name: string; type: string }[] = []
+  const declareConstant = (name: string, type: string, initializer: Value): void => {
+    constantBindings.push({ name, type })
+    constantDeclarations.declare(name, type, initializer)
+  }
+  const constantLines = block()
+  const literalLines = block()
   let valueLiteralDepth = 0
   let preparationLines = constantLines
   const preparationState = 'constant_preparation'
@@ -1041,61 +1160,59 @@ export function emitCheckRustEvaluator(
       Object.values(value).some(containsDomainCast))
   let constantOperandDepth = preparationOnly || containsDomainCast(expression) ? 1 : 0
   let arrayValidityScope: string | null = null
-  const capturePreparation = <T>(emit: () => T): { value: T; lines: string[] } => {
+  // Lowers with a fresh block as the preparation target and returns it, so the caller decides
+  // where the hoisted statements go.
+  const capturePreparation = <T>(emit: () => T): { value: T; preparation: Block } => {
     const outer = preparationLines
-    const lines: string[] = []
-    preparationLines = lines
+    const preparation = block()
+    preparationLines = preparation
     try {
-      return { value: emit(), lines }
+      return { value: emit(), preparation }
     } finally {
       preparationLines = outer
     }
   }
   const prepareOpaque = (flavor: 1 | 2): void => {
     if (!preparationOnly) return
-    const status = fresh('opaque_preparation')
-    preparationLines.push(
-      `let ${status} = check_unresolved(${flavor});`,
-      `${preparationState} = array_validity_finish(${preparationState}, ${status});`,
+    const status = preparationLines.bind(
+      'opaque_preparation',
+      invoke('check_unresolved', int(flavor)),
+    )
+    preparationLines.assign(
+      preparationState,
+      invoke('array_validity_finish', preparationState, status),
     )
   }
-  const preparedGuard = (lines: readonly string[], name: string): string => {
+  const preparedGuard = (lines: Block, name: string): string => {
     const guard = fresh('prepared_guard')
-    declareConstant(guard, 'CheckOutcome', 'check_unknown()')
+    declareConstant(guard, 'CheckOutcome', invoke('check_unknown'))
     const requirement = diagnostics.declared(guard, constantDeclarations)
-    preparationLines.push(
-      ...lines,
-      `${guard} = ${name};`,
-      ...(diagnostics.enabled
-        ? [
-            `${requirement} = check_requirement_for_outcome(${guard}, ${diagnostics.reference(name)});`,
-          ]
-        : []),
-      ...preparationFinishLines(guard, diagnostics.reference(guard)),
-    )
+    preparationLines.append(lines)
+    preparationLines.assign(guard, name)
+    if (diagnostics.enabled)
+      preparationLines.assign(
+        requirementBinding(requirement),
+        invoke('check_requirement_for_outcome', guard, reasonOperand(diagnostics.reference(name))),
+      )
+    finishPreparation(guard, preparationLines, diagnostics.reference(guard))
     return guard
   }
   const prepareBranches = (
     constant: boolean,
-    lines: readonly string[],
+    lines: Block,
     guardName: string,
-    selected: readonly string[],
-    otherwise: readonly string[],
+    selected: Block,
+    otherwise: Block,
   ): string | null => {
-    if (!selected.length && !otherwise.length) return null
+    if (selected.isEmpty() && otherwise.isEmpty()) return null
     if (!constant) {
-      preparationLines.push(...selected, ...otherwise)
+      preparationLines.append(selected)
+      preparationLines.append(otherwise)
       return null
     }
     const guard = preparedGuard(lines, guardName)
-    preparationLines.push(
-      `if case_guard_stops(${guard}) == false {`,
-      `    if case_guard_takes(${guard}) {`,
-      ...indent(indent(selected)),
-      '    } else {',
-      ...indent(indent(otherwise)),
-      '    };',
-      '};',
+    preparationLines.when(isFalse(invoke('case_guard_stops', guard)), (stopped) =>
+      stopped.when(invoke('case_guard_takes', guard), selected, otherwise),
     )
     return guard
   }
@@ -1144,32 +1261,10 @@ export function emitCheckRustEvaluator(
   }
   const ordered = (names: ReadonlySet<string>): Input[] =>
     [...inputs.values()].filter((item) => names.has(item.name))
-  const parameters = (names: ReadonlySet<string>): string =>
-    ordered(names)
-      .map((item) => `${item.rustName}: ${item.rustType}`)
-      .join(', ')
-  const ownedOperand = (operand: { name: string; type: string }): string =>
-    [
-      'JsonValue',
-      'JsonbValue',
-      'JsonpathValue',
-      'XmlValue',
-      'ArrayValue',
-      'TsvectorValue',
-      'TsqueryValue',
-      'SnapshotValue',
-      'RangeValue',
-      'MultirangeValue',
-      'CompositeValue',
-      'PolygonValue',
-      'PathValue',
-      'TextValue',
-      'ByteaValue',
-      'BitValue',
-      'NumericValue',
-    ].includes(rustType(operand.type))
-      ? `${operand.name}.clone()`
-      : operand.name
+  // A value passed to a runtime function that takes it by value: a type the runtime does not copy
+  // is passed as a clone, so the binding stays usable afterwards.
+  const ownedOperand = (operand: { name: string; type: string }): OperandLike =>
+    ownedRustType(rustType(operand.type)) ? cloned(operand.name) : operand.name
   const containsPreparedXml = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
     const node = value as { kind?: string; call?: { signature?: string } }
@@ -1188,11 +1283,11 @@ export function emitCheckRustEvaluator(
     rustType,
     ownedOperand,
   )
-  const preparationDiagnosticDeclarations: string[] = []
+  const preparationDiagnosticDeclarations = block()
   const preparationRequirement = diagnostics.declared(
     preparationState,
     preparationDiagnosticDeclarations,
-    '0',
+    codeReason(0),
   )
   const diagnosticCall = (call: Extract<EvalExpression, { kind: 'call' }>['call']): boolean => {
     if (!call.signature) return true
@@ -1246,52 +1341,57 @@ export function emitCheckRustEvaluator(
   const appendValidityRequirement = (
     scope: string,
     state: string,
-    reason: string,
-    lines: string[],
+    reason: Reason,
+    destination: Block,
   ): void => {
-    if (!diagnostics.enabled || diagnostics.reference(scope) === '-1') return
-    const filtered = fresh('validity_requirement')
-    lines.push(
-      `let ${filtered} = check_requirement_for_outcome(${state}, ${reason});`,
-      `${diagnostics.reference(scope)} = check_requirement_merge(${diagnostics.reference(scope)}, ${filtered});`,
+    const scopeReason = diagnostics.reference(scope)
+    if (!diagnostics.enabled || (scopeReason.kind === 'code' && scopeReason.code === -1)) return
+    const target = requirementBinding(scopeReason)
+    const filtered = destination.bind(
+      'validity_requirement',
+      invoke('check_requirement_for_outcome', state, reasonOperand(reason)),
     )
+    destination.assign(target, invoke('check_requirement_merge', target, filtered))
   }
-  const validityRequirementLines = (scope: string, state: string, reason: string): string[] => {
-    const lines: string[] = []
-    appendValidityRequirement(scope, state, reason, lines)
-    return lines
-  }
-  const preparationFinishLines = (state: string, reason = '-1'): string[] => {
-    const lines = [`${preparationState} = constant_finish(${preparationState}, ${state});`]
-    appendValidityRequirement(preparationState, state, reason, lines)
-    return hasPreparedXml
-      ? [`if case_guard_stops(${preparationState}) == false {`, ...indent(lines), '};']
-      : lines
+  const finishPreparation = (
+    state: string,
+    destination: Block,
+    reason: Reason = codeReason(-1),
+  ): void => {
+    const finish = (finished: Block): void => {
+      finished.assign(preparationState, invoke('constant_finish', preparationState, state))
+      appendValidityRequirement(preparationState, state, reason, finished)
+    }
+    if (hasPreparedXml)
+      destination.when(isFalse(invoke('case_guard_stops', preparationState)), finish)
+    else finish(destination)
   }
   const carryPreparedRequirement = (
     name: string,
     value: { name: string; type: string },
-    lines: string[],
+    destination: Block,
   ): void => {
     if (!diagnostics.enabled) return
     const requirement = diagnostics.declared(name, constantDeclarations)
-    const reason = diagnostics.reason(value, lines)
-    lines.push(
-      `${requirement} = ${reason === '-1' || reason === '0' ? `check_requirement_code(${reason})` : reason};`,
-    )
+    const reason = diagnostics.reason(value, destination)
+    destination.assign(requirementBinding(requirement), requirementValue(reason))
   }
   const appendArrayValidity = (
     value: { name: string; type: string },
     unknownValid: boolean,
-    destination: string[],
+    destination: Block,
   ): void => {
     if (arrayValidityScope === null || preparationDepth > 0 || valueLiteralDepth > 0) return
     const nullness = fresh('array_value_nullness'),
       state = fresh('array_value_validity')
-    destination.push(
-      `let ${nullness} = ${rustValuePrefix(rustType(value.type))}_is_null(${ownedOperand(value)});`,
-      `let ${state} = array_value_validity(${nullness}, ${unknownValid});`,
-      `${arrayValidityScope} = array_validity_finish(${arrayValidityScope}, ${state});`,
+    destination.let(
+      nullness,
+      invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
+    )
+    destination.let(state, invoke('array_value_validity', nullness, bool(unknownValid)))
+    destination.assign(
+      arrayValidityScope,
+      invoke('array_validity_finish', arrayValidityScope, state),
     )
     const reason = diagnostics.reason(value, destination)
     appendValidityRequirement(arrayValidityScope, state, reason, destination)
@@ -1299,49 +1399,58 @@ export function emitCheckRustEvaluator(
   const unresolvedArrayChoice = (
     guard: string,
     nodes: readonly unknown[],
-    destination: string[],
+    destination: Block,
     used: Set<string>,
   ): void => {
     if (arrayValidityScope === null || preparationDepth > 0 || valueLiteralDepth > 0) return
-    const lines: string[] = []
+    const scope = arrayValidityScope
+    const choice = block()
     const initial = fresh('array_choice_start'),
       potential = fresh('array_choice_potential')
-    lines.push(
-      `let ${initial} = make_bool_value(true);`,
-      `let mut ${potential}: CheckOutcome = check_from_bool(${initial});`,
-    )
+    choice.let(initial, invoke('make_bool_value', bool(true)))
+    choice.declare(potential, 'CheckOutcome', invoke('check_from_bool', initial))
     for (const probe of rustExpressionValidityProbes(nodes, executionContext)) {
       if (probe.kind === 'uncertain') {
-        lines.push(`${potential} = check_unresolved(${probe.reason === 'context' ? 1 : 2});`)
+        choice.assign(
+          potential,
+          invoke('check_unresolved', int(probe.reason === 'context' ? 1 : 2)),
+        )
         continue
       }
       if (constantScalarExpression(probe)) continue
-      const outer: string | null = arrayValidityScope
       const outerPreparation = preparationLines
       arrayValidityScope = null
-      preparationLines = lines
+      preparationLines = choice
       let value: { name: string; type: string }
       try {
-        value = emitScalar(probe, lines, used)
+        value = emitScalar(probe, choice, used)
       } finally {
-        arrayValidityScope = outer
+        arrayValidityScope = scope
         preparationLines = outerPreparation
       }
       const nullness = fresh('array_choice_nullness'),
         state = fresh('array_choice_input')
-      lines.push(
-        `let ${nullness} = ${rustValuePrefix(rustType(value.type))}_is_null(${ownedOperand(value)});`,
-        `let ${state} = array_value_validity(${nullness}, ${!rustScalarOwnCanFail(probe, executionContext)});`,
-        `${potential} = array_validity_finish(${potential}, ${state});`,
+      choice.let(
+        nullness,
+        invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
       )
+      choice.let(
+        state,
+        invoke(
+          'array_value_validity',
+          nullness,
+          bool(!rustScalarOwnCanFail(probe, executionContext)),
+        ),
+      )
+      choice.assign(potential, invoke('array_validity_finish', potential, state))
     }
-    const possible = fresh('array_choice_possible')
-    lines.push(
-      `let ${possible} = array_validity_possible_under(${potential}, ${guard});`,
-      `${arrayValidityScope} = array_validity_finish(${arrayValidityScope}, ${possible});`,
+    const possible = choice.bind(
+      'array_choice_possible',
+      invoke('array_validity_possible_under', potential, guard),
     )
-    appendValidityRequirement(arrayValidityScope, possible, '-1', lines)
-    destination.push(`if array_validity_unknown(${guard}) {`, ...indent(lines), '}')
+    choice.assign(scope, invoke('array_validity_finish', scope, possible))
+    appendValidityRequirement(scope, possible, codeReason(-1), choice)
+    destination.when(invoke('array_validity_unknown', guard), choice)
   }
 
   const usesTypedRangeOutput = (profile: RangeProfile | null | undefined): boolean => {
@@ -1363,14 +1472,14 @@ export function emitCheckRustEvaluator(
   }
 
   const renderTypedOutput = (
-    cell: string,
+    cell: OperandLike,
     type: string,
-    destination: string[],
+    destination: Block,
     definition?: EnumDefinition,
-  ): string => {
+  ): Value => {
     const scalar = fresh('container_output_scalar')
     const prefix = rustValuePrefix(rustType(type))
-    const extract = () => destination.push(`let ${scalar}=array_element_to_${prefix}(${cell});`)
+    const extract = () => destination.let(scalar, invoke(`array_element_to_${prefix}`, cell))
     if (anonymousRecordProfile(type)) {
       extract()
       return renderAnonymousRecordOutput({ name: scalar, type }, destination)
@@ -1415,64 +1524,57 @@ export function emitCheckRustEvaluator(
     const output = arrayElementOutput(type, definition, cell, scalar, executionContext)
     if (output.scalarRequired) extract()
     return type === 'pg_catalog.jsonb'
-      ? `jsonb_text_context(${scalar},${executionContext.serverEncoding === 'UTF8'})`
+      ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
       : output.conversion
   }
   const renderRangeOutput = (
     input: string,
     profile: RangeProfile,
     multi: boolean,
-    destination: string[],
-  ): string => {
+    destination: Block,
+  ): Value => {
     if (!usesTypedRangeOutput(profile))
-      return `${multi ? 'multirange' : 'range'}_to_text(${input}.clone())`
+      return invoke(`${multi ? 'multirange' : 'range'}_to_text`, cloned(input))
     if (multi) {
       const payload = fresh('multirange_output_payload'),
         count = fresh('multirange_output_count'),
         index = fresh('multirange_output_index'),
         output = fresh('multirange_output'),
         member = fresh('multirange_output_member')
-      destination.push(
-        `let ${payload}=multirange_binary_payload(${input}.clone());`,
-        `let ${count}=multirange_binary_count(&${payload});`,
-        `let mut ${index}:Int4Value=make_int4_value(0);`,
-        `let mut ${output}:TextValue=multirange_output_initial(${input}.clone());`,
-      )
-      const body = [`let ${member}=multirange_binary_member(&${payload},${index});`]
+      destination.let(payload, invoke('multirange_binary_payload', cloned(input)))
+      destination.let(count, invoke('multirange_binary_count', borrow(payload)))
+      destination.declare(index, 'Int4Value', invoke('make_int4_value', int(0)))
+      destination.declare(output, 'TextValue', invoke('multirange_output_initial', cloned(input)))
+      const body = block()
+      body.let(member, invoke('multirange_binary_member', borrow(payload), index))
       const rendered = renderRangeOutput(member, profile, false, body)
       const text = fresh('multirange_member_text')
-      body.push(
-        `let ${text}=${rendered};`,
-        `${output}=multirange_output_append(${output},${text},${index});`,
-        `${index}=array_text_next_index(${index});`,
-      )
-      destination.push(
-        `while multirange_output_continues(${count},${index},${output}.clone()) {`,
-        ...indent(body),
-        '}',
-      )
-      return `multirange_output_finish(${output})`
+      body.let(text, rendered)
+      body.assign(output, invoke('multirange_output_append', output, text, index))
+      body.assign(index, invoke('array_text_next_index', index))
+      destination.loop(invoke('multirange_output_continues', count, index, cloned(output)), body)
+      return invoke('multirange_output_finish', output)
     }
     const bounds: string[] = []
     for (const upper of [false, true]) {
       const cell = fresh('range_output_bound'),
         text = fresh('range_output_text')
-      destination.push(`let ${cell}=range_bound(${input}.clone(),${upper});`)
+      destination.let(cell, invoke('range_bound', cloned(input), bool(upper)))
       const rendered = renderTypedOutput(
         cell,
         profile.elementType,
         destination,
         profile.subtypeEnum,
       )
-      destination.push(`let ${text}=${rendered};`)
+      destination.let(text, rendered)
       bounds.push(text)
     }
-    return `range_format_text(${input}.clone(),${bounds[0]},${bounds[1]})`
+    return invoke('range_format_text', cloned(input), bounds[0]!, bounds[1]!)
   }
 
   const renderAnonymousRecordOutput = (
     operand: { name: string; type: string },
-    destination: string[],
+    destination: Block,
   ): string => {
     const layouts = anonymousRecordProfile(operand.type)
     if (!layouts)
@@ -1480,27 +1582,35 @@ export function emitCheckRustEvaluator(
     const cell = fresh('xml_record_cell'),
       initial = fresh('xml_record_initial'),
       result = fresh('xml_record_result')
-    destination.push(
-      `let ${cell}=array_element_from_composite(${ownedOperand(operand)});`,
-      `let ${initial}=array_contextual_output(${cell}.clone());`,
-      `let mut ${result}:TextValue=${initial};`,
-    )
+    destination.let(cell, invoke('array_element_from_composite', ownedOperand(operand)))
+    destination.let(initial, invoke('array_contextual_output', cloned(cell)))
+    destination.declare(result, 'TextValue', initial)
     for (const layout of layouts) {
       if (layout.namedType) {
-        const lines: string[] = []
-        const rendered = renderTypedOutput(`${cell}.clone()`, layout.namedType, lines)
-        lines.push(`${result}=${rendered};`)
-        destination.push(
-          `if composite_output_matches(${ownedOperand(operand)},${rustStringLiteral(layout.identity)},${layout.fieldCount!}) {`,
-          ...indent(lines),
-          '}',
+        const lines = block()
+        const rendered = renderTypedOutput(cloned(cell), layout.namedType, lines)
+        lines.assign(result, rendered)
+        destination.when(
+          invoke(
+            'composite_output_matches',
+            ownedOperand(operand),
+            str(layout.identity),
+            int(layout.fieldCount!),
+          ),
+          lines,
         )
         continue
       }
-      const lines: string[] = [],
+      const lines = block(),
         start = fresh('xml_record_start')
-      lines.push(
-        `let ${start}=prepare_composite_output(${ownedOperand(operand)},${rustStringLiteral(layout.identity)},${layout.fields.length});`,
+      lines.let(
+        start,
+        invoke(
+          'prepare_composite_output',
+          ownedOperand(operand),
+          str(layout.identity),
+          int(layout.fields.length),
+        ),
       )
       let current = start
       for (const [index, field] of layout.fields.entries()) {
@@ -1508,26 +1618,26 @@ export function emitCheckRustEvaluator(
           cell = fresh('xml_record_field'),
           text = fresh('xml_record_text'),
           next = fresh('xml_record_next')
-        lines.push(
-          `let ${position}=make_int4_value(${index});`,
-          `let ${cell}=composite_field_at(${ownedOperand(operand)},${position});`,
-        )
+        lines.let(position, invoke('make_int4_value', int(index)))
+        lines.let(cell, invoke('composite_field_at', ownedOperand(operand), position))
         const conversion = field.unknown
           ? field.type === 'pg_catalog.text'
-            ? `array_element_to_text(${cell})`
-            : `array_contextual_output(${cell})`
+            ? invoke('array_element_to_text', cell)
+            : invoke('array_contextual_output', cell)
           : renderTypedOutput(cell, field.type, lines, field.enum as EnumDefinition | undefined)
-        lines.push(
-          `let ${text}=${conversion};`,
-          `let ${next}=append_composite_output(${current},${text},${index === 0});`,
-        )
+        lines.let(text, conversion)
+        lines.let(next, invoke('append_composite_output', current, text, bool(index === 0)))
         current = next
       }
-      lines.push(`${result}=finish_composite_output(${current});`)
-      destination.push(
-        `if composite_output_matches(${ownedOperand(operand)},${rustStringLiteral(layout.identity)},${layout.fields.length}) {`,
-        ...indent(lines),
-        '}',
+      lines.assign(result, invoke('finish_composite_output', current))
+      destination.when(
+        invoke(
+          'composite_output_matches',
+          ownedOperand(operand),
+          str(layout.identity),
+          int(layout.fields.length),
+        ),
+        lines,
       )
     }
     return result
@@ -1536,7 +1646,7 @@ export function emitCheckRustEvaluator(
   const renderXmlValue = (
     original: { name: string; type: string },
     escape: boolean,
-    destination: string[],
+    destination: Block,
     definition?: EnumDefinition,
   ): string => {
     let operand = { ...original, type: arrayElementBaseType(original.type) }
@@ -1553,28 +1663,19 @@ export function emitCheckRustEvaluator(
         part = fresh('xml_array_part'),
         type = arrayElementBaseType(operand.type.slice(6)),
         prefix = rustValuePrefix(rustType(type))
-      destination.push(
-        `let ${payload}=prepare_array_output(${ownedOperand(operand)});`,
-        `let ${initial}=xml_array_output_initial(${ownedOperand(operand)});`,
-        `let ${first}=make_int4_value(0);`,
-        `let mut ${output}:TextValue=${initial};`,
-        `let mut ${index}:Int4Value=${first};`,
-      )
-      const body = [
-        `let ${cell}=array_output_element_at(&${payload},${index});`,
-        `let ${scalar}=array_element_to_${prefix}(${cell});`,
-      ]
+      destination.let(payload, invoke('prepare_array_output', ownedOperand(operand)))
+      destination.let(initial, invoke('xml_array_output_initial', ownedOperand(operand)))
+      destination.let(first, invoke('make_int4_value', int(0)))
+      destination.declare(output, 'TextValue', initial)
+      destination.declare(index, 'Int4Value', first)
+      const body = block()
+      body.let(cell, invoke('array_output_element_at', borrow(payload), index))
+      body.let(scalar, invoke(`array_element_to_${prefix}`, cell))
       const rendered = renderXmlValue({ name: scalar, type }, true, body, definition)
-      body.push(
-        `let ${part}=xml_forest_part("element",true,false,${rendered});`,
-        `${output}=xml_element_append(${output},${part});`,
-        `${index}=array_text_next_index(${index});`,
-      )
-      destination.push(
-        `while array_output_has_element(&${payload},${index}) {`,
-        ...indent(body),
-        '}',
-      )
+      body.let(part, invoke('xml_forest_part', str('element'), bool(true), bool(false), rendered))
+      body.assign(output, invoke('xml_element_append', output, part))
+      body.assign(index, invoke('array_text_next_index', index))
+      destination.loop(invoke('array_output_has_element', borrow(payload), index), body)
       return output
     }
     const output = fresh('xml_scalar_output'),
@@ -1586,21 +1687,36 @@ export function emitCheckRustEvaluator(
         'pg_catalog."timestamp"': 'xml_value_timestamp',
         'pg_catalog.timestamptz': 'xml_value_timestamptz',
       }
-    let conversion: string
-    if (special[operand.type]) conversion = `${special[operand.type]}(${ownedOperand(operand)})`
+    let conversion: Value
+    if (special[operand.type]) conversion = invoke(special[operand.type]!, ownedOperand(operand))
     else if (operand.type === 'pg_catalog.bytea')
-      conversion = `xml_value_binary(${ownedOperand(operand)},${executionContext.xmlBinary === 'hex' ? 1 : executionContext.xmlBinary === 'base64' ? 2 : 0})`
+      conversion = invoke(
+        'xml_value_binary',
+        ownedOperand(operand),
+        int(
+          executionContext.xmlBinary === 'hex'
+            ? 1
+            : executionContext.xmlBinary === 'base64'
+              ? 2
+              : 0,
+        ),
+      )
     else if (anonymousRecordProfile(operand.type))
       conversion = renderAnonymousRecordOutput(operand, destination)
     else {
       const cell = fresh('xml_scalar_cell'),
         prefix = rustValuePrefix(rustType(operand.type))
-      destination.push(`let ${cell}=array_element_from_${prefix}(${ownedOperand(operand)});`)
+      destination.let(cell, invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
       conversion = renderTypedOutput(cell, operand.type, destination, definition)
     }
-    destination.push(
-      `let ${output}=${conversion};`,
-      `let ${rendered}=xml_element_value_escape(${output},${escape && operand.type !== 'pg_catalog.xml' && operand.type !== 'pg_catalog.bytea'});`,
+    destination.let(output, conversion)
+    destination.let(
+      rendered,
+      invoke(
+        'xml_element_value_escape',
+        output,
+        bool(escape && operand.type !== 'pg_catalog.xml' && operand.type !== 'pg_catalog.bytea'),
+      ),
     )
     return rendered
   }
@@ -1609,7 +1725,7 @@ export function emitCheckRustEvaluator(
     payload: string,
     elementType: string,
     definition: EnumDefinition | undefined,
-    destination: string[],
+    destination: Block,
   ): string => {
     const builder = fresh('array_builder'),
       index = fresh('array_index')
@@ -1619,17 +1735,14 @@ export function emitCheckRustEvaluator(
       converted = fresh('array_converted')
     const initial = fresh('array_initial'),
       first = fresh('array_first')
-    destination.push(
-      `let ${initial} = make_array_conversion();`,
-      `let ${first} = make_int4_value(0);`,
-      `let mut ${builder}: ArrayOutputPayload = ${initial};`,
-      `let mut ${index}: Int4Value = ${first};`,
-      `while array_output_has_element(&${payload}, ${index}) {`,
-      `    let ${element} = array_output_element_at(&${payload}, ${index});`,
-    )
-    const inner: string[] = []
+    destination.let(initial, invoke('make_array_conversion'))
+    destination.let(first, invoke('make_int4_value', int(0)))
+    destination.declare(builder, 'ArrayOutputPayload', initial)
+    destination.declare(index, 'Int4Value', first)
+    const inner = block()
+    inner.let(element, invoke('array_output_element_at', borrow(payload), index))
     const base = arrayElementBaseType(elementType)
-    let conversion: string
+    let conversion: Value
     if (
       usesTypedRangeOutput(rangeTypeProfile(base) ?? multirangeTypeProfile(base)) ||
       anonymousRecordProfile(base)
@@ -1638,7 +1751,7 @@ export function emitCheckRustEvaluator(
     } else if (compositeProfile(base)) {
       const key = JSON.stringify(['__pgsid_array_output_element', false]),
         outer = localInputs.get(key)
-      inner.push(`let ${scalar}=array_element_to_composite(${element});`)
+      inner.let(scalar, invoke('array_element_to_composite', element))
       localInputs.set(key, {
         name: '__pgsid_array_output_element',
         type: base,
@@ -1666,32 +1779,33 @@ export function emitCheckRustEvaluator(
       }
     } else if (base.startsWith('array:')) {
       const nested = fresh('array_nested')
-      inner.push(
-        `let ${scalar} = array_element_to_array(${element});`,
-        `let ${nested} = prepare_array_output(${scalar});`,
-      )
+      inner.let(scalar, invoke('array_element_to_array', element))
+      inner.let(nested, invoke('prepare_array_output', scalar))
       const values = renderArrayOutput(nested, base.slice(6), definition, inner)
-      conversion = `finish_array_output(${nested}, ${values}, ${arrayElementDelimiter(base.slice(6)) === ';'})`
+      conversion = invoke(
+        'finish_array_output',
+        nested,
+        values,
+        bool(arrayElementDelimiter(base.slice(6)) === ';'),
+      )
     } else {
       const output = arrayElementOutput(elementType, definition, element, scalar, executionContext)
       if (output.scalarRequired)
-        inner.push(`let ${scalar} = array_element_to_${output.prefix}(${element});`)
+        inner.let(scalar, invoke(`array_element_to_${output.prefix}`, element))
       conversion =
         base === 'pg_catalog.jsonb'
-          ? `jsonb_text_context(${scalar}, ${executionContext.serverEncoding === 'UTF8'})`
+          ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
           : output.conversion
     }
-    destination.push(...indent(inner))
-    destination.push(
-      `    let ${rendered} = ${conversion};`,
-      `    let ${converted} = array_element_from_text(${rendered});`,
-      `    ${builder} = append_array_conversion(${builder}, ${converted}, true);`,
-      `    ${index} = array_text_next_index(${index});`,
-      '}',
-    )
+    inner.let(rendered, conversion)
+    inner.let(converted, invoke('array_element_from_text', rendered))
+    inner.assign(builder, invoke('append_array_conversion', builder, converted, bool(true)))
+    inner.assign(index, invoke('array_text_next_index', index))
+    destination.loop(invoke('array_output_has_element', borrow(payload), index), inner)
     const arguments_ = fresh('array_output_arguments')
-    destination.push(
-      `let ${arguments_} = array_conversion_arguments(${builder}, "pg_catalog.text", 8);`,
+    destination.let(
+      arguments_,
+      invoke('array_conversion_arguments', builder, str('pg_catalog.text'), int(8)),
     )
     return arguments_
   }
@@ -1702,7 +1816,7 @@ export function emitCheckRustEvaluator(
   let comparisonCollationInvalid = false
   let storedArrayMoneyLiterals: readonly { text: string; units: string }[] | undefined
   let storedTsqueryStorageScope: { plan: string; index: string } | null = null
-  const renderStoredTsquery = (input: string, lines: string[]): string => {
+  const renderStoredTsquery = (input: OperandLike, lines: Block): string => {
     if (storedTsqueryStorageScope === null)
       throw new UnsupportedCheckRustExpression(
         'Stored tsquery container input requires captured query trees',
@@ -1710,24 +1824,20 @@ export function emitCheckRustEvaluator(
     const { plan, index } = storedTsqueryStorageScope,
       result = fresh('tsquery_storage_value'),
       nullness = fresh('tsquery_storage_nullness')
-    lines.push(
-      `let ${result}=tsquery_from_captured_text(${input},&${plan},${index});`,
-      `let ${nullness}=tsquery_is_null(${result}.clone());`,
-      `${index}=advance_tsquery_storage(${nullness},${index});`,
-    )
+    lines.let(result, invoke('tsquery_from_captured_text', input, borrow(plan), index))
+    lines.let(nullness, invoke('tsquery_is_null', cloned(result)))
+    lines.assign(index, invoke('advance_tsquery_storage', nullness, index))
     return result
   }
   let storedTsvectorStorageScope: { plan: string; index: string } | null = null
-  const applyTsvectorStorage = (input: string, lines: string[]): string => {
+  const applyTsvectorStorage = (input: string, lines: Block): string => {
     if (storedTsvectorStorageScope === null) return input
     const result = fresh('tsvector_storage_value'),
       nullness = fresh('tsvector_storage_nullness')
     const { plan, index } = storedTsvectorStorageScope
-    lines.push(
-      `let ${result}=apply_tsvector_storage(${input},&${plan},${index});`,
-      `let ${nullness}=tsvector_is_null(${result}.clone());`,
-      `${index}=advance_tsvector_storage(${nullness},${index});`,
-    )
+    lines.let(result, invoke('apply_tsvector_storage', input, borrow(plan), index))
+    lines.let(nullness, invoke('tsvector_is_null', cloned(result)))
+    lines.assign(index, invoke('advance_tsvector_storage', nullness, index))
     return result
   }
   const portableComparison = (
@@ -1756,7 +1866,7 @@ export function emitCheckRustEvaluator(
     definition: EnumDefinition | undefined,
     event: string,
     stored: boolean,
-    destination: string[],
+    destination: Block,
     moneyLiterals?: readonly { text: string; units: string }[],
     declaredEncoding = false,
     inputConversion?: EvalExpression,
@@ -1781,10 +1891,11 @@ export function emitCheckRustEvaluator(
         )
       const value = fresh('vector_array_input')
       const element = fresh('vector_array_element')
-      destination.push(
-        `let ${value}=catalog_vector_from_text(${event},${elementType === 'pg_catalog.oidvector'});`,
-        `let ${element}=array_element_from_array(${value});`,
+      destination.let(
+        value,
+        invoke('catalog_vector_from_text', event, bool(elementType === 'pg_catalog.oidvector')),
       )
+      destination.let(element, invoke('array_element_from_array', value))
       return element
     }
     if (family === 41 || family === 44 || inputConversion) {
@@ -1819,8 +1930,12 @@ export function emitCheckRustEvaluator(
             'Nested array input requires its matching base carrier',
           )
         const result = fresh('nested_array_input_element')
-        destination.push(
-          `let ${result}=array_element_from_${rustValuePrefix(rustType(elementType))}(${ownedOperand(value)});`,
+        destination.let(
+          result,
+          invoke(
+            `array_element_from_${rustValuePrefix(rustType(elementType))}`,
+            ownedOperand(value),
+          ),
         )
         return result
       } finally {
@@ -1837,94 +1952,158 @@ export function emitCheckRustEvaluator(
     const prefix = rustValuePrefix(rustType(elementType))
     const element = fresh('array_input_element')
     if (family <= 3) {
-      destination.push(`let ${element} = array_integer_text_element(${event}, ${family});`)
+      destination.let(element, invoke('array_integer_text_element', event, int(family)))
       return element
     }
-    let scalar: string
+    const utf8 = bool(executionContext.serverEncoding === 'UTF8')
+    let scalar: Value
     if (family === 6)
-      scalar = `scalar_enum_from_text(${event}, ${rustStringLiteral(definition!.values.join('\0'))}, ${definition!.values.length})`
+      scalar = invoke(
+        'scalar_enum_from_text',
+        event,
+        str(definition!.values.join('\0')),
+        int(definition!.values.length),
+      )
     else if (family === 8)
       scalar =
         elementType === 'pg_catalog.name' && !stored
-          ? `name_from_text_context(${event},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`
+          ? invoke(
+              'name_from_text_context',
+              event,
+              int(executionContext.maxIdentifierBytes ?? -1),
+              utf8,
+            )
           : event
-    else if (family === 9) scalar = `scalar_boolean_from_text(${event})`
-    else if (family === 10) scalar = `scalar_numeric_from_text(${event})`
+    else if (family === 9) scalar = invoke('scalar_boolean_from_text', event)
+    else if (family === 10) scalar = invoke('scalar_numeric_from_text', event)
     else if (family === 13)
-      scalar = `${elementType === 'pg_catalog.cidr' ? 'cidr' : 'network'}_from_text(${event})`
+      scalar = invoke(`${elementType === 'pg_catalog.cidr' ? 'cidr' : 'network'}_from_text`, event)
     else if (family === 33 && isOidAliasType(elementType)) {
       scalar = oidAliasFromText(event, elementType)
     } else if (family === 31 && stored && moneyLiterals?.length) {
-      scalar = `money_from_captured_text(${event}, ${rustStringLiteral(moneyLiterals.map((value) => value.text).join('\0'))}, ${rustStringLiteral(moneyLiterals.map((value) => value.units).join('\0'))}, ${moneyLiterals.length})`
+      scalar = invoke(
+        'money_from_captured_text',
+        event,
+        str(moneyLiterals.map((value) => value.text).join('\0')),
+        str(moneyLiterals.map((value) => value.units).join('\0')),
+        int(moneyLiterals.length),
+      )
     } else if (family === 31) {
-      scalar = `money_from_text_context(${event},${moneyTextCLocale(executionContext)})`
+      scalar = invoke('money_from_text_context', event, bool(moneyTextCLocale(executionContext)))
     } else if (family === 40) {
       if (!stored) requiresRegex = true
       scalar = stored
-        ? `jsonpath_from_stored_text(${event})`
-        : `jsonpath_from_text(${event}, ${executionContext.defaultCollation === 'C'}, ${executionContext.serverEncoding === 'UTF8'})`
+        ? invoke('jsonpath_from_stored_text', event)
+        : invoke('jsonpath_from_text', event, bool(executionContext.defaultCollation === 'C'), utf8)
     } else if (family === 48) {
       if (stored) {
         const captured = renderStoredTsquery(event, destination)
-        destination.push(`let ${element}=array_element_from_tsquery(${captured});`)
+        destination.let(element, invoke('array_element_from_tsquery', captured))
         return element
       }
-      scalar = `tsquery_from_text_context(${event},${executionContext.serverEncoding === 'UTF8'})`
+      scalar = invoke('tsquery_from_text_context', event, utf8)
     } else if (family === 47) {
-      scalar = `${stored ? 'tsvector_from_stored_text_context' : 'tsvector_from_text_context'}(${event},${executionContext.serverEncoding === 'UTF8'})`
+      scalar = invoke(
+        stored ? 'tsvector_from_stored_text_context' : 'tsvector_from_text_context',
+        event,
+        utf8,
+      )
     } else if (family === 46) {
-      scalar = `aclitem_from_text_context(${event},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`
+      scalar = invoke(
+        'aclitem_from_text_context',
+        event,
+        int(executionContext.maxIdentifierBytes ?? -1),
+        utf8,
+      )
     } else if (family === 45) {
       scalar =
         xmlStorage || storedArrayXmlStorageScope
-          ? `xml_from_storage_text(${event})`
+          ? invoke('xml_from_storage_text', event)
           : stored
-            ? `xml_from_rendered_text(${event})`
-            : `xml_from_text_context(${event},${executionContext.xmlOption === 'document' ? 1 : executionContext.xmlOption === 'content' ? 2 : 0},${executionContext.serverEncoding === 'UTF8'})`
+            ? invoke('xml_from_rendered_text', event)
+            : invoke(
+                'xml_from_text_context',
+                event,
+                int(
+                  executionContext.xmlOption === 'document'
+                    ? 1
+                    : executionContext.xmlOption === 'content'
+                      ? 2
+                      : 0,
+                ),
+                utf8,
+              )
     } else if (family === 23) {
-      scalar = `interval_from_text_context(${event},${stored ? 0 : intervalStyleCode(executionContext)})`
+      scalar = invoke(
+        'interval_from_text_context',
+        event,
+        int(stored ? 0 : intervalStyleCode(executionContext)),
+      )
     } else if (family === 43) {
       const multi = builtinMultirangeType(arrayElementBaseType(elementType))!
-      scalar = `multirange_from_text(${event}, ${rustStringLiteral(multi.multirange)}, ${rustStringLiteral(multi.identity)}, ${rustStringLiteral(multi.subtype)}, ${arrayElementFamily(multi.subtype)})`
+      scalar = invoke(
+        'multirange_from_text',
+        event,
+        str(multi.multirange),
+        str(multi.identity),
+        str(multi.subtype),
+        int(arrayElementFamily(multi.subtype)!),
+      )
     } else if (family === 42) {
       const range = builtinRangeType(arrayElementBaseType(elementType))!
-      scalar = `range_from_text(${event}, ${rustStringLiteral(range.identity)}, ${rustStringLiteral(range.subtype)}, ${arrayElementFamily(range.subtype)})`
-    } else scalar = `${prefix}_from_text(${event})`
+      scalar = invoke(
+        'range_from_text',
+        event,
+        str(range.identity),
+        str(range.subtype),
+        int(arrayElementFamily(range.subtype)!),
+      )
+    } else scalar = invoke(`${prefix}_from_text`, event)
 
     if (family === 12)
       scalar =
         jsonPopulateInput?.text === event
-          ? `json_populate_array_jsonb(${jsonPopulateInput.input}.clone(),${event},${executionContext.serverEncoding === 'UTF8'})`
-          : `jsonb_from_text_context(${event}, ${executionContext.serverEncoding === 'UTF8'})`
+          ? invoke('json_populate_array_jsonb', cloned(jsonPopulateInput.input), event, utf8)
+          : invoke('jsonb_from_text_context', event, utf8)
     if (jsonPopulateInput?.text === event && jsonPopulateInput.arrayModifier !== undefined) {
       const modifier = jsonPopulateInput.arrayModifier
       if (family === 14)
-        scalar = `bit_from_text_modifier(${event},${modifier},${elementType === 'pg_catalog.varbit'},${executionContext.serverEncoding === 'UTF8'})`
+        scalar = invoke(
+          'bit_from_text_modifier',
+          event,
+          int(modifier),
+          bool(elementType === 'pg_catalog.varbit'),
+          utf8,
+        )
       if (family === 23) {
         const fields = fresh('array_interval_fields')
-        destination.push(`let ${fields} = make_int4_value(${Math.floor(modifier / 65536)});`)
-        scalar = `interval_from_text_fields_context(${event},${fields},${intervalStyleCode(executionContext)})`
+        destination.let(fields, invoke('make_int4_value', int(Math.floor(modifier / 65536))))
+        scalar = invoke(
+          'interval_from_text_fields_context',
+          event,
+          fields,
+          int(intervalStyleCode(executionContext)),
+        )
       }
     }
     const value = fresh('array_input_scalar')
-    destination.push(`let ${value} = ${scalar};`)
+    destination.let(value, scalar)
     const applied = family === 47 && stored ? applyTsvectorStorage(value, destination) : value
-    destination.push(`let ${element} = array_element_from_${prefix}(${applied});`)
+    destination.let(element, invoke(`array_element_from_${prefix}`, applied))
     return element
   }
-
   const renderJsonPopulateFields = (
     initial: string,
     profile: CompositeProfile,
     conversion: Extract<EvalExpression, { kind: 'text-to-composite' }>,
-    destination: string[],
+    destination: Block,
     used: Set<string>,
   ): string => {
     const definition = profile.graph.definitions.find((n) => n.identity === profile.identity)!
     const utf8 = executionContext.serverEncoding === 'UTF8'
-    const bindPopulate = (source: string): string => {
+    const bindPopulate = (source: Value): string => {
       const name = fresh('json_populate')
-      destination.push(`let ${name} = ${source};`)
+      destination.let(name, source)
       return name
     }
     let state = initial
@@ -1936,7 +2115,7 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'JSON record fields require captured input carriers',
         )
-      state = bindPopulate(`json_populate_select(${state},${rustStringLiteral(field.name)})`)
+      state = bindPopulate(invoke('json_populate_select', state, str(field.name)))
       const next = fresh('json_populate_next'),
         text = fresh('json_populate_text'),
         current = fresh('json_populate_input'),
@@ -1946,8 +2125,8 @@ export function emitCheckRustEvaluator(
         cell = fresh('json_populate_field'),
         kind = rustType(type),
         prefix = rustValuePrefix(kind),
-        prepared: string[] = [],
-        lines: string[] = [],
+        prepared = block(),
+        lines = block(),
         key = JSON.stringify(['__pgsid_composite_text_field', false]),
         outer = localInputs.get(key),
         outerValidity = arrayValidityScope,
@@ -2013,12 +2192,12 @@ export function emitCheckRustEvaluator(
         if (!expected || declared.input !== expected)
           throw new UnsupportedCheckRustExpression('Unavailable selected field input callback')
         const value = emitScalar(conversion.conversions[index]!, lines, used)
-        lines.push(`let ${cell} = array_element_from_${prefix}(${ownedOperand(value)});`)
+        lines.let(cell, invoke(`array_element_from_${prefix}`, ownedOperand(value)))
       } catch (error) {
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
         unavailable = true
-        prepared.length = 0
-        lines.length = 0
+        prepared.rollback({ position: 0 })
+        lines.rollback({ position: 0 })
       } finally {
         if (outer) localInputs.set(key, outer)
         else localInputs.delete(key)
@@ -2046,35 +2225,45 @@ export function emitCheckRustEvaluator(
         finished = fresh('json_populate_finished'),
         result = fresh('json_populate_value'),
         accepted = fresh('json_populate_cell'),
-        needsBase = new RegExp(`\\b${base}\\b`).test([...prepared, ...lines].join('\n')),
-        needsText = new RegExp(`\\b${text}\\b`).test([...prepared, ...lines].join('\n'))
-      destination.push(
-        `let mut ${result}:${kind} = ${prefix}_unknown();`,
-        `let mut ${hard}:CheckOutcome = json_populate_begin_hard();`,
-        `if json_populate_should_convert(&${state}) {`,
-        `    let ${current} = json_populate_current(&${state});`,
-        ...(needsBase ? [`    let ${base} = json_populate_base_current(&${state});`] : []),
-        ...(unavailable
-          ? [
-              `    let ${cell} = json_populate_unavailable(${current},${declared.kind === 'd'});`,
-              `    let ${status} = json_populate_begin_hard();`,
-            ]
-          : [
-              ...(needsText
-                ? [
-                    `    let ${text} = json_populate_scalar_text(${current}.clone(),${quoted},${container},${calendar},${utf8});`,
-                  ]
-                : []),
-              `    let mut ${status}:CheckOutcome = json_populate_begin_hard();`,
-              ...indent(prepared),
-              ...indent(lines),
-            ]),
-        `    let ${finished} = finish_domain_conversion(${cell},${status});`,
-        `    ${result} = array_element_to_${prefix}(${finished});`,
-        '};',
-        `let ${accepted} = array_element_from_${prefix}(${ownedOperand({ name: result, type })});`,
-        `let ${next} = json_populate_accept(${state},${accepted},${hard});`,
+        // The field's conversion reads the base value and the text only where it needs them.
+        needsBase = prepared.references(base) || lines.references(base),
+        needsText = prepared.references(text) || lines.references(text)
+      destination.declare(result, kind, invoke(`${prefix}_unknown`))
+      destination.declare(hard, 'CheckOutcome', invoke('json_populate_begin_hard'))
+      destination.when(invoke('json_populate_should_convert', borrow(state)), (convert) => {
+        convert.let(current, invoke('json_populate_current', borrow(state)))
+        if (needsBase) convert.let(base, invoke('json_populate_base_current', borrow(state)))
+        if (unavailable) {
+          convert.let(
+            cell,
+            invoke('json_populate_unavailable', current, bool(declared.kind === 'd')),
+          )
+          convert.let(status, invoke('json_populate_begin_hard'))
+        } else {
+          if (needsText)
+            convert.let(
+              text,
+              invoke(
+                'json_populate_scalar_text',
+                cloned(current),
+                bool(quoted),
+                int(container),
+                bool(calendar),
+                bool(utf8),
+              ),
+            )
+          convert.declare(status, 'CheckOutcome', invoke('json_populate_begin_hard'))
+          convert.append(prepared)
+          convert.append(lines)
+        }
+        convert.let(finished, invoke('finish_domain_conversion', cell, status))
+        convert.assign(result, invoke(`array_element_to_${prefix}`, finished))
+      })
+      destination.let(
+        accepted,
+        invoke(`array_element_from_${prefix}`, ownedOperand({ name: result, type })),
       )
+      destination.let(next, invoke('json_populate_accept', state, accepted, hard))
       state = next
     }
     return state
@@ -2082,7 +2271,7 @@ export function emitCheckRustEvaluator(
   const renderJsonPopulateDomain = (
     state: string,
     conversion: Extract<EvalExpression, { kind: 'domain-cast' }>,
-    destination: string[],
+    destination: Block,
     used: Set<string>,
   ): string => {
     const value = fresh('json_populate_domain_value'),
@@ -2092,8 +2281,8 @@ export function emitCheckRustEvaluator(
       cell = fresh('json_populate_domain_cell'),
       finished = fresh('json_populate_domain_finished'),
       next = fresh('json_populate_domain_next'),
-      prepared: string[] = [],
-      lines: string[] = [],
+      prepared = block(),
+      lines = block(),
       name = '__pgsid_json_populate_domain',
       key = JSON.stringify([name, false]),
       outer = localInputs.get(key),
@@ -2133,25 +2322,23 @@ export function emitCheckRustEvaluator(
       jsonPopulateHardError = outerHard
       jsonPopulateInput = outerInput
     }
-    destination.push(
-      `let mut ${result}:CompositeValue = composite_unknown();`,
-      `let mut ${hard}:CheckOutcome = json_populate_begin_hard();`,
-      `if json_populate_domain_ready(&${state}) {`,
-      `    let ${value} = json_populate_domain_value(&${state});`,
-      `    let mut ${status}:CheckOutcome = json_populate_begin_hard();`,
-      ...indent(prepared),
-      ...indent(lines),
-      `    let ${cell} = array_element_from_composite(${ownedOperand(converted)});`,
-      `    let ${finished} = finish_domain_conversion(${cell},${status});`,
-      `    ${result} = array_element_to_composite(${finished});`,
-      '};',
-      `let ${next} = json_populate_accept_domain(${state},${result},${hard});`,
-    )
+    destination.declare(result, 'CompositeValue', invoke('composite_unknown'))
+    destination.declare(hard, 'CheckOutcome', invoke('json_populate_begin_hard'))
+    destination.when(invoke('json_populate_domain_ready', borrow(state)), (ready) => {
+      ready.let(value, invoke('json_populate_domain_value', borrow(state)))
+      ready.declare(status, 'CheckOutcome', invoke('json_populate_begin_hard'))
+      ready.append(prepared)
+      ready.append(lines)
+      ready.let(cell, invoke('array_element_from_composite', ownedOperand(converted)))
+      ready.let(finished, invoke('finish_domain_conversion', cell, status))
+      ready.assign(result, invoke('array_element_to_composite', finished))
+    })
+    destination.let(next, invoke('json_populate_accept_domain', state, result, hard))
     return next
   }
   const emitScalar = (
     node: EvalExpression,
-    bindings: string[],
+    bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
     const outer: string | null = arrayValidityScope
@@ -2164,7 +2351,7 @@ export function emitCheckRustEvaluator(
   }
   const emitScalarWithValidity = (
     node: EvalExpression,
-    bindings: string[],
+    bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
     // A CHECK runs this SQL-bodied call as its inlined body, so the escape translation can raise
@@ -2233,8 +2420,8 @@ export function emitCheckRustEvaluator(
       }
       const prefix = rustValuePrefix(rustType(value.type))
       const name = fresh(`${prefix}_literal`)
-      declareConstant(name, rustType(value.type), `${prefix}_unknown()`)
-      literalLines.push(`${name} = ${value.name};`)
+      declareConstant(name, rustType(value.type), invoke(`${prefix}_unknown`))
+      literalLines.assign(name, value.name)
       return { name, type: value.type }
     }
     const callable =
@@ -2268,8 +2455,8 @@ export function emitCheckRustEvaluator(
       const kind = rustType(value.type)
       const prefix = rustValuePrefix(kind)
       const name = fresh('prepared_operand')
-      declareConstant(name, kind, `${prefix}_unknown()`)
-      preparationLines.push(`${name} = ${ownedOperand(value)};`)
+      declareConstant(name, kind, invoke(`${prefix}_unknown`))
+      preparationLines.assign(name, ownedOperand(value))
       carryPreparedRequirement(name, value, preparationLines)
       return { name, type: value.type }
     }
@@ -2300,10 +2487,8 @@ export function emitCheckRustEvaluator(
     ) {
       const initial = fresh('aggregate_argument_valid'),
         validity = fresh('aggregate_argument_validity')
-      bindings.push(
-        `let ${initial} = make_bool_value(true);`,
-        `let mut ${validity}: CheckOutcome = check_from_bool(${initial});`,
-      )
+      bindings.let(initial, invoke('make_bool_value', bool(true)))
+      bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
       const outer: string | null = arrayValidityScope
       arrayValidityScope = validity
       let result: { name: string; type: string }
@@ -2313,11 +2498,9 @@ export function emitCheckRustEvaluator(
         arrayValidityScope = outer
       }
       const name = fresh('aggregate_context_result')
-      bindings.push(
-        `let ${name} = array_constructor_from_validity(${ownedOperand(result)}, ${validity});`,
-      )
+      bindings.let(name, invoke('array_constructor_from_validity', ownedOperand(result), validity))
       if (outer !== null) {
-        bindings.push(`${outer} = array_validity_finish(${outer}, ${validity});`)
+        bindings.assign(outer, invoke('array_validity_finish', outer, validity))
         appendValidityRequirement(outer, validity, diagnostics.reference(validity), bindings)
       }
       value = { name, type: result.type }
@@ -2333,18 +2516,27 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(rustType(value.type))
       const nullness = fresh('prepared_value_nullness')
       const state = fresh('prepared_value_state')
-      bindings.push(
-        `let ${nullness} = ${prefix}_is_null(${ownedOperand(value)});`,
-        `let ${state} = array_value_validity(${nullness}, ${node.kind !== 'certain' && valueLiteralDepth === 0 && !rustScalarOwnCanFail(node, executionContext)});`,
+      bindings.let(nullness, invoke(`${prefix}_is_null`, ownedOperand(value)))
+      bindings.let(
+        state,
+        invoke(
+          'array_value_validity',
+          nullness,
+          bool(
+            node.kind !== 'certain' &&
+              valueLiteralDepth === 0 &&
+              !rustScalarOwnCanFail(node, executionContext),
+          ),
+        ),
       )
       const requirement = diagnostics.reason(value, bindings)
-      bindings.push(...preparationFinishLines(state, requirement))
+      finishPreparation(state, bindings, requirement)
     }
     return value
   }
   const emitPreparedOperand = (
     node: EvalExpression,
-    bindings: string[],
+    bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
     constantOperandDepth++
@@ -2359,58 +2551,25 @@ export function emitCheckRustEvaluator(
     const outer: string | null = arrayValidityScope
     arrayValidityScope = null
     try {
-      emitPreparedOperand(operand, [], new Set())
+      emitPreparedOperand(operand, block(), new Set())
     } finally {
       arrayValidityScope = outer
     }
     for (const binding of constantBindings.slice(start)) {
-      const prefix =
-        binding.type === 'CheckOutcome'
-          ? 'bool_from_check'
-          : rustValuePrefix(binding.type) + '_is_null'
-      const argument =
-        binding.name +
-        ([
-          'JsonValue',
-          'JsonbValue',
-          'JsonpathValue',
-          'XmlValue',
-          'ArrayValue',
-          'TsvectorValue',
-          'TsqueryValue',
-          'SnapshotValue',
-          'RangeValue',
-          'MultirangeValue',
-          'CompositeValue',
-          'PolygonValue',
-          'PathValue',
-          'TextValue',
-          'ByteaValue',
-          'BitValue',
-          'NumericValue',
-        ].includes(binding.type)
-          ? '.clone()'
-          : '')
       const nullness = fresh('discarded_field_nullness'),
         status = fresh('discarded_field_preparation')
-      preparationLines.push(
-        `let ${nullness} = ${prefix}(${argument});`,
-        `let ${status} = array_value_validity(${nullness}, true);`,
-        ...preparationFinishLines(status),
-      )
+      preparationLines.let(nullness, preparedBindingNullness(binding))
+      preparationLines.let(status, invoke('array_value_validity', nullness, bool(true)))
+      finishPreparation(status, preparationLines)
     }
   }
   const arrayStorageInProgress = new Set<EvalExpression>()
   const emitScalarInner = (
     node: EvalExpression,
-    bindings: string[],
+    bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
-    const bind = (call: string): string => {
-      const name = fresh('value')
-      bindings.push(`let ${name} = ${call};`)
-      return name
-    }
+    const bindValue = (value: Value): string => bindings.bind('value', value)
     if (
       (node.kind === 'array-text-literal' ||
         node.kind === 'text-to-composite' ||
@@ -2428,7 +2587,7 @@ export function emitCheckRustEvaluator(
         arrayStorageInProgress.delete(node)
       }
       const prefix = rustValuePrefix(rustType(value.type)),
-        cell = bind(`array_element_from_${prefix}(${ownedOperand(value)})`)
+        cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(value)))
       let restored: string
       if (
         node.arrayStorage !== undefined &&
@@ -2445,18 +2604,25 @@ export function emitCheckRustEvaluator(
             typeof entry.nullBitmap === 'boolean',
         )
       ) {
-        let plan = bind('make_array_storage_plan()')
+        let plan = bindValue(invoke('make_array_storage_plan'))
         for (const entry of node.arrayStorage) {
-          plan = bind(
-            `append_array_storage(${plan},${rustStringLiteral(entry.path)},${entry.dimensions},${entry.elements},${entry.nullBitmap})`,
+          plan = bindValue(
+            invoke(
+              'append_array_storage',
+              plan,
+              str(entry.path),
+              int(entry.dimensions),
+              int(entry.elements),
+              bool(entry.nullBitmap),
+            ),
           )
         }
-        restored = bind(`apply_array_storage(${cell},&${plan})`)
+        restored = bindValue(invoke('apply_array_storage', cell, borrow(plan)))
       } else
-        restored = bind(
-          `${node.arrayStorage === undefined ? 'forget' : 'discard'}_array_storage(${cell})`,
+        restored = bindValue(
+          invoke(`${node.arrayStorage === undefined ? 'forget' : 'discard'}_array_storage`, cell),
         )
-      return { name: bind(`array_element_to_${prefix}(${restored})`), type: value.type }
+      return { name: bindValue(invoke(`array_element_to_${prefix}`, restored)), type: value.type }
     }
     if (
       (node.kind === 'array-text-literal' ||
@@ -2466,29 +2632,42 @@ export function emitCheckRustEvaluator(
       node.tsqueryStorage !== undefined
     ) {
       const { tsqueryStorage, ...plain } = node
-      let plan = bind('make_tsquery_storage_plan()')
-      const initial = bind('make_int4_value(0)'),
+      let plan = bindValue(invoke('make_tsquery_storage_plan'))
+      const initial = bindValue(invoke('make_int4_value', int(0))),
         index = fresh('tsquery_storage_index')
-      bindings.push(`let mut ${index}:Int4Value=${initial};`)
+      bindings.declare(index, 'Int4Value', initial)
       for (const entry of tsqueryStorage) {
         if (!validTsqueryConstantStorage(entry))
           throw new UnsupportedCheckRustExpression('Invalid tsquery container storage metadata')
-        let payload = bind(`make_tsquery_payload(${entry.nativeBytes})`)
+        let payload = bindValue(invoke('make_tsquery_payload', int(entry.nativeBytes)))
         for (const node of entry.nodes)
-          payload = bind(
-            `tsquery_append_node(${payload},${node.kind},${rustStringLiteral(node.text)},${node.weight},${node.prefix},${node.distance},${node.left},${node.right})`,
+          payload = bindValue(
+            invoke(
+              'tsquery_append_node',
+              payload,
+              int(node.kind),
+              str(node.text),
+              int(node.weight),
+              bool(node.prefix),
+              int(node.distance),
+              int(node.left),
+              int(node.right),
+            ),
           )
-        const value = bind(`make_tsquery_value(${payload})`)
-        plan = bind(`append_tsquery_storage(${plan},${value})`)
+        const value = bindValue(invoke('make_tsquery_value', payload))
+        plan = bindValue(invoke('append_tsquery_storage', plan, value))
       }
       const previous = storedTsqueryStorageScope
       storedTsqueryStorageScope = { plan, index }
       try {
         const decoded = emitScalarInner(plain, bindings, used),
           prefix = rustValuePrefix(rustType(decoded.type)),
-          cell = bind(`array_element_from_${prefix}(${ownedOperand(decoded)})`),
-          finished = bind(`finish_tsquery_storage(${cell},&${plan},${index})`)
-        return { name: bind(`array_element_to_${prefix}(${finished})`), type: decoded.type }
+          cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded))),
+          finished = bindValue(invoke('finish_tsquery_storage', cell, borrow(plan), index))
+        return {
+          name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
+          type: decoded.type,
+        }
       } finally {
         storedTsqueryStorageScope = previous
       }
@@ -2501,10 +2680,10 @@ export function emitCheckRustEvaluator(
       node.tsvectorStorage !== undefined
     ) {
       const { tsvectorStorage, ...plain } = node
-      let plan = bind('make_tsvector_storage_plan()')
-      const initial = bind('make_int4_value(0)'),
+      let plan = bindValue(invoke('make_tsvector_storage_plan'))
+      const initial = bindValue(invoke('make_int4_value', int(0))),
         index = fresh('tsvector_storage_index')
-      bindings.push(`let mut ${index}:Int4Value=${initial};`)
+      bindings.declare(index, 'Int4Value', initial)
       for (const entry of tsvectorStorage) {
         if (
           !Number.isInteger(entry.nativeBytes) ||
@@ -2515,41 +2694,46 @@ export function emitCheckRustEvaluator(
           entry.lexemeCount > 1048575
         )
           throw new UnsupportedCheckRustExpression('Invalid tsvector container storage metadata')
-        plan = bind(`append_tsvector_storage(${plan},${entry.nativeBytes},${entry.lexemeCount})`)
+        plan = bindValue(
+          invoke('append_tsvector_storage', plan, int(entry.nativeBytes), int(entry.lexemeCount)),
+        )
       }
       const previous = storedTsvectorStorageScope
       storedTsvectorStorageScope = { plan, index }
       try {
         const decoded = emitScalarInner(plain, bindings, used),
           prefix = rustValuePrefix(rustType(decoded.type))
-        const cell = bind(`array_element_from_${prefix}(${ownedOperand(decoded)})`)
-        const finished = bind(`finish_tsvector_storage(${cell},&${plan},${index})`)
-        return { name: bind(`array_element_to_${prefix}(${finished})`), type: decoded.type }
+        const cell = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(decoded)))
+        const finished = bindValue(invoke('finish_tsvector_storage', cell, borrow(plan), index))
+        return {
+          name: bindValue(invoke(`array_element_to_${prefix}`, finished)),
+          type: decoded.type,
+        }
       } finally {
         storedTsvectorStorageScope = previous
       }
     }
     if (node.kind === 'xml-constructor') {
       const operands = node.operands.map((operand) => emitScalar(operand, bindings, used))
+      const utf8 = bool(executionContext.serverEncoding === 'UTF8')
       if (node.operation === 'element' || node.operation === 'forest') {
         const validity = fresh('xml_argument_validity'),
-          valid = bind('make_bool_value(true)'),
-          initial = bind(`check_from_bool(${valid})`),
-          empty = node.operation === 'element' ? bind('make_text_value("")') : null,
-          missing = bind('text_null()'),
+          valid = bindValue(invoke('make_bool_value', bool(true))),
+          initial = bindValue(invoke('check_from_bool', valid)),
+          empty =
+            node.operation === 'element' ? bindValue(invoke('make_text_value', str(''))) : null,
+          missing = bindValue(invoke('text_null')),
           attributes = fresh('xml_attributes'),
           content = fresh('xml_content')
-        bindings.push(
-          `let mut ${validity}:CheckOutcome=${initial};`,
-          ...(empty ? [`let mut ${attributes}:TextValue=${empty};`] : []),
-          `let mut ${content}:TextValue=${missing};`,
-        )
+        bindings.declare(validity, 'CheckOutcome', initial)
+        if (empty) bindings.declare(attributes, 'TextValue', empty)
+        bindings.declare(content, 'TextValue', missing)
         for (const operand of operands) {
-          const nullness = bind(
-              `${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)})`,
+          const nullness = bindValue(
+              invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
             ),
-            state = bind(`array_value_validity(${nullness},true)`)
-          bindings.push(`${validity}=array_validity_finish(${validity},${state});`)
+            state = bindValue(invoke('array_value_validity', nullness, bool(true)))
+          bindings.assign(validity, invoke('array_validity_finish', validity, state))
         }
         for (const [index, operand] of operands.entries()) {
           let leaf = arrayElementBaseType(operand.type)
@@ -2559,41 +2743,66 @@ export function emitCheckRustEvaluator(
             definition = node.inputEnums?.find((d) => enumType(d) === leaf),
             text = renderXmlValue(operand, !attribute, bindings, definition),
             part = named
-              ? bind(
-                  `${attribute ? 'xml_element_attribute' : 'xml_forest_part'}(${rustStringLiteral(named.name)},${named.mapped},${named.implicit},${text}${attribute ? ',' + String(executionContext.serverEncoding === 'UTF8') : ''})`,
+              ? bindValue(
+                  invoke(
+                    attribute ? 'xml_element_attribute' : 'xml_forest_part',
+                    str(named.name),
+                    bool(named.mapped),
+                    bool(named.implicit),
+                    text,
+                    ...(attribute ? [utf8] : []),
+                  ),
                 )
               : text,
             destination = attribute ? attributes : content
-          bindings.push(`${destination}=xml_element_append(${destination},${part});`)
+          bindings.assign(destination, invoke('xml_element_append', destination, part))
         }
         return {
-          name: bind(
+          name: bindValue(
             node.operation === 'element'
-              ? `xml_element_finish(${rustStringLiteral(node.name ?? '')},${node.mapped === true},${attributes},${content},${validity})`
-              : `xml_forest_finish(${content},${validity})`,
+              ? invoke(
+                  'xml_element_finish',
+                  str(node.name ?? ''),
+                  bool(node.mapped === true),
+                  attributes,
+                  content,
+                  validity,
+                )
+              : invoke('xml_forest_finish', content, validity),
           ),
           type: node.type,
         }
       }
       if (node.operation === 'concat') {
-        const initial = bind('xml_concat_begin()'),
+        const initial = bindValue(invoke('xml_concat_begin')),
           state = fresh('xml_concat')
-        bindings.push(`let mut ${state}: XmlConcatState = ${initial};`)
+        bindings.declare(state, 'XmlConcatState', initial)
         for (const operand of operands)
-          bindings.push(`${state} = xml_concat_append(${state}, ${ownedOperand(operand)});`)
-        return { name: bind(`xml_concat_finish(${state})`), type: node.type }
+          bindings.assign(state, invoke('xml_concat_append', state, ownedOperand(operand)))
+        return { name: bindValue(invoke('xml_concat_finish', state)), type: node.type }
       }
       if (node.operation === 'root')
         return {
-          name: bind(
-            `xml_root(${ownedOperand(operands[0]!)},${ownedOperand(operands[1]!)},${node.standalone ?? 3})`,
+          name: bindValue(
+            invoke(
+              'xml_root',
+              ownedOperand(operands[0]!),
+              ownedOperand(operands[1]!),
+              int(node.standalone ?? 3),
+            ),
           ),
           type: node.type,
         }
-      const content = operands[0] ? ownedOperand(operands[0]) : bind('text_null()')
+      const content = operands[0] ? ownedOperand(operands[0]) : bindValue(invoke('text_null'))
       return {
-        name: bind(
-          `xml_make_processing_instruction(${rustStringLiteral(node.name ?? '')},${content},${operands.length === 1},${node.mapped === true})`,
+        name: bindValue(
+          invoke(
+            'xml_make_processing_instruction',
+            str(node.name ?? ''),
+            content,
+            bool(operands.length === 1),
+            bool(node.mapped === true),
+          ),
         ),
         type: node.type,
       }
@@ -2601,20 +2810,23 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'xml-operation') {
       const operand = emitScalar(node.operand, bindings, used)
       const value = ownedOperand(operand),
-        utf8 = executionContext.serverEncoding === 'UTF8'
+        utf8 = bool(executionContext.serverEncoding === 'UTF8')
       const mode = node.mode ?? executionContext.xmlOption
-      const option = mode === 'document' ? 1 : mode === 'content' ? 2 : 0
+      const option = int(mode === 'document' ? 1 : mode === 'content' ? 2 : 0)
       const helper =
         node.operation === 'text'
-          ? `xml_to_text(${value})`
+          ? invoke('xml_to_text', value)
           : node.operation === 'document'
-            ? `xml_is_document_context(${value},${utf8})`
+            ? invoke('xml_is_document_context', value, utf8)
             : node.operation === 'serialize'
-              ? `xml_serialize_context(${value},${option},${node.indent === true},${utf8})`
+              ? invoke('xml_serialize_context', value, option, bool(node.indent === true), utf8)
               : node.operation === 'cast' && storedArrayInputScope
-                ? `${storedArrayXmlStorageScope ? 'xml_from_storage_text' : 'xml_from_rendered_text'}(${value})`
-                : `xml_from_text_context(${value},${option},${utf8})`
-      const result = { name: bind(helper), type: node.type }
+                ? invoke(
+                    storedArrayXmlStorageScope ? 'xml_from_storage_text' : 'xml_from_rendered_text',
+                    value,
+                  )
+                : invoke('xml_from_text_context', value, option, utf8)
+      const result = { name: bindValue(helper), type: node.type }
       if (node.operation === 'text') diagnostics.flow(result, [operand], bindings)
       return result
     }
@@ -2623,7 +2835,9 @@ export function emitCheckRustEvaluator(
       if (!profile)
         throw new UnsupportedCheckRustExpression('Stored range requires a captured type profile')
       const support = rangeProfileSupport(profile, executionContext),
-        compiled = bind(`make_range_support(${support.comparison},${support.canonical})`)
+        compiled = bindValue(
+          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+        )
       if (node.kind === 'multirange-constant') {
         if (node.operands.some((arg) => scalarType(arg) !== profile.rangeType))
           throw new UnsupportedCheckRustExpression(
@@ -2642,8 +2856,16 @@ export function emitCheckRustEvaluator(
         )
         return {
           type: node.type,
-          name: bind(
-            `multirange_from_coerced_array(${ownedOperand(array)},${rustStringLiteral(profile.multirange)},${rustStringLiteral(profile.identity)},${rustStringLiteral(profile.subtype)},${arrayElementFamily(profile.elementType)},${compiled})`,
+          name: bindValue(
+            invoke(
+              'multirange_from_coerced_array',
+              ownedOperand(array),
+              str(profile.multirange),
+              str(profile.identity),
+              str(profile.subtype),
+              int(arrayElementFamily(profile.elementType)!),
+              compiled,
+            ),
           ),
         }
       }
@@ -2653,13 +2875,15 @@ export function emitCheckRustEvaluator(
       )
         throw new UnsupportedCheckRustExpression('Stored range bounds require the captured subtype')
       const operands = node.operands.map((arg) => emitScalar(arg, bindings, used)),
-        cells = operands.map((arg) =>
-          bind(`array_element_from_${rustValuePrefix(rustType(arg.type))}(${ownedOperand(arg)})`),
+        cells: OperandLike[] = operands.map((arg) =>
+          bindValue(
+            invoke(`array_element_from_${rustValuePrefix(rustType(arg.type))}`, ownedOperand(arg)),
+          ),
         )
       if (node.empty) {
-        const value = bind('int4_null()'),
-          cell = bind(`array_element_from_int4(${value})`)
-        cells.push(`${cell}.clone()`, cell)
+        const value = bindValue(invoke('int4_null')),
+          cell = bindValue(invoke('array_element_from_int4', value))
+        cells.push(cloned(cell), cell)
       }
       const helper =
         rangeContainerKind(profile.elementType) !== null
@@ -2669,8 +2893,21 @@ export function emitCheckRustEvaluator(
             : 'range_from_profiled_bounds'
       return {
         type: node.type,
-        name: bind(
-          `${helper}(${rustStringLiteral(profile.identity)},${rustStringLiteral(profile.subtype)},${arrayElementFamily(profile.elementType)},${node.empty},${node.lowerInclusive},${node.upperInclusive},${cells[0]},${cells[1]},${compiled}${rangeContainerKind(profile.elementType) !== null ? ',"",-1' : ''}${rangeDefinitionArguments(profile, executionContext, bind)})`,
+        name: bindValue(
+          invoke(
+            helper,
+            str(profile.identity),
+            str(profile.subtype),
+            int(arrayElementFamily(profile.elementType)!),
+            bool(node.empty),
+            bool(node.lowerInclusive),
+            bool(node.upperInclusive),
+            cells[0]!,
+            cells[1]!,
+            compiled,
+            ...(rangeContainerKind(profile.elementType) !== null ? [str(''), int(-1)] : []),
+            ...rangeDefinitionArguments(profile, executionContext, bindValue),
+          ),
         ),
       }
     }
@@ -2683,13 +2920,21 @@ export function emitCheckRustEvaluator(
         )
       const operands = node.operands.map((operand) => emitScalar(operand, bindings, used))
       const support = rangeProfileSupport(profile, executionContext)
-      const compiled = bind(`make_range_support(${support.comparison},${support.canonical})`)
-      const metadata = `${rustStringLiteral(profile.multirange)},${rustStringLiteral(profile.identity)},${rustStringLiteral(profile.subtype)},${arrayElementFamily(profile.elementType)},${compiled}`
+      const compiled = bindValue(
+        invoke('make_range_support', int(support.comparison), int(support.canonical)),
+      )
+      const metadata = [
+        str(profile.multirange),
+        str(profile.identity),
+        str(profile.subtype),
+        int(arrayElementFamily(profile.elementType)!),
+        compiled,
+      ]
       if (implementation === 'range_constructor2' || implementation === 'range_constructor3') {
         const flags =
           implementation === 'range_constructor3'
             ? operands[2]
-            : { name: bind('make_text_value("[)")'), type: 'pg_catalog.text' }
+            : { name: bindValue(invoke('make_text_value', str('[)'))), type: 'pg_catalog.text' }
         if (
           operands.length !== (implementation === 'range_constructor2' ? 2 : 3) ||
           operands.slice(0, 2).some((operand) => operand.type !== profile.elementType) ||
@@ -2699,16 +2944,33 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             'Custom range constructor requires its concrete coerced bounds',
           )
-        const lower = bind(
-          `array_element_from_${rustValuePrefix(rustType(profile.elementType))}(${ownedOperand(operands[0]!)})`,
+        const lower = bindValue(
+          invoke(
+            `array_element_from_${rustValuePrefix(rustType(profile.elementType))}`,
+            ownedOperand(operands[0]!),
+          ),
         )
-        const upper = bind(
-          `array_element_from_${rustValuePrefix(rustType(profile.elementType))}(${ownedOperand(operands[1]!)})`,
+        const upper = bindValue(
+          invoke(
+            `array_element_from_${rustValuePrefix(rustType(profile.elementType))}`,
+            ownedOperand(operands[1]!),
+          ),
         )
         return {
           type: node.type,
-          name: bind(
-            `range_construct_${rangeContainerKind(profile.elementType) !== null ? 'typed' : profile.subtypeEnum ? 'defined' : 'with_support'}(${rustStringLiteral(profile.identity)},${rustStringLiteral(profile.subtype)},${arrayElementFamily(profile.elementType)},${lower},${upper},${ownedOperand(flags)},${compiled}${rangeContainerKind(profile.elementType) !== null ? ',"",-1' : ''}${rangeDefinitionArguments(profile, executionContext, bind)})`,
+          name: bindValue(
+            invoke(
+              `range_construct_${rangeContainerKind(profile.elementType) !== null ? 'typed' : profile.subtypeEnum ? 'defined' : 'with_support'}`,
+              str(profile.identity),
+              str(profile.subtype),
+              int(arrayElementFamily(profile.elementType)!),
+              lower,
+              upper,
+              ownedOperand(flags),
+              compiled,
+              ...(rangeContainerKind(profile.elementType) !== null ? [str(''), int(-1)] : []),
+              ...rangeDefinitionArguments(profile, executionContext, bindValue),
+            ),
           ),
         }
       }
@@ -2719,7 +2981,7 @@ export function emitCheckRustEvaluator(
       if (implementation === 'multirange_constructor0' && operands.length === 0)
         return {
           type: node.type,
-          name: bind(`multirange_construct_empty_with_support(${metadata})`),
+          name: bindValue(invoke('multirange_construct_empty_with_support', ...metadata)),
         }
       if (
         implementation === 'multirange_constructor1' &&
@@ -2728,25 +2990,29 @@ export function emitCheckRustEvaluator(
       )
         return {
           type: node.type,
-          name: bind(
-            `multirange_construct_single_with_support(${ownedOperand(operands[0]!)},${metadata})`,
+          name: bindValue(
+            invoke(
+              'multirange_construct_single_with_support',
+              ownedOperand(operands[0]!),
+              ...metadata,
+            ),
           ),
         }
       if (implementation === 'multirange_constructor2') {
-        let array: string
+        let array: OperandLike
         if (node.expanded) {
           if (operands.some((operand) => operand.type !== profile.rangeType))
             throw new UnsupportedCheckRustExpression(
               'Custom variadic multirange requires matching range arguments',
             )
-          const initial = bind(`make_array_arguments(${rustStringLiteral(profile.identity)},42)`),
+          const initial = bindValue(invoke('make_array_arguments', str(profile.identity), int(42))),
             builder = fresh('multirange_constructor_members')
-          bindings.push(`let mut ${builder}:ArrayArguments=${initial};`)
+          bindings.declare(builder, 'ArrayArguments', initial)
           for (const operand of operands) {
-            const cell = bind(`array_element_from_range(${ownedOperand(operand)})`)
-            bindings.push(`${builder}=append_array_argument(${builder},${cell});`)
+            const cell = bindValue(invoke('array_element_from_range', ownedOperand(operand)))
+            bindings.assign(builder, invoke('append_array_argument', builder, cell))
           }
-          array = bind(`finish_array_constructor(${builder})`)
+          array = bindValue(invoke('finish_array_constructor', builder))
         } else {
           if (operands.length !== 1 || operands[0]!.type !== `array:${profile.rangeType}`)
             throw new UnsupportedCheckRustExpression(
@@ -2756,7 +3022,7 @@ export function emitCheckRustEvaluator(
         }
         return {
           type: node.type,
-          name: bind(`multirange_construct_array_with_support(${array},${metadata})`),
+          name: bindValue(invoke('multirange_construct_array_with_support', array, ...metadata)),
         }
       }
       throw new UnsupportedCheckRustExpression(
@@ -2788,14 +3054,14 @@ export function emitCheckRustEvaluator(
           'Domain conversion requires its SQL-coerced base type',
         )
       const prefix = rustValuePrefix(rustType(node.type))
-      const nullness = bind(`${prefix}_is_null(${ownedOperand(operand)})`)
+      const nullness = bindValue(invoke(`${prefix}_is_null`, ownedOperand(operand)))
       const element =
         array || range || multirange || xml || tsvector || tsquery
           ? null
-          : bind(`array_element_from_${prefix}(${ownedOperand(operand)})`)
-      const initial = bind(`domain_conversion_start(${nullness}, ${node.notNull})`)
+          : bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
+      const initial = bindValue(invoke('domain_conversion_start', nullness, bool(node.notNull)))
       const status = fresh('domain_status')
-      bindings.push(`let mut ${status}: CheckOutcome = ${initial};`)
+      bindings.declare(status, 'CheckOutcome', initial)
       for (const check of node.checks) {
         const checker = emitCheckRustEvaluator(
           check.expression,
@@ -2807,7 +3073,7 @@ export function emitCheckRustEvaluator(
           },
           executionContext,
         )
-        domainHelpers.push(checker.source)
+        domainHelpers.push(...checker.items)
         checker.sharedDeclarations.forEach((d) => sharedDeclarations.set(d.name, d))
         checker.callables.forEach((name) => callables.add(name))
         requiresRegex ||= checker.requiresRegex
@@ -2822,44 +3088,48 @@ export function emitCheckRustEvaluator(
           executionContext,
           true,
         )
-        domainHelpers.push(preparer.source)
+        domainHelpers.push(...preparer.items)
         preparer.sharedDeclarations.forEach((d) => sharedDeclarations.set(d.name, d))
         preparer.callables.forEach((name) => callables.add(name))
         requiresRegex ||= preparer.requiresRegex
-        const targetPreparation = domainInputPreparation?.lines ?? preparationLines
+        const targetPreparation = domainInputPreparation
+          ? domainInputPreparation.lines
+          : preparationLines
         if (!domainInputPreparation) {
           if (domainPreparationState === null) {
             domainPreparationState = fresh('domain_preparation_status')
-            declareConstant(domainPreparationState, 'CheckOutcome', 'check_unknown()')
+            declareConstant(domainPreparationState, 'CheckOutcome', invoke('check_unknown'))
           }
-          targetPreparation.push(
-            `${domainPreparationState} = array_validity_finish(${domainPreparationState}, ${preparationState});`,
+          targetPreparation.assign(
+            domainPreparationState,
+            invoke('array_validity_finish', domainPreparationState, preparationState),
           )
         }
-        const preparationArgs = preparer.inputs.map((input) => {
-          const name = fresh('domain_preparation_input')
-          targetPreparation.push(
-            `let ${name} = ${input.nullness ? 'bool' : rustValuePrefix(rustType(input.type))}_unknown();`,
-          )
-          return name
-        })
-        const prepared = fresh('domain_prepared')
-        targetPreparation.push(
-          `let ${prepared} = ${preparer.entryName}(${preparationArgs.join(', ')});`,
+        const preparationArgs = preparer.inputs.map((input) =>
+          targetPreparation.bind(
+            'domain_preparation_input',
+            invoke(`${input.nullness ? 'bool' : rustValuePrefix(rustType(input.type))}_unknown`),
+          ),
+        )
+        const prepared = targetPreparation.bind(
+          'domain_prepared',
+          invoke(preparer.entryName, ...preparationArgs),
         )
         if (jsonPopulateHardError)
-          targetPreparation.push(
-            `${jsonPopulateHardError} = json_populate_hard_error(${jsonPopulateHardError}, ${prepared});`,
+          targetPreparation.assign(
+            jsonPopulateHardError,
+            invoke('json_populate_hard_error', jsonPopulateHardError, prepared),
           )
         if (domainInputPreparation)
-          targetPreparation.push(
-            `${domainInputPreparation.status} = array_validity_finish(${domainInputPreparation.status}, ${prepared});`,
+          targetPreparation.assign(
+            domainInputPreparation.status,
+            invoke('array_validity_finish', domainInputPreparation.status, prepared),
           )
-        else
-          targetPreparation.push(
-            `${domainPreparationState} = array_validity_finish(${domainPreparationState}, ${prepared});`,
-            ...preparationFinishLines(prepared),
-          )
+        else {
+          const state = domainPreparationState!
+          targetPreparation.assign(state, invoke('array_validity_finish', state, prepared))
+          finishPreparation(prepared, targetPreparation)
+        }
         const args = checker.inputs.map((input) => {
           if (input.name !== 'value' || (!input.nullness && input.type !== node.type))
             throw new UnsupportedCheckRustExpression(
@@ -2868,50 +3138,36 @@ export function emitCheckRustEvaluator(
           return input.nullness ? nullness : ownedOperand(operand)
         })
         const checked = fresh('domain_checked')
-        bindings.push(
-          `if domain_conversion_continues(${status}) {`,
-          `    let ${checked} = ${checker.entryName}(${args.join(', ')});`,
-          ...(jsonPopulateHardError
-            ? [
-                `    ${jsonPopulateHardError} = json_populate_hard_error(${jsonPopulateHardError}, ${checked});`,
-              ]
-            : []),
-          `    ${status} = domain_conversion_check(${status}, ${checked});`,
-          '};',
-        )
+        const hardError = jsonPopulateHardError
+        bindings.when(invoke('domain_conversion_continues', status), (continues) => {
+          continues.let(checked, invoke(checker.entryName, ...args))
+          if (hardError)
+            continues.assign(hardError, invoke('json_populate_hard_error', hardError, checked))
+          continues.assign(status, invoke('domain_conversion_check', status, checked))
+        })
       }
-      if (tsvector)
+      const container = tsvector
+        ? 'tsvector'
+        : tsquery
+          ? 'tsquery'
+          : xml
+            ? 'xml'
+            : array
+              ? 'array'
+              : range
+                ? 'range'
+                : multirange
+                  ? 'multirange'
+                  : null
+      if (container)
         return {
-          name: bind(`finish_tsvector_domain_conversion(${ownedOperand(operand)}, ${status})`),
+          name: bindValue(
+            invoke(`finish_${container}_domain_conversion`, ownedOperand(operand), status),
+          ),
           type: node.type,
         }
-      if (tsquery)
-        return {
-          name: bind(`finish_tsquery_domain_conversion(${ownedOperand(operand)}, ${status})`),
-          type: node.type,
-        }
-      if (xml)
-        return {
-          name: bind(`finish_xml_domain_conversion(${ownedOperand(operand)}, ${status})`),
-          type: node.type,
-        }
-      if (array)
-        return {
-          name: bind(`finish_array_domain_conversion(${ownedOperand(operand)}, ${status})`),
-          type: node.type,
-        }
-      if (range)
-        return {
-          name: bind(`finish_range_domain_conversion(${ownedOperand(operand)}, ${status})`),
-          type: node.type,
-        }
-      if (multirange)
-        return {
-          name: bind(`finish_multirange_domain_conversion(${ownedOperand(operand)}, ${status})`),
-          type: node.type,
-        }
-      const finished = bind(`finish_domain_conversion(${element}, ${status})`)
-      return { name: bind(`array_element_to_${prefix}(${finished})`), type: node.type }
+      const finished = bindValue(invoke('finish_domain_conversion', element!, status))
+      return { name: bindValue(invoke(`array_element_to_${prefix}`, finished)), type: node.type }
     }
     if (node.kind === 'array-subscript') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -2932,22 +3188,20 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(rustType(node.type))
       const initial = node.slice
         ? operand.name
-        : bind(`array_subscript_initial(${ownedOperand(operand)})`)
-      const first = node.slice ? `${initial}.clone()` : `array_element_to_${prefix}(${initial})`
+        : bindings.bind('value', invoke('array_subscript_initial', ownedOperand(operand)))
+      const first = node.slice ? cloned(initial) : invoke(`array_element_to_${prefix}`, initial)
       const result = fresh('array_subscript_result')
-      bindings.push(`let mut ${result}: ${rustType(node.type)} = ${first};`)
-      const inner: string[] = []
+      bindings.declare(result, rustType(node.type), first)
+      const inner = block()
       const initialRequirement = diagnostics.reason(operand, bindings)
       const requirement = diagnostics.declared(result, bindings, initialRequirement)
       const diagnosticBounds: { name: string; type: string }[] = []
-      const call = (expression: string): string => {
-        const name = fresh('array_bound')
-        inner.push(`let ${name} = ${expression};`)
-        return name
-      }
-      let builder = call('make_array_subscripts()')
+      const call = (value: Value): string => inner.bind('array_bound', value)
+      let builder = call(invoke('make_array_subscripts'))
       const omitted =
-        node.upper.includes(null) || node.lower.includes(null) ? call('make_int4_value(0)') : ''
+        node.upper.includes(null) || node.lower.includes(null)
+          ? call(invoke('make_int4_value', int(0)))
+          : ''
       for (const [lower, bounds] of [
         [false, node.upper],
         [true, node.lower],
@@ -2962,25 +3216,27 @@ export function emitCheckRustEvaluator(
             throw new UnsupportedCheckRustExpression('Array bound must be SQL-coerced to int4')
           diagnosticBounds.push(value)
           builder = call(
-            `append_array_subscript(${builder}, ${value.name}, ${lower}, ${bound !== null})`,
+            invoke(
+              'append_array_subscript',
+              builder,
+              value.name,
+              bool(lower),
+              bool(bound !== null),
+            ),
           )
         }
       if (node.slice)
-        inner.push(`${result} = array_slice_subscript(${ownedOperand(operand)}, ${builder});`)
+        inner.assign(result, invoke('array_slice_subscript', ownedOperand(operand), builder))
       else {
-        const element = call(`array_fetch_subscript(${ownedOperand(operand)}, ${builder})`)
-        inner.push(`${result} = array_element_to_${prefix}(${element});`)
+        const element = call(invoke('array_fetch_subscript', ownedOperand(operand), builder))
+        inner.assign(result, invoke(`array_element_to_${prefix}`, element))
       }
       if (diagnostics.enabled) {
         const source = diagnostics.merge([operand, ...diagnosticBounds], inner)
         const filtered = diagnostics.filtered({ name: result, type: node.type }, source, inner)
-        inner.push(`${requirement} = ${filtered};`)
+        inner.assign(requirementBinding(requirement), reasonOperand(filtered))
       }
-      bindings.push(
-        `if array_subscript_continues(${ownedOperand(operand)}) {`,
-        ...indent(inner),
-        '};',
-      )
+      bindings.when(invoke('array_subscript_continues', ownedOperand(operand)), inner)
       return { name: result, type: node.type }
     }
     if (node.kind === 'array-to-text') {
@@ -3000,11 +3256,16 @@ export function emitCheckRustEvaluator(
         output.result !== 'pg_catalog.cstring'
       )
         throw new UnsupportedCheckRustExpression('Array output requires its catalog I/O identity')
-      const payload = bind(`prepare_array_output(${ownedOperand(operand)})`)
+      const payload = bindValue(invoke('prepare_array_output', ownedOperand(operand)))
       const builder = renderArrayOutput(payload, node.elementType, node.enum, bindings)
       const result = {
-        name: bind(
-          `finish_array_output(${payload}, ${builder}, ${arrayElementDelimiter(node.elementType) === ';'})`,
+        name: bindValue(
+          invoke(
+            'finish_array_output',
+            payload,
+            builder,
+            bool(arrayElementDelimiter(node.elementType) === ';'),
+          ),
         ),
         type: node.type,
       }
@@ -3029,7 +3290,7 @@ export function emitCheckRustEvaluator(
           'Array precision requires a matching typed array and int4 modifier',
         )
       return {
-        name: bind(`array_with_typmod(${ownedOperand(operand)}, ${node.modifier})`),
+        name: bindValue(invoke('array_with_typmod', ownedOperand(operand), int(node.modifier))),
         type: node.type,
       }
     }
@@ -3057,7 +3318,7 @@ export function emitCheckRustEvaluator(
       const operand =
         node.kind === 'array-text-literal'
           ? {
-              name: bind(`make_text_value(${rustStringLiteral(node.value)})`),
+              name: bindValue(invoke('make_text_value', str(node.value))),
               type: 'pg_catalog.text',
             }
           : emitScalar(node.operand, bindings, used)
@@ -3087,7 +3348,7 @@ export function emitCheckRustEvaluator(
         node.inputConversion.anonymous
       )
         return {
-          name: bind(`record_array_from_text(${ownedOperand(operand)},${nulls})`),
+          name: bindValue(invoke('record_array_from_text', ownedOperand(operand), int(nulls))),
           type: node.type,
         }
       const populateScope =
@@ -3095,27 +3356,48 @@ export function emitCheckRustEvaluator(
           ? jsonPopulateInput
           : null
       const populatePlan = populateScope
-        ? bind(
-            `prepare_json_populate_array(${populateScope.input}.clone(),${ownedOperand(operand)},${arrayElementDelimiter(node.elementType) === ';'},${nulls},${['pg_catalog."json"', 'pg_catalog.jsonb'].includes(baseType)},${baseType.startsWith('array:') ? 1 : compositeProfile(baseType) ? 2 : 0},${['pg_catalog.date', 'pg_catalog."timestamp"', 'pg_catalog.timestamptz', 'pg_catalog."time"', 'pg_catalog.timetz'].includes(baseType)},${executionContext.serverEncoding === 'UTF8'})`,
+        ? bindValue(
+            invoke(
+              'prepare_json_populate_array',
+              cloned(populateScope.input),
+              ownedOperand(operand),
+              bool(arrayElementDelimiter(node.elementType) === ';'),
+              int(nulls),
+              bool(['pg_catalog."json"', 'pg_catalog.jsonb'].includes(baseType)),
+              int(baseType.startsWith('array:') ? 1 : compositeProfile(baseType) ? 2 : 0),
+              bool(
+                [
+                  'pg_catalog.date',
+                  'pg_catalog."timestamp"',
+                  'pg_catalog.timestamptz',
+                  'pg_catalog."time"',
+                  'pg_catalog.timetz',
+                ].includes(baseType),
+              ),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           )
         : null
-      const payload = bind(
+      const payload = bindValue(
         populatePlan
-          ? `json_populate_array_text(&${populatePlan})`
-          : `prepare_array_text(${ownedOperand(operand)}, ${arrayElementDelimiter(node.elementType) === ';'}, ${nulls})`,
+          ? invoke('json_populate_array_text', borrow(populatePlan))
+          : invoke(
+              'prepare_array_text',
+              ownedOperand(operand),
+              bool(arrayElementDelimiter(node.elementType) === ';'),
+              int(nulls),
+            ),
       )
-      const initial = bind(`make_array_conversion()`)
+      const initial = bindValue(invoke('make_array_conversion'))
       const builder = fresh('array_builder')
-      const first = bind('make_int4_value(0)')
+      const first = bindValue(invoke('make_int4_value', int(0)))
       const index = fresh('array_index')
       const event = fresh('array_event')
       const element = fresh('array_element')
       const jsonEvent = populatePlan ? fresh('array_json_event') : null
-      bindings.push(
-        `let mut ${builder}: ArrayOutputPayload = ${initial};`,
-        `let mut ${index}: Int4Value = ${first};`,
-      )
-      const lines: string[] = []
+      bindings.declare(builder, 'ArrayOutputPayload', initial)
+      bindings.declare(index, 'Int4Value', first)
+      const lines = block()
       const outerPopulateInput = jsonPopulateInput
       if (populateScope && jsonEvent)
         jsonPopulateInput = {
@@ -3140,16 +3422,22 @@ export function emitCheckRustEvaluator(
       jsonPopulateInput = outerPopulateInput
       if (populateScope?.arrayModifier !== undefined) {
         const modified = fresh('array_input_modifier')
-        lines.push(
-          `let ${modified} = json_populate_array_modifier(${converted},${rustStringLiteral(arrayElementIdentity(baseType))},${populateScope.arrayModifier});`,
+        lines.let(
+          modified,
+          invoke(
+            'json_populate_array_modifier',
+            converted,
+            str(arrayElementIdentity(baseType)),
+            int(populateScope.arrayModifier),
+          ),
         )
         converted = modified
       }
-      const inputPreparation: string[] = []
+      const inputPreparation = block()
       if (conversion) {
         const prefix = rustValuePrefix(rustType(baseType))
         const scalar = fresh('domain_input_scalar')
-        lines.push(`let ${scalar} = array_element_to_${prefix}(${converted}.clone());`)
+        lines.let(scalar, invoke(`array_element_to_${prefix}`, cloned(converted)))
         const key = JSON.stringify(['__pgsid_domain_element', false])
         const outerInput = localInputs.get(key),
           outerValidity = arrayValidityScope,
@@ -3157,7 +3445,7 @@ export function emitCheckRustEvaluator(
           outerDepth = preparationDepth
         const status = fresh('domain_input_preparation'),
           initialized = fresh('domain_input_initialized')
-        const prepared: string[] = []
+        const prepared = block()
         domainInputPreparation = { lines: prepared, status }
         localInputs.set(key, {
           name: '__pgsid_domain_element',
@@ -3181,56 +3469,83 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             'Domain input conversion requires its concrete base carrier',
           )
-        const preparationStart = bind('make_bool_value(true)')
-        bindings.push(`let mut ${status}: CheckOutcome = check_from_bool(${preparationStart});`)
-        if (prepared.length) {
-          bindings.push(`let mut ${initialized}: CheckOutcome = check_unknown();`)
-          inputPreparation.push(
-            `if array_validity_unknown(${initialized}) {`,
-            `    if array_text_event_needs_input(&${payload}, ${index}) {`,
-            ...indent(indent(prepared)),
-            `        ${initialized} = check_from_bool(${preparationStart});`,
-            '    };',
-            '};',
+        const preparationStart = bindValue(invoke('make_bool_value', bool(true)))
+        bindings.declare(status, 'CheckOutcome', invoke('check_from_bool', preparationStart))
+        if (!prepared.isEmpty()) {
+          bindings.declare(initialized, 'CheckOutcome', invoke('check_unknown'))
+          inputPreparation.when(invoke('array_validity_unknown', initialized), (unknown) =>
+            unknown.when(
+              invoke('array_text_event_needs_input', borrow(payload), index),
+              (needed) => {
+                needed.append(prepared)
+                needed.assign(initialized, invoke('check_from_bool', preparationStart))
+              },
+            ),
           )
         }
         const raw = fresh('domain_input_element'),
           finished = fresh('domain_input_finished')
-        lines.push(
-          `let ${raw} = array_element_from_${prefix}(${ownedOperand(value)});`,
-          `let ${finished} = finish_domain_conversion(${raw}, ${status});`,
-        )
+        lines.let(raw, invoke(`array_element_from_${prefix}`, ownedOperand(value)))
+        lines.let(finished, invoke('finish_domain_conversion', raw, status))
         converted = finished
       }
-      bindings.push(
-        `while ${populatePlan ? `json_populate_array_has_event(&${payload},${index},&${builder})` : `array_text_has_event(&${payload}, ${index})`} {`,
-        ...indent(inputPreparation),
-        `    let ${event} = array_text_event_at(&${payload}, ${index});`,
-        ...(populatePlan &&
-        jsonEvent &&
-        new RegExp(`\\b${jsonEvent}\\b`).test([...inputPreparation, ...lines].join('\n'))
-          ? [`    let ${jsonEvent} = json_populate_array_current(&${populatePlan},${index});`]
-          : []),
-        ...indent(lines),
-        `    let ${element} = ${converted};`,
+      // The event is bound only for a conversion that reads it.
+      const readsJsonEvent =
+        !!populatePlan &&
+        !!jsonEvent &&
+        (inputPreparation.references(jsonEvent) || lines.references(jsonEvent))
+      bindings.loop(
+        populatePlan
+          ? invoke('json_populate_array_has_event', borrow(payload), index, borrow(builder))
+          : invoke('array_text_has_event', borrow(payload), index),
+        (body) => {
+          body.append(inputPreparation)
+          body.let(event, invoke('array_text_event_at', borrow(payload), index))
+          if (readsJsonEvent)
+            body.let(
+              jsonEvent!,
+              invoke('json_populate_array_current', borrow(populatePlan!), index),
+            )
+          body.append(lines)
+          body.let(element, converted)
+          body.assign(
+            builder,
+            invoke(
+              'append_array_conversion',
+              builder,
+              element,
+              bool(!populatePlan && !conversion && family !== 42 && family !== 43),
+            ),
+          )
+          body.assign(index, invoke('array_text_next_index', index))
+        },
       )
-      bindings.push(
-        `    ${builder} = append_array_conversion(${builder}, ${element}, ${!populatePlan && !conversion && family !== 42 && family !== 43});`,
-        `    ${index} = array_text_next_index(${index});`,
-        '}',
-      )
-      const arguments_ = bind(
-        `array_conversion_arguments(${builder}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${family})`,
+      const arguments_ = bindValue(
+        invoke(
+          'array_conversion_arguments',
+          builder,
+          str(arrayElementIdentity(node.elementType)),
+          int(family),
+        ),
       )
       if (populatePlan && jsonPopulateHardError) {
-        const hard = bind(`json_populate_array_hard(&${populatePlan},${index})`)
-        bindings.push(
-          `${jsonPopulateHardError} = json_populate_hard_error(${jsonPopulateHardError},${hard});`,
+        const hard = bindValue(invoke('json_populate_array_hard', borrow(populatePlan), index))
+        bindings.assign(
+          jsonPopulateHardError,
+          invoke('json_populate_hard_error', jsonPopulateHardError, hard),
         )
       }
       return {
-        name: bind(
-          `${populatePlan ? 'finish_json_populate_array' : conversion || family === 42 || family === 43 ? 'finish_domain_array_input' : 'finish_prepared_array_text'}(${payload}, ${arguments_})`,
+        name: bindValue(
+          invoke(
+            populatePlan
+              ? 'finish_json_populate_array'
+              : conversion || family === 42 || family === 43
+                ? 'finish_domain_array_input'
+                : 'finish_prepared_array_text',
+            payload,
+            arguments_,
+          ),
         ),
         type: node.type,
       }
@@ -3243,9 +3558,9 @@ export function emitCheckRustEvaluator(
       const prefix = rustValuePrefix(kind)
       const guard = fresh('constant_guard')
       const initial = fresh('constant_start')
-      preparationLines.push(`let ${initial} = make_bool_value(true);`)
-      preparationLines.push(`let mut ${guard}: CheckOutcome = check_from_bool(${initial});`)
-      diagnostics.declared(guard, preparationLines, '0')
+      preparationLines.let(initial, invoke('make_bool_value', bool(true)))
+      preparationLines.declare(guard, 'CheckOutcome', invoke('check_from_bool', initial))
+      diagnostics.declared(guard, preparationLines, codeReason(0))
       const prepareExpression = (step: ConstantPreparation): void => {
         let value: { name: string; type: string }
         preparationDepth++
@@ -3258,16 +3573,14 @@ export function emitCheckRustEvaluator(
         const state = fresh('constant_state')
         if (step.kind === 'value' || step.test === 'null') {
           const nullness = fresh('constant_nullness')
-          preparationLines.push(
-            `let ${nullness} = ${operandPrefix}_is_null(${ownedOperand(value)});`,
-            `let ${state} = check_from_bool(${nullness});`,
-          )
+          preparationLines.let(nullness, invoke(`${operandPrefix}_is_null`, ownedOperand(value)))
+          preparationLines.let(state, invoke('check_from_bool', nullness))
         } else {
           if (value.type !== 'pg_catalog.bool')
             throw new UnsupportedCheckRustExpression('Constant preparation guard must return bool')
-          preparationLines.push(`let ${state} = check_from_bool(${value.name});`)
+          preparationLines.let(state, invoke('check_from_bool', value.name))
         }
-        preparationLines.push(`${guard} = constant_finish(${guard}, ${state});`)
+        preparationLines.assign(guard, invoke('constant_finish', guard, state))
         const requirement = diagnostics.reason(value, preparationLines)
         appendValidityRequirement(guard, state, requirement, preparationLines)
         if (step.kind === 'guard') {
@@ -3275,31 +3588,26 @@ export function emitCheckRustEvaluator(
           const otherwise = capturePreparation(() => step.otherwise.forEach(prepareExpression))
           const condition =
             step.test === 'and'
-              ? `and_stops(${state}) == false`
+              ? isFalse(invoke('and_stops', state))
               : step.test === 'or'
-                ? `or_stops(${state}) == false`
-                : `case_guard_takes(${state})`
-          preparationLines.push(
-            `if case_guard_stops(${state}) == false {`,
-            `    if ${condition} {`,
-            ...indent(indent(selected.lines)),
-            '    } else {',
-            ...indent(indent(otherwise.lines)),
-            '    };',
-            '};',
+                ? isFalse(invoke('or_stops', state))
+                : invoke('case_guard_takes', state)
+          preparationLines.when(isFalse(invoke('case_guard_stops', state)), (running) =>
+            running.when(condition, selected.preparation, otherwise.preparation),
           )
         }
       }
       preparation.forEach(prepareExpression)
       const name = fresh('constant_null')
-      declareConstant(name, kind, `${prefix}_unknown()`)
-      preparationLines.push(
-        `${name} = ${prefix}_null();`,
-        `if case_guard_stops(${guard}) {`,
-        `    ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${guard});`,
-        '};',
-        ...preparationFinishLines(guard, diagnostics.reference(guard)),
+      declareConstant(name, kind, invoke(`${prefix}_unknown`))
+      preparationLines.assign(name, invoke(`${prefix}_null`))
+      preparationLines.when(invoke('case_guard_stops', guard), (stopped) =>
+        stopped.assign(
+          name,
+          invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, guard),
+        ),
       )
+      finishPreparation(guard, preparationLines, diagnostics.reference(guard))
       return { name, type }
     }
     const emitCall = (
@@ -3329,38 +3637,37 @@ export function emitCheckRustEvaluator(
         ) {
           const guard = fresh('strict_call_null')
           const initial = fresh('strict_call_start')
-          destination.push(
-            `let ${initial} = make_bool_value(false);`,
-            `let mut ${guard}: CheckOutcome = check_from_bool(${initial});`,
-          )
+          destination.let(initial, invoke('make_bool_value', bool(false)))
+          destination.declare(guard, 'CheckOutcome', invoke('check_from_bool', initial))
           for (const operand of operands) {
             const nullness = fresh('strict_argument_null')
             const outcome = fresh('strict_argument_state')
-            destination.push(
-              `let ${nullness} = ${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)});`,
-              `let ${outcome} = check_from_bool(${nullness});`,
-              `${guard} = or_finish(${guard}, ${outcome});`,
+            destination.let(
+              nullness,
+              invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
             )
+            destination.let(outcome, invoke('check_from_bool', nullness))
+            destination.assign(guard, invoke('or_finish', guard, outcome))
           }
-          const lines: string[] = []
-          const value = emitCallInner(call, operands, lines)
-          appendArrayValidity(value, unknownValid, lines)
+          const selected = block()
+          const value = emitCallInner(call, operands, selected)
+          appendArrayValidity(value, unknownValid, selected)
           const name = fresh('strict_call')
           if (diagnostics.enabled) {
-            if (diagnosticCall(call)) diagnostics.flow(value, operands, lines)
-            const target = diagnostics.declared(name, destination, '0')
-            const reason = diagnostics.reason(value, lines)
-            lines.push(
-              `${target} = ${reason === '-1' || reason === '0' ? `check_requirement_code(${reason})` : reason};`,
-            )
+            if (diagnosticCall(call)) diagnostics.flow(value, operands, selected)
+            const target = diagnostics.declared(name, destination, codeReason(0))
+            const reason = diagnostics.reason(value, selected)
+            selected.assign(requirementBinding(target), requirementValue(reason))
           }
-          destination.push(
-            `let mut ${name}: ${rustType(value.type)} = ${rustValuePrefix(rustType(value.type))}_null();`,
-            `if case_guard_takes(${guard}) == false {`,
-            ...indent(lines),
-            `    ${name} = ${ownedOperand(value)};`,
-            '};',
+          destination.declare(
+            name,
+            rustType(value.type),
+            invoke(`${rustValuePrefix(rustType(value.type))}_null`),
           )
+          destination.when(isFalse(invoke('case_guard_takes', guard)), (taken) => {
+            taken.append(selected)
+            taken.assign(name, ownedOperand(value))
+          })
           return { name, type: value.type }
         }
       }
@@ -3416,7 +3723,7 @@ export function emitCheckRustEvaluator(
       const unresolvedCall = (type: string): { name: string; type: string } => {
         prepareOpaque(1)
         const name = fresh('value')
-        destination.push(`let ${name} = ${rustValuePrefix(rustType(type))}_unresolved(1);`)
+        destination.let(name, invoke(`${rustValuePrefix(rustType(type))}_unresolved`, int(1)))
         return { name, type }
       }
       if (call.kind === 'cast' && call.signature === null) {
@@ -3431,7 +3738,7 @@ export function emitCheckRustEvaluator(
           if (helper) {
             if (folded) return folded
             const name = fresh('value')
-            destination.push(`let ${name} = ${helper}(${input.name});`)
+            destination.let(name, invoke(helper, input.name))
             return { name, type: call.type }
           }
         }
@@ -3490,11 +3797,21 @@ export function emitCheckRustEvaluator(
         const argument = fresh('metadata_argument')
         const collation = fresh('metadata_collation')
         const result = fresh('metadata_result')
-        destination.push(
-          `let ${argument} = ${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)});`,
-          `let ${collation} = ${!collatable ? 'make_bool_value(false)' : call.collationAbsent === true ? 'bool_null()' : resolved ? 'make_bool_value(true)' : 'bool_unresolved(1)'};`,
-          `let ${result} = ${implementation.rustName}(${argument},${collation});`,
+        destination.let(
+          argument,
+          invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
         )
+        destination.let(
+          collation,
+          !collatable
+            ? invoke('make_bool_value', bool(false))
+            : call.collationAbsent === true
+              ? invoke('bool_null')
+              : resolved
+                ? invoke('make_bool_value', bool(true))
+                : invoke('bool_unresolved', int(1)),
+        )
+        destination.let(result, invoke(implementation.rustName, argument, collation))
         callables.add(implementation.rustName)
         return { name: result, type: call.type }
       }
@@ -3531,29 +3848,46 @@ export function emitCheckRustEvaluator(
             'JSON record population requires its captured composite input plan',
           )
         if (folded) return folded
-        const bindPopulate = (source: string): string => {
+        const bindPopulate = (source: Value): string => {
           const name = fresh('json_populate')
-          destination.push(`let ${name} = ${source};`)
+          destination.let(name, source)
           return name
         }
         const utf8 = executionContext.serverEncoding === 'UTF8',
           carrier = bindPopulate(
-            `${implementation.name === 'json_populate_record' ? 'jsonb_input_from_json' : 'jsonb_input_from_jsonb'}(${ownedOperand(operands[1]!)})`,
+            invoke(
+              implementation.name === 'json_populate_record'
+                ? 'jsonb_input_from_json'
+                : 'jsonb_input_from_jsonb',
+              ownedOperand(operands[1]!),
+            ),
           )
         let state = bindPopulate(
-          `prepare_json_populate(${ownedOperand(operands[0]!)},${carrier},${rustStringLiteral(profile.identity)},${definition.fields.length},${utf8})`,
+          invoke(
+            'prepare_json_populate',
+            ownedOperand(operands[0]!),
+            carrier,
+            str(profile.identity),
+            int(definition.fields.length),
+            bool(utf8),
+          ),
         )
         if (operands[2]) {
           const safe =
             node.kind === 'call' && !rustExpressionCanFail(node.operands[2], executionContext)
-          state = bindPopulate(`json_populate_guard(${state},${ownedOperand(operands[2])},${safe})`)
+          state = bindPopulate(
+            invoke('json_populate_guard', state, ownedOperand(operands[2]), bool(safe)),
+          )
         }
         state = renderJsonPopulateFields(state, profile, conversion, destination, used)
         if (rootConversion?.kind === 'domain-cast')
           state = renderJsonPopulateDomain(state, rootConversion, destination, used)
         callables.add(implementation.rustName)
-        const finished = bindPopulate(`make_json_populate_plan(${state})`)
-        return { name: bindPopulate(`${implementation.rustName}(${finished})`), type: call.type }
+        const finished = bindPopulate(invoke('make_json_populate_plan', state))
+        return {
+          name: bindPopulate(invoke(implementation.rustName, finished)),
+          type: call.type,
+        }
       }
       if (isNullableQuote(implementation) || isGenericLiteralQuote(implementation)) {
         if (
@@ -3567,7 +3901,7 @@ export function emitCheckRustEvaluator(
           )
         if (folded) return folded
         const name = fresh('nullable_quote')
-        destination.push(`let ${name} = ${implementation.rustName}(${ownedOperand(operands[0]!)});`)
+        destination.let(name, invoke(implementation.rustName, ownedOperand(operands[0]!)))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -3582,44 +3916,40 @@ export function emitCheckRustEvaluator(
         )
           throw new UnsupportedCheckRustExpression('Invalid formatting call')
         if (folded) return folded
-        const bind = (value: string): string => {
+        const bind = (value: Value): string => {
           const name = fresh('format_value')
-          destination.push(`let ${name} = ${value};`)
+          destination.let(name, value)
           return name
         }
-        let guard = bind('make_bool_value(true)')
+        let guard = bind(invoke('make_bool_value', bool(true)))
         const nullness = operands.map((operand) => {
           const state = bind(
-            `${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)})`,
+            invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
           )
-          guard = bind(`concat_argument_guard(${guard}, ${state})`)
+          guard = bind(invoke('concat_argument_guard', guard, state))
           return state
         })
         const payload = call.variadic
-            ? bind(`prepare_array_output(${ownedOperand(operands[1]!)})`)
+            ? bind(invoke('prepare_array_output', ownedOperand(operands[1]!)))
             : null,
           count = bind(
-            payload ? `format_array_count(&${payload})` : `make_int4_value(${operands.length - 1})`,
+            payload
+              ? invoke('format_array_count', borrow(payload))
+              : invoke('make_int4_value', int(operands.length - 1)),
           ),
-          initial = bind(`format_begin(${ownedOperand(operands[0]!)}, ${count}, ${guard})`),
+          initial = bind(invoke('format_begin', ownedOperand(operands[0]!), count, guard)),
           state = fresh('format_state'),
-          quoteAll =
+          quoteAll = int(
             executionContext.quoteAllIdentifiers === undefined
               ? -1
               : executionContext.quoteAllIdentifiers
                 ? 1
-                : 0
-        destination.push(
-          `let mut ${state}: TextFormatState = ${initial};`,
-          `while format_continues(&${state}) {`,
-          `    ${state} = format_next(${state});`,
-        )
-        const supply = (cell: string, type: string, bitmap: string, lines: string[]) => {
-          lines.push(
-            `${state} = format_before_argument(${state}, ${bitmap}, ${quoteAll});`,
-            `if format_should_render(&${state}) {`,
+                : 0,
           )
-          const inner: string[] = []
+        destination.declare(state, 'TextFormatState', initial)
+        const supply = (cell: string, type: string, bitmap: string, lines: Block) => {
+          lines.assign(state, invoke('format_before_argument', state, bitmap, quoteAll))
+          const inner = block()
           const family = arrayElementFamily(type)
           let hint =
             ((family === 19 ||
@@ -3638,61 +3968,74 @@ export function emitCheckRustEvaluator(
           while (base.startsWith('array:')) base = arrayElementBaseType(base.slice(6))
           const definition =
             call.inputEnums?.find((item) => enumType(item) === base) ?? binaryEnums.get(base)
-          let conversion: string
+          const start = inner.mark()
+          let conversion: Value
           try {
             conversion = renderTypedOutput(cell, type, inner, definition)
           } catch (error) {
             if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-            inner.length = 0
-            conversion = `${error.context ? 'array_contextual_output' : 'array_unsupported_output'}(${cell})`
+            inner.rollback(start)
+            conversion = invoke(
+              error.context ? 'array_contextual_output' : 'array_unsupported_output',
+              cell,
+            )
             hint = 0
           }
           const original = hint ? fresh('format_original') : null
-          if (original) inner.unshift(`let ${original} = ${cell}.clone();`)
+          if (original) inner.prepend(blockOf((copy) => copy.let(original, cloned(cell))))
           const rendered = fresh('format_rendered')
-          inner.push(
-            `let ${rendered} = ${conversion};`,
+          inner.let(rendered, conversion)
+          inner.assign(
+            state,
             original
               ? hint === 5
-                ? `${state} = format_accept_timezone(${state}, ${rendered}, ${original}, ${quoteAll}, ${rustStringLiteral(executionContext.timeZone!)});`
-                : `${state} = format_accept_typed(${state}, ${rendered}, ${original}, ${hint}, ${quoteAll});`
-              : `${state} = format_accept(${state}, ${rendered}, ${quoteAll});`,
+                ? invoke(
+                    'format_accept_timezone',
+                    state,
+                    rendered,
+                    original,
+                    quoteAll,
+                    str(executionContext.timeZone!),
+                  )
+                : invoke('format_accept_typed', state, rendered, original, int(hint), quoteAll)
+              : invoke('format_accept', state, rendered, quoteAll),
           )
-          lines.push(...indent(inner), '}')
+          lines.when(invoke('format_should_render', borrow(state)), inner)
         }
-        if (payload) {
-          const index = fresh('format_index'),
-            cell = fresh('format_element'),
-            bitmap = fresh('format_nullness'),
-            inner = [
-              `let ${index} = format_argument_index(&${state});`,
-              `let ${cell} = array_output_element_at(&${payload}, ${index});`,
-              `let ${bitmap} = concat_array_element_nullness(&${payload}, ${cell}.clone());`,
-            ]
-          supply(cell, arrayLikeElementType(operands[1]!.type)!, bitmap, inner)
-          destination.push(
-            `    if format_needs_argument(&${state}) {`,
-            ...indent(indent(inner)),
-            '    }',
-          )
-        } else {
-          for (const [index, operand] of operands.entries()) {
-            if (!index) continue
-            const cell = fresh('format_element'),
-              inner = [
-                `let ${cell} = array_element_from_${rustValuePrefix(rustType(operand.type))}(${ownedOperand(operand)});`,
-              ]
-            supply(cell, operand.type, nullness[index]!, inner)
-            destination.push(
-              `    if format_requests(&${state}, ${index}) {`,
-              ...indent(indent(inner)),
-              '    }',
+        destination.loop(invoke('format_continues', borrow(state)), (body) => {
+          body.assign(state, invoke('format_next', state))
+          if (payload) {
+            const index = fresh('format_index'),
+              cell = fresh('format_element'),
+              bitmap = fresh('format_nullness'),
+              inner = block()
+            inner.let(index, invoke('format_argument_index', borrow(state)))
+            inner.let(cell, invoke('array_output_element_at', borrow(payload), index))
+            inner.let(
+              bitmap,
+              invoke('concat_array_element_nullness', borrow(payload), cloned(cell)),
             )
+            supply(cell, arrayLikeElementType(operands[1]!.type)!, bitmap, inner)
+            body.when(invoke('format_needs_argument', borrow(state)), inner)
+          } else {
+            for (const [index, operand] of operands.entries()) {
+              if (!index) continue
+              const cell = fresh('format_element'),
+                inner = block()
+              inner.let(
+                cell,
+                invoke(
+                  `array_element_from_${rustValuePrefix(rustType(operand.type))}`,
+                  ownedOperand(operand),
+                ),
+              )
+              supply(cell, operand.type, nullness[index]!, inner)
+              body.when(invoke('format_requests', borrow(state), int(index)), inner)
+            }
           }
-        }
-        destination.push('}')
-        const input = bind(`make_format_input(${state})`),
-          name = bind(`${implementation.rustName}(${input})`)
+        })
+        const input = bind(invoke('make_format_input', state)),
+          name = bind(invoke(implementation.rustName, input))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -3708,77 +4051,80 @@ export function emitCheckRustEvaluator(
         )
           throw new UnsupportedCheckRustExpression('Invalid concatenation call')
         if (folded) return folded
-        const bind = (value: string, label = 'concat_value'): string => {
+        const bind = (value: Value, label = 'concat_value'): string => {
           const name = fresh(label)
-          destination.push(`let ${name} = ${value};`)
+          destination.let(name, value)
           return name
         }
-        let guard = bind('make_bool_value(true)')
+        let guard = bind(invoke('make_bool_value', bool(true)))
         const nullness = operands.map((operand) => {
           const state = bind(
-            `${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)})`,
+            invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
           )
-          guard = bind(`concat_argument_guard(${guard}, ${state})`)
+          guard = bind(invoke('concat_argument_guard', guard, state))
           return state
         })
-        const separator = bind(fixed ? ownedOperand(operands[0]!) : 'make_text_value("")'),
+        const separator = bind(
+            fixed ? ownedOperand(operands[0]!) : invoke('make_text_value', str('')),
+          ),
           state = fresh('concat_state'),
-          initial = bind(`concat_begin(${separator}, ${guard})`)
-        destination.push(`let mut ${state}: TextConcatState = ${initial};`)
-        const append = (cell: string, type: string, nullness: string, lines: string[]) => {
-          lines.push(
-            `${state} = concat_before_argument(${state}, ${nullness}, ${!call.variadic});`,
-            `if concat_should_render(&${state}) {`,
+          initial = bind(invoke('concat_begin', separator, guard))
+        destination.declare(state, 'TextConcatState', initial)
+        const append = (cell: string, type: string, nullness: string, lines: Block) => {
+          lines.assign(
+            state,
+            invoke('concat_before_argument', state, nullness, bool(!call.variadic)),
           )
-          const rendered: string[] = []
+          const rendered = block()
           let base = arrayElementBaseType(type)
           while (base.startsWith('array:')) base = arrayElementBaseType(base.slice(6))
           const definition =
             call.inputEnums?.find((item) => enumType(item) === base) ?? binaryEnums.get(base)
-          let conversion: string
+          const start = rendered.mark()
+          let conversion: Value
           try {
             conversion = renderTypedOutput(cell, type, rendered, definition)
           } catch (error) {
             if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-            rendered.length = 0
-            conversion = `${error.context ? 'array_contextual_output' : 'array_unsupported_output'}(${cell})`
+            rendered.rollback(start)
+            conversion = invoke(
+              error.context ? 'array_contextual_output' : 'array_unsupported_output',
+              cell,
+            )
           }
           const output = fresh('concat_rendered')
-          rendered.push(
-            `let ${output} = ${conversion};`,
-            `${state} = concat_after_argument(${state}, ${output});`,
-          )
-          lines.push(...indent(rendered), '}')
+          rendered.let(output, conversion)
+          rendered.assign(state, invoke('concat_after_argument', state, output))
+          lines.when(invoke('concat_should_render', borrow(state)), rendered)
         }
         if (call.variadic) {
           const operand = operands[fixed]!,
-            payload = bind(`prepare_array_output(${ownedOperand(operand)})`),
+            payload = bind(invoke('prepare_array_output', ownedOperand(operand))),
             index = fresh('concat_index'),
-            start = bind('make_int4_value(0)')
-          destination.push(
-            `${state} = concat_variadic_begin(${state}, ${nullness[fixed]});`,
-            `let mut ${index}: Int4Value = ${start};`,
-            `while array_output_has_element(&${payload}, ${index}) {`,
-          )
+            start = bind(invoke('make_int4_value', int(0)))
+          destination.assign(state, invoke('concat_variadic_begin', state, nullness[fixed]!))
+          destination.declare(index, 'Int4Value', start)
           const cell = fresh('concat_element'),
             bitmap = fresh('concat_nullness'),
-            inner = [
-              `let ${cell} = array_output_element_at(&${payload}, ${index});`,
-              `let ${bitmap} = concat_array_element_nullness(&${payload}, ${cell}.clone());`,
-            ]
+            inner = block()
+          inner.let(cell, invoke('array_output_element_at', borrow(payload), index))
+          inner.let(bitmap, invoke('concat_array_element_nullness', borrow(payload), cloned(cell)))
           append(cell, arrayLikeElementType(operand.type)!, bitmap, inner)
-          inner.push(`${index} = array_text_next_index(${index});`)
-          destination.push(...indent(inner), '}')
+          inner.assign(index, invoke('array_text_next_index', index))
+          destination.loop(invoke('array_output_has_element', borrow(payload), index), inner)
         } else {
           for (const [index, operand] of operands.entries()) {
             if (index < fixed) continue
             const cell = bind(
-              `array_element_from_${rustValuePrefix(rustType(operand.type))}(${ownedOperand(operand)})`,
+              invoke(
+                `array_element_from_${rustValuePrefix(rustType(operand.type))}`,
+                ownedOperand(operand),
+              ),
             )
             append(cell, operand.type, nullness[index]!, destination)
           }
         }
-        const name = bind(`${implementation.rustName}(${state})`)
+        const name = bind(invoke(implementation.rustName, state))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -3790,22 +4136,22 @@ export function emitCheckRustEvaluator(
         if (variadic && (operands.length !== 1 || !isArrayLikeType(operands[0]!.type)))
           throw new UnsupportedCheckRustExpression('Null counting requires one VARIADIC array')
         if (folded) return folded
-        const bindArgument = (source: string): string => {
+        const bindArgument = (source: Value): string => {
           const name = fresh('null_count_arguments')
-          destination.push(`let ${name} = ${source};`)
+          destination.let(name, source)
           return name
         }
         let arguments_ = variadic
-          ? bindArgument(`null_count_array_arguments(${ownedOperand(operands[0]!)})`)
-          : bindArgument('make_null_count_arguments()')
+          ? bindArgument(invoke('null_count_array_arguments', ownedOperand(operands[0]!)))
+          : bindArgument(invoke('make_null_count_arguments'))
         if (!variadic)
           for (const operand of operands) {
             const nullness = bindArgument(
-              `${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)})`,
+              invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
             )
-            arguments_ = bindArgument(`append_null_count_argument(${arguments_}, ${nullness})`)
+            arguments_ = bindArgument(invoke('append_null_count_argument', arguments_, nullness))
           }
-        const name = bindArgument(`${implementation.rustName}(${arguments_})`)
+        const name = bindArgument(invoke(implementation.rustName, arguments_))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -4090,20 +4436,20 @@ export function emitCheckRustEvaluator(
         )
           throw new UnsupportedCheckRustExpression('Enum support requires captured label order')
         const safeArguments = operands.map((_, index) =>
-          String(
+          bool(
             node.kind === 'call' &&
               node.call === call &&
               !rustExpressionCanFail(node.operands[index], executionContext),
           ),
         )
         const args = [
-          ...operands.map(ownedOperand),
-          String(definition.values.length),
-          ...(implementation.name === 'enum_range' ? [rustStringLiteral(enumIdentity)] : []),
+          ...operands.map((operand) => ownedOperand(operand)),
+          int(definition.values.length),
+          ...(implementation.name === 'enum_range' ? [str(enumIdentity)] : []),
           ...safeArguments,
         ]
         const name = fresh('enum_support')
-        destination.push(`let ${name} = ${implementation.rustName}(${args.join(', ')});`)
+        destination.let(name, invoke(implementation.rustName, ...args))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -4176,20 +4522,26 @@ export function emitCheckRustEvaluator(
         ((call.collationConflict && raisesOnCollationConflict(call.signature)) ||
           (call.collationNondeterministic && raisesOnNondeterministicCollation(call.signature)))
       ) {
-        let state = bind('collation_conflict_start()')
+        let state = bindValue(invoke('collation_conflict_start'))
         for (const operand of operands) {
-          const nullness = bind(
-            `${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)})`,
+          const nullness = bindValue(
+            invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
           )
-          state = bind(`collation_conflict_argument(${state}, ${nullness})`)
+          state = bindValue(invoke('collation_conflict_argument', state, nullness))
         }
-        const finished = bind(
-          `${call.collationConflict ? 'collation_conflict_finish' : 'nondeterministic_collation_finish'}(${state})`,
+        const finished = bindValue(
+          invoke(
+            call.collationConflict
+              ? 'collation_conflict_finish'
+              : 'nondeterministic_collation_finish',
+            state,
+          ),
         )
         const prefix = rustValuePrefix(rustType(call.type))
         const name = fresh('collation_conflict')
-        destination.push(
-          `let ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${finished});`,
+        destination.let(
+          name,
+          invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, finished),
         )
         return { name, type: call.type }
       }
@@ -4200,20 +4552,22 @@ export function emitCheckRustEvaluator(
         !supportsTextCallableCollation(call.signature, textCollation)
       ) {
         const guard = fresh('ordering_context')
-        destination.push(`let mut ${guard}: CheckOutcome = check_unknown();`)
+        destination.declare(guard, 'CheckOutcome', invoke('check_unknown'))
         for (const operand of operands) {
           const nullness = fresh('ordering_argument_null')
           const state = fresh('ordering_argument_state')
-          destination.push(
-            `let ${nullness} = ${rustValuePrefix(rustType(operand.type))}_is_null(${ownedOperand(operand)});`,
-            `let ${state} = check_from_bool(${nullness});`,
-            `${guard} = constant_finish(${guard}, ${state});`,
+          destination.let(
+            nullness,
+            invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
           )
+          destination.let(state, invoke('check_from_bool', nullness))
+          destination.assign(guard, invoke('constant_finish', guard, state))
         }
         const name = fresh('ordering_unknown')
         const prefix = rustValuePrefix(rustType(call.type))
-        destination.push(
-          `let ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${guard});`,
+        destination.let(
+          name,
+          invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, guard),
         )
         return { name, type: call.type }
       }
@@ -4221,27 +4575,34 @@ export function emitCheckRustEvaluator(
         const cell = fresh('range_bound')
         const name = fresh('range_value')
         callables.add(implementation.rustName)
-        destination.push(
-          `let ${cell} = ${implementation.rustName}(${operands.map(ownedOperand).join(', ')});`,
-          `let ${name} = array_element_to_${rustValuePrefix(rustType(call.type))}(${cell});`,
+        destination.let(
+          cell,
+          invoke(implementation.rustName, ...operands.map((operand) => ownedOperand(operand))),
+        )
+        destination.let(
+          name,
+          invoke(`array_element_to_${rustValuePrefix(rustType(call.type))}`, cell),
         )
         return { name, type: call.type }
       }
       if (rangeSubtype && implementation.args.includes('pg_catalog.anyelement')) {
         const args = operands.map((operand, index) =>
           implementation.args[index] === 'pg_catalog.anyelement'
-            ? bind(
-                `array_element_from_${rustValuePrefix(rustType(operand.type))}(${ownedOperand(operand)})`,
+            ? bindValue(
+                invoke(
+                  `array_element_from_${rustValuePrefix(rustType(operand.type))}`,
+                  ownedOperand(operand),
+                ),
               )
             : ownedOperand(operand),
         )
         callables.add(implementation.rustName)
-        return { name: bind(`${implementation.rustName}(${args.join(', ')})`), type: call.type }
+        return { name: bindValue(invoke(implementation.rustName, ...args)), type: call.type }
       }
       if (arrayBinarySend || recordBinarySend) {
-        const bindBinary = (value: string, lines = destination): string => {
+        const bindBinary = (value: Value, lines = destination): string => {
           const name = fresh('container_binary_value')
-          lines.push(`let ${name}=${value};`)
+          lines.let(name, value)
           return name
         }
         const sendSignature = (type: string): string | null | undefined => {
@@ -4271,13 +4632,16 @@ export function emitCheckRustEvaluator(
         const sendChild = (
           cell: string,
           type: string | null,
-          lines: string[],
+          lines: Block,
           selected?: string | null,
           definition?: EnumDefinition,
           named?: BinaryTypes,
         ): string => {
           if (!type)
-            return bindBinary(`container_binary_missing(${cell}.clone(),false,true)`, lines)
+            return bindBinary(
+              invoke('container_binary_missing', cloned(cell), bool(false), bool(true)),
+              lines,
+            )
           type = arrayElementBaseType(type)
           const signature = selected === undefined ? sendSignature(type) : selected
           const metadata = signature
@@ -4293,13 +4657,18 @@ export function emitCheckRustEvaluator(
             metadata.args.length !== 1
           )
             return bindBinary(
-              `container_binary_missing(${cell}.clone(),${signature === null},false)`,
+              invoke(
+                'container_binary_missing',
+                cloned(cell),
+                bool(signature === null),
+                bool(false),
+              ),
               lines,
             )
           const prefix = rustValuePrefix(rustType(type))
           // The element is read only once its send support is known: a binding the missing
           // branches leave unread does not compile in Go.
-          const scalar = () => bindBinary(`array_element_to_${prefix}(${cell}.clone())`, lines)
+          const scalar = () => bindBinary(invoke(`array_element_to_${prefix}`, cloned(cell)), lines)
           if (
             type.startsWith('enum:') &&
             metadata.name === 'enum_send' &&
@@ -4307,9 +4676,17 @@ export function emitCheckRustEvaluator(
           ) {
             const labels = definition ?? binaryEnums.get(type)
             if (!labels)
-              return bindBinary(`container_binary_missing(${cell}.clone(),false,true)`, lines)
+              return bindBinary(
+                invoke('container_binary_missing', cloned(cell), bool(false), bool(true)),
+                lines,
+              )
             const text = bindBinary(
-              `enum_to_text(${scalar()},${rustStringLiteral(labels.values.join('\0'))},${labels.values.length})`,
+              invoke(
+                'enum_to_text',
+                scalar(),
+                str(labels.values.join('\0')),
+                int(labels.values.length),
+              ),
               lines,
             )
             const result = emitCallInner(
@@ -4322,12 +4699,15 @@ export function emitCheckRustEvaluator(
               lines,
             )
             return bindBinary(
-              `container_binary_cell(${cell}.clone(),${ownedOperand(result)})`,
+              invoke('container_binary_cell', cloned(cell), ownedOperand(result)),
               lines,
             )
           }
           if (!checkRustCallableNames().has(metadata.rustName))
-            return bindBinary(`container_binary_missing(${cell}.clone(),false,false)`, lines)
+            return bindBinary(
+              invoke('container_binary_missing', cloned(cell), bool(false), bool(false)),
+              lines,
+            )
           const parameter = metadata.args[0]!
           const generic = [
             type,
@@ -4338,7 +4718,10 @@ export function emitCheckRustEvaluator(
           ].includes(parameter)
           const shared = !generic && rustType(type) === rustType(parameter)
           if (!generic && !shared && builtinCast(type, parameter)?.method !== 'b')
-            return bindBinary(`container_binary_missing(${cell}.clone(),false,false)`, lines)
+            return bindBinary(
+              invoke('container_binary_missing', cloned(cell), bool(false), bool(false)),
+              lines,
+            )
           let argument = { name: scalar(), type }
           if (!generic)
             argument = shared
@@ -4354,7 +4737,10 @@ export function emitCheckRustEvaluator(
             [argument],
             lines,
           )
-          return bindBinary(`container_binary_cell(${cell}.clone(),${ownedOperand(result)})`, lines)
+          return bindBinary(
+            invoke('container_binary_cell', cloned(cell), ownedOperand(result)),
+            lines,
+          )
         }
         const operand = operands[0]!
         let result: string
@@ -4365,18 +4751,21 @@ export function emitCheckRustEvaluator(
             )
           const elementType = operand.type.slice(6),
             signature = sendSignature(elementType)
-          const payload = bindBinary(`prepare_array_output(${ownedOperand(operand)})`)
+          const payload = bindBinary(invoke('prepare_array_output', ownedOperand(operand)))
           const initial = bindBinary(
-            `array_binary_header(&${payload},${signature === null ? 0 : signature === undefined ? -1 : 1},${binaryTypes?.element?.oid ?? -1}i64)`,
+            invoke(
+              'array_binary_header',
+              borrow(payload),
+              int(signature === null ? 0 : signature === undefined ? -1 : 1),
+              int(binaryTypes?.element?.oid ?? -1, 'i64'),
+            ),
           )
           const index = fresh('array_binary_index')
           result = fresh('array_binary_result')
-          destination.push(
-            `let mut ${result}:ByteaValue=${initial};`,
-            `let mut ${index}:Int4Value=make_int4_value(0);`,
-          )
-          const body: string[] = []
-          const cell = bindBinary(`array_output_element_at(&${payload},${index})`, body)
+          destination.declare(result, 'ByteaValue', initial)
+          destination.declare(index, 'Int4Value', invoke('make_int4_value', int(0)))
+          const body = block()
+          const cell = bindBinary(invoke('array_output_element_at', borrow(payload), index), body)
           const bytes = sendChild(
             cell,
             elementType,
@@ -4385,19 +4774,16 @@ export function emitCheckRustEvaluator(
             undefined,
             binaryTypes?.element,
           )
-          body.push(
-            `${result}=container_binary_frame(${result},${bytes},-2i64);`,
-            `${index}=array_text_next_index(${index});`,
-          )
-          destination.push(
-            `while array_binary_has_element(&${payload},${index},${result}.clone()) {`,
-            ...indent(body),
-            '}',
+          body.assign(result, invoke('container_binary_frame', result, bytes, int(-2, 'i64')))
+          body.assign(index, invoke('array_text_next_index', index))
+          destination.loop(
+            invoke('array_binary_has_element', borrow(payload), index, cloned(result)),
+            body,
           )
         } else {
-          const initial = bindBinary(`record_binary_initial(${ownedOperand(operand)})`)
+          const initial = bindBinary(invoke('record_binary_initial', ownedOperand(operand)))
           result = fresh('record_binary_result')
-          destination.push(`let mut ${result}:ByteaValue=${initial};`)
+          destination.declare(result, 'ByteaValue', initial)
           const layouts = recordComparisonLayouts(operand.type)
           if (!layouts)
             throw new UnsupportedCheckRustExpression(
@@ -4411,18 +4797,18 @@ export function emitCheckRustEvaluator(
                   name: node.name,
                   values: node.enumLabels,
                 })
-            const lines: string[] = [],
-              start = bindBinary(`record_binary_count(${layout.fields.length})`, lines),
+            const lines = block(),
+              start = bindBinary(invoke('record_binary_count', int(layout.fields.length)), lines),
               current = fresh('record_binary_fields')
-            lines.push(`let mut ${current}:ByteaValue=${start};`)
+            lines.declare(current, 'ByteaValue', start)
             const fields = layout.profile?.graph.definitions.find(
               (node) => node.identity === layout.profile!.identity,
             )?.fields
             for (const [index, field] of layout.fields.entries()) {
-              const body: string[] = []
-              const position = bindBinary(`make_int4_value(${index})`, body)
+              const body = block()
+              const position = bindBinary(invoke('make_int4_value', int(index)), body)
               const cell = bindBinary(
-                `composite_field_at(${ownedOperand(operand)},${position})`,
+                invoke('composite_field_at', ownedOperand(operand), position),
                 body,
               )
               const physical =
@@ -4439,33 +4825,34 @@ export function emitCheckRustEvaluator(
                   : undefined
               const named = binaryTypes?.fields?.[index]
               const bytes = sendChild(cell, field.type, body, physical?.send, definition, named)
-              body.push(
-                `${current}=container_binary_frame(${current},${bytes},${named?.oid ?? -1}i64);`,
+              body.assign(
+                current,
+                invoke('container_binary_frame', current, bytes, int(named?.oid ?? -1, 'i64')),
               )
-              lines.push(
-                `if container_binary_continues(${current}.clone()) {`,
-                ...indent(body),
-                '}',
-              )
+              lines.when(invoke('container_binary_continues', cloned(current)), body)
             }
-            lines.push(`${result}=${current};`)
-            destination.push(
-              `if composite_output_matches(${ownedOperand(operand)},${rustStringLiteral(layout.identity)},${layout.fields.length}) {`,
-              ...indent(lines),
-              '}',
+            lines.assign(result, current)
+            destination.when(
+              invoke(
+                'composite_output_matches',
+                ownedOperand(operand),
+                str(layout.identity),
+                int(layout.fields.length),
+              ),
+              lines,
             )
           }
         }
         callables.add(implementation.rustName)
         return {
-          name: bindBinary(`${implementation.rustName}(${ownedOperand(operand)},${result})`),
+          name: bindBinary(invoke(implementation.rustName, ownedOperand(operand), result)),
           type: call.type,
         }
       }
       if (multirangeBinarySend || isMultirangeHash(implementation)) {
-        const bindMultirange = (expression: string): string => {
+        const bindMultirange = (expression: Value): string => {
           const name = fresh('multirange_binary_value')
-          destination.push(`let ${name} = ${expression};`)
+          destination.let(name, expression)
           return name
         }
         if (!multirangeProfile || !rangeSubtype)
@@ -4480,12 +4867,12 @@ export function emitCheckRustEvaluator(
           )
         const width = extended ? '64' : '32'
         if (!multirangeBinarySend && !hashSupport.available) {
-          const state = bindMultirange(`multirange_is_null(${ownedOperand(operands[0]!)})`)
+          const state = bindMultirange(invoke('multirange_is_null', ownedOperand(operands[0]!)))
           const seed = extended
             ? ownedOperand(operands[1]!)
-            : bindMultirange('make_int8_value(0i64)')
+            : bindMultirange(invoke('make_int8_value', int(0, 'i64')))
           return {
-            name: bindMultirange(`range_hash_missing${width}(${state},${seed})`),
+            name: bindMultirange(invoke(`range_hash_missing${width}`, state, seed)),
             type: call.type,
           }
         }
@@ -4528,27 +4915,28 @@ export function emitCheckRustEvaluator(
         const input = operands[0]!
         const seed = extended ? operands[1]!.name : fresh('multirange_binary_seed')
         if (!extended && !multirangeBinarySend)
-          destination.push(`let ${seed} = make_int8_value(0i64);`)
-        const state = bindMultirange(`multirange_is_null(${ownedOperand(input)})`)
-        const payload = bindMultirange(`multirange_binary_payload(${ownedOperand(input)})`)
-        const count = bindMultirange(`multirange_binary_count(&${payload})`)
+          destination.let(seed, invoke('make_int8_value', int(0, 'i64')))
+        const state = bindMultirange(invoke('multirange_is_null', ownedOperand(input)))
+        const payload = bindMultirange(invoke('multirange_binary_payload', ownedOperand(input)))
+        const count = bindMultirange(invoke('multirange_binary_count', borrow(payload)))
         const initial = bindMultirange(
           multirangeBinarySend
-            ? `multirange_binary_initial_send(${state}, ${count})`
-            : `multirange_binary_initial${width}(${state}, ${count}, ${seed})`,
+            ? invoke('multirange_binary_initial_send', state, count)
+            : invoke(`multirange_binary_initial${width}`, state, count, seed),
         )
         const index = fresh('multirange_binary_index')
-        const start = bindMultirange('make_int4_value(0)')
+        const start = bindMultirange(invoke('make_int4_value', int(0)))
         const results = orders.map(() => fresh('multirange_binary_result'))
-        destination.push(
-          `let mut ${index}: Int4Value = ${start};`,
-          ...results.map(
-            (result) =>
-              `let mut ${result}: ${rustType(call.type)} = ${initial}${multirangeBinarySend ? '.clone()' : ''};`,
-          ),
-        )
+        destination.declare(index, 'Int4Value', start)
+        for (const result of results)
+          destination.declare(
+            result,
+            rustType(call.type),
+            multirangeBinarySend ? cloned(initial) : initial,
+          )
         const member = fresh('multirange_binary_member')
-        const body = [`let ${member} = multirange_binary_member(&${payload}, ${index});`]
+        const body = block()
+        body.let(member, invoke('multirange_binary_member', borrow(payload), index))
         for (const [position, order] of orders.entries()) {
           const result = emitCallInner(
             { kind: 'function', signature: memberSignature, type: call.type },
@@ -4562,26 +4950,34 @@ export function emitCheckRustEvaluator(
             undefined,
             multirangeProfile,
           )
-          body.push(
-            `${results[position]} = ${multirangeBinarySend ? 'multirange_binary_append' : 'array_hash_step' + width}(${results[position]}, ${ownedOperand(result)});`,
+          body.assign(
+            results[position]!,
+            invoke(
+              multirangeBinarySend ? 'multirange_binary_append' : 'array_hash_step' + width,
+              results[position]!,
+              ownedOperand(result),
+            ),
           )
         }
-        body.push(`${index} = array_text_next_index(${index});`)
+        body.assign(index, invoke('array_text_next_index', index))
         const first = results[0]!
         const condition = multirangeBinarySend
-          ? `multirange_binary_continues_send(${count}, ${index}, ${first}.clone())`
-          : `multirange_binary_continues${width}(${count}, ${index}, ${first}, ${results[1] ?? first})`
-        destination.push(`while ${condition} {`, ...indent(body), '}')
+          ? invoke('multirange_binary_continues_send', count, index, cloned(first))
+          : invoke(`multirange_binary_continues${width}`, count, index, first, results[1] ?? first)
+        destination.loop(condition, body)
         const finished = multirangeBinarySend
           ? first
-          : bindMultirange(`array_hash_finish${width}(${first}, ${results[1] ?? first})`)
+          : bindMultirange(invoke(`array_hash_finish${width}`, first, results[1] ?? first))
         callables.add(implementation.rustName)
-        return { name: bindMultirange(`${implementation.rustName}(${finished})`), type: call.type }
+        return {
+          name: bindMultirange(invoke(implementation.rustName, finished)),
+          type: call.type,
+        }
       }
       if (rangeBinarySend || isRangeHash(implementation)) {
-        const bindRange = (expression: string): string => {
+        const bindRange = (expression: Value): string => {
           const name = fresh('range_binary_value')
-          destination.push(`let ${name} = ${expression};`)
+          destination.let(name, expression)
           return name
         }
         const input = operands[0]!
@@ -4603,10 +4999,12 @@ export function emitCheckRustEvaluator(
             ? range.subtypeHashExtended
             : range.subtypeHash
         if (!rangeBinarySend && !hashSupport.available) {
-          const state = bindRange(`range_is_null(${ownedOperand(input)})`)
-          const seed = extended ? ownedOperand(operands[1]!) : bindRange('make_int8_value(0i64)')
+          const state = bindRange(invoke('range_is_null', ownedOperand(input)))
+          const seed = extended
+            ? ownedOperand(operands[1]!)
+            : bindRange(invoke('make_int8_value', int(0, 'i64')))
           return {
-            name: bindRange(`range_hash_missing${extended ? '64' : '32'}(${state},${seed})`),
+            name: bindRange(invoke(`range_hash_missing${extended ? '64' : '32'}`, state, seed)),
             type: call.type,
           }
         }
@@ -4690,9 +5088,11 @@ export function emitCheckRustEvaluator(
           ) &&
           range.collationDeterministic !== true
         const bounds = (deferredTextHash ? [] : [false, true]).map((upper) => {
-          const cell = bindRange(`range_bound(${ownedOperand(input)}, ${upper})`)
+          const cell = bindRange(invoke('range_bound', ownedOperand(input), bool(upper)))
           const bound = {
-            name: bindRange(`array_element_to_${rustValuePrefix(rustType(rangeSubtype))}(${cell})`),
+            name: bindRange(
+              invoke(`array_element_to_${rustValuePrefix(rustType(rangeSubtype))}`, cell),
+            ),
             type: rangeSubtype,
           }
           return scalar.args[0] === rangeSubtype ||
@@ -4711,7 +5111,11 @@ export function emitCheckRustEvaluator(
           const bytes = bounds.map((bound) => {
             if (enumSend) {
               const text = bindRange(
-                `enum_to_text(${ownedOperand(bound)}${rangeDefinitionArguments(range, executionContext, bind)})`,
+                invoke(
+                  'enum_to_text',
+                  ownedOperand(bound),
+                  ...rangeDefinitionArguments(range, executionContext, bindValue),
+                ),
               )
               return emitCallInner(
                 {
@@ -4736,13 +5140,17 @@ export function emitCheckRustEvaluator(
           callables.add(implementation.rustName)
           return {
             name: bindRange(
-              `${implementation.rustName}(${ownedOperand(input)}, ${bytes.map(ownedOperand).join(', ')})`,
+              invoke(
+                implementation.rustName,
+                ownedOperand(input),
+                ...bytes.map((operand) => ownedOperand(operand)),
+              ),
             ),
             type: call.type,
           }
         }
         const flags = {
-          name: bindRange(`range_hash_flags(${ownedOperand(input)})`),
+          name: bindRange(invoke('range_hash_flags', ownedOperand(input))),
           type: 'pg_catalog.int4' as const,
         }
         const flagSupport = builtinTypeComparison('pg_catalog.int4')!
@@ -4761,8 +5169,8 @@ export function emitCheckRustEvaluator(
               ? [1, 2]
               : [executionContext.nativeByteOrder === 'big' ? 2 : 1]
         const alternatives = orders.map((order) => {
-          const hashes = deferredTextHash
-            ? [false, true].map(() => bindRange(`${extended ? 'int8' : 'int4'}_unknown()`))
+          const hashes: OperandLike[] = deferredTextHash
+            ? [false, true].map(() => bindRange(invoke(`${extended ? 'int8' : 'int4'}_unknown`)))
             : bounds.map((bound) => {
                 if (arraySupport || nestedSupport || recordSupport) {
                   const result = emitCallInner(
@@ -4790,23 +5198,27 @@ export function emitCheckRustEvaluator(
                 const args = [
                   ownedOperand(bound),
                   ...(seed ? [ownedOperand(seed)] : []),
-                  ...(context ? [String(order)] : []),
-                  ...(context === 'text'
-                    ? [String(executionContext.serverEncoding === 'UTF8')]
-                    : []),
+                  ...(context ? [int(order)] : []),
+                  ...(context === 'text' ? [bool(executionContext.serverEncoding === 'UTF8')] : []),
                 ]
                 callables.add(scalar.rustName)
-                return bindRange(`${scalar.rustName}(${args.join(', ')})`)
+                return bindRange(invoke(scalar.rustName, ...args))
               })
           callables.add(implementation.rustName)
           return bindRange(
-            `${implementation.rustName}(${ownedOperand(input)}, ${seed ? ownedOperand(seed) + ', ' : ''}${ownedOperand(basis)}, ${hashes.join(', ')})`,
+            invoke(
+              implementation.rustName,
+              ownedOperand(input),
+              ...(seed ? [ownedOperand(seed)] : []),
+              ownedOperand(basis),
+              ...hashes,
+            ),
           )
         })
         const name =
           alternatives.length === 1
             ? alternatives[0]!
-            : bindRange(`array_hash_finish${extended ? '64' : '32'}(${alternatives.join(', ')})`)
+            : bindRange(invoke(`array_hash_finish${extended ? '64' : '32'}`, ...alternatives))
         return { name, type: call.type }
       }
       if (isArrayHash(implementation)) {
@@ -4907,33 +5319,58 @@ export function emitCheckRustEvaluator(
                       ? 1
                       : 0,
                 ]
-        const seed = extended ? ownedOperand(operands[1]!) : fresh('array_hash_seed')
-        if (!extended) destination.push(`let ${seed} = make_int8_value(0i64);`)
+        // An int8 seed is passed by value, so the extended seed operand is its binding.
+        const seed = extended ? operands[1]!.name : fresh('array_hash_seed')
+        if (!extended) destination.let(seed, invoke('make_int8_value', int(0, 'i64')))
         const payload = fresh('array_hash_plan'),
           initial = fresh('array_hash_basis'),
           index = fresh('array_hash_index'),
           start = fresh('array_hash_start')
         const results = orders.map(() => fresh('array_hash_result'))
-        destination.push(
+        destination.let(
+          payload,
           recordLeaf
-            ? `let ${payload} = prepare_record_array_hash(${ownedOperand(operands[0]!)}, ${seed}, ${anonymousRecordProfile(arrayElementBaseType(elementType)) ? (extended ? 0 : 1) : recordFieldHashSupport(elementType, extended).availability});`
-            : `let ${payload} = prepare_array_hash(${ownedOperand(operands[0]!)}, ${seed}, ${selected !== null && leafHash != null && !missingRangeHash});`,
-          `let ${initial} = ${extended ? 'array_hash_initial64' : 'array_comparison_initial'}(&${payload});`,
-          `let ${start} = make_int4_value(0);`,
-          `let mut ${index}: Int4Value = ${start};`,
-          ...results.map(
-            (result) => `let mut ${result}: ${extended ? 'Int8Value' : 'Int4Value'} = ${initial};`,
-          ),
+            ? invoke(
+                'prepare_record_array_hash',
+                ownedOperand(operands[0]!),
+                seed,
+                int(
+                  anonymousRecordProfile(arrayElementBaseType(elementType))
+                    ? extended
+                      ? 0
+                      : 1
+                    : recordFieldHashSupport(elementType, extended).availability,
+                ),
+              )
+            : invoke(
+                'prepare_array_hash',
+                ownedOperand(operands[0]!),
+                seed,
+                bool(selected !== null && leafHash != null && !missingRangeHash),
+              ),
         )
+        destination.let(
+          initial,
+          invoke(extended ? 'array_hash_initial64' : 'array_comparison_initial', borrow(payload)),
+        )
+        destination.let(start, invoke('make_int4_value', int(0)))
+        destination.declare(index, 'Int4Value', start)
+        for (const result of results)
+          destination.declare(result, extended ? 'Int8Value' : 'Int4Value', initial)
         const element = fresh('array_hash_element'),
           value = fresh('array_hash_scalar'),
           nullness = fresh('array_hash_nullness')
         const prefix = rustValuePrefix(rustType(elementType))
-        const body: string[] = [
-          `let ${element} = array_comparison_element_at(&${payload}, ${index}, false);`,
-          `let ${value} = array_element_to_${prefix}(${element});`,
-          `let ${nullness} = ${prefix}_is_null(${ownedOperand({ name: value, type: elementType })});`,
-        ]
+        const body = block()
+        body.let(
+          element,
+          invoke('array_comparison_element_at', borrow(payload), index, bool(false)),
+        )
+        body.let(value, invoke(`array_element_to_${prefix}`, element))
+        body.let(
+          nullness,
+          invoke(`${prefix}_is_null`, ownedOperand({ name: value, type: elementType })),
+        )
         const baseType = arrayElementBaseType(elementType)
         let argument = { name: value, type: baseType }
         if (
@@ -4958,10 +5395,12 @@ export function emitCheckRustEvaluator(
         }
         for (const [position, order] of orders.entries()) {
           const hash = fresh('array_element_hash')
-          body.push(
-            `let mut ${hash}: ${extended ? 'Int8Value' : 'Int4Value'} = array_hash_cell${width}(${nullness});`,
-            `if array_hash_requires_scalar${width}(${hash}) {`,
+          body.declare(
+            hash,
+            extended ? 'Int8Value' : 'Int4Value',
+            invoke(`array_hash_cell${width}`, nullness),
           )
+          const required = block()
           if (!deferred && scalar) {
             if (
               isArrayHash(scalar) ||
@@ -4969,7 +5408,6 @@ export function emitCheckRustEvaluator(
               isMultirangeHash(scalar) ||
               isRecordHash(scalar)
             ) {
-              const nested: string[] = []
               const result = emitCallInner(
                 {
                   kind: 'function',
@@ -4978,61 +5416,70 @@ export function emitCheckRustEvaluator(
                   collation: effectiveCollation,
                 },
                 [argument, ...(extended ? [{ name: seed, type: 'pg_catalog.int8' }] : [])],
-                nested,
+                required,
                 undefined,
                 order,
                 arrayHashPlan?.child ?? undefined,
                 arrayHashPlan?.range ?? undefined,
               )
-              body.push(...indent(nested), `    ${hash} = ${result.name};`)
+              required.assign(hash, result.name)
             } else {
-              const args = [ownedOperand(argument), ...(extended ? [seed] : [])]
-              if (hashContext) args.push(String(order))
+              const args: OperandLike[] = [ownedOperand(argument), ...(extended ? [seed] : [])]
+              if (hashContext) args.push(int(order))
               if (hashContext === 'text')
-                args.push(String(executionContext.serverEncoding === 'UTF8'))
-              body.push(`    ${hash} = ${scalar.rustName}(${args.join(', ')});`)
+                args.push(bool(executionContext.serverEncoding === 'UTF8'))
+              required.assign(hash, invoke(scalar.rustName, ...args))
               callables.add(scalar.rustName)
             }
           } else
-            body.push(
-              `    ${hash} = ${extended ? 'int8' : 'int4'}_unresolved(${(portableHash && contextHash) || (!!selected && !scalar) ? 1 : 2});`,
+            required.assign(
+              hash,
+              invoke(
+                `${extended ? 'int8' : 'int4'}_unresolved`,
+                int((portableHash && contextHash) || (!!selected && !scalar) ? 1 : 2),
+              ),
             )
-          body.push(
-            '};',
-            `${results[position]} = array_hash_step${width}(${results[position]}, ${hash});`,
+          body.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
+          body.assign(
+            results[position]!,
+            invoke(`array_hash_step${width}`, results[position]!, hash),
           )
         }
-        body.push(`${index} = array_text_next_index(${index});`)
+        body.assign(index, invoke('array_text_next_index', index))
         const first = results[0]!,
           second = results[1] ?? first
         const finished = fresh('array_hash_finished'),
           name = fresh('value')
-        destination.push(
-          `while array_hash_continues${width}(&${payload}, ${index}, ${first}, ${second}) {`,
-          ...indent(body),
-          '}',
-          `let ${finished} = array_hash_finish${width}(${first}, ${second});`,
-          `let ${name} = ${implementation.rustName}(${finished});`,
+        destination.loop(
+          invoke(`array_hash_continues${width}`, borrow(payload), index, first, second),
+          body,
         )
+        destination.let(finished, invoke(`array_hash_finish${width}`, first, second))
+        destination.let(name, invoke(implementation.rustName, finished))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
       if (arrayStringIO) {
         callables.add(implementation.rustName)
         const name = fresh('array_string_io')
-        const args = operands.map(ownedOperand)
+        const args: OperandLike[] = operands.map((operand) => ownedOperand(operand))
         if (implementation.name === 'string_to_array') {
           args.push(
-            String(call.kind !== 'cast' && ['C', 'deterministic'].includes(call.collation ?? '')),
-            String(executionContext.serverEncoding === 'UTF8'),
+            bool(call.kind !== 'cast' && ['C', 'deterministic'].includes(call.collation ?? '')),
+            bool(executionContext.serverEncoding === 'UTF8'),
           )
         } else {
           const elementType = operands[0]!.type.slice(6)
           const payload = fresh('array_string_output')
-          const marker = args[2] ?? fresh('array_null_marker')
-          if (!args[2]) destination.push(`let ${marker} = text_null();`)
-          destination.push(
-            `let ${payload} = prepare_array_string_output(${args[0]}, ${args[1]}, ${marker});`,
+          let marker = args[2]
+          if (!marker) {
+            const missing = fresh('array_null_marker')
+            destination.let(missing, invoke('text_null'))
+            marker = missing
+          }
+          destination.let(
+            payload,
+            invoke('prepare_array_string_output', args[0]!, args[1]!, marker),
           )
           const rendered = renderArrayOutput(
             payload,
@@ -5042,7 +5489,7 @@ export function emitCheckRustEvaluator(
           )
           args.splice(1, 0, rendered)
         }
-        destination.push(`let ${name} = ${implementation.rustName}(${args.join(', ')});`)
+        destination.let(name, invoke(implementation.rustName, ...args))
         return { name, type: call.type }
       }
       if (arrayFill) {
@@ -5059,16 +5506,17 @@ export function emitCheckRustEvaluator(
         const element = fresh('array_fill_element'),
           name = fresh('array_fill'),
           prefix = rustValuePrefix(rustType(elementType))
-        destination.push(
-          `let ${element} = array_element_from_${prefix}(${ownedOperand(operands[0]!)});`,
+        destination.let(element, invoke(`array_element_from_${prefix}`, ownedOperand(operands[0]!)))
+        destination.let(
+          name,
+          invoke(
+            implementation.rustName,
+            element,
+            ...operands.slice(1).map((operand) => ownedOperand(operand)),
+            str(arrayElementIdentity(elementType)),
+            int(family),
+          ),
         )
-        const args = [
-          element,
-          ...operands.slice(1).map(ownedOperand),
-          rustStringLiteral(arrayElementIdentity(elementType)),
-          String(family),
-        ]
-        destination.push(`let ${name} = ${implementation.rustName}(${args.join(', ')});`)
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -5089,8 +5537,9 @@ export function emitCheckRustEvaluator(
           )
         const name = fresh('array_transform')
         if (implementation.name === 'array_cat') {
-          destination.push(
-            `let ${name} = ${implementation.rustName}(${ownedOperand(operands[0]!)}, ${ownedOperand(operands[1]!)});`,
+          destination.let(
+            name,
+            invoke(implementation.rustName, ownedOperand(operands[0]!), ownedOperand(operands[1]!)),
           )
         } else {
           const arrayIndex = implementation.name === 'array_prepend' ? 1 : 0,
@@ -5101,15 +5550,22 @@ export function emitCheckRustEvaluator(
             throw new UnsupportedCheckRustExpression('Unsupported array element family')
           const element = fresh('array_transform_element'),
             prefix = rustValuePrefix(rustType(elementType))
-          destination.push(
-            `let ${element} = array_element_from_${prefix}(${ownedOperand(operands[elementIndex]!)});`,
+          destination.let(
+            element,
+            invoke(`array_element_from_${prefix}`, ownedOperand(operands[elementIndex]!)),
           )
           const args =
             arrayIndex === 0
               ? [ownedOperand(operands[arrayIndex]!), element]
               : [element, ownedOperand(operands[arrayIndex]!)]
-          destination.push(
-            `let ${name} = ${implementation.rustName}(${args.join(', ')}, ${rustStringLiteral(arrayElementIdentity(elementType))}, ${family});`,
+          destination.let(
+            name,
+            invoke(
+              implementation.rustName,
+              ...args,
+              str(arrayElementIdentity(elementType)),
+              int(family),
+            ),
           )
         }
         return { name, type: call.type }
@@ -5123,14 +5579,15 @@ export function emitCheckRustEvaluator(
         if (!layouts)
           throw new UnsupportedCheckRustExpression('Record hashing requires field descriptors')
         const seed = operands[1]?.name ?? fresh('record_hash_seed')
-        if (!operands[1]) destination.push(`let ${seed}=make_int8_value(0i64);`)
+        if (!operands[1]) destination.let(seed, invoke('make_int8_value', int(0, 'i64')))
         const initial = fresh('record_hash_unresolved'),
           result = fresh('record_hash_result'),
           initialHelper = extended ? 'record_hash_initial64' : 'array_comparison_initial'
-        destination.push(
-          `let ${initial}=prepare_record_hash(${ownedOperand(operand)},${seed},"",-1);`,
-          `let mut ${result}:${kind}=${initialHelper}(&${initial});`,
+        destination.let(
+          initial,
+          invoke('prepare_record_hash', ownedOperand(operand), seed, str(''), int(-1)),
         )
+        destination.declare(result, kind, invoke(initialHelper, borrow(initial)))
         const orders =
           hashByteOrder !== undefined
             ? [hashByteOrder]
@@ -5141,28 +5598,36 @@ export function emitCheckRustEvaluator(
           const frame = fresh('record_hash_frame'),
             basis = fresh('record_hash_basis'),
             totals = orders.map(() => fresh('record_hash_total'))
-          destination.push(
-            `let ${frame}=prepare_record_hash(${ownedOperand(operand)},${seed},${rustStringLiteral(layout.identity)},${layout.fields.length});`,
-            `if record_hash_ready(&${frame}) {`,
+          destination.let(
+            frame,
+            invoke(
+              'prepare_record_hash',
+              ownedOperand(operand),
+              seed,
+              str(layout.identity),
+              int(layout.fields.length),
+            ),
           )
-          const lines = [
-            `let ${basis}=${initialHelper}(&${frame});`,
-            ...totals.map((total) => `let mut ${total}:${kind}=${basis};`),
-          ]
+          const lines = block()
+          lines.let(basis, invoke(initialHelper, borrow(frame)))
+          for (const total of totals) lines.declare(total, kind, basis)
           for (const [index, field] of layout.fields.entries()) {
             const position = fresh('record_hash_position'),
               cell = fresh('record_hash_field_element')
-            lines.push(
-              `let ${position}=make_int4_value(${index});`,
-              `if array_hash_continues${width}(&${frame},${position},${totals[0]},${totals[1] ?? totals[0]}) {`,
-              `    let ${cell}=array_comparison_element_at(&${frame},${position},false);`,
+            lines.let(position, invoke('make_int4_value', int(index)))
+            const fieldLines = block()
+            fieldLines.let(
+              cell,
+              invoke('array_comparison_element_at', borrow(frame), position, bool(false)),
             )
             for (const [i, order] of orders.entries()) {
               const hash = fresh('record_field_hash'),
-                body: string[] = []
-              lines.push(
-                `    let mut ${hash}:${kind}=record_hash_cell${width}(${cell}.clone(),${field.availability});`,
-                `    if array_hash_requires_scalar${width}(${hash}) {`,
+                body = block(),
+                required = block()
+              fieldLines.declare(
+                hash,
+                kind,
+                invoke(`record_hash_cell${width}`, cloned(cell), int(field.availability)),
               )
               try {
                 if (!field.type || !field.signature)
@@ -5208,8 +5673,9 @@ export function emitCheckRustEvaluator(
                     true,
                   )
                 const value = fresh('record_hash_scalar')
-                body.push(
-                  `let ${value}=array_element_to_${rustValuePrefix(rustType(type))}(${cell}.clone());`,
+                body.let(
+                  value,
+                  invoke(`array_element_to_${rustValuePrefix(rustType(type))}`, cloned(cell)),
                 )
                 let argument = { name: value, type }
                 const target = scalar.args[0]!
@@ -5245,32 +5711,46 @@ export function emitCheckRustEvaluator(
                     undefined,
                     order,
                   )
-                  body.push(`${hash}=${value.name};`)
+                  body.assign(hash, value.name)
                 } else {
-                  const args = [ownedOperand(argument), ...(extended ? [seed] : [])],
+                  const args: OperandLike[] = [ownedOperand(argument), ...(extended ? [seed] : [])],
                     context = nativeHashContext(scalar)
-                  if (context) args.push(String(order))
+                  if (context) args.push(int(order))
                   if (context === 'text')
-                    args.push(String(executionContext.serverEncoding === 'UTF8'))
-                  body.push(`${hash}=${scalar.rustName}(${args.join(',')});`)
+                    args.push(bool(executionContext.serverEncoding === 'UTF8'))
+                  body.assign(hash, invoke(scalar.rustName, ...args))
                   callables.add(scalar.rustName)
                 }
-                lines.push(...body.map((line) => '        ' + line))
+                required.append(body)
               } catch (error) {
                 if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-                lines.push(
-                  `        ${hash}=${extended ? 'int8' : 'int4'}_unresolved(${error.context ? 1 : 2});`,
+                required.assign(
+                  hash,
+                  invoke(`${extended ? 'int8' : 'int4'}_unresolved`, int(error.context ? 1 : 2)),
                 )
               }
-              lines.push('    }', `    ${totals[i]}=array_hash_step${width}(${totals[i]},${hash});`)
+              fieldLines.when(invoke(`array_hash_requires_scalar${width}`, hash), required)
+              fieldLines.assign(totals[i]!, invoke(`array_hash_step${width}`, totals[i]!, hash))
             }
-            lines.push('}')
+            lines.when(
+              invoke(
+                `array_hash_continues${width}`,
+                borrow(frame),
+                position,
+                totals[0]!,
+                totals[1] ?? totals[0]!,
+              ),
+              fieldLines,
+            )
           }
-          lines.push(`${result}=array_hash_finish${width}(${totals[0]},${totals[1] ?? totals[0]});`)
-          destination.push(...indent(lines), '}')
+          lines.assign(
+            result,
+            invoke(`array_hash_finish${width}`, totals[0]!, totals[1] ?? totals[0]!),
+          )
+          destination.when(invoke('record_hash_ready', borrow(frame)), lines)
         }
         const name = fresh('value')
-        destination.push(`let ${name}=${implementation.rustName}(${result});`)
+        destination.let(name, invoke(implementation.rustName, result))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -5283,9 +5763,22 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression('Record comparison requires known field layouts')
         const unresolved = fresh('record_comparison_unresolved'),
           resolved = fresh('record_comparison_resolved')
-        destination.push(
-          `let ${unresolved}=prepare_record_comparison(${ownedOperand(left)},${ownedOperand(right)},"","",-1,-1);`,
-          `let mut ${resolved}:Int4Value=array_comparison_initial(&${unresolved});`,
+        destination.let(
+          unresolved,
+          invoke(
+            'prepare_record_comparison',
+            ownedOperand(left),
+            ownedOperand(right),
+            str(''),
+            str(''),
+            int(-1),
+            int(-1),
+          ),
+        )
+        destination.declare(
+          resolved,
+          'Int4Value',
+          invoke('array_comparison_initial', borrow(unresolved)),
         )
         for (const first of leftLayouts)
           for (const second of rightLayouts) {
@@ -5293,11 +5786,20 @@ export function emitCheckRustEvaluator(
             const equality = ['record_eq', 'record_ne'].includes(implementation.name),
               payload = fresh('record_comparison'),
               result = fresh('record_ordering')
-            destination.push(
-              `let ${payload}=prepare_record_comparison(${ownedOperand(left)},${ownedOperand(right)},${rustStringLiteral(first.identity)},${rustStringLiteral(second.identity)},${first.fields.length},${second.fields.length});`,
-              `if record_comparison_ready(&${payload}) {`,
-              `let mut ${result}:Int4Value=array_comparison_initial(&${payload});`,
+            destination.let(
+              payload,
+              invoke(
+                'prepare_record_comparison',
+                ownedOperand(left),
+                ownedOperand(right),
+                str(first.identity),
+                str(second.identity),
+                int(first.fields.length),
+                int(second.fields.length),
+              ),
             )
+            const ready = block()
+            ready.declare(result, 'Int4Value', invoke('array_comparison_initial', borrow(payload)))
             for (
               let index = 0;
               index < Math.min(first.fields.length, second.fields.length);
@@ -5330,15 +5832,29 @@ export function emitCheckRustEvaluator(
                 position = fresh('record_position'),
                 pair = fresh('record_pair'),
                 compared = fresh('record_compared'),
-                lines: string[] = [],
-                scalarLines: string[] = []
-              lines.push(
-                `let ${position}=make_int4_value(${index});`,
-                `let ${leftCell}=array_comparison_element_at(&${payload},${position},false);`,
-                `let ${rightCell}=array_comparison_element_at(&${payload},${position},true);`,
-                `let ${pair}=record_comparison_pair(${leftCell}.clone(),${rightCell}.clone(),${field.identity === other.identity},${availability},${equality});`,
-                `let mut ${compared}:Int4Value=${pair};`,
+                lines = block(),
+                scalarLines = block()
+              lines.let(position, invoke('make_int4_value', int(index)))
+              lines.let(
+                leftCell,
+                invoke('array_comparison_element_at', borrow(payload), position, bool(false)),
               )
+              lines.let(
+                rightCell,
+                invoke('array_comparison_element_at', borrow(payload), position, bool(true)),
+              )
+              lines.let(
+                pair,
+                invoke(
+                  'record_comparison_pair',
+                  cloned(leftCell),
+                  cloned(rightCell),
+                  bool(field.identity === other.identity),
+                  int(availability),
+                  bool(equality),
+                ),
+              )
+              lines.declare(compared, 'Int4Value', pair)
               const text = metadata?.args.some((type) =>
                   [
                     'pg_catalog.text',
@@ -5358,7 +5874,7 @@ export function emitCheckRustEvaluator(
                       : field.collation !== 'other' && other.collation !== 'other'
                         ? ('deterministic' as const)
                         : ('other' as const)
-              if (invalid && text) scalarLines.push(`${compared}=record_invalid_collation();`)
+              if (invalid && text) scalarLines.assign(compared, invoke('record_invalid_collation'))
               else if (
                 field.identity === other.identity &&
                 selected &&
@@ -5374,9 +5890,10 @@ export function emitCheckRustEvaluator(
                 const prefix = rustValuePrefix(rustType(selectedType)),
                   leftScalar = fresh('record_left_scalar'),
                   rightScalar = fresh('record_right_scalar')
-                scalarLines.push(
-                  `let ${leftScalar}=array_element_to_${prefix}(${leftCell});`,
-                  `let ${rightScalar}=array_element_to_${rustValuePrefix(rustType(otherType))}(${rightCell});`,
+                scalarLines.let(leftScalar, invoke(`array_element_to_${prefix}`, leftCell))
+                scalarLines.let(
+                  rightScalar,
+                  invoke(`array_element_to_${rustValuePrefix(rustType(otherType))}`, rightCell),
                 )
                 const outer = comparisonProfileScope,
                   outerInvalid = comparisonCollationInvalid
@@ -5420,11 +5937,19 @@ export function emitCheckRustEvaluator(
                         scalarLines,
                       )
                   if (normalizedComparison)
-                    scalarLines.push(
-                      `let ${value.name}=${normalizedComparison}(${[...values.map(ownedOperand), ...(normalizedComparison === 'tsquery_order' ? [String(executionContext.serverEncoding === 'UTF8')] : [])].join(', ')});`,
+                    scalarLines.let(
+                      value.name,
+                      invoke(
+                        normalizedComparison,
+                        ...values.map((operand) => ownedOperand(operand)),
+                        ...(normalizedComparison === 'tsquery_order'
+                          ? [bool(executionContext.serverEncoding === 'UTF8')]
+                          : []),
+                      ),
                     )
-                  scalarLines.push(
-                    `${compared}=${equality ? 'array_equality_step' : 'array_order_step'}(${value.name});`,
+                  scalarLines.assign(
+                    compared,
+                    invoke(equality ? 'array_equality_step' : 'array_order_step', value.name),
                   )
                 } finally {
                   comparisonProfileScope = outer
@@ -5446,27 +5971,22 @@ export function emitCheckRustEvaluator(
                   text &&
                   !supportsTextCallableCollation(selected, collation)
                 const userComparator = !!selected && !metadata
-                scalarLines.push(
-                  `${compared}=int4_unresolved(${contextField || userComparator ? 1 : 2});`,
+                scalarLines.assign(
+                  compared,
+                  invoke('int4_unresolved', int(contextField || userComparator ? 1 : 2)),
                 )
               }
-              lines.push(
-                `if array_pair_requires_scalar(${pair}) {`,
-                ...indent(scalarLines),
-                '}',
-                `${result}=${compared};`,
-              )
-              destination.push(`if row_compare_continues(${result}) {`, ...indent(lines), '}')
+              lines.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+              lines.assign(result, compared)
+              ready.when(invoke('row_compare_continues', result), lines)
             }
             const completed = fresh('record_completed')
-            destination.push(
-              `let ${completed}=finish_record_comparison(&${payload},${result});`,
-              `${resolved}=${completed};`,
-              '}',
-            )
+            ready.let(completed, invoke('finish_record_comparison', borrow(payload), result))
+            ready.assign(resolved, completed)
+            destination.when(invoke('record_comparison_ready', borrow(payload)), ready)
           }
         const name = fresh('record_result')
-        destination.push(`let ${name}=${implementation.rustName}(${resolved});`)
+        destination.let(name, invoke(implementation.rustName, resolved))
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
@@ -5527,7 +6047,7 @@ export function emitCheckRustEvaluator(
           left: string,
           right: string,
           result: string,
-          scalarLines: string[],
+          scalarLines: Block,
         ): void => {
           const effectiveCollation =
             call.kind === 'cast'
@@ -5572,7 +6092,7 @@ export function emitCheckRustEvaluator(
             const prefix = rustValuePrefix(rustType(elementType))
             const args = [left, right].map((element, position) => {
               const name = fresh('array_comparison_scalar')
-              scalarLines.push(`let ${name} = array_element_to_${prefix}(${element});`)
+              scalarLines.let(name, invoke(`array_element_to_${prefix}`, element))
               const target = scalar.args[position]
               if (
                 target === baseType ||
@@ -5597,8 +6117,15 @@ export function emitCheckRustEvaluator(
             const normalizedComparison = portableComparison(baseType, selected)
             if (normalizedComparison) {
               const name = fresh('array_comparison_value')
-              scalarLines.push(
-                `let ${name}=${normalizedComparison}(${[...args.map(ownedOperand), ...(normalizedComparison === 'tsquery_order' ? [String(executionContext.serverEncoding === 'UTF8')] : [])].join(', ')});`,
+              scalarLines.let(
+                name,
+                invoke(
+                  normalizedComparison,
+                  ...args.map((operand) => ownedOperand(operand)),
+                  ...(normalizedComparison === 'tsquery_order'
+                    ? [bool(executionContext.serverEncoding === 'UTF8')]
+                    : []),
+                ),
               )
               return { name, type: 'pg_catalog.int4' }
             }
@@ -5614,11 +6141,12 @@ export function emitCheckRustEvaluator(
             )
           }
           if (comparisonCollationInvalid && text) {
-            scalarLines.push(`${result}=record_invalid_collation();`)
+            scalarLines.assign(result, invoke('record_invalid_collation'))
           } else if (!deferred && scalar && selected) {
             const compared = emitElement(selected, scalar)
-            scalarLines.push(
-              `${result} = ${equality ? 'array_equality_step' : 'array_order_step'}(${compared.name});`,
+            scalarLines.assign(
+              result,
+              invoke(equality ? 'array_equality_step' : 'array_order_step', compared.name),
             )
           } else {
             const eq = defaults.equality
@@ -5641,10 +6169,11 @@ export function emitCheckRustEvaluator(
               (!text || supportsTextCallableCollation(defaults.equality, effectiveCollation))
             ) {
               const compared = emitElement(defaults.equality, eq)
-              scalarLines.push(
-                `${result} = array_order_from_equality(${compared.name}, ${orderFlavor});`,
+              scalarLines.assign(
+                result,
+                invoke('array_order_from_equality', compared.name, int(orderFlavor)),
               )
-            } else scalarLines.push(`${result} = int4_unresolved(${orderFlavor});`)
+            } else scalarLines.assign(result, invoke('int4_unresolved', int(orderFlavor)))
           }
         }
         if (arrayBucket) {
@@ -5657,34 +6186,37 @@ export function emitCheckRustEvaluator(
             left = fresh('array_bucket_operand'),
             right = fresh('array_bucket_threshold'),
             compared = fresh('array_bucket_compared')
-          destination.push(
-            `let ${needle} = array_element_from_${prefix}(${ownedOperand(operands[0]!)});`,
-            `let ${payload} = prepare_array_bucket(${needle}, ${ownedOperand(operands[1]!)}, ${available});`,
-            `let mut ${low}: Int4Value = array_comparison_initial(&${payload});`,
-            `let mut ${high}: Int4Value = array_bucket_limit(&${payload});`,
+          destination.let(
+            needle,
+            invoke(`array_element_from_${prefix}`, ownedOperand(operands[0]!)),
           )
-          const scalarLines: string[] = []
+          destination.let(
+            payload,
+            invoke('prepare_array_bucket', needle, ownedOperand(operands[1]!), bool(available)),
+          )
+          destination.declare(low, 'Int4Value', invoke('array_comparison_initial', borrow(payload)))
+          destination.declare(high, 'Int4Value', invoke('array_bucket_limit', borrow(payload)))
+          const scalarLines = block()
           emitPair(left, right, compared, scalarLines)
           const pair = fresh('array_bucket_pair')
-          const body = [
-            `let ${midpoint} = array_bucket_midpoint(${low}, ${high});`,
-            `let ${left} = array_bucket_operand(&${payload});`,
-            `let ${right} = array_comparison_element_at(&${payload}, ${midpoint}, false);`,
-            `let ${pair} = array_comparison_pair(${left}.clone(), ${right}.clone(), false);`,
-            `let mut ${compared}: Int4Value = ${pair};`,
-            `if array_pair_requires_scalar(${pair}) {`,
-            ...indent(scalarLines),
-            '};',
-            `${low} = array_bucket_lower(${low}, ${high}, ${compared});`,
-            `${high} = array_bucket_upper(${low}, ${high}, ${compared});`,
-          ]
           const name = fresh('value')
-          destination.push(
-            `while array_bucket_continues(${low}, ${high}) {`,
-            ...indent(body),
-            '}',
-            `let ${name} = ${implementation.rustName}(${low});`,
-          )
+          destination.loop(invoke('array_bucket_continues', low, high), (body) => {
+            body.let(midpoint, invoke('array_bucket_midpoint', low, high))
+            body.let(left, invoke('array_bucket_operand', borrow(payload)))
+            body.let(
+              right,
+              invoke('array_comparison_element_at', borrow(payload), midpoint, bool(false)),
+            )
+            body.let(
+              pair,
+              invoke('array_comparison_pair', cloned(left), cloned(right), bool(false)),
+            )
+            body.declare(compared, 'Int4Value', pair)
+            body.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+            body.assign(low, invoke('array_bucket_lower', low, high, compared))
+            body.assign(high, invoke('array_bucket_upper', low, high, compared))
+          })
+          destination.let(name, invoke(implementation.rustName, low))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
@@ -5699,41 +6231,48 @@ export function emitCheckRustEvaluator(
           const pair = fresh('array_sort_pair'),
             compared = fresh('array_sort_compared')
           const direction = operands[1]?.name ?? fresh('array_sort_direction')
-          if (!operands[1]) destination.push(`let ${direction} = make_bool_value(false);`)
+          if (!operands[1]) destination.let(direction, invoke('make_bool_value', bool(false)))
           const nullsFirst = operands[2]?.name ?? direction
-          destination.push(
-            `let ${initial} = prepare_array_sort(${ownedOperand(operands[0]!)}, ${direction}, ${nullsFirst}, ${available});`,
-            `let mut ${plan}: ArraySortPayload = ${initial};`,
-            `let ${zero} = make_int4_value(0);`,
-            `while array_sort_continues(&${plan}) {`,
-            `    let mut ${result}: Int4Value = ${zero};`,
-            `    if array_sort_needs_pair(&${plan}) {`,
-            `        let mut ${index}: Int4Value = ${zero};`,
-            `        while array_sort_pair_continues(&${plan}, ${index}, ${result}) {`,
-            `            let ${left} = array_sort_element_at(&${plan}, ${index}, false);`,
-            `            let ${right} = array_sort_element_at(&${plan}, ${index}, true);`,
-            `            let ${pair} = array_sort_cell_pair(&${plan}, ${left}.clone(), ${right}.clone());`,
-            `            let mut ${compared}: Int4Value = ${pair};`,
-            `            if array_pair_requires_scalar(${pair}) {`,
+          destination.let(
+            initial,
+            invoke(
+              'prepare_array_sort',
+              ownedOperand(operands[0]!),
+              direction,
+              nullsFirst,
+              bool(available),
+            ),
           )
-          const scalarLines: string[] = []
+          destination.declare(plan, 'ArraySortPayload', initial)
+          destination.let(zero, invoke('make_int4_value', int(0)))
+          const scalarLines = block()
           emitPair(left, right, compared, scalarLines)
-          destination.push(
-            ...indent(indent(indent(indent(scalarLines)))),
-            '            };',
-            `            ${result} = ${compared};`,
-            `            ${index} = array_text_next_index(${index});`,
-            '        }',
-            '    };',
-            `    ${plan} = array_sort_step(${plan}, ${result});`,
-            '}',
-          )
+          destination.loop(invoke('array_sort_continues', borrow(plan)), (sorting) => {
+            sorting.declare(result, 'Int4Value', zero)
+            sorting.when(invoke('array_sort_needs_pair', borrow(plan)), (needed) => {
+              needed.declare(index, 'Int4Value', zero)
+              needed.loop(
+                invoke('array_sort_pair_continues', borrow(plan), index, result),
+                (pairs) => {
+                  pairs.let(left, invoke('array_sort_element_at', borrow(plan), index, bool(false)))
+                  pairs.let(right, invoke('array_sort_element_at', borrow(plan), index, bool(true)))
+                  pairs.let(
+                    pair,
+                    invoke('array_sort_cell_pair', borrow(plan), cloned(left), cloned(right)),
+                  )
+                  pairs.declare(compared, 'Int4Value', pair)
+                  pairs.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+                  pairs.assign(result, compared)
+                  pairs.assign(index, invoke('array_text_next_index', index))
+                },
+              )
+            })
+            sorting.assign(plan, invoke('array_sort_step', plan, result))
+          })
           const sorted = fresh('array_sorted'),
             name = fresh('array_sort')
-          destination.push(
-            `let ${sorted} = finish_array_sort(${plan});`,
-            `let ${name} = ${implementation.rustName}(${sorted});`,
-          )
+          destination.let(sorted, invoke('finish_array_sort', plan))
+          destination.let(name, invoke(implementation.rustName, sorted))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
@@ -5742,19 +6281,19 @@ export function emitCheckRustEvaluator(
             prefix = rustValuePrefix(rustType(elementType)),
             needle = fresh('array_rewrite_needle'),
             replacement = fresh('array_rewrite_replacement')
-          destination.push(
-            `let ${needle} = array_element_from_${prefix}(${ownedOperand(operands[1]!)});`,
+          destination.let(
+            needle,
+            invoke(`array_element_from_${prefix}`, ownedOperand(operands[1]!)),
           )
           if (operands[2])
-            destination.push(
-              `let ${replacement} = array_element_from_${prefix}(${ownedOperand(operands[2])});`,
+            destination.let(
+              replacement,
+              invoke(`array_element_from_${prefix}`, ownedOperand(operands[2])),
             )
           else {
             const empty = fresh('array_rewrite_null')
-            destination.push(
-              `let ${empty} = ${prefix}_null();`,
-              `let ${replacement} = array_element_from_${prefix}(${empty});`,
-            )
+            destination.let(empty, invoke(`${prefix}_null`))
+            destination.let(replacement, invoke(`array_element_from_${prefix}`, empty))
           }
           const payload = fresh('array_rewrite'),
             initial = fresh('array_rewrite_initial'),
@@ -5765,47 +6304,81 @@ export function emitCheckRustEvaluator(
             builder = fresh('array_rewrite_builder')
           const changed = fresh('array_rewrite_changed'),
             change = fresh('array_rewrite_change')
-          destination.push(
-            `let ${payload} = prepare_array_rewrite(${ownedOperand(operands[0]!)}, ${needle}, ${replacement}, ${remove}, ${available});`,
-            `let ${initial} = array_search_initial(&${payload});`,
-            `let ${first} = make_int4_value(0);`,
-            `let mut ${result}: Int4Value = ${initial};`,
-            `let mut ${index}: Int4Value = ${first};`,
-            `let ${empty} = make_array_arguments(${rustStringLiteral(arrayElementIdentity(elementType))}, ${family});`,
-            `let mut ${builder}: ArrayArguments = ${empty};`,
-            `let mut ${changed}: BoolValue = make_bool_value(false);`,
+          destination.let(
+            payload,
+            invoke(
+              'prepare_array_rewrite',
+              ownedOperand(operands[0]!),
+              needle,
+              replacement,
+              bool(remove),
+              bool(available),
+            ),
           )
+          destination.let(initial, invoke('array_search_initial', borrow(payload)))
+          destination.let(first, invoke('make_int4_value', int(0)))
+          destination.declare(result, 'Int4Value', initial)
+          destination.declare(index, 'Int4Value', first)
+          destination.let(
+            empty,
+            invoke('make_array_arguments', str(arrayElementIdentity(elementType)), int(family)),
+          )
+          destination.declare(builder, 'ArrayArguments', empty)
+          destination.declare(changed, 'BoolValue', invoke('make_bool_value', bool(false)))
           const left = fresh('array_rewrite_cell'),
             right = fresh('array_rewrite_query'),
             pair = fresh('array_rewrite_pair'),
             compared = fresh('array_rewrite_compared'),
-            scalarLines: string[] = []
+            scalarLines = block()
           emitPair(left, right, compared, scalarLines)
-          const body = [
-            `let ${left} = array_membership_element_at(&${payload}, ${index}, false);`,
-            `let ${right} = array_rewrite_needle(&${payload});`,
-            `let ${pair} = array_comparison_pair(${left}.clone(), ${right}.clone(), true);`,
-            `let mut ${compared}: Int4Value = ${pair};`,
-            `if array_pair_requires_scalar(${pair}) {`,
-            ...indent(scalarLines),
-            '};',
-            `${builder} = array_rewrite_step(${builder}, &${payload}, ${index}, ${compared}, ${remove});`,
-            `let ${change} = array_rewrite_changed(&${payload}, ${compared}, ${remove});`,
-            `${changed} = array_bitmap_union(${changed}, ${change});`,
-            `${result} = ${compared};`,
-            `${index} = array_text_next_index(${index});`,
-          ]
-          destination.push(
-            `while array_rewrite_continues(&${payload}, ${index}, ${result}) {`,
-            ...indent(body),
-            '}',
+          destination.loop(
+            invoke('array_rewrite_continues', borrow(payload), index, result),
+            (body) => {
+              body.let(
+                left,
+                invoke('array_membership_element_at', borrow(payload), index, bool(false)),
+              )
+              body.let(right, invoke('array_rewrite_needle', borrow(payload)))
+              body.let(
+                pair,
+                invoke('array_comparison_pair', cloned(left), cloned(right), bool(true)),
+              )
+              body.declare(compared, 'Int4Value', pair)
+              body.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+              body.assign(
+                builder,
+                invoke(
+                  'array_rewrite_step',
+                  builder,
+                  borrow(payload),
+                  index,
+                  compared,
+                  bool(remove),
+                ),
+              )
+              body.let(
+                change,
+                invoke('array_rewrite_changed', borrow(payload), compared, bool(remove)),
+              )
+              body.assign(changed, invoke('array_bitmap_union', changed, change))
+              body.assign(result, compared)
+              body.assign(index, invoke('array_text_next_index', index))
+            },
           )
           const finished = fresh('array_rewrite_finished'),
             name = fresh('value')
-          destination.push(
-            `let ${finished} = finish_array_rewrite(${ownedOperand(operands[0]!)}, &${payload}, ${builder}, ${remove}, ${changed});`,
-            `let ${name} = ${implementation.rustName}(${finished});`,
+          destination.let(
+            finished,
+            invoke(
+              'finish_array_rewrite',
+              ownedOperand(operands[0]!),
+              borrow(payload),
+              builder,
+              bool(remove),
+              changed,
+            ),
           )
+          destination.let(name, invoke(implementation.rustName, finished))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
@@ -5813,66 +6386,79 @@ export function emitCheckRustEvaluator(
           const all = implementation.name === 'array_positions'
           const needle = fresh('array_search_needle')
           const prefix = rustValuePrefix(rustType(elementType))
-          destination.push(
-            `let ${needle} = array_element_from_${prefix}(${ownedOperand(operands[1]!)});`,
+          destination.let(
+            needle,
+            invoke(`array_element_from_${prefix}`, ownedOperand(operands[1]!)),
           )
           const start = operands[2] ?? {
             name: fresh('array_search_default_start'),
             type: 'pg_catalog.int4',
           }
-          if (!operands[2]) destination.push(`let ${start.name} = make_int4_value(0);`)
+          if (!operands[2]) destination.let(start.name, invoke('make_int4_value', int(0)))
           const payload = fresh('array_search'),
             initial = fresh('array_search_initial'),
             first = fresh('array_search_first'),
             result = fresh('array_search_result'),
             index = fresh('array_search_index')
-          destination.push(
-            `let ${payload} = prepare_array_search(${ownedOperand(operands[0]!)}, ${needle}, ${start.name}, ${operands.length === 3}, ${available});`,
-            `let ${initial} = array_search_initial(&${payload});`,
-            `let ${first} = array_search_start(&${payload});`,
-            `let mut ${result}: Int4Value = ${initial};`,
-            `let mut ${index}: Int4Value = ${first};`,
+          destination.let(
+            payload,
+            invoke(
+              'prepare_array_search',
+              ownedOperand(operands[0]!),
+              needle,
+              start.name,
+              bool(operands.length === 3),
+              bool(available),
+            ),
           )
+          destination.let(initial, invoke('array_search_initial', borrow(payload)))
+          destination.let(first, invoke('array_search_start', borrow(payload)))
+          destination.declare(result, 'Int4Value', initial)
+          destination.declare(index, 'Int4Value', first)
           const builder = all ? fresh('array_search_positions') : null
           if (builder) {
             const empty = fresh('array_search_empty')
-            destination.push(
-              `let ${empty} = make_array_arguments("pg_catalog.int4", 2);`,
-              `let mut ${builder}: ArrayArguments = ${empty};`,
-            )
+            destination.let(empty, invoke('make_array_arguments', str('pg_catalog.int4'), int(2)))
+            destination.declare(builder, 'ArrayArguments', empty)
           }
           const left = fresh('array_search_query'),
             right = fresh('array_search_cell'),
             pair = fresh('array_search_pair'),
             compared = fresh('array_search_compared')
-          const scalarLines: string[] = []
+          const scalarLines = block()
           emitPair(left, right, compared, scalarLines)
-          const body = [
-            `let ${left} = array_search_needle(&${payload});`,
-            `let ${right} = array_membership_element_at(&${payload}, ${index}, false);`,
-            `let ${pair} = array_comparison_pair(${left}.clone(), ${right}.clone(), true);`,
-            `let mut ${compared}: Int4Value = ${pair};`,
-            `if array_pair_requires_scalar(${pair}) {`,
-            ...indent(scalarLines),
-            '};',
-            `${result} = array_search_result_step(&${payload}, ${index}, ${compared});`,
-            ...(builder ? [`${builder} = array_search_append(${builder}, ${result});`] : []),
-            `${index} = array_text_next_index(${index});`,
-          ]
-          destination.push(
-            `while array_search_continues(&${payload}, ${index}, ${result}, ${all}) {`,
-            ...indent(body),
-            '}',
+          destination.loop(
+            invoke('array_search_continues', borrow(payload), index, result, bool(all)),
+            (body) => {
+              body.let(left, invoke('array_search_needle', borrow(payload)))
+              body.let(
+                right,
+                invoke('array_membership_element_at', borrow(payload), index, bool(false)),
+              )
+              body.let(
+                pair,
+                invoke('array_comparison_pair', cloned(left), cloned(right), bool(true)),
+              )
+              body.declare(compared, 'Int4Value', pair)
+              body.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+              body.assign(
+                result,
+                invoke('array_search_result_step', borrow(payload), index, compared),
+              )
+              if (builder) body.assign(builder, invoke('array_search_append', builder, result))
+              body.assign(index, invoke('array_text_next_index', index))
+            },
           )
           let finished = result
           if (builder) {
             finished = fresh('array_search_finished')
-            destination.push(
-              `let ${finished} = finish_array_search_positions(&${payload}, ${builder}, ${result});`,
+            destination.let(
+              finished,
+              invoke('finish_array_search_positions', borrow(payload), builder, result),
             )
           }
           const name = fresh('value')
-          destination.push(`let ${name} = ${implementation.rustName}(${finished});`)
+          destination.let(name, invoke(implementation.rustName, finished))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
@@ -5886,96 +6472,128 @@ export function emitCheckRustEvaluator(
             index = fresh('array_membership_index'),
             scan = fresh('array_membership_scan'),
             matched = fresh('array_membership_matched')
-          destination.push(
-            `let ${payload} = prepare_array_membership(${ownedOperand(operands[0]!)}, ${ownedOperand(operands[1]!)}, ${reverse}, ${available});`,
-            `let ${initial} = array_membership_initial(&${payload}, ${all});`,
-            `let ${first} = make_int4_value(0);`,
-            `let mut ${result}: BoolValue = ${initial};`,
-            `let mut ${index}: Int4Value = ${first};`,
+          destination.let(
+            payload,
+            invoke(
+              'prepare_array_membership',
+              ownedOperand(operands[0]!),
+              ownedOperand(operands[1]!),
+              bool(reverse),
+              bool(available),
+            ),
           )
+          destination.let(initial, invoke('array_membership_initial', borrow(payload), bool(all)))
+          destination.let(first, invoke('make_int4_value', int(0)))
+          destination.declare(result, 'BoolValue', initial)
+          destination.declare(index, 'Int4Value', first)
           const left = fresh('array_membership_left'),
             right = fresh('array_membership_right'),
             pair = fresh('array_membership_pair'),
             comparison = fresh('array_membership_comparison')
-          const scalarLines: string[] = []
+          const scalarLines = block()
           emitPair(left, right, comparison, scalarLines)
-          const scanLines = [
-            `let ${left} = array_membership_element_at(&${payload}, ${index}, false);`,
-            `let ${right} = array_membership_element_at(&${payload}, ${scan}, true);`,
-            `let ${pair} = array_membership_pair(${left}.clone(), ${right}.clone());`,
-            `let mut ${comparison}: Int4Value = ${pair};`,
-            `if array_pair_requires_scalar(${pair}) {`,
-            ...indent(scalarLines),
-            '};',
-            `${matched} = array_membership_match_step(${matched}, ${comparison});`,
-            `${scan} = array_text_next_index(${scan});`,
-          ]
-          const body = [
-            `let mut ${scan}: Int4Value = ${first};`,
-            `let mut ${matched}: BoolValue = array_membership_match_initial(&${payload}, ${index});`,
-            `while array_membership_scan_continues(&${payload}, ${index}, ${scan}, ${matched}) {`,
-            ...indent(scanLines),
-            '}',
-            `${result} = array_membership_finish_step(${result}, ${matched}, ${all});`,
-            `${index} = array_text_next_index(${index});`,
-          ]
           const name = fresh('value')
-          destination.push(
-            `while array_membership_continues(&${payload}, ${index}, ${result}, ${all}) {`,
-            ...indent(body),
-            '}',
-            `let ${name} = ${implementation.rustName}(${result});`,
+          destination.loop(
+            invoke('array_membership_continues', borrow(payload), index, result, bool(all)),
+            (body) => {
+              body.declare(scan, 'Int4Value', first)
+              body.declare(
+                matched,
+                'BoolValue',
+                invoke('array_membership_match_initial', borrow(payload), index),
+              )
+              body.loop(
+                invoke('array_membership_scan_continues', borrow(payload), index, scan, matched),
+                (scanning) => {
+                  scanning.let(
+                    left,
+                    invoke('array_membership_element_at', borrow(payload), index, bool(false)),
+                  )
+                  scanning.let(
+                    right,
+                    invoke('array_membership_element_at', borrow(payload), scan, bool(true)),
+                  )
+                  scanning.let(pair, invoke('array_membership_pair', cloned(left), cloned(right)))
+                  scanning.declare(comparison, 'Int4Value', pair)
+                  scanning.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+                  scanning.assign(
+                    matched,
+                    invoke('array_membership_match_step', matched, comparison),
+                  )
+                  scanning.assign(scan, invoke('array_text_next_index', scan))
+                },
+              )
+              body.assign(
+                result,
+                invoke('array_membership_finish_step', result, matched, bool(all)),
+              )
+              body.assign(index, invoke('array_text_next_index', index))
+            },
           )
+          destination.let(name, invoke(implementation.rustName, result))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
         const payload = fresh('array_comparison')
-        destination.push(
-          `let ${payload} = prepare_array_comparison(${ownedOperand(operands[0]!)}, ${ownedOperand(operands[1]!)}, ${equality}, ${available});`,
+        destination.let(
+          payload,
+          invoke(
+            'prepare_array_comparison',
+            ownedOperand(operands[0]!),
+            ownedOperand(operands[1]!),
+            bool(equality),
+            bool(available),
+          ),
         )
         const initial = fresh('array_comparison_start'),
           first = fresh('array_comparison_first')
         const result = fresh('array_comparison_result'),
           index = fresh('array_comparison_index')
-        destination.push(
-          `let ${initial} = array_comparison_initial(&${payload});`,
-          `let ${first} = make_int4_value(0);`,
-          `let mut ${result}: Int4Value = ${initial};`,
-          `let mut ${index}: Int4Value = ${first};`,
-        )
+        destination.let(initial, invoke('array_comparison_initial', borrow(payload)))
+        destination.let(first, invoke('make_int4_value', int(0)))
+        destination.declare(result, 'Int4Value', initial)
+        destination.declare(index, 'Int4Value', first)
         const left = fresh('array_comparison_left'),
           right = fresh('array_comparison_right'),
           pair = fresh('array_comparison_pair')
-        const body: string[] = [
-          `let ${left} = array_comparison_element_at(&${payload}, ${index}, false);`,
-          `let ${right} = array_comparison_element_at(&${payload}, ${index}, true);`,
-          `let ${pair} = array_comparison_pair(${left}.clone(), ${right}.clone(), ${equality});`,
-        ]
-        const scalarLines: string[] = []
+        const scalarLines = block()
         emitPair(left, right, result, scalarLines)
-        body.push(
-          `if array_pair_requires_scalar(${pair}) {`,
-          ...indent(scalarLines),
-          '} else {',
-          `    ${result} = ${pair};`,
-          '};',
-          `${index} = array_text_next_index(${index});`,
-        )
-        destination.push(
-          `while array_comparison_continues(&${payload}, ${index}, ${result}) {`,
-          ...indent(body),
-          '}',
+        destination.loop(
+          invoke('array_comparison_continues', borrow(payload), index, result),
+          (body) => {
+            body.let(
+              left,
+              invoke('array_comparison_element_at', borrow(payload), index, bool(false)),
+            )
+            body.let(
+              right,
+              invoke('array_comparison_element_at', borrow(payload), index, bool(true)),
+            )
+            body.let(
+              pair,
+              invoke('array_comparison_pair', cloned(left), cloned(right), bool(equality)),
+            )
+            body.when(invoke('array_pair_requires_scalar', pair), scalarLines, (equal) =>
+              equal.assign(result, pair),
+            )
+            body.assign(index, invoke('array_text_next_index', index))
+          },
         )
         const completed = fresh('array_comparison_completed'),
           name = fresh('value')
-        destination.push(
-          `let ${completed} = finish_array_comparison(&${payload}, ${result});`,
-          `let ${name} = ${implementation.rustName}(${arrayExtremum ? operands.map(ownedOperand).join(', ') + ', ' : ''}${completed});`,
+        destination.let(completed, invoke('finish_array_comparison', borrow(payload), result))
+        destination.let(
+          name,
+          invoke(
+            implementation.rustName,
+            ...(arrayExtremum ? operands.map((operand) => ownedOperand(operand)) : []),
+            completed,
+          ),
         )
         callables.add(implementation.rustName)
         return { name, type: call.type }
       }
-      let arguments_ = operands.map((operand) => ownedOperand(operand))
+      let arguments_: OperandLike[] = operands.map((operand) => ownedOperand(operand))
       if (
         implementation.kind === 'function' &&
         implementation.schema === 'pg_catalog' &&
@@ -5989,22 +6607,28 @@ export function emitCheckRustEvaluator(
         let argument = ownedOperand(operands[0]!)
         if (implementation.args[0] === 'pg_catalog.bpchar') {
           const text = fresh('value')
-          destination.push(`let ${text} = sql__pg_catalog__text__vc4r(${argument});`)
+          destination.let(text, invoke('sql__pg_catalog__text__vc4r', argument))
           argument = text
         }
         const clipped = fresh('value')
-        destination.push(
-          `let ${clipped} = name_from_text_context(${argument},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'});`,
+        destination.let(
+          clipped,
+          invoke(
+            'name_from_text_context',
+            argument,
+            int(executionContext.maxIdentifierBytes ?? -1),
+            bool(executionContext.serverEncoding === 'UTF8'),
+          ),
         )
         return { name: clipped, type: call.type }
       }
       if (isIdentifierParseCallable(call.signature))
-        arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       // Regex classes and case folding read the collation's ctype, which a C default ordering
       // does not fix: a C-ordered database can classify characters by C.UTF-8 or a locale.
       if (arrayRegex)
         arguments_.push(
-          String(
+          bool(
             call.kind !== 'cast' &&
               (call.collation === 'C' ||
                 (call.collationDefault === true && executionContext.defaultCtype === 'C')),
@@ -6014,9 +6638,10 @@ export function emitCheckRustEvaluator(
         const scalarInput = (
           original: { name: string; type: string },
           key: boolean | string,
-          lines: string[],
+          lines: Block,
           enumOverride?: EnumDefinition,
         ): string => {
+          const keyOperand = typeof key === 'string' ? key : bool(key)
           let operand = { ...original, type: arrayElementBaseType(original.type) }
           if (isCatalogVectorType(operand.type))
             operand = { ...operand, type: arrayPhysicalType(operand.type)! }
@@ -6025,15 +6650,20 @@ export function emitCheckRustEvaluator(
           if (compositeProfile(operand.type) || anonymousRecordProfile(operand.type)) {
             if (key === true) {
               const carrier = fresh('json_record_key')
-              lines.push(`let ${carrier}=json_record_key_input(${ownedOperand(operand)});`)
+              lines.let(carrier, invoke('json_record_key_input', ownedOperand(operand)))
               return carrier
             }
             const pretty = fresh('json_record_compact')
-            lines.push(`let ${pretty}=make_bool_value(false);`)
+            lines.let(pretty, invoke('make_bool_value', bool(false)))
             const plan = recordInputs(operand, pretty, lines),
               carrier = fresh('json_record_value')
-            lines.push(
-              `let ${carrier}=${rawJson ? 'json_record_input' : 'jsonb_record_input'}(${plan}${rawJson ? ', ' + String(executionContext.serverEncoding === 'UTF8') : ''});`,
+            lines.let(
+              carrier,
+              invoke(
+                rawJson ? 'json_record_input' : 'jsonb_record_input',
+                plan,
+                ...(rawJson ? [bool(executionContext.serverEncoding === 'UTF8')] : []),
+              ),
             )
             return carrier
           }
@@ -6048,7 +6678,8 @@ export function emitCheckRustEvaluator(
             const rendered = renderRangeOutput(operand.name, profile, !!multirange, lines),
               text = fresh('json_builtin_range_text'),
               carrier = fresh('json_builtin_range_input')
-            lines.push(`let ${text}=${rendered};`, `let ${carrier}=jsonb_input_from_text(${text});`)
+            lines.let(text, rendered)
+            lines.let(carrier, invoke('jsonb_input_from_text', text))
             return carrier
           }
           if (profile?.captured) {
@@ -6071,14 +6702,10 @@ export function emitCheckRustEvaluator(
             if (category === 1 && usesTypedRangeOutput(profile)) {
               const rendered = renderRangeOutput(operand.name, profile, !!multirange, lines),
                 text = fresh('json_record_range_text')
-              lines.push(
-                `let ${text}=${rendered};`,
-                `let ${carrier}=jsonb_input_from_text(${text});`,
-              )
+              lines.let(text, rendered)
+              lines.let(carrier, invoke('jsonb_input_from_text', text))
             } else
-              lines.push(
-                `let ${carrier} = ${helper}(${ownedOperand(operand)}, ${category}, ${key});`,
-              )
+              lines.let(carrier, invoke(helper, ownedOperand(operand), int(category), keyOperand))
             return carrier
           }
           const definition =
@@ -6100,7 +6727,7 @@ export function emitCheckRustEvaluator(
               operand.name,
               executionContext,
             )
-            lines.push(`let ${text} = ${output.conversion};`)
+            lines.let(text, output.conversion)
             if (definition.jsonConversion === 'cast') {
               const input = fresh('jsonb_enum_key_input'),
                 value = fresh('jsonb_enum_key_value'),
@@ -6112,11 +6739,9 @@ export function emitCheckRustEvaluator(
                 throw new UnsupportedCheckRustExpression(
                   'JSON cast keys require the JSONB conversion function',
                 )
-              lines.push(
-                `let ${input} = jsonb_input_from_text(${text});`,
-                `let ${value} = ${conversion.rustName}(${input});`,
-                `let ${marker} = jsonb_input_from_jsonb(${value});`,
-              )
+              lines.let(input, invoke('jsonb_input_from_text', text))
+              lines.let(value, invoke(conversion.rustName, input))
+              lines.let(marker, invoke('jsonb_input_from_jsonb', value))
               return marker
             }
             operand = { name: text, type: 'pg_catalog.text' }
@@ -6199,20 +6824,20 @@ export function emitCheckRustEvaluator(
               `JSONB conversion requires a supported concrete input category: ${operand.type}`,
             )
           const carrier = fresh('jsonb_input')
-          const args = [ownedOperand(operand)]
+          const args: OperandLike[] = [ownedOperand(operand)]
           if (
             operand.type === 'pg_catalog.timestamptz' &&
             executionContext.timeZone !== undefined
           ) {
-            args.push(rustStringLiteral(executionContext.timeZone))
+            args.push(str(executionContext.timeZone))
           }
           if (operand.type === 'pg_catalog.money')
-            args.push(String(moneyTextCLocale(executionContext)))
+            args.push(bool(moneyTextCLocale(executionContext)))
           if (operand.type === 'pg_catalog."interval"')
-            args.push(String(intervalStyleCode(executionContext)))
+            args.push(int(intervalStyleCode(executionContext)))
           if (operand.type === 'pg_catalog.bytea')
             args.push(
-              String(
+              int(
                 executionContext.byteaOutput === 'hex'
                   ? 1
                   : executionContext.byteaOutput === 'escape'
@@ -6221,19 +6846,19 @@ export function emitCheckRustEvaluator(
               ),
             )
           if (operand.type === 'pg_catalog."json"' && !rawJson)
-            args.push(String(executionContext.serverEncoding === 'UTF8'))
+            args.push(bool(executionContext.serverEncoding === 'UTF8'))
           if (floatOutput)
             args.push(
-              String(executionContext.extraFloatDigits ?? 0),
-              String(executionContext.extraFloatDigits !== undefined),
+              int(executionContext.extraFloatDigits ?? 0),
+              bool(executionContext.extraFloatDigits !== undefined),
             )
           if (['pg_catalog.float4', 'pg_catalog.float8'].includes(operand.type))
-            args.push(rawJson ? 'true' : typeof key === 'string' ? key : String(key))
+            args.push(rawJson ? bool(true) : keyOperand)
           const contextualHelper =
             operand.type === 'pg_catalog.timestamptz' && executionContext.timeZone !== undefined
               ? 'jsonb_input_from_timestamptz_context'
               : helper
-          lines.push(`let ${carrier} = ${contextualHelper}(${args.join(', ')});`)
+          lines.let(carrier, invoke(contextualHelper, ...args))
           return carrier
         }
         const arrayInputs = (
@@ -6252,14 +6877,14 @@ export function emitCheckRustEvaluator(
             cursor = fresh('jsonb_array_cursor'),
             element = fresh('jsonb_array_element'),
             scalar = fresh('jsonb_array_scalar')
-          lines.push(
-            `let ${initial} = prepare_jsonb_array_input(${ownedOperand(operand)});`,
-            `let mut ${cursor}: JsonbArrayInputPayload = ${initial};`,
+          lines.let(initial, invoke('prepare_jsonb_array_input', ownedOperand(operand)))
+          lines.declare(cursor, 'JsonbArrayInputPayload', initial)
+          const body = block()
+          body.let(element, invoke('jsonb_array_input_element', borrow(cursor)))
+          body.let(
+            scalar,
+            invoke(`array_element_to_${rustValuePrefix(rustType(elementType))}`, element),
           )
-          const body: string[] = [
-            `let ${element} = jsonb_array_input_element(&${cursor});`,
-            `let ${scalar} = array_element_to_${rustValuePrefix(rustType(elementType))}(${element});`,
-          ]
           const input = { name: scalar, type: baseType }
           const castEnum =
             call.kind !== 'cast' &&
@@ -6276,19 +6901,13 @@ export function emitCheckRustEvaluator(
               rangeTypeProfile(baseType)?.captured ||
               multirangeTypeProfile(baseType)?.captured)
           ) {
-            const keyLines: string[] = [],
-              valueLines: string[] = []
+            const keyLines = block(),
+              valueLines = block()
             const keyCarrier = scalarInput(input, true, keyLines, enumOverride)
             const valueCarrier = scalarInput(input, false, valueLines, enumOverride)
-            body.push(
-              `if jsonb_array_input_is_key(&${cursor}) {`,
-              ...indent(keyLines),
-              `    ${cursor} = append_jsonb_array_input(${cursor}, ${keyCarrier});`,
-              '} else {',
-              ...indent(valueLines),
-              `    ${cursor} = append_jsonb_array_input(${cursor}, ${valueCarrier});`,
-              '};',
-            )
+            keyLines.assign(cursor, invoke('append_jsonb_array_input', cursor, keyCarrier))
+            valueLines.assign(cursor, invoke('append_jsonb_array_input', cursor, valueCarrier))
+            body.when(invoke('jsonb_array_input_is_key', borrow(cursor)), keyLines, valueLines)
           } else {
             let key: boolean | string = false
             if (
@@ -6297,45 +6916,50 @@ export function emitCheckRustEvaluator(
               ['pg_catalog.float4', 'pg_catalog.float8'].includes(baseType)
             ) {
               key = fresh('jsonb_array_key')
-              body.push(`let ${key} = jsonb_array_input_is_key(&${cursor});`)
+              body.let(key, invoke('jsonb_array_input_is_key', borrow(cursor)))
             }
             const carrier = scalarInput(input, key, body, enumOverride)
-            body.push(`${cursor} = append_jsonb_array_input(${cursor}, ${carrier});`)
+            body.assign(cursor, invoke('append_jsonb_array_input', cursor, carrier))
           }
-          lines.push(`while jsonb_array_input_continues(&${cursor}) {`, ...indent(body), '}')
+          lines.loop(invoke('jsonb_array_input_continues', borrow(cursor)), body)
           return cursor
         }
         const arrayValueInput = (
           operand: { name: string; type: string },
           key: boolean,
-          lines: string[],
+          lines: Block,
           enumOverride?: EnumDefinition,
         ): string => {
           const carrier = fresh('jsonb_array_input')
           if (key) {
-            lines.push(`let ${carrier} = jsonb_array_key_input(${ownedOperand(operand)});`)
+            lines.let(carrier, invoke('jsonb_array_key_input', ownedOperand(operand)))
             return carrier
           }
           const cursor = arrayInputs(operand, false, lines, enumOverride),
             value = fresh('jsonb_array_value')
           if (rawJson) {
             const compact = fresh('json_array_compact')
-            lines.push(
-              `let ${compact} = make_bool_value(false);`,
-              `let ${value} = json_array_input_value(${cursor}, ${compact}, ${executionContext.serverEncoding === 'UTF8'});`,
-              `let ${carrier} = json_array_value_input(${ownedOperand(operand)}, ${value});`,
+            lines.let(compact, invoke('make_bool_value', bool(false)))
+            lines.let(
+              value,
+              invoke(
+                'json_array_input_value',
+                cursor,
+                compact,
+                bool(executionContext.serverEncoding === 'UTF8'),
+              ),
             )
-          } else
-            lines.push(
-              `let ${value} = jsonb_array_input_value(${cursor});`,
-              `let ${carrier} = jsonb_array_value_input(${ownedOperand(operand)}, ${value});`,
-            )
+            lines.let(carrier, invoke('json_array_value_input', ownedOperand(operand), value))
+          } else {
+            lines.let(value, invoke('jsonb_array_input_value', cursor))
+            lines.let(carrier, invoke('jsonb_array_value_input', ownedOperand(operand), value))
+          }
           return carrier
         }
         const recordInputs = (
           operand: { name: string; type: string },
           pretty: string,
-          lines: string[],
+          lines: Block,
         ): string => {
           const namedLayout = (type: string) => {
             const profile = compositeProfile(type),
@@ -6386,30 +7010,43 @@ export function emitCheckRustEvaluator(
             )
           const initial = fresh('json_record_initial'),
             cursor = fresh('json_record_cursor')
-          lines.push(
-            `let ${initial}=prepare_json_record_pending(${ownedOperand(operand)},${pretty});`,
-            `let mut ${cursor}:JsonRecordInputPayload=${initial};`,
-          )
+          lines.let(initial, invoke('prepare_json_record_pending', ownedOperand(operand), pretty))
+          lines.declare(cursor, 'JsonRecordInputPayload', initial)
           for (const layout of layouts) {
-            lines.push(
-              `if json_record_layout_matches(&${cursor},${rustStringLiteral(layout.identity)},${layout.fields.length}) {`,
-              `    ${cursor}=select_json_record_layout(${cursor},${rustStringLiteral(layout.identity)},${layout.fields.length});`,
-              '}',
+            lines.when(
+              invoke(
+                'json_record_layout_matches',
+                borrow(cursor),
+                str(layout.identity),
+                int(layout.fields.length),
+              ),
+              (matches) =>
+                matches.assign(
+                  cursor,
+                  invoke(
+                    'select_json_record_layout',
+                    cursor,
+                    str(layout.identity),
+                    int(layout.fields.length),
+                  ),
+                ),
             )
             for (const field of layout.fields) {
               const cell = fresh('json_record_field'),
                 scalar = fresh('json_record_scalar'),
-                body = [`let ${cell}=json_record_field(&${cursor});`],
+                body = block(),
                 type = field.type
+              body.let(cell, invoke('json_record_field', borrow(cursor)))
               let carrier: string | undefined
               if (type) {
                 const outerValidity = arrayValidityScope
                 arrayValidityScope = null
                 try {
                   const prefix = rustValuePrefix(rustType(type)),
-                    conversion = [`let ${scalar}=array_element_to_${prefix}(${cell}.clone());`]
+                    conversion = block()
+                  conversion.let(scalar, invoke(`array_element_to_${prefix}`, cloned(cell)))
                   carrier = scalarInput({ name: scalar, type }, false, conversion, field.enum)
-                  body.push(...conversion)
+                  body.append(conversion)
                 } catch (error) {
                   if (!(error instanceof UnsupportedCheckRustExpression)) throw error
                 } finally {
@@ -6418,13 +7055,15 @@ export function emitCheckRustEvaluator(
               }
               if (!carrier) {
                 carrier = fresh('json_record_unknown')
-                body.push(`let ${carrier}=json_record_opaque_input(${cell});`)
+                body.let(carrier, invoke('json_record_opaque_input', cell))
               }
-              lines.push(
-                ...body,
-                `if json_record_has_field(&${cursor}) {`,
-                `    ${cursor}=append_json_record(${cursor},${rustStringLiteral(field.name)},${carrier});`,
-                '}',
+              const found = carrier
+              lines.append(body)
+              lines.when(invoke('json_record_has_field', borrow(cursor)), (present) =>
+                present.assign(
+                  cursor,
+                  invoke('append_json_record', cursor, str(field.name), found),
+                ),
               )
             }
           }
@@ -6432,13 +7071,19 @@ export function emitCheckRustEvaluator(
         }
         if (jsonConversion && implementation.name === 'row_to_json') {
           const pretty = operands[1]?.name ?? fresh('json_record_pretty')
-          if (!operands[1]) destination.push(`let ${pretty}=make_bool_value(false);`)
+          if (!operands[1]) destination.let(pretty, invoke('make_bool_value', bool(false)))
           const cursor = recordInputs(operands[0]!, pretty, destination),
             plan = fresh('json_record_plan'),
             name = fresh('value')
-          destination.push(`let ${plan}=finish_json_record_plan(${cursor});`)
-          destination.push(
-            `let ${name}=${implementation.rustName}(${plan}${operands[1] ? ', ' + pretty : ''},${executionContext.serverEncoding === 'UTF8'});`,
+          destination.let(plan, invoke('finish_json_record_plan', cursor))
+          destination.let(
+            name,
+            invoke(
+              implementation.rustName,
+              plan,
+              ...(operands[1] ? [pretty] : []),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           )
           callables.add(implementation.rustName)
           return { name, type: call.type }
@@ -6447,9 +7092,15 @@ export function emitCheckRustEvaluator(
           const cursor = arrayInputs(operands[0]!, false)
           const prepared = fresh('json_array_prepared')
           const name = fresh('value')
-          destination.push(
-            `let ${prepared} = json_array_input_plan(${cursor});`,
-            `let ${name} = ${implementation.rustName}(${[prepared, ...operands.slice(1).map(ownedOperand), String(executionContext.serverEncoding === 'UTF8')].join(', ')});`,
+          destination.let(prepared, invoke('json_array_input_plan', cursor))
+          destination.let(
+            name,
+            invoke(
+              implementation.rustName,
+              prepared,
+              ...operands.slice(1).map((operand) => ownedOperand(operand)),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           )
           callables.add(implementation.rustName)
           return { name, type: call.type }
@@ -6466,7 +7117,7 @@ export function emitCheckRustEvaluator(
               ['json_build_object', 'jsonb_build_object'].includes(implementation.name),
             ),
             batch = fresh('jsonb_array_arguments')
-          destination.push(`let ${batch} = jsonb_array_input_arguments(${cursor});`)
+          destination.let(batch, invoke('jsonb_array_input_arguments', cursor))
           arguments_ = [batch]
         } else
           for (const [index, operand] of operands.entries()) {
@@ -6478,15 +7129,15 @@ export function emitCheckRustEvaluator(
           }
         if (builder && !variadic) {
           let batch = fresh('jsonb_arguments')
-          destination.push(`let ${batch} = make_jsonb_arguments();`)
+          destination.let(batch, invoke('make_jsonb_arguments'))
           for (const carrier of carriers) {
             const next = fresh('jsonb_arguments')
-            destination.push(`let ${next} = append_jsonb_argument(${batch}, ${carrier});`)
+            destination.let(next, invoke('append_jsonb_argument', batch, carrier))
             batch = next
           }
           arguments_ = [batch]
         } else if (!variadic) arguments_ = carriers
-        if (rawJson) arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        if (rawJson) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       }
       callables.add(implementation.rustName)
       const name = fresh('value')
@@ -6540,10 +7191,10 @@ export function emitCheckRustEvaluator(
                           ? '_context'
                           : '_session')
                       : implementation.rustName
-      if (characterContext) arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+      if (characterContext) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (identifierQuote)
         arguments_.push(
-          String(
+          int(
             executionContext.quoteAllIdentifiers === undefined
               ? -1
               : executionContext.quoteAllIdentifiers
@@ -6551,19 +7202,19 @@ export function emitCheckRustEvaluator(
                 : 0,
           ),
         )
-      if (textSend) arguments_.push(String(executionContext.clientEncoding === 'UTF8'))
-      if (jsonExtraction) arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+      if (textSend) arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
+      if (jsonExtraction) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       // musl's trigonometry is fdlibm's, so a declared musl library also pins it down.
       if (trigonometryContext(implementation))
         arguments_.push(
-          String(
+          bool(
             executionContext.trigonometry === 'fdlibm' || executionContext.mathLibrary === 'musl',
           ),
         )
       if (floatMathLibrary(implementation) || numericMathLibrary(implementation))
-        arguments_.push(String(executionContext.mathLibrary === 'musl'))
+        arguments_.push(bool(executionContext.mathLibrary === 'musl'))
       if (jsonbTextRenderingContext(implementation))
-        arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (
         implementation.schema === 'pg_catalog' &&
         ((['json_extract_path', 'json_extract_path_text'].includes(implementation.name) &&
@@ -6573,12 +7224,12 @@ export function emitCheckRustEvaluator(
           (implementation.name === 'json_strip_nulls' &&
             implementation.args.join(',') === 'pg_catalog."json",pg_catalog.bool'))
       )
-        arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (jsonpathExecution)
         arguments_.push(
-          String(executionContext.defaultCollation === 'C'),
-          String(executionContext.serverEncoding === 'UTF8'),
-          String(
+          bool(executionContext.defaultCollation === 'C'),
+          bool(executionContext.serverEncoding === 'UTF8'),
+          int(
             executionContext.defaultCtype === 'C'
               ? 1
               : executionContext.defaultCtype === 'C.UTF-8'
@@ -6594,30 +7245,26 @@ export function emitCheckRustEvaluator(
           executionContext.regexCharacterProfile !== undefined)
       ) {
         arguments_.push(
-          rustStringLiteral(executionContext.timeZone ?? ''),
-          String(executionContext.timeZoneAbbreviations === 'Default'),
-          String(executionContext.timeLocale === 'C'),
+          str(executionContext.timeZone ?? ''),
+          bool(executionContext.timeZoneAbbreviations === 'Default'),
+          bool(executionContext.timeLocale === 'C'),
         )
         const ranges = fresh('regex_profile_ranges'),
           cases = fresh('regex_profile_cases')
         const profile = executionContext.regexCharacterProfile
-        if (profile === undefined)
-          destination.push(
-            `let ${ranges}=jsonpath_empty_regex_profile_facts();`,
-            `let ${cases}=jsonpath_empty_regex_profile_facts();`,
-          )
-        else {
+        if (profile === undefined) {
+          destination.let(ranges, invoke('jsonpath_empty_regex_profile_facts'))
+          destination.let(cases, invoke('jsonpath_empty_regex_profile_facts'))
+        } else {
           const declaration = regexCharacterProfileDeclaration(profile)
           sharedDeclarations.set(declaration.name, declaration)
-          destination.push(
-            `let ${ranges}=${declaration.name}_ranges();`,
-            `let ${cases}=${declaration.name}_cases();`,
-          )
+          destination.let(ranges, invoke(`${declaration.name}_ranges`))
+          destination.let(cases, invoke(`${declaration.name}_cases`))
         }
-        arguments_.push(String(profile !== undefined), ranges, cases)
+        arguments_.push(bool(profile !== undefined), ranges, cases)
       }
       if (isMoneyNumericConversion(implementation))
-        arguments_.push(String(moneyContextFractionDigits(executionContext)))
+        arguments_.push(int(moneyContextFractionDigits(executionContext)))
       // The suffix must fit the server's identifier limit, clipped in the server's encoding.
       if (
         implementation.kind === 'function' &&
@@ -6625,41 +7272,41 @@ export function emitCheckRustEvaluator(
         implementation.name === 'nameconcatoid'
       )
         arguments_.push(
-          String(executionContext.maxIdentifierBytes ?? -1),
-          String(executionContext.serverEncoding === 'UTF8'),
+          int(executionContext.maxIdentifierBytes ?? -1),
+          bool(executionContext.serverEncoding === 'UTF8'),
         )
       if (isTemporalDatePart(implementation))
         arguments_.push(
-          String(executionContext.maxIdentifierBytes ?? -1),
-          String(executionContext.serverEncoding === 'UTF8'),
+          int(executionContext.maxIdentifierBytes ?? -1),
+          bool(executionContext.serverEncoding === 'UTF8'),
         )
       if (isTemporalTemplateParsing(implementation))
         arguments_.push(
-          rustStringLiteral(executionContext.timeZone ?? ''),
-          String(executionContext.timeLocale === 'C'),
+          str(executionContext.timeZone ?? ''),
+          bool(executionContext.timeLocale === 'C'),
           // Translated names match after lowercasing the input by the ctype, so only a C ctype
           // agrees with C on non-ASCII input.
-          String(
+          bool(
             call.kind !== 'cast' &&
               (call.collation === 'C' ||
                 (call.collationDefault === true && executionContext.defaultCtype === 'C')),
           ),
-          String(executionContext.serverEncoding === 'UTF8'),
-          String(executionContext.timeZoneAbbreviations === 'Default'),
+          bool(executionContext.serverEncoding === 'UTF8'),
+          bool(executionContext.timeZoneAbbreviations === 'Default'),
         )
       if (isNumberFormatting(implementation))
         arguments_.push(
-          String(executionContext.numericLocale === 'C'),
-          String(executionContext.moneyLocale === 'C'),
+          bool(executionContext.numericLocale === 'C'),
+          bool(executionContext.moneyLocale === 'C'),
         )
       if (isTemporalTimestampFormatting(implementation)) {
         if (implementation.args[0] === 'pg_catalog.timestamptz')
-          arguments_.push(rustStringLiteral(executionContext.timeZone ?? ''))
+          arguments_.push(str(executionContext.timeZone ?? ''))
         arguments_.push(
-          String(executionContext.timeLocale === 'C'),
+          bool(executionContext.timeLocale === 'C'),
           // C time-locale names are ASCII, which C and C.UTF-8 ctypes case alike; other ctypes
           // can case ASCII differently.
-          String(
+          bool(
             call.kind !== 'cast' &&
               (call.collation === 'C' ||
                 (call.collationDefault === true &&
@@ -6679,29 +7326,29 @@ export function emitCheckRustEvaluator(
           implementation.args[0] !== 'pg_catalog.timetz') ||
         (isTemporalInstantConstructor(implementation) && implementation.args.length !== 7)
       )
-        arguments_.push(rustStringLiteral(executionContext.timeZone ?? ''))
+        arguments_.push(str(executionContext.timeZone ?? ''))
       if (
         isTemporalSessionTruncation(implementation) ||
         isTemporalSessionExtraction(implementation)
       )
         arguments_.push(
-          rustStringLiteral(executionContext.timeZone ?? ''),
-          String(executionContext.maxIdentifierBytes ?? -1),
-          String(executionContext.serverEncoding === 'UTF8'),
+          str(executionContext.timeZone ?? ''),
+          int(executionContext.maxIdentifierBytes ?? -1),
+          bool(executionContext.serverEncoding === 'UTF8'),
         )
       if (
         isTemporalExplicitZoneLookup(implementation) ||
         (isTemporalLocalTimezone(implementation) && implementation.args[0] === 'pg_catalog.timetz')
       )
         arguments_.push(
-          rustStringLiteral(executionContext.timeZone ?? ''),
-          String(executionContext.maxIdentifierBytes ?? -1),
-          String(executionContext.serverEncoding === 'UTF8'),
-          String(executionContext.timeZoneAbbreviations === 'Default'),
+          str(executionContext.timeZone ?? ''),
+          int(executionContext.maxIdentifierBytes ?? -1),
+          bool(executionContext.serverEncoding === 'UTF8'),
+          bool(executionContext.timeZoneAbbreviations === 'Default'),
         )
       if (xmlCast || xmlPredicate)
         arguments_.push(
-          String(
+          int(
             executionContext.xmlOption === 'document'
               ? 1
               : executionContext.xmlOption === 'content'
@@ -6709,33 +7356,33 @@ export function emitCheckRustEvaluator(
                 : 0,
           ),
         )
-      if (xmlCast) arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
-      if (xmlSend) arguments_.push(String(executionContext.clientEncoding === 'UTF8'))
-      if (jsonbSend) arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+      if (xmlCast) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+      if (xmlSend) arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
+      if (jsonbSend) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (jsonSend || jsonbSend || jsonpathSend)
-        arguments_.push(String(executionContext.clientEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
       if (tsqueryComparison || tsqueryRewrite)
-        arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (tsvectorSend || tsquerySend)
-        arguments_.push(String(executionContext.clientEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.clientEncoding === 'UTF8'))
       if (
         implementation.schema === 'pg_catalog' &&
         implementation.name === 'array_to_tsvector' &&
         implementation.args.join(',') === 'pg_catalog._text'
       )
-        arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+        arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (isXmlXPathCallable(implementation))
         arguments_.push(
-          String(executionContext.serverEncoding === 'UTF8'),
-          String(executionContext.xpathRecursionLimit ?? 0),
-          String(executionContext.extraFloatDigits ?? 0),
-          String(executionContext.extraFloatDigits !== undefined),
-          rustStringLiteral(executionContext.xpathPowerOfTenBits?.join('') ?? ''),
+          bool(executionContext.serverEncoding === 'UTF8'),
+          int(executionContext.xpathRecursionLimit ?? 0),
+          int(executionContext.extraFloatDigits ?? 0),
+          bool(executionContext.extraFloatDigits !== undefined),
+          str(executionContext.xpathPowerOfTenBits?.join('') ?? ''),
         )
       const hashContext = nativeHashContext(implementation)
       if (hashContext) {
         arguments_.push(
-          String(
+          int(
             executionContext.nativeByteOrder === 'little'
               ? 1
               : executionContext.nativeByteOrder === 'big'
@@ -6744,25 +7391,29 @@ export function emitCheckRustEvaluator(
           ),
         )
         if (hashContext === 'text')
-          arguments_.push(String(executionContext.serverEncoding === 'UTF8'))
+          arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       }
       if (diagnostics.enabled && !folded && isXmlXPathCallable(implementation)) {
         const args = [...arguments_]
         if (operands.length === 2) {
           const namespaces = fresh('xpath_namespaces')
-          destination.push(`let ${namespaces} = xpath_diagnostic_namespaces();`)
+          destination.let(namespaces, invoke('xpath_diagnostic_namespaces'))
           args.splice(2, 0, namespaces)
         }
-        args.push(String(implementation.name === 'xpath'))
+        args.push(bool(implementation.name === 'xpath'))
         const plan = fresh('xpath_diagnostic'),
           requirement = fresh('_xpath_requirement')
-        destination.push(
-          `let ${plan} = xpath_diagnostic_execute(${args.join(', ')});`,
-          `let ${requirement} = xpath_diagnostic_requirement(&${plan});`,
-          `let ${name} = ${implementation.name === 'xpath' ? 'xpath_diagnostic_array' : 'xpath_diagnostic_exists'}(${plan});`,
+        destination.let(plan, invoke('xpath_diagnostic_execute', ...args))
+        destination.let(requirement, invoke('xpath_diagnostic_requirement', borrow(plan)))
+        destination.let(
+          name,
+          invoke(
+            implementation.name === 'xpath' ? 'xpath_diagnostic_array' : 'xpath_diagnostic_exists',
+            plan,
+          ),
         )
-        diagnostics.set(name, requirement)
-      } else destination.push(`let ${name} = ${callable}(${arguments_.join(', ')});`)
+        diagnostics.set(name, bindingReason(requirement))
+      } else destination.let(name, invoke(callable, ...arguments_))
       return { name, type: call.type }
     }
     if (node.kind === 'array-io-coerce') {
@@ -6821,9 +7472,9 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Array I/O coercion requires its concrete catalog identities',
         )
-      const payload = bind(`prepare_array_output(${ownedOperand(operand)})`)
-      const initial = bind(`make_array_conversion()`)
-      const first = bind('make_int4_value(0)')
+      const payload = bindValue(invoke('prepare_array_output', ownedOperand(operand)))
+      const initial = bindValue(invoke('make_array_conversion'))
+      const first = bindValue(invoke('make_int4_value', int(0)))
       const builder = fresh('array_io_builder'),
         index = fresh('array_io_index'),
         element = fresh('array_io_element'),
@@ -6836,9 +7487,9 @@ export function emitCheckRustEvaluator(
         scalar,
         executionContext,
       )
-      const lines: string[] = []
+      const lines = block()
       if (rendered.scalarRequired)
-        lines.push(`let ${scalar} = array_element_to_${rendered.prefix}(${element});`)
+        lines.let(scalar, invoke(`array_element_to_${rendered.prefix}`, element))
       let converted: string
       if (
         node.sourceElementType === 'pg_catalog.jsonb' &&
@@ -6847,16 +7498,18 @@ export function emitCheckRustEvaluator(
       ) {
         const value = fresh('array_io_json_value')
         converted = fresh('array_io_json_element')
-        lines.push(
-          `let ${value} = jsonb_to_json_context(${scalar}, ${executionContext.serverEncoding === 'UTF8'});`,
-          `let ${converted} = array_element_from_json(${value});`,
+        lines.let(
+          value,
+          invoke('jsonb_to_json_context', scalar, bool(executionContext.serverEncoding === 'UTF8')),
         )
+        lines.let(converted, invoke('array_element_from_json', value))
       } else {
-        const conversion =
+        lines.let(
+          event,
           node.sourceElementType === 'pg_catalog.jsonb'
-            ? `jsonb_text_context(${scalar}, ${executionContext.serverEncoding === 'UTF8'})`
-            : rendered.conversion
-        lines.push(`let ${event} = ${conversion};`)
+            ? invoke('jsonb_text_context', scalar, bool(executionContext.serverEncoding === 'UTF8'))
+            : rendered.conversion,
+        )
         converted = renderArrayInputElement(
           node.elementType,
           node.enum,
@@ -6871,29 +7524,41 @@ export function emitCheckRustEvaluator(
       }
       if (node.modifier >= 0) {
         const modified = fresh('array_io_modified')
-        lines.push(
-          `let ${modified} = array_element_typmod(${converted}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${node.modifier});`,
+        lines.let(
+          modified,
+          invoke(
+            'array_element_typmod',
+            converted,
+            str(arrayElementIdentity(node.elementType)),
+            int(node.modifier),
+          ),
         )
         converted = modified
       }
       const unknownValid =
         builtinTypeResolution(node.elementType)?.category === 'S' ||
         (node.sourceElementType === 'pg_catalog.jsonb' && node.elementType === 'pg_catalog."json"')
-      bindings.push(
-        `let mut ${builder}: ArrayOutputPayload = ${initial};`,
-        `let mut ${index}: Int4Value = ${first};`,
-        `while array_output_has_element(&${payload}, ${index}) {`,
-        `    let ${element} = array_output_element_at(&${payload}, ${index});`,
-        ...indent(lines),
-        `    ${builder} = append_array_conversion(${builder}, ${converted}, ${unknownValid});`,
-        `    ${index} = array_text_next_index(${index});`,
-        '}',
-      )
-      const arguments_ = bind(
-        `array_conversion_arguments(${builder}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${family})`,
+      bindings.declare(builder, 'ArrayOutputPayload', initial)
+      bindings.declare(index, 'Int4Value', first)
+      bindings.loop(invoke('array_output_has_element', borrow(payload), index), (body) => {
+        body.let(element, invoke('array_output_element_at', borrow(payload), index))
+        body.append(lines)
+        body.assign(
+          builder,
+          invoke('append_array_conversion', builder, converted, bool(unknownValid)),
+        )
+        body.assign(index, invoke('array_text_next_index', index))
+      })
+      const arguments_ = bindValue(
+        invoke(
+          'array_conversion_arguments',
+          builder,
+          str(arrayElementIdentity(node.elementType)),
+          int(family),
+        ),
       )
       return {
-        name: bind(`finish_array_coercion(${payload}, ${arguments_}, false)`),
+        name: bindValue(invoke('finish_array_coercion', payload, arguments_, bool(false))),
         type: node.type,
       }
     }
@@ -6904,17 +7569,17 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Domain array conversion requires concrete element carriers',
         )
-      const payload = bind(`prepare_array_output(${ownedOperand(operand)})`)
-      const initial = bind('make_array_conversion()')
-      const first = bind('make_int4_value(0)')
+      const payload = bindValue(invoke('prepare_array_output', ownedOperand(operand)))
+      const initial = bindValue(invoke('make_array_conversion'))
+      const first = bindValue(invoke('make_int4_value', int(0)))
       const builder = fresh('domain_array_builder'),
         index = fresh('domain_array_index')
       const element = fresh('domain_array_element'),
         scalar = fresh('domain_array_scalar')
-      const lines: string[] = []
+      const lines = block()
       const sourceType = arrayElementBaseType(node.sourceElementType)
       const prefix = rustValuePrefix(rustType(sourceType))
-      lines.push(`let ${scalar} = array_element_to_${prefix}(${element}.clone());`)
+      lines.let(scalar, invoke(`array_element_to_${prefix}`, cloned(element)))
       const key = JSON.stringify(['__pgsid_domain_element', false])
       const outer = localInputs.get(key),
         outerValidity = arrayValidityScope
@@ -6935,22 +7600,33 @@ export function emitCheckRustEvaluator(
       }
       const targetPrefix = rustValuePrefix(rustType(arrayElementBaseType(node.elementType)))
       const result = fresh('domain_array_converted')
-      bindings.push(
-        `let mut ${builder}: ArrayOutputPayload = ${initial};`,
-        `let mut ${index}: Int4Value = ${first};`,
-        `while array_output_has_element(&${payload}, ${index}) {`,
-        `    let ${element} = array_output_element_at(&${payload}, ${index});`,
-        ...indent(lines),
-        `    let ${result} = array_element_from_${targetPrefix}(${ownedOperand(converted)});`,
-        `    ${builder} = append_array_conversion(${builder}, ${result}, ${!rustScalarOwnCanFail(node.conversion, executionContext)});`,
-        `    ${index} = array_text_next_index(${index});`,
-        '}',
-      )
-      const arguments_ = bind(
-        `array_conversion_arguments(${builder}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${family})`,
+      bindings.declare(builder, 'ArrayOutputPayload', initial)
+      bindings.declare(index, 'Int4Value', first)
+      bindings.loop(invoke('array_output_has_element', borrow(payload), index), (body) => {
+        body.let(element, invoke('array_output_element_at', borrow(payload), index))
+        body.append(lines)
+        body.let(result, invoke(`array_element_from_${targetPrefix}`, ownedOperand(converted)))
+        body.assign(
+          builder,
+          invoke(
+            'append_array_conversion',
+            builder,
+            result,
+            bool(!rustScalarOwnCanFail(node.conversion, executionContext)),
+          ),
+        )
+        body.assign(index, invoke('array_text_next_index', index))
+      })
+      const arguments_ = bindValue(
+        invoke(
+          'array_conversion_arguments',
+          builder,
+          str(arrayElementIdentity(node.elementType)),
+          int(family),
+        ),
       )
       return {
-        name: bind(`finish_array_coercion(${payload}, ${arguments_}, false)`),
+        name: bindValue(invoke('finish_array_coercion', payload, arguments_, bool(false))),
         type: node.type,
       }
     }
@@ -6975,16 +7651,16 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Array coercion requires matching concrete element types',
         )
-      const payload = bind(`prepare_array_output(${ownedOperand(operand)})`)
-      const initial = bind(`make_array_conversion()`)
-      const first = bind('make_int4_value(0)')
+      const payload = bindValue(invoke('prepare_array_output', ownedOperand(operand)))
+      const initial = bindValue(invoke('make_array_conversion'))
+      const first = bindValue(invoke('make_int4_value', int(0)))
       const builder = fresh('array_coercion_builder'),
         index = fresh('array_coercion_index'),
         element = fresh('array_coercion_element')
       const scalar = fresh('array_coercion_scalar'),
         converted = fresh('array_coercion_converted')
-      const lines: string[] = []
-      let conversion: string
+      const lines = block()
+      let conversion: Value
       const outerValidity: string | null = arrayValidityScope
       arrayValidityScope = null
       try {
@@ -6996,18 +7672,18 @@ export function emitCheckRustEvaluator(
             )
         }
         const sourcePrefix = rustValuePrefix(rustType(node.sourceElementType))
-        lines.push(`let ${scalar} = array_element_to_${sourcePrefix}(${element}.clone());`)
+        lines.let(scalar, invoke(`array_element_to_${sourcePrefix}`, cloned(element)))
         const args = [{ name: scalar, type: node.sourceElementType as string }]
         const signature =
           node.conversion.signature === null ? null : builtinMetadata(node.conversion.signature)
         if (signature && signature.args.length > 1) {
           const modifier = fresh('array_coercion_modifier')
-          lines.push(`let ${modifier} = make_int4_value(${node.modifier});`)
+          lines.let(modifier, invoke('make_int4_value', int(node.modifier)))
           args.push({ name: modifier, type: 'pg_catalog.int4' })
         }
         if (signature && signature.args.length > 2) {
           const explicit = fresh('array_coercion_explicit')
-          lines.push(`let ${explicit} = make_bool_value(${node.explicit});`)
+          lines.let(explicit, invoke('make_bool_value', bool(node.explicit)))
           args.push({ name: explicit, type: 'pg_catalog.bool' })
         }
         const call =
@@ -7023,34 +7699,51 @@ export function emitCheckRustEvaluator(
             ? { name: scalar, type: node.elementType }
             : emitCall(call, args, lines)
         const targetPrefix = rustValuePrefix(rustType(node.elementType))
-        conversion = `array_element_from_${targetPrefix}(${ownedOperand(value)})`
+        conversion = invoke(`array_element_from_${targetPrefix}`, ownedOperand(value))
       } catch (error) {
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-        lines.length = 0
-        conversion = `array_coercion_deferred(${element}.clone())`
+        lines.rollback({ position: 0 })
+        conversion = invoke('array_coercion_deferred', cloned(element))
       } finally {
         arrayValidityScope = outerValidity
       }
       const validity = fresh('array_cast_validity')
       const alwaysValid = rustArrayCastAlwaysValid(node, executionContext)
-      bindings.push(
-        `let mut ${builder}: ArrayOutputPayload = ${initial};`,
-        `let mut ${index}: Int4Value = ${first};`,
-        `while array_output_has_element(&${payload}, ${index}) {`,
-        `    let ${element} = array_output_element_at(&${payload}, ${index});`,
-        ...indent(lines),
-        `    let ${converted} = ${conversion};`,
-        `    let ${validity} = array_cast_validity(${element}, ${rustStringLiteral(arrayElementIdentity(node.sourceElementType))}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${alwaysValid});`,
-        `    ${builder} = append_array_cast_conversion(${builder}, ${converted}, ${validity});`,
-        `    ${index} = array_text_next_index(${index});`,
-        '}',
-      )
-      const arguments_ = bind(
-        `array_conversion_arguments(${builder}, ${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${family})`,
+      bindings.declare(builder, 'ArrayOutputPayload', initial)
+      bindings.declare(index, 'Int4Value', first)
+      bindings.loop(invoke('array_output_has_element', borrow(payload), index), (body) => {
+        body.let(element, invoke('array_output_element_at', borrow(payload), index))
+        body.append(lines)
+        body.let(converted, conversion)
+        body.let(
+          validity,
+          invoke(
+            'array_cast_validity',
+            element,
+            str(arrayElementIdentity(node.sourceElementType)),
+            str(arrayElementIdentity(node.elementType)),
+            bool(alwaysValid),
+          ),
+        )
+        body.assign(builder, invoke('append_array_cast_conversion', builder, converted, validity))
+        body.assign(index, invoke('array_text_next_index', index))
+      })
+      const arguments_ = bindValue(
+        invoke(
+          'array_conversion_arguments',
+          builder,
+          str(arrayElementIdentity(node.elementType)),
+          int(family),
+        ),
       )
       return {
-        name: bind(
-          `finish_array_coercion(${payload}, ${arguments_}, ${node.conversion.signature === null && node.modifier < 0})`,
+        name: bindValue(
+          invoke(
+            'finish_array_coercion',
+            payload,
+            arguments_,
+            bool(node.conversion.signature === null && node.modifier < 0),
+          ),
         ),
         type: node.type,
       }
@@ -7067,31 +7760,35 @@ export function emitCheckRustEvaluator(
       if (node.expression.kind === 'uncertain') {
         const flavor = node.expression.reason === 'context' ? 1 : 2
         if (node.expression.preparation !== 'runtime') prepareOpaque(flavor)
-        return { name: bind(`bool_unresolved(${flavor})`), type: 'pg_catalog.bool' }
+        return { name: bindValue(invoke('bool_unresolved', int(flavor))), type: 'pg_catalog.bool' }
       }
       const outcome = emit(node.expression)
-      bindings.push(...outcome.lines)
+      bindings.append(outcome.block)
       for (const input of outcome.inputs) used.add(input)
-      return { name: bind(`bool_from_check(${outcome.name})`), type: 'pg_catalog.bool' }
+      return { name: bindValue(invoke('bool_from_check', outcome.name)), type: 'pg_catalog.bool' }
     }
     if (node.kind === 'input') {
       const item = input(node.name, node.type, false, node.enum)
       used.add(item.name)
       if (isCatalogVectorType(node.type))
         return {
-          name: bind(
-            `catalog_vector_from_coerced(${item.rustName}.clone(), ${node.type === 'pg_catalog.oidvector'})`,
+          name: bindValue(
+            invoke(
+              'catalog_vector_from_coerced',
+              cloned(item.rustName),
+              bool(node.type === 'pg_catalog.oidvector'),
+            ),
           ),
           type: node.type,
         }
       if (compositeProfile(node.type)) {
-        const plan = compositePlanExpression(node.type, executionContext, bind)
+        const plan = compositePlanExpression(node.type, executionContext, bindValue)
         if (!plan)
           throw new UnsupportedCheckRustExpression(
             'Composite input requires captured field profiles',
           )
         return {
-          name: bind(`composite_from_coerced_plan(${item.rustName}.clone(),${plan})`),
+          name: bindValue(invoke('composite_from_coerced_plan', cloned(item.rustName), plan)),
           type: node.type,
         }
       }
@@ -7099,16 +7796,33 @@ export function emitCheckRustEvaluator(
       if (multirange?.captured) {
         const support = rangeProfileSupport(multirange, executionContext)
         return {
-          name: bind(
-            `multirange_from_coerced_${rangeContainerKind(multirange.elementType) !== null ? 'typed_profile' : multirange.subtypeEnum ? 'defined_profile' : 'profile'}(${item.rustName}.clone(), ${rustStringLiteral(multirange.multirange)}, ${rustStringLiteral(multirange.identity)}, ${rustStringLiteral(multirange.subtype)}, ${arrayElementFamily(multirange.elementType)}, ${support.comparison}, ${support.canonical}${rangeDefinitionArguments(multirange, executionContext, bind)})`,
+          name: bindValue(
+            invoke(
+              `multirange_from_coerced_${rangeContainerKind(multirange.elementType) !== null ? 'typed_profile' : multirange.subtypeEnum ? 'defined_profile' : 'profile'}`,
+              cloned(item.rustName),
+              str(multirange.multirange),
+              str(multirange.identity),
+              str(multirange.subtype),
+              int(arrayElementFamily(multirange.elementType)!),
+              int(support.comparison),
+              int(support.canonical),
+              ...rangeDefinitionArguments(multirange, executionContext, bindValue),
+            ),
           ),
           type: node.type,
         }
       }
       if (multirange)
         return {
-          name: bind(
-            `multirange_require_type(${item.rustName}.clone(), ${rustStringLiteral(multirange.multirange)}, ${rustStringLiteral(multirange.identity)}, ${rustStringLiteral(multirange.subtype)}, ${arrayElementFamily(multirange.subtype)})`,
+          name: bindValue(
+            invoke(
+              'multirange_require_type',
+              cloned(item.rustName),
+              str(multirange.multirange),
+              str(multirange.identity),
+              str(multirange.subtype),
+              int(arrayElementFamily(multirange.subtype)!),
+            ),
           ),
           type: node.type,
         }
@@ -7116,16 +7830,31 @@ export function emitCheckRustEvaluator(
       if (range?.captured) {
         const support = rangeProfileSupport(range, executionContext)
         return {
-          name: bind(
-            `range_from_coerced_${rangeContainerKind(range.elementType) !== null ? 'typed_profile' : range.subtypeEnum ? 'defined_profile' : 'profile'}(${item.rustName}.clone(), ${rustStringLiteral(range.identity)}, ${rustStringLiteral(range.subtype)}, ${arrayElementFamily(range.elementType)}, ${support.comparison}, ${support.canonical}${rangeDefinitionArguments(range, executionContext, bind)})`,
+          name: bindValue(
+            invoke(
+              `range_from_coerced_${rangeContainerKind(range.elementType) !== null ? 'typed_profile' : range.subtypeEnum ? 'defined_profile' : 'profile'}`,
+              cloned(item.rustName),
+              str(range.identity),
+              str(range.subtype),
+              int(arrayElementFamily(range.elementType)!),
+              int(support.comparison),
+              int(support.canonical),
+              ...rangeDefinitionArguments(range, executionContext, bindValue),
+            ),
           ),
           type: node.type,
         }
       }
       if (range)
         return {
-          name: bind(
-            `range_require_type(${item.rustName}.clone(), ${rustStringLiteral(range.identity)}, ${rustStringLiteral(range.subtype)}, ${arrayElementFamily(range.subtype)})`,
+          name: bindValue(
+            invoke(
+              'range_require_type',
+              cloned(item.rustName),
+              str(range.identity),
+              str(range.subtype),
+              int(arrayElementFamily(range.subtype)!),
+            ),
           ),
           type: node.type,
         }
@@ -7134,14 +7863,19 @@ export function emitCheckRustEvaluator(
         ? compositeContainerProfile(node.type.slice(6))
         : null
       if (arrayComposite) {
-        const plan = compositePlanExpression(node.type.slice(6), executionContext, bind)
+        const plan = compositePlanExpression(node.type.slice(6), executionContext, bindValue)
         if (!plan)
           throw new UnsupportedCheckRustExpression(
             'Composite array input requires captured field profiles',
           )
         return {
-          name: bind(
-            `array_from_coerced_composite_plan(${item.rustName}.clone(),${rustStringLiteral(arrayElementIdentity(node.type.slice(6)))},${plan})`,
+          name: bindValue(
+            invoke(
+              'array_from_coerced_composite_plan',
+              cloned(item.rustName),
+              str(arrayElementIdentity(node.type.slice(6))),
+              plan,
+            ),
           ),
           type: node.type,
         }
@@ -7149,8 +7883,24 @@ export function emitCheckRustEvaluator(
       if (arrayMulti) {
         const plan = arrayIdentityPlan(node.type)!
         return {
-          name: bind(
-            `array_from_coerced_multirange${arrayMulti.captured ? (rangeContainerKind(arrayMulti.elementType) !== null ? '_typed_profile' : arrayMulti.subtypeEnum ? '_defined_profile' : '_profile') : ''}_tree(${item.rustName}.clone(), ${rustStringLiteral(plan.types)}, ${rustStringLiteral(plan.kinds)}, ${rustStringLiteral(arrayMulti.multirange)}, ${rustStringLiteral(arrayMulti.identity)}, ${rustStringLiteral(arrayMulti.subtype)}, ${arrayElementFamily(arrayMulti.elementType)}${arrayMulti.captured ? `,${rangeProfileSupport(arrayMulti, executionContext).comparison},${rangeProfileSupport(arrayMulti, executionContext).canonical}${rangeDefinitionArguments(arrayMulti, executionContext, bind)}` : ''})`,
+          name: bindValue(
+            invoke(
+              `array_from_coerced_multirange${arrayMulti.captured ? (rangeContainerKind(arrayMulti.elementType) !== null ? '_typed_profile' : arrayMulti.subtypeEnum ? '_defined_profile' : '_profile') : ''}_tree`,
+              cloned(item.rustName),
+              str(plan.types),
+              str(plan.kinds),
+              str(arrayMulti.multirange),
+              str(arrayMulti.identity),
+              str(arrayMulti.subtype),
+              int(arrayElementFamily(arrayMulti.elementType)!),
+              ...(arrayMulti.captured
+                ? [
+                    int(rangeProfileSupport(arrayMulti, executionContext).comparison),
+                    int(rangeProfileSupport(arrayMulti, executionContext).canonical),
+                    ...rangeDefinitionArguments(arrayMulti, executionContext, bindValue),
+                  ]
+                : []),
+            ),
           ),
           type: node.type,
         }
@@ -7159,8 +7909,23 @@ export function emitCheckRustEvaluator(
       if (arrayRange) {
         const plan = arrayIdentityPlan(node.type)!
         return {
-          name: bind(
-            `array_from_coerced_range${arrayRange.captured ? (rangeContainerKind(arrayRange.elementType) !== null ? '_typed_profile' : arrayRange.subtypeEnum ? '_defined_profile' : '_profile') : ''}_tree(${item.rustName}.clone(), ${rustStringLiteral(plan.types)}, ${rustStringLiteral(plan.kinds)}, ${rustStringLiteral(arrayRange.identity)}, ${rustStringLiteral(arrayRange.subtype)}, ${arrayElementFamily(arrayRange.elementType)}${arrayRange.captured ? `,${rangeProfileSupport(arrayRange, executionContext).comparison},${rangeProfileSupport(arrayRange, executionContext).canonical}${rangeDefinitionArguments(arrayRange, executionContext, bind)}` : ''})`,
+          name: bindValue(
+            invoke(
+              `array_from_coerced_range${arrayRange.captured ? (rangeContainerKind(arrayRange.elementType) !== null ? '_typed_profile' : arrayRange.subtypeEnum ? '_defined_profile' : '_profile') : ''}_tree`,
+              cloned(item.rustName),
+              str(plan.types),
+              str(plan.kinds),
+              str(arrayRange.identity),
+              str(arrayRange.subtype),
+              int(arrayElementFamily(arrayRange.elementType)!),
+              ...(arrayRange.captured
+                ? [
+                    int(rangeProfileSupport(arrayRange, executionContext).comparison),
+                    int(rangeProfileSupport(arrayRange, executionContext).canonical),
+                    ...rangeDefinitionArguments(arrayRange, executionContext, bindValue),
+                  ]
+                : []),
+            ),
           ),
           type: node.type,
         }
@@ -7170,21 +7935,27 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'uncertain') {
       const flavor = node.reason === 'context' ? 1 : 2
       if (node.preparation === 'constant') {
-        const status = fresh('unavailable_constant')
-        preparationLines.push(
-          `let ${status} = check_unresolved(${flavor});`,
-          ...preparationFinishLines(status),
+        const status = preparationLines.bind(
+          'unavailable_constant',
+          invoke('check_unresolved', int(flavor)),
         )
+        finishPreparation(status, preparationLines)
       }
       prepareOpaque(flavor)
       const kind = rustType(node.type)
-      return { name: bind(`${rustValuePrefix(kind)}_unresolved(${flavor})`), type: node.type }
+      return {
+        name: bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor))),
+        type: node.type,
+      }
     }
     if (node.kind === 'bit-to-text') {
       const operand = emitScalar(node.operand, bindings, used)
       if (operand.type !== 'pg_catalog."bit"' && operand.type !== 'pg_catalog.varbit')
         throw new UnsupportedCheckRustExpression('A bit output cast requires a bit value')
-      return { name: bind(`bit_to_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('bit_to_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'refcursor-text-coercion') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7220,21 +7991,34 @@ export function emitCheckRustEvaluator(
       if (!output || output !== node.output)
         throw new UnsupportedCheckRustExpression('Text output needs its catalog I/O identity')
       if (operand.type === 'pg_catalog.tsvector')
-        return { name: bind(`tsvector_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('tsvector_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog.tsquery')
-        return { name: bind(`tsquery_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('tsquery_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog.aclitem')
-        return { name: bind(`aclitem_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('aclitem_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog.money')
         return {
-          name: bind(
-            `money_to_text_context(${ownedOperand(operand)},${moneyTextCLocale(executionContext)})`,
+          name: bindValue(
+            invoke(
+              'money_to_text_context',
+              ownedOperand(operand),
+              bool(moneyTextCLocale(executionContext)),
+            ),
           ),
           type: node.type,
         }
       if (operand.type === 'pg_catalog.xml') {
         const result = {
-          name: bind(`xml_to_output_text(${ownedOperand(operand)})`),
+          name: bindValue(invoke('xml_to_output_text', ownedOperand(operand))),
           type: node.type,
         }
         diagnostics.flow(result, [operand], bindings)
@@ -7268,51 +8052,90 @@ export function emitCheckRustEvaluator(
       if (isGeometryConstantType(operand.type))
         return {
           type: node.type,
-          name: bind(
-            `geometry_${rustValuePrefix(rustType(operand.type))}_output_context(${ownedOperand(operand)},${executionContext.extraFloatDigits ?? 0},${executionContext.extraFloatDigits !== undefined})`,
+          name: bindValue(
+            invoke(
+              `geometry_${rustValuePrefix(rustType(operand.type))}_output_context`,
+              ownedOperand(operand),
+              int(executionContext.extraFloatDigits ?? 0),
+              bool(executionContext.extraFloatDigits !== undefined),
+            ),
           ),
         }
       if (operand.type === 'pg_catalog.float4' || operand.type === 'pg_catalog.float8')
         return {
           type: node.type,
-          name: bind(
-            `${rustValuePrefix(rustType(operand.type))}_output_context(${operand.name},${executionContext.extraFloatDigits ?? 0},${executionContext.extraFloatDigits !== undefined})`,
+          name: bindValue(
+            invoke(
+              `${rustValuePrefix(rustType(operand.type))}_output_context`,
+              operand.name,
+              int(executionContext.extraFloatDigits ?? 0),
+              bool(executionContext.extraFloatDigits !== undefined),
+            ),
           ),
         }
       if (operand.type === 'pg_catalog.date' || operand.type === 'pg_catalog."timestamp"')
         return {
           type: node.type,
-          name: bind(
-            `${operand.type === 'pg_catalog.date' ? 'date' : 'timestamp'}_output_context(${operand.name},${calendarOutputStyle(executionContext)})`,
+          name: bindValue(
+            invoke(
+              `${operand.type === 'pg_catalog.date' ? 'date' : 'timestamp'}_output_context`,
+              operand.name,
+              int(calendarOutputStyle(executionContext)),
+            ),
           ),
         }
       if (operand.type === 'pg_catalog.timestamptz')
         return {
           type: node.type,
-          name: bind(
+          name: bindValue(
             executionContext.timeZone === undefined
-              ? `timestamptz_output_without_context(${operand.name})`
-              : `timestamptz_output_context(${operand.name},${calendarOutputStyle(executionContext)},${rustStringLiteral(executionContext.timeZone)},false)`,
+              ? invoke('timestamptz_output_without_context', operand.name)
+              : invoke(
+                  'timestamptz_output_context',
+                  operand.name,
+                  int(calendarOutputStyle(executionContext)),
+                  str(executionContext.timeZone),
+                  bool(false),
+                ),
           ),
         }
       if (operand.type === 'pg_catalog."interval"')
         return {
           type: node.type,
-          name: bind(
-            `interval_output_context(${ownedOperand(operand)},${intervalStyleCode(executionContext)})`,
+          name: bindValue(
+            invoke(
+              'interval_output_context',
+              ownedOperand(operand),
+              int(intervalStyleCode(executionContext)),
+            ),
           ),
         }
       if (operand.type === 'pg_catalog.bytea')
         return {
           type: node.type,
-          name: bind(
-            `bytea_output_context(${ownedOperand(operand)},${executionContext.byteaOutput === 'hex' ? 1 : executionContext.byteaOutput === 'escape' ? 2 : 0},true)`,
+          name: bindValue(
+            invoke(
+              'bytea_output_context',
+              ownedOperand(operand),
+              int(
+                executionContext.byteaOutput === 'hex'
+                  ? 1
+                  : executionContext.byteaOutput === 'escape'
+                    ? 2
+                    : 0,
+              ),
+              bool(true),
+            ),
           ),
         }
       if (isCatalogVectorType(operand.type))
         return {
-          name: bind(
-            `catalog_vector_to_text(${ownedOperand(operand)}, ${operand.type === 'pg_catalog.oidvector'})`,
+          name: bindValue(
+            invoke(
+              'catalog_vector_to_text',
+              ownedOperand(operand),
+              bool(operand.type === 'pg_catalog.oidvector'),
+            ),
           ),
           type: node.type,
         }
@@ -7364,7 +8187,7 @@ export function emitCheckRustEvaluator(
             'Multirange output requires captured multirange, range and subtype I/O identities',
           )
         return {
-          name: bind(renderRangeOutput(operand.name, multirange, true, bindings)),
+          name: bindings.bind('value', renderRangeOutput(operand.name, multirange, true, bindings)),
           type: node.type,
         }
       }
@@ -7402,7 +8225,7 @@ export function emitCheckRustEvaluator(
             'Range output requires captured range and subtype output identities',
           )
         return {
-          name: bind(renderRangeOutput(operand.name, range, false, bindings)),
+          name: bindings.bind('value', renderRangeOutput(operand.name, range, false, bindings)),
           type: node.type,
         }
       }
@@ -7416,8 +8239,13 @@ export function emitCheckRustEvaluator(
             'Enum text output needs its concrete label definition',
           )
         return {
-          name: bind(
-            `enum_to_text(${operand.name}, ${rustStringLiteral(node.enum.values.join('\0'))}, ${node.enum.values.length})`,
+          name: bindValue(
+            invoke(
+              'enum_to_text',
+              operand.name,
+              str(node.enum.values.join('\0')),
+              int(node.enum.values.length),
+            ),
           ),
           type: node.type,
         }
@@ -7447,28 +8275,50 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression('Unsupported scalar text output')
       if (isOidAliasType(operand.type))
         return {
-          name: bind(
-            `oid_alias_to_text(${operand.name}, ${!['pg_catalog.regoper', 'pg_catalog.regoperator'].includes(operand.type)})`,
+          name: bindValue(
+            invoke(
+              'oid_alias_to_text',
+              operand.name,
+              bool(!['pg_catalog.regoper', 'pg_catalog.regoperator'].includes(operand.type)),
+            ),
           ),
           type: node.type,
         }
       if (isSnapshotType(operand.type))
-        return { name: bind(`snapshot_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('snapshot_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog."numeric"')
-        return { name: bind(`array_numeric_output(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('array_numeric_output', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog.jsonpath')
-        return { name: bind(`jsonpath_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('jsonpath_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
       if (operand.type === 'pg_catalog.jsonb')
         return {
-          name: bind(
-            `jsonb_text_context(${ownedOperand(operand)}, ${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'jsonb_text_context',
+              ownedOperand(operand),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: node.type,
         }
       if (operand.type === 'pg_catalog."json"')
-        return { name: bind(`json_to_text(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('json_to_text', ownedOperand(operand))),
+          type: node.type,
+        }
+      // For pg_catalog."char" this name keeps the type's quotes, which no identifier allows:
+      // `invoke` throws there, where the text emitter wrote Rust that could not compile.
       const helper = operand.type.slice('pg_catalog.'.length) + '_to_text'
-      return { name: bind(`${helper}(${operand.name})`), type: node.type }
+      return { name: bindValue(invoke(helper, operand.name)), type: node.type }
     }
     if (node.kind === 'text-to-tsquery') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7476,10 +8326,17 @@ export function emitCheckRustEvaluator(
       if (!io || builtinMetadata(io).args[0] !== 'pg_catalog.cstring')
         throw new UnsupportedCheckRustExpression('Tsquery input requires its catalog I/O identity')
       if (storedArrayInputScope)
-        return { name: renderStoredTsquery(ownedOperand(operand), bindings), type: node.type }
+        return {
+          name: renderStoredTsquery(ownedOperand(operand), bindings),
+          type: node.type,
+        }
       return {
-        name: bind(
-          `tsquery_from_text_context(${ownedOperand(operand)},${executionContext.serverEncoding === 'UTF8'})`,
+        name: bindValue(
+          invoke(
+            'tsquery_from_text_context',
+            ownedOperand(operand),
+            bool(executionContext.serverEncoding === 'UTF8'),
+          ),
         ),
         type: node.type,
       }
@@ -7489,8 +8346,14 @@ export function emitCheckRustEvaluator(
       const io = builtinTypeIO(node.type)?.input
       if (!io || builtinMetadata(io).args[0] !== 'pg_catalog.cstring')
         throw new UnsupportedCheckRustExpression('Tsvector input requires its catalog I/O identity')
-      const value = bind(
-        `${storedArrayInputScope ? 'tsvector_from_stored_text_context' : 'tsvector_from_text_context'}(${ownedOperand(operand)},${executionContext.serverEncoding === 'UTF8'})`,
+      const value = bindValue(
+        invoke(
+          storedArrayInputScope
+            ? 'tsvector_from_stored_text_context'
+            : 'tsvector_from_text_context',
+          ownedOperand(operand),
+          bool(executionContext.serverEncoding === 'UTF8'),
+        ),
       )
       return {
         name: storedArrayInputScope ? applyTsvectorStorage(value, bindings) : value,
@@ -7500,8 +8363,13 @@ export function emitCheckRustEvaluator(
     if (node.kind === 'text-to-aclitem') {
       const operand = emitScalar(node.operand, bindings, used)
       return {
-        name: bind(
-          `aclitem_from_text_context(${ownedOperand(operand)},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`,
+        name: bindValue(
+          invoke(
+            'aclitem_from_text_context',
+            ownedOperand(operand),
+            int(executionContext.maxIdentifierBytes ?? -1),
+            bool(executionContext.serverEncoding === 'UTF8'),
+          ),
         ),
         type: node.type,
       }
@@ -7519,9 +8387,19 @@ export function emitCheckRustEvaluator(
         )
       const literals = node.moneyLiterals
       const value = literals?.length
-        ? `money_from_captured_text(${ownedOperand(operand)},${rustStringLiteral(literals.map((literal) => literal.text).join('\0'))},${rustStringLiteral(literals.map((literal) => literal.units).join('\0'))},${literals.length})`
-        : `money_from_text_context(${ownedOperand(operand)},${moneyTextCLocale(executionContext)})`
-      return { name: bind(value), type: node.type }
+        ? invoke(
+            'money_from_captured_text',
+            ownedOperand(operand),
+            str(literals.map((literal) => literal.text).join('\0')),
+            str(literals.map((literal) => literal.units).join('\0')),
+            int(literals.length),
+          )
+        : invoke(
+            'money_from_text_context',
+            ownedOperand(operand),
+            bool(moneyTextCLocale(executionContext)),
+          )
+      return { name: bindValue(value), type: node.type }
     }
     if (node.kind === 'text-to-xid') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7534,7 +8412,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Xid input requires text and its catalog I/O identity',
         )
-      return { name: bind(`xid_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('xid_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-cid') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7547,7 +8428,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Cid input requires text and its catalog I/O identity',
         )
-      return { name: bind(`cid_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('cid_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-pg_lsn') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7560,7 +8444,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'PgLsn input requires text and its catalog I/O identity',
         )
-      return { name: bind(`pg_lsn_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('pg_lsn_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-tid') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7573,7 +8460,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Tid input requires text and its catalog I/O identity',
         )
-      return { name: bind(`tid_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('tid_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-snapshot') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7590,7 +8480,10 @@ export function emitCheckRustEvaluator(
         builtinMetadata(io).result !== node.type
       )
         throw new UnsupportedCheckRustExpression('Snapshot input requires its catalog I/O identity')
-      return { name: bind(`snapshot_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('snapshot_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-json') {
       if (
@@ -7601,8 +8494,12 @@ export function emitCheckRustEvaluator(
       ) {
         const value = emitScalar(node.operand.operand, bindings, used)
         return {
-          name: bind(
-            `jsonb_to_json_context(${ownedOperand(value)}, ${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'jsonb_to_json_context',
+              ownedOperand(value),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: node.type,
         }
@@ -7616,8 +8513,12 @@ export function emitCheckRustEvaluator(
           jsonPopulateInput.text
       )
         return {
-          name: bind(
-            `json_populate_jsonb(${jsonPopulateInput.input}.clone(),${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'json_populate_jsonb',
+              cloned(jsonPopulateInput.input),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: node.type,
         }
@@ -7638,17 +8539,26 @@ export function emitCheckRustEvaluator(
       if (node.type === 'pg_catalog.jsonpath') {
         requiresRegex = true
         return {
-          name: bind(
-            `jsonpath_from_text(${ownedOperand(operand)}, ${executionContext.defaultCollation === 'C'}, ${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'jsonpath_from_text',
+              ownedOperand(operand),
+              bool(executionContext.defaultCollation === 'C'),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: node.type,
         }
       }
       return {
-        name: bind(
+        name: bindValue(
           node.type === 'pg_catalog.jsonb'
-            ? `jsonb_from_text_context(${ownedOperand(operand)}, ${executionContext.serverEncoding === 'UTF8'})`
-            : `json_from_text(${ownedOperand(operand)})`,
+            ? invoke(
+                'jsonb_from_text_context',
+                ownedOperand(operand),
+                bool(executionContext.serverEncoding === 'UTF8'),
+              )
+            : invoke('json_from_text', ownedOperand(operand)),
         ),
         type: node.type,
       }
@@ -7664,7 +8574,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Xid8 input requires text and its catalog I/O identity',
         )
-      return { name: bind(`xid8_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('xid8_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-oid') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -7678,10 +8591,10 @@ export function emitCheckRustEvaluator(
           'Oid input requires text and its catalog I/O identity',
         )
       return {
-        name: bind(
+        name: bindValue(
           isOidAliasType(node.type)
             ? oidAliasFromText(ownedOperand(operand), node.type)
-            : `oid_from_text(${ownedOperand(operand)})`,
+            : invoke('oid_from_text', ownedOperand(operand)),
         ),
         type: node.type,
       }
@@ -7699,8 +8612,12 @@ export function emitCheckRustEvaluator(
       )
         throw new UnsupportedCheckRustExpression('Vector input requires its catalog I/O identity')
       return {
-        name: bind(
-          `catalog_vector_from_text(${ownedOperand(operand)}, ${node.type === 'pg_catalog.oidvector'})`,
+        name: bindValue(
+          invoke(
+            'catalog_vector_from_text',
+            ownedOperand(operand),
+            bool(node.type === 'pg_catalog.oidvector'),
+          ),
         ),
         type: node.type,
       }
@@ -7738,7 +8655,10 @@ export function emitCheckRustEvaluator(
                   : node.kind === 'text-to-line'
                     ? 'line_from_text'
                     : 'point_from_text'
-      return { name: bind(`${helper}(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke(helper, ownedOperand(operand))),
+        type: node.type,
+      }
     }
     const emitRangeInput = (
       operand: { name: string; type: string },
@@ -7814,9 +8734,16 @@ export function emitCheckRustEvaluator(
             'Custom range input requires its captured subtype conversion',
           )
         const support = rangeProfileSupport(range, executionContext)
-        const profile = bind(`make_range_support(${support.comparison},${support.canonical})`)
-        const plan = bind(`prepare_range_text(${ownedOperand(operand)})`)
-        const metadata = `${rustStringLiteral(range.identity)}, ${rustStringLiteral(range.subtype)}, ${arrayElementFamily(range.elementType)}, ${profile}`
+        const profile = bindValue(
+          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+        )
+        const plan = bindValue(invoke('prepare_range_text', ownedOperand(operand)))
+        const metadata = [
+          str(range.identity),
+          str(range.subtype),
+          int(arrayElementFamily(range.elementType)!),
+          profile,
+        ]
         const result = fresh('range_input_result')
         const initialHelper = stored ? 'range_stored_text_initial' : 'range_text_initial'
         const finishHelper =
@@ -7826,25 +8753,34 @@ export function emitCheckRustEvaluator(
             : range.subtypeEnum
               ? '_defined'
               : '')
-        const definition = rangeDefinitionArguments(range, executionContext, bind)
-        const initialExpression = `${initialHelper}(${plan}.clone(), ${metadata})`
+        const definition = rangeDefinitionArguments(range, executionContext, bindValue)
+        const initialExpression = invoke(initialHelper, cloned(plan), ...metadata)
         const hasDefinition =
           range.subtypeEnum !== undefined || rangeContainerKind(range.elementType) !== null
-        const initial = hasDefinition ? bind(initialExpression) : initialExpression
-        bindings.push(
-          `let mut ${result}:RangeValue=${hasDefinition ? (rangeContainerKind(range.elementType) !== null ? 'range_with_bound_profile(' : 'range_with_enum_definition(') : ''}${initial}${hasDefinition ? definition + ')' : ''};`,
+        bindings.declare(
+          result,
+          'RangeValue',
+          hasDefinition
+            ? invoke(
+                rangeContainerKind(range.elementType) !== null
+                  ? 'range_with_bound_profile'
+                  : 'range_with_enum_definition',
+                bindValue(initialExpression),
+                ...definition,
+              )
+            : initialExpression,
         )
-        const inner: string[] = []
-        const bound = (upper: boolean, destination: string[]): string => {
+        const inner = block()
+        const bound = (upper: boolean, destination: Block): string => {
           const element = fresh('range_input_bound')
           const prefix = rustValuePrefix(rustType(range.elementType))
           const boundValue = fresh('range_input_bound_value')
-          destination.push(`let mut ${boundValue}:${rustType(range.elementType)}=${prefix}_null();`)
+          destination.declare(boundValue, rustType(range.elementType), invoke(`${prefix}_null`))
           const text = fresh('range_input_text'),
             status = fresh('range_input_prepared'),
             initial = fresh('range_input_preparation_start')
-          const prepared: string[] = [],
-            lines: string[] = []
+          const prepared = block(),
+            lines = block()
           const key = JSON.stringify(['__pgsid_range_text_bound', false])
           const outer = localInputs.get(key),
             outerStoredArrayInput = storedArrayInputScope,
@@ -7882,21 +8818,35 @@ export function emitCheckRustEvaluator(
           const scalar = fresh('range_input_converted')
           const finished = fresh('range_input_finished')
           const decoded = fresh('range_input_decoded')
-          destination.push(
-            `if range_text_bound_present(${plan}.clone(),${upper}) {`,
-            `    let ${text}=range_text_bound(${plan}.clone(),${upper});`,
-            `    let ${initial}=make_bool_value(true);`,
-            `    let mut ${status}:CheckOutcome=check_from_bool(${initial});`,
-            ...indent(prepared),
-            ...indent(lines),
-            `    let ${scalar}=array_element_from_${rustValuePrefix(rustType(range.elementType))}(${ownedOperand(value)});`,
-            ...(stored ? [`    let ${decoded}=range_stored_text_bound(${scalar});`] : []),
-            `    let ${finished}=finish_domain_conversion(${stored ? decoded : scalar},${status});`,
-            `    ${boundValue}=array_element_to_${prefix}(${finished});`,
-            '};',
+          destination.when(
+            invoke('range_text_bound_present', cloned(plan), bool(upper)),
+            (present) => {
+              present.let(text, invoke('range_text_bound', cloned(plan), bool(upper)))
+              present.let(initial, invoke('make_bool_value', bool(true)))
+              present.declare(status, 'CheckOutcome', invoke('check_from_bool', initial))
+              present.append(prepared)
+              present.append(lines)
+              present.let(
+                scalar,
+                invoke(
+                  `array_element_from_${rustValuePrefix(rustType(range.elementType))}`,
+                  ownedOperand(value),
+                ),
+              )
+              if (stored) present.let(decoded, invoke('range_stored_text_bound', scalar))
+              present.let(
+                finished,
+                invoke('finish_domain_conversion', stored ? decoded : scalar, status),
+              )
+              present.assign(boundValue, invoke(`array_element_to_${prefix}`, finished))
+            },
           )
-          destination.push(
-            `let ${element}=array_element_from_${prefix}(${ownedOperand({ name: boundValue, type: range.elementType })});`,
+          destination.let(
+            element,
+            invoke(
+              `array_element_from_${prefix}`,
+              ownedOperand({ name: boundValue, type: range.elementType }),
+            ),
           )
           return element
         }
@@ -7904,34 +8854,56 @@ export function emitCheckRustEvaluator(
         if (!stored) {
           const unknown = fresh('range_input_unknown'),
             unknownElement = fresh('range_input_unknown_element')
-          inner.push(
-            `let ${unknown}=${rustValuePrefix(rustType(range.elementType))}_unknown();`,
-            `let ${unknownElement}=array_element_from_${rustValuePrefix(rustType(range.elementType))}(${ownedOperand({ name: unknown, type: range.elementType })});`,
+          inner.let(unknown, invoke(`${rustValuePrefix(rustType(range.elementType))}_unknown`))
+          inner.let(
+            unknownElement,
+            invoke(
+              `array_element_from_${rustValuePrefix(rustType(range.elementType))}`,
+              ownedOperand({ name: unknown, type: range.elementType }),
+            ),
           )
-          inner.push(
-            `${result}=${finishHelper}(${plan}.clone(), ${metadata},${lower}.clone(),${unknownElement}${definition});`,
+          inner.assign(
+            result,
+            invoke(
+              finishHelper,
+              cloned(plan),
+              ...metadata,
+              cloned(lower),
+              unknownElement,
+              ...definition,
+            ),
           )
         }
-        const upperLines: string[] = []
+        const upperLines = block()
         const upper = bound(true, upperLines)
-        if (stored)
-          inner.push(
-            ...upperLines,
-            `${result}=${finishHelper}(${plan}.clone(), ${metadata},${lower},${upper}${definition});`,
-          )
-        else
-          inner.push(
-            `if range_text_bound_continues(${lower}.clone()) {`,
-            ...indent(upperLines),
-            `    ${result}=${finishHelper}(${plan}.clone(), ${metadata},${lower},${upper}${definition});`,
-            '};',
-          )
-        bindings.push(`if range_text_needs_bounds(${plan}.clone()) {`, ...indent(inner), '};')
+        const finished = invoke(
+          finishHelper,
+          cloned(plan),
+          ...metadata,
+          lower,
+          upper,
+          ...definition,
+        )
+        if (stored) {
+          inner.append(upperLines)
+          inner.assign(result, finished)
+        } else
+          inner.when(invoke('range_text_bound_continues', cloned(lower)), (continues) => {
+            continues.append(upperLines)
+            continues.assign(result, finished)
+          })
+        bindings.when(invoke('range_text_needs_bounds', cloned(plan)), inner)
         return { name: result, type }
       }
       return {
-        name: bind(
-          `range_from_text(${ownedOperand(operand)}, ${rustStringLiteral(range.identity)}, ${rustStringLiteral(range.subtype)}, ${arrayElementFamily(range.subtype)})`,
+        name: bindValue(
+          invoke(
+            'range_from_text',
+            ownedOperand(operand),
+            str(range.identity),
+            str(range.subtype),
+            int(arrayElementFamily(range.subtype)!),
+          ),
         ),
         type,
       }
@@ -8000,16 +8972,17 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             'Custom multirange input requires its captured member conversion and I/O identities',
           )
-        const initial = bind(`prepare_multirange_text(${ownedOperand(operand)})`)
+        const initial = bindValue(invoke('prepare_multirange_text', ownedOperand(operand)))
         const cursor = fresh('multirange_input_cursor')
-        bindings.push(`let mut ${cursor}:MultirangeTextPayload=${initial};`)
+        bindings.declare(cursor, 'MultirangeTextPayload', initial)
         const text = fresh('multirange_input_member')
         const key = JSON.stringify(['__pgsid_multirange_text_member', false])
         const outer = localInputs.get(key),
           outerValidity = arrayValidityScope,
           outerPreparation = domainInputPreparation,
           outerDepth = preparationDepth
-        const body: string[] = [`let ${text}=multirange_text_member(&${cursor});`]
+        const body = block()
+        body.let(text, invoke('multirange_text_member', borrow(cursor)))
         localInputs.set(key, {
           name: '__pgsid_multirange_text_member',
           type: 'pg_catalog.text',
@@ -8043,20 +9016,37 @@ export function emitCheckRustEvaluator(
           domainInputPreparation = outerPreparation
           preparationDepth = outerDepth
         }
-        body.push(`${cursor}=append_multirange_text(${cursor},${ownedOperand(member)});`)
-        bindings.push(`while multirange_text_has_member(&${cursor}) {`, ...indent(body), '}')
+        body.assign(cursor, invoke('append_multirange_text', cursor, ownedOperand(member)))
+        bindings.loop(invoke('multirange_text_has_member', borrow(cursor)), body)
         const support = rangeProfileSupport(multirange, executionContext)
-        const profile = bind(`make_range_support(${support.comparison},${support.canonical})`)
+        const profile = bindValue(
+          invoke('make_range_support', int(support.comparison), int(support.canonical)),
+        )
         return {
-          name: bind(
-            `${stored ? 'finish_multirange_stored_text' : 'finish_multirange_text'}(${cursor},${rustStringLiteral(multirange.multirange)},${rustStringLiteral(multirange.identity)},${rustStringLiteral(multirange.subtype)},${arrayElementFamily(multirange.elementType)},${profile})`,
+          name: bindValue(
+            invoke(
+              stored ? 'finish_multirange_stored_text' : 'finish_multirange_text',
+              cursor,
+              str(multirange.multirange),
+              str(multirange.identity),
+              str(multirange.subtype),
+              int(arrayElementFamily(multirange.elementType)!),
+              profile,
+            ),
           ),
           type,
         }
       }
       return {
-        name: bind(
-          `multirange_from_text(${ownedOperand(operand)}, ${rustStringLiteral(multirange.multirange)}, ${rustStringLiteral(multirange.identity)}, ${rustStringLiteral(multirange.subtype)}, ${arrayElementFamily(multirange.subtype)})`,
+        name: bindValue(
+          invoke(
+            'multirange_from_text',
+            ownedOperand(operand),
+            str(multirange.multirange),
+            str(multirange.identity),
+            str(multirange.subtype),
+            int(arrayElementFamily(multirange.subtype)!),
+          ),
         ),
         type,
       }
@@ -8084,7 +9074,10 @@ export function emitCheckRustEvaluator(
         ].includes(operand.type)
       )
         throw new UnsupportedCheckRustExpression('Boolean input requires a character value')
-      return { name: bind(`scalar_boolean_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('scalar_boolean_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-enum') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -8111,8 +9104,13 @@ export function emitCheckRustEvaluator(
           'Enum input requires captured labels and a character input',
         )
       return {
-        name: bind(
-          `scalar_enum_from_text(${ownedOperand(operand)}, ${rustStringLiteral(node.enum.values.join('\0'))}, ${node.enum.values.length})`,
+        name: bindValue(
+          invoke(
+            'scalar_enum_from_text',
+            ownedOperand(operand),
+            str(node.enum.values.join('\0')),
+            int(node.enum.values.length),
+          ),
         ),
         type: node.type,
       }
@@ -8147,7 +9145,7 @@ export function emitCheckRustEvaluator(
         )
       const bits = node.type === 'pg_catalog.int2' ? 16 : node.type === 'pg_catalog.int4' ? 32 : 64
       const parsed = {
-        name: bind(`scalar_integer_from_text(${ownedOperand(operand)}, ${bits})`),
+        name: bindValue(invoke('scalar_integer_from_text', ownedOperand(operand), int(bits))),
         type: 'pg_catalog.int8',
       }
       if (node.type === 'pg_catalog.int8') return parsed
@@ -8186,7 +9184,10 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Numeric input requires its catalog I/O identities',
         )
-      return { name: bind(`scalar_numeric_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke('scalar_numeric_from_text', ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-float') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -8198,17 +9199,26 @@ export function emitCheckRustEvaluator(
           'A floating-point input cast needs its catalog I/O identity',
         )
       const prefix = node.type === 'pg_catalog.float4' ? 'float4' : 'float8'
-      return { name: bind(`${prefix}_from_text(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke(`${prefix}_from_text`, ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'text-to-bit') {
       const operand = emitScalar(node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.text')
         throw new UnsupportedCheckRustExpression('A bit input cast requires text')
       return {
-        name: bind(
+        name: bindValue(
           node.inputModifier === undefined
-            ? `bit_from_text(${ownedOperand(operand)})`
-            : `bit_from_text_modifier(${ownedOperand(operand)},${node.inputModifier},${node.type === 'pg_catalog.varbit'},${executionContext.serverEncoding === 'UTF8'})`,
+            ? invoke('bit_from_text', ownedOperand(operand))
+            : invoke(
+                'bit_from_text_modifier',
+                ownedOperand(operand),
+                int(node.inputModifier),
+                bool(node.type === 'pg_catalog.varbit'),
+                bool(executionContext.serverEncoding === 'UTF8'),
+              ),
         ),
         type: node.type,
       }
@@ -8228,11 +9238,11 @@ export function emitCheckRustEvaluator(
       )
         throw new UnsupportedCheckRustExpression('Invalid interval precision identity')
       callables.add(metadata.rustName)
-      const text = bind(`make_text_value(${rustStringLiteral(node.value)})`)
-      const fields = bind(`make_int4_value(${Math.floor(node.modifier / 65536)})`)
-      const parsed = bind(`interval_from_text_fields(${text}, ${fields})`)
-      const modifier = bind(`make_int4_value(${node.modifier})`)
-      return { name: bind(`${metadata.rustName}(${parsed}, ${modifier})`), type }
+      const text = bindValue(invoke('make_text_value', str(node.value)))
+      const fields = bindValue(invoke('make_int4_value', int(Math.floor(node.modifier / 65536))))
+      const parsed = bindValue(invoke('interval_from_text_fields', text, fields))
+      const modifier = bindValue(invoke('make_int4_value', int(node.modifier)))
+      return { name: bindValue(invoke(metadata.rustName, parsed, modifier)), type }
     }
     if (node.kind === 'clock-to-text') {
       const operand = emitScalar(node.operand, bindings, used)
@@ -8240,20 +9250,20 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression('Clock output requires time or timetz')
       const helper =
         operand.type === 'pg_catalog."time"' ? 'clock_time_to_text' : 'clock_timetz_to_text'
-      return { name: bind(`${helper}(${operand.name})`), type: node.type }
+      return { name: bindValue(invoke(helper, operand.name)), type: node.type }
     }
     if (node.kind === 'uuid-to-text') {
       const operand = emitScalar(node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.uuid')
         throw new UnsupportedCheckRustExpression('A UUID output cast requires a UUID value')
-      return { name: bind(`uuid_to_text(${operand.name})`), type: node.type }
+      return { name: bindValue(invoke('uuid_to_text', operand.name)), type: node.type }
     }
     if (node.kind === 'mac-to-text') {
       const operand = emitScalar(node.operand, bindings, used)
       if (operand.type !== 'pg_catalog.macaddr' && operand.type !== 'pg_catalog.macaddr8')
         throw new UnsupportedCheckRustExpression('A MAC output cast requires a MAC value')
       const helper = operand.type === 'pg_catalog.macaddr' ? 'macaddr_to_text' : 'macaddr8_to_text'
-      return { name: bind(`${helper}(${operand.name})`), type: node.type }
+      return { name: bindValue(invoke(helper, operand.name)), type: node.type }
     }
     if (
       node.kind === 'text-to-interval' ||
@@ -8286,15 +9296,27 @@ export function emitCheckRustEvaluator(
           operand = emitScalar(original.operand, bindings, used)
         if (operand.type !== 'pg_catalog.text')
           throw new UnsupportedCheckRustExpression('An interval round trip requires text')
-        const firstFields = bind(
-            `make_int4_value(${Math.floor((original.inputModifier ?? 32767 * 65536 + 65535) / 65536)})`,
+        const firstFields = bindValue(
+            invoke(
+              'make_int4_value',
+              int(Math.floor((original.inputModifier ?? 32767 * 65536 + 65535) / 65536)),
+            ),
           ),
-          lastFields = bind(
-            `make_int4_value(${Math.floor((node.inputModifier ?? 32767 * 65536 + 65535) / 65536)})`,
+          lastFields = bindValue(
+            invoke(
+              'make_int4_value',
+              int(Math.floor((node.inputModifier ?? 32767 * 65536 + 65535) / 65536)),
+            ),
           )
         return {
-          name: bind(
-            `interval_text_roundtrip_context(${ownedOperand(operand)},${firstFields},${lastFields},${storedArrayInputScope ? 0 : intervalStyleCode(executionContext)})`,
+          name: bindValue(
+            invoke(
+              'interval_text_roundtrip_context',
+              ownedOperand(operand),
+              firstFields,
+              lastFields,
+              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+            ),
           ),
           type: node.type,
         }
@@ -8330,12 +9352,20 @@ export function emitCheckRustEvaluator(
                           ? 'cidr_from_text'
                           : 'network_from_text'
       if (node.kind === 'text-to-interval') {
-        const fields = bind(
-          `make_int4_value(${Math.floor((node.inputModifier ?? 32767 * 65536 + 65535) / 65536)})`,
+        const fields = bindValue(
+          invoke(
+            'make_int4_value',
+            int(Math.floor((node.inputModifier ?? 32767 * 65536 + 65535) / 65536)),
+          ),
         )
         return {
-          name: bind(
-            `interval_from_text_fields_context(${ownedOperand(operand)},${fields},${storedArrayInputScope ? 0 : intervalStyleCode(executionContext)})`,
+          name: bindValue(
+            invoke(
+              'interval_from_text_fields_context',
+              ownedOperand(operand),
+              fields,
+              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+            ),
           ),
           type: node.type,
         }
@@ -8349,8 +9379,16 @@ export function emitCheckRustEvaluator(
         !storedArrayInputScope
       )
         return {
-          name: bind(
-            `timestamptz_from_text_context(${ownedOperand(operand)},${rustStringLiteral(executionContext.timeZone)},${dateOrder},${executionContext.timeZoneAbbreviations === 'Default'},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'timestamptz_from_text_context',
+              ownedOperand(operand),
+              str(executionContext.timeZone),
+              int(dateOrder),
+              bool(executionContext.timeZoneAbbreviations === 'Default'),
+              int(executionContext.maxIdentifierBytes ?? -1),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: node.type,
         }
@@ -8361,125 +9399,160 @@ export function emitCheckRustEvaluator(
         !storedArrayInputScope
       )
         return {
-          name: bind(
-            `timetz_from_text_context(${ownedOperand(operand)},${rustStringLiteral(executionContext.timeZone)})`,
+          name: bindValue(
+            invoke(
+              'timetz_from_text_context',
+              ownedOperand(operand),
+              str(executionContext.timeZone),
+            ),
           ),
           type: node.type,
         }
       // A trailing zone field after a full date is checked through the zone tables and ignored.
       if (node.kind === 'text-to-date' || node.kind === 'text-to-timestamp')
         return {
-          name: bind(`${helper}_zone(${ownedOperand(operand)},${dateOrder})`),
+          name: bindValue(invoke(`${helper}_zone`, ownedOperand(operand), int(dateOrder))),
           type: node.type,
         }
       if (dateOrder > 0 && node.kind === 'text-to-timestamptz')
         return {
-          name: bind(`${helper}_order(${ownedOperand(operand)},${dateOrder})`),
+          name: bindValue(invoke(`${helper}_order`, ownedOperand(operand), int(dateOrder))),
           type: node.type,
         }
-      return { name: bind(`${helper}(${ownedOperand(operand)})`), type: node.type }
+      return {
+        name: bindValue(invoke(helper, ownedOperand(operand))),
+        type: node.type,
+      }
     }
     if (node.kind === 'certain') {
       const value = node.expression
+      // A constant read from text: the text bound first, then its input function applied.
+      const fromText = (text: string, helper: string): string =>
+        bindValue(invoke(helper, bindValue(invoke('make_text_value', str(text)))))
       if (value.kind === 'snapshot-storage') {
         if (!validSnapshotConstantStorage(value))
           throw new UnsupportedCheckRustExpression('Invalid captured snapshot payload')
-        const bits = (word: string) => BigInt.asIntN(64, BigInt(word)).toString() + 'i64'
-        let result = bind(`start_stored_snapshot(${bits(value.xmin)},${bits(value.xmax)})`)
+        const bits = (word: string) => int(BigInt.asIntN(64, BigInt(word)), 'i64')
+        let result = bindValue(invoke('start_stored_snapshot', bits(value.xmin), bits(value.xmax)))
         for (const word of value.xip)
-          result = bind(`append_stored_snapshot(${result},${bits(word)})`)
+          result = bindValue(invoke('append_stored_snapshot', result, bits(word)))
         return { type: value.type, name: result }
       }
       if (value.kind === 'system-storage') {
         if (!validSystemConstantStorage(value))
           throw new UnsupportedCheckRustExpression('Invalid captured system payload')
         const wide = value.type === 'pg_catalog.xid8' || value.type === 'pg_catalog.pg_lsn',
-          word = wide ? BigInt.asIntN(64, BigInt(value.value)).toString() : value.value,
+          word = wide ? BigInt.asIntN(64, BigInt(value.value)) : value.value,
           prefix = value.type.slice('pg_catalog.'.length)
         return {
           type: value.type,
-          name: bind(`make_${prefix}_${wide ? 'bits' : 'value'}(${word}i64)`),
+          name: bindValue(invoke(`make_${prefix}_${wide ? 'bits' : 'value'}`, int(word, 'i64'))),
         }
       }
       if (value.kind === 'geometry-storage') {
         if (!validGeometryConstantStorage(value))
           throw new UnsupportedCheckRustExpression('Invalid captured geometry payload')
-        const bits = (word: string) => BigInt.asIntN(64, BigInt('0x' + word)).toString() + 'i64',
+        const bits = (word: string) => int(BigInt.asIntN(64, BigInt('0x' + word)), 'i64'),
           words = value.words.map(bits),
           type = value.type,
           prefix = type.slice('pg_catalog.'.length)
         if (type === 'pg_catalog.path' || type === 'pg_catalog.polygon') {
           let result: string
-          if (type === 'pg_catalog.path') result = bind(`start_stored_path(${value.closed})`)
+          // The validator requires `closed` for a path.
+          if (type === 'pg_catalog.path')
+            result = bindValue(invoke('start_stored_path', bool(value.closed!)))
           else {
-            const bounds = bind(`make_box_bits(${value.bounds!.map(bits).join(',')})`)
-            result = bind(`start_stored_polygon(${bounds})`)
+            const bounds = bindValue(invoke('make_box_bits', ...value.bounds!.map(bits)))
+            result = bindValue(invoke('start_stored_polygon', bounds))
           }
           for (let i = 0; i < words.length; i += 2) {
-            const point = bind(`make_point_bits(${words[i]},${words[i + 1]})`)
-            result = bind(`append_stored_${prefix}_point(${result},${point})`)
+            const point = bindValue(invoke('make_point_bits', words[i]!, words[i + 1]!))
+            result = bindValue(invoke(`append_stored_${prefix}_point`, result, point))
           }
           return { type, name: result }
         }
         return {
           type,
-          name: bind(
-            `make_${type === 'pg_catalog.line' ? 'stored_line' : prefix}_bits(${words.join(',')})`,
+          name: bindValue(
+            invoke(`make_${type === 'pg_catalog.line' ? 'stored_line' : prefix}_bits`, ...words),
           ),
         }
       }
       if (value.kind === 'temporal-storage') {
         if (!validTemporalConstantStorage(value))
           throw new UnsupportedCheckRustExpression('Invalid captured temporal payload')
-        if (value.type === 'pg_catalog.date') {
-          const days = value.value === '-2147483648' ? '-2147483647 - 1' : value.value
-          return { name: bind(`make_stored_date_value(${days})`), type: value.type }
-        }
-        if (value.type === 'pg_catalog.timetz') {
-          const zone = value.zone === -2147483648 ? '-2147483647 - 1' : String(value.zone)
-          return { name: bind(`make_timetz_value(${value.value}i64,${zone})`), type: value.type }
-        }
-        if (value.type === 'pg_catalog."interval"') {
-          const day = value.days === -2147483648 ? '-2147483647 - 1' : String(value.days),
-            month = value.months === -2147483648 ? '-2147483647 - 1' : String(value.months)
+        const int4 = (field: number | string) =>
+          String(field) === '-2147483648' ? int4Minimum() : int(field)
+        if (value.type === 'pg_catalog.date')
           return {
-            name: bind(`make_interval_value(${month},${day},${value.value}i64)`),
+            name: bindValue(invoke('make_stored_date_value', int4(value.value))),
             type: value.type,
           }
-        }
+        if (value.type === 'pg_catalog.timetz')
+          return {
+            name: bindValue(invoke('make_timetz_value', int(value.value, 'i64'), int4(value.zone))),
+            type: value.type,
+          }
+        if (value.type === 'pg_catalog."interval"')
+          return {
+            name: bindValue(
+              invoke(
+                'make_interval_value',
+                int4(value.months),
+                int4(value.days),
+                int(value.value, 'i64'),
+              ),
+            ),
+            type: value.type,
+          }
         const prefix =
           value.type === 'pg_catalog."time"'
             ? 'time'
             : value.type === 'pg_catalog."timestamp"'
               ? 'stored_timestamp'
               : 'stored_timestamptz'
-        return { name: bind(`make_${prefix}_value(${value.value}i64)`), type: value.type }
+        return {
+          name: bindValue(invoke(`make_${prefix}_value`, int(value.value, 'i64'))),
+          type: value.type,
+        }
       }
       if (value.kind === 'xml') {
-        if (value.value === null) return { name: bind('xml_null()'), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('xml_null')), type: value.type }
         if (value.storage !== undefined)
           return {
-            name: bind(`make_xml_value(${rustStringLiteral(value.storage)})`),
+            name: bindValue(invoke('make_xml_value', str(value.storage))),
             type: value.type,
           }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(
+          name: bindValue(
             value.origin === 'stored'
-              ? `xml_from_rendered_text(${text})`
-              : `xml_from_text_context(${text},${executionContext.xmlOption === 'document' ? 1 : executionContext.xmlOption === 'content' ? 2 : 0},${executionContext.serverEncoding === 'UTF8'})`,
+              ? invoke('xml_from_rendered_text', text)
+              : invoke(
+                  'xml_from_text_context',
+                  text,
+                  int(
+                    executionContext.xmlOption === 'document'
+                      ? 1
+                      : executionContext.xmlOption === 'content'
+                        ? 2
+                        : 0,
+                  ),
+                  bool(executionContext.serverEncoding === 'UTF8'),
+                ),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'multirange') {
-        if (value.value === null) return { name: bind('multirange_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null)
+          return { name: bindValue(invoke('multirange_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return emitMultirangeInput({ name: text, type: 'pg_catalog.text' }, value.type)
       }
       if (value.kind === 'range') {
-        if (value.value === null) return { name: bind('range_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null) return { name: bindValue(invoke('range_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return emitRangeInput({ name: text, type: 'pg_catalog.text' }, value.type)
       }
       if (
@@ -8503,81 +9576,102 @@ export function emitCheckRustEvaluator(
                   : value.type === 'pg_catalog."timestamp"'
                     ? 'timestamp'
                     : 'timestamptz'
-        if (value.value === null) return { name: bind(`${prefix}_null()`), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`${prefix}_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke(`${prefix}_null`)), type: value.type }
+        return { name: fromText(value.value, `${prefix}_from_text`), type: value.type }
       }
       if (value.kind === 'enum') {
         if (value.type !== enumType(value.enum))
           throw new UnsupportedCheckRustExpression('Rust CHECK enum literal identity mismatch')
-        if (value.value === null) return { name: bind('enum_null()'), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('enum_null')), type: value.type }
         const order = value.enum.values.indexOf(value.value)
         if (order < 0 || order > 2147483647)
           throw new UnsupportedCheckRustExpression(
             `Unsupported Rust CHECK enum label: ${value.value}`,
           )
-        return { name: bind(`make_enum_value(${order})`), type: value.type }
+        return { name: bindValue(invoke('make_enum_value', int(order))), type: value.type }
       }
-      if (value.kind === 'boolean') {
-        const helper =
-          value.value === null
-            ? 'bool_null()'
-            : `make_bool_value(${value.value ? 'true' : 'false'})`
-        return { name: bind(helper), type: value.type }
-      }
+      if (value.kind === 'boolean')
+        return {
+          name: bindValue(
+            value.value === null
+              ? invoke('bool_null')
+              : invoke('make_bool_value', bool(value.value)),
+          ),
+          type: value.type,
+        }
       if (value.kind === 'line') {
-        if (value.value === null) return { name: bind('line_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`line_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('line_null')), type: value.type }
+        return { name: fromText(value.value, 'line_from_text'), type: value.type }
       }
       if (value.kind === 'lseg') {
-        if (value.value === null) return { name: bind('lseg_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`lseg_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('lseg_null')), type: value.type }
+        return { name: fromText(value.value, 'lseg_from_text'), type: value.type }
       }
       if (value.kind === 'tsquery') {
-        if (value.value === null) return { name: bind('tsquery_null()'), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('tsquery_null')), type: value.type }
         if (value.stored && value.storage) {
           const storage = value.storage
           if (!validTsqueryConstantStorage(storage))
             throw new UnsupportedCheckRustExpression('Invalid stored tsquery tree metadata')
-          let payload = bind(`make_tsquery_payload(${storage.nativeBytes})`)
+          let payload = bindValue(invoke('make_tsquery_payload', int(storage.nativeBytes)))
           for (const node of storage.nodes)
-            payload = bind(
-              `tsquery_append_node(${payload},${node.kind},${rustStringLiteral(node.text)},${node.weight},${node.prefix},${node.distance},${node.left},${node.right})`,
+            payload = bindValue(
+              invoke(
+                'tsquery_append_node',
+                payload,
+                int(node.kind),
+                str(node.text),
+                int(node.weight),
+                bool(node.prefix),
+                int(node.distance),
+                int(node.left),
+                int(node.right),
+              ),
             )
-          return { name: bind(`make_tsquery_value(${payload})`), type: value.type }
+          return { name: bindValue(invoke('make_tsquery_value', payload)), type: value.type }
         }
         if (value.stored)
           throw new UnsupportedCheckRustExpression(
             'Stored tsquery constants require captured query trees',
           )
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(
-            `tsquery_from_text_context(${text},${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'tsquery_from_text_context',
+              text,
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'tsvector') {
-        if (value.value === null) return { name: bind('tsvector_null()'), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('tsvector_null')), type: value.type }
         if (value.stored && value.storage?.lexemes !== undefined) {
           const storage = value.storage
           if (!validStoredTsvectorValue(storage))
             throw new UnsupportedCheckRustExpression('Invalid stored tsvector value')
-          let payload = bind(`make_stored_tsvector_payload(${storage.nativeBytes})`)
+          let payload = bindValue(invoke('make_stored_tsvector_payload', int(storage.nativeBytes)))
           for (const lexeme of storage.lexemes) {
-            let word = bind(`make_stored_tsvector_lexeme(${rustStringLiteral(lexeme.text)})`)
+            let word = bindValue(invoke('make_stored_tsvector_lexeme', str(lexeme.text)))
             for (const position of lexeme.positions)
-              word = bind(
-                `tsvector_append_stored_position(${word},${position.position},${position.weight})`,
+              word = bindValue(
+                invoke(
+                  'tsvector_append_stored_position',
+                  word,
+                  int(position.position),
+                  int(position.weight),
+                ),
               )
-            payload = bind(`tsvector_append_stored_lexeme(${payload},${word})`)
+            payload = bindValue(invoke('tsvector_append_stored_lexeme', payload, word))
           }
-          return { type: value.type, name: bind(`make_tsvector_value(${payload})`) }
+          return { type: value.type, name: bindValue(invoke('make_tsvector_value', payload)) }
         }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         const storage = value.stored ? value.storage : undefined
         if (
           storage &&
@@ -8589,11 +9683,22 @@ export function emitCheckRustEvaluator(
             storage.lexemeCount > 1048575)
         )
           throw new UnsupportedCheckRustExpression('Invalid stored tsvector size metadata')
+        const utf8 = bool(executionContext.serverEncoding === 'UTF8')
         return {
-          name: bind(
+          name: bindValue(
             storage
-              ? `tsvector_from_stored_text_native_context(${text},${executionContext.serverEncoding === 'UTF8'},${storage.nativeBytes},${storage.lexemeCount})`
-              : `${value.stored ? 'tsvector_from_stored_text_context' : 'tsvector_from_text_context'}(${text},${executionContext.serverEncoding === 'UTF8'})`,
+              ? invoke(
+                  'tsvector_from_stored_text_native_context',
+                  text,
+                  utf8,
+                  int(storage.nativeBytes),
+                  int(storage.lexemeCount),
+                )
+              : invoke(
+                  value.stored ? 'tsvector_from_stored_text_context' : 'tsvector_from_text_context',
+                  text,
+                  utf8,
+                ),
           ),
           type: value.type,
         }
@@ -8605,52 +9710,72 @@ export function emitCheckRustEvaluator(
             throw new UnsupportedCheckRustExpression('Invalid stored ACL knowledge')
           return {
             type: value.type,
-            name: bind(
-              `make_aclitem_catalog_value(${storage.privileges}i64,${storage.grantOptions}i64,${storage.publicGrantee},${storage.invalidGrantor})`,
+            name: bindValue(
+              invoke(
+                'make_aclitem_catalog_value',
+                int(storage.privileges, 'i64'),
+                int(storage.grantOptions, 'i64'),
+                bool(storage.publicGrantee),
+                bool(storage.invalidGrantor),
+              ),
             ),
           }
         }
-        if (value.value === null) return { name: bind('aclitem_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null)
+          return { name: bindValue(invoke('aclitem_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(
-            `aclitem_from_text_context(${text},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'aclitem_from_text_context',
+              text,
+              int(executionContext.maxIdentifierBytes ?? -1),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'money') {
-        if (value.value === null) return { name: bind('money_null()'), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('money_null')), type: value.type }
         if (value.units !== undefined)
-          return { name: bind(`make_money_value(${value.units}i64)`), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+          return {
+            name: bindValue(invoke('make_money_value', int(value.units, 'i64'))),
+            type: value.type,
+          }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(`money_from_text_context(${text},${moneyTextCLocale(executionContext)})`),
+          name: bindValue(
+            invoke('money_from_text_context', text, bool(moneyTextCLocale(executionContext))),
+          ),
           type: value.type,
         }
       }
       if (value.kind === 'xid') {
-        if (value.value === null) return { name: bind('xid_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`xid_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('xid_null')), type: value.type }
+        return { name: fromText(value.value, 'xid_from_text'), type: value.type }
       }
       if (value.kind === 'cid') {
-        if (value.value === null) return { name: bind('cid_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`cid_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('cid_null')), type: value.type }
+        return { name: fromText(value.value, 'cid_from_text'), type: value.type }
       }
       if (value.kind === 'pg_lsn') {
-        if (value.value === null) return { name: bind('pg_lsn_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`pg_lsn_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('pg_lsn_null')), type: value.type }
+        return { name: fromText(value.value, 'pg_lsn_from_text'), type: value.type }
       }
       if (value.kind === 'name') {
-        if (value.value === null) return { name: bind('text_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null) return { name: bindValue(invoke('text_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         if (value.stored) return { name: text, type: value.type }
         return {
-          name: bind(
-            `name_from_text_context(${text},${executionContext.maxIdentifierBytes ?? -1},${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'name_from_text_context',
+              text,
+              int(executionContext.maxIdentifierBytes ?? -1),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: value.type,
         }
@@ -8659,195 +9784,225 @@ export function emitCheckRustEvaluator(
         if (value.byte !== undefined) {
           if (!Number.isInteger(value.byte) || value.byte < 0 || value.byte > 255)
             throw new UnsupportedCheckRustExpression('Invalid stored PostgreSQL char byte')
-          return { name: bind(`make_internal_char_value(${value.byte})`), type: value.type }
+          return {
+            name: bindValue(invoke('make_internal_char_value', int(value.byte))),
+            type: value.type,
+          }
         }
-        if (value.value === null) return { name: bind('internal_char_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`internal_char_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('internal_char_null')), type: value.type }
+        return { name: fromText(value.value, 'internal_char_from_text'), type: value.type }
       }
       if (value.kind === 'tid') {
-        if (value.value === null) return { name: bind('tid_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`tid_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('tid_null')), type: value.type }
+        return { name: fromText(value.value, 'tid_from_text'), type: value.type }
       }
       if (value.kind === 'xid8') {
-        if (value.value === null) return { name: bind('xid8_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`xid8_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('xid8_null')), type: value.type }
+        return { name: fromText(value.value, 'xid8_from_text'), type: value.type }
       }
       if (value.kind === 'snapshot') {
-        if (value.value === null) return { name: bind('snapshot_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`snapshot_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('snapshot_null')), type: value.type }
+        return { name: fromText(value.value, 'snapshot_from_text'), type: value.type }
       }
       if (value.kind === 'array' && value.elements === null)
-        return { name: bind('array_null()'), type: value.type }
+        return { name: bindValue(invoke('array_null')), type: value.type }
       if (value.kind === 'jsonpath') {
-        if (value.value === null) return { name: bind('jsonpath_null()'), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('jsonpath_null')), type: value.type }
         if (value.storage !== undefined) {
           if (!validJsonpathConstantStorage(value.storage))
             throw new UnsupportedCheckRustExpression('Invalid stored JSONPath graph')
-          let payload = bind(
-            `make_stored_jsonpath_payload(${value.storage.lax},${value.storage.root})`,
+          let payload = bindValue(
+            invoke(
+              'make_stored_jsonpath_payload',
+              bool(value.storage.lax),
+              int(value.storage.root),
+            ),
           )
           for (const node of value.storage.nodes.slice(1))
-            payload = bind(
-              `append_stored_jsonpath_node(${payload},${node.kind},${node.next},${node.left},${node.right},${rustStringLiteral(node.text)},${node.first},${node.last},${node.flags})`,
+            payload = bindValue(
+              invoke(
+                'append_stored_jsonpath_node',
+                payload,
+                int(node.kind),
+                int(node.next),
+                int(node.left),
+                int(node.right),
+                str(node.text),
+                int(node.first),
+                int(node.last),
+                int(node.flags),
+              ),
             )
-          return { name: bind(`make_stored_jsonpath_value(${payload})`), type: value.type }
+          return {
+            name: bindValue(invoke('make_stored_jsonpath_value', payload)),
+            type: value.type,
+          }
         }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         if (value.origin === 'stored')
-          return { name: bind(`jsonpath_from_stored_text(${text})`), type: value.type }
+          return { name: bindValue(invoke('jsonpath_from_stored_text', text)), type: value.type }
         requiresRegex = true
         return {
-          name: bind(
-            `jsonpath_from_text(${text}, ${executionContext.defaultCollation === 'C'}, ${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'jsonpath_from_text',
+              text,
+              bool(executionContext.defaultCollation === 'C'),
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'jsonb') {
-        if (value.value === null) return { name: bind('jsonb_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null) return { name: bindValue(invoke('jsonb_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(
-            `jsonb_from_text_context(${text}, ${executionContext.serverEncoding === 'UTF8'})`,
+          name: bindValue(
+            invoke(
+              'jsonb_from_text_context',
+              text,
+              bool(executionContext.serverEncoding === 'UTF8'),
+            ),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'json') {
-        if (value.value === null) return { name: bind('json_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`json_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('json_null')), type: value.type }
+        return { name: fromText(value.value, 'json_from_text'), type: value.type }
       }
       if (value.kind === 'oid') {
         if (value.stored) {
           if (!isOidAliasType(value.type) || value.value !== '0')
             throw new UnsupportedCheckRustExpression('Invalid stored OID alias sentinel')
-          return { type: value.type, name: bind('make_oid_value(0i64)') }
+          return { type: value.type, name: bindValue(invoke('make_oid_value', int(0, 'i64'))) }
         }
-        if (value.value === null) return { name: bind('oid_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
+        if (value.value === null) return { name: bindValue(invoke('oid_null')), type: value.type }
+        const text = bindValue(invoke('make_text_value', str(value.value)))
         return {
-          name: bind(
+          name: bindValue(
             isOidAliasType(value.type)
               ? oidAliasFromText(text, value.type)
-              : `oid_from_text(${text})`,
+              : invoke('oid_from_text', text),
           ),
           type: value.type,
         }
       }
       if (value.kind === 'polygon') {
-        if (value.value === null) return { name: bind('polygon_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`polygon_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('polygon_null')), type: value.type }
+        return { name: fromText(value.value, 'polygon_from_text'), type: value.type }
       }
       if (value.kind === 'path') {
-        if (value.value === null) return { name: bind('path_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`path_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('path_null')), type: value.type }
+        return { name: fromText(value.value, 'path_from_text'), type: value.type }
       }
       if (value.kind === 'circle') {
-        if (value.value === null) return { name: bind('circle_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`circle_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke('circle_null')), type: value.type }
+        return { name: fromText(value.value, 'circle_from_text'), type: value.type }
       }
       if (value.kind === 'box') {
-        if (value.value === null) return { name: bind('box_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`box_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('box_null')), type: value.type }
+        return { name: fromText(value.value, 'box_from_text'), type: value.type }
       }
       if (value.kind === 'point') {
-        if (value.value === null) return { name: bind('point_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`point_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('point_null')), type: value.type }
+        return { name: fromText(value.value, 'point_from_text'), type: value.type }
       }
       if (value.kind === 'uuid') {
-        if (value.value === null) return { name: bind('uuid_null()'), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`uuid_from_text(${text})`), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('uuid_null')), type: value.type }
+        return { name: fromText(value.value, 'uuid_from_text'), type: value.type }
       }
       if (value.kind === 'mac') {
         const prefix = value.type === 'pg_catalog.macaddr' ? 'macaddr' : 'macaddr8'
-        if (value.value === null) return { name: bind(`${prefix}_null()`), type: value.type }
-        const text = bind(`make_text_value(${rustStringLiteral(value.value)})`)
-        return { name: bind(`${prefix}_from_text(${text})`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke(`${prefix}_null`)), type: value.type }
+        return { name: fromText(value.value, `${prefix}_from_text`), type: value.type }
       }
       if (value.kind === 'network')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'network_null()'
-              : `${value.type === 'pg_catalog.cidr' ? 'make_cidr_value' : 'make_network_value'}(${rustStringLiteral(value.value)})`,
+              ? invoke('network_null')
+              : invoke(
+                  value.type === 'pg_catalog.cidr' ? 'make_cidr_value' : 'make_network_value',
+                  str(value.value),
+                ),
           ),
           type: value.type,
         }
       if (value.kind === 'float') {
         const single = value.type === 'pg_catalog.float4'
         const prefix = single ? 'float4' : 'float8'
-        if (value.bits === null) return { name: bind(`${prefix}_null()`), type: value.type }
+        if (value.bits === null)
+          return { name: bindValue(invoke(`${prefix}_null`)), type: value.type }
         if (!(single ? /^[0-9a-f]{8}$/u : /^[0-9a-f]{16}$/u).test(value.bits))
           throw new UnsupportedCheckRustExpression('Invalid floating-point literal bits')
         const bits = BigInt.asIntN(single ? 32 : 64, BigInt('0x' + value.bits))
         const literal = single
           ? bits === -2147483648n
-            ? '-2147483647 - 1'
-            : String(bits)
-          : `${bits}i64`
+            ? int4Minimum()
+            : int(bits)
+          : int(bits, 'i64')
         return {
-          name: bind(`make_${prefix}_${value.exact ? 'bits' : 'literal_bits'}(${literal})`),
+          name: bindValue(
+            invoke(`make_${prefix}_${value.exact ? 'bits' : 'literal_bits'}`, literal),
+          ),
           type: value.type,
         }
       }
       if (value.kind === 'decimal')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'numeric_null()'
-              : `make_numeric_value(${rustStringLiteral(value.value)})`,
+              ? invoke('numeric_null')
+              : invoke('make_numeric_value', str(value.value)),
           ),
           type: value.type,
         }
       if (value.kind === 'bit')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'bit_null()'
-              : `bit_from_literal(${rustStringLiteral(value.value)})`,
+              ? invoke('bit_null')
+              : invoke('bit_from_literal', str(value.value)),
           ),
           type: value.type,
         }
       if (value.kind === 'bytea')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'bytea_null()'
-              : `make_bytea_value(${rustStringLiteral(value.value)})`,
+              ? invoke('bytea_null')
+              : invoke('make_bytea_value', str(value.value)),
           ),
           type: value.type,
         }
       if (value.kind === 'refcursor')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'text_null()'
-              : `make_refcursor_text_value(${rustStringLiteral(value.value)})`,
+              ? invoke('text_null')
+              : invoke('make_refcursor_text_value', str(value.value)),
           ),
           type: value.type,
         }
       if (value.kind === 'text')
         return {
-          name: bind(
+          name: bindValue(
             value.value === null
-              ? 'text_null()'
-              : `make_text_value(${rustStringLiteral(value.value)})`,
+              ? invoke('text_null')
+              : invoke('make_text_value', str(value.value)),
           ),
           type: value.type,
         }
       if (value.kind === 'integer' && value.type === 'pg_catalog.int8') {
-        if (value.value === null) return { name: bind('int8_null()'), type: value.type }
+        if (value.value === null) return { name: bindValue(invoke('int8_null')), type: value.type }
         if (!/^-?(?:0|[1-9][0-9]*)$/u.test(value.value))
           throw new UnsupportedCheckRustExpression(
             `Unsupported Rust CHECK int8 literal: ${value.value}`,
@@ -8857,7 +10012,10 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             `Unsupported Rust CHECK int8 literal: ${value.value}`,
           )
-        return { name: bind(`make_int8_value(${integer}i64)`), type: value.type }
+        return {
+          name: bindValue(invoke('make_int8_value', int(integer, 'i64'))),
+          type: value.type,
+        }
       }
       if (
         value.kind === 'integer' &&
@@ -8865,7 +10023,8 @@ export function emitCheckRustEvaluator(
       ) {
         const prefix = value.type === 'pg_catalog.int2' ? 'int2' : 'int4'
         const limit = value.type === 'pg_catalog.int2' ? 32767n : 2147483647n
-        if (value.value === null) return { name: bind(`${prefix}_null()`), type: value.type }
+        if (value.value === null)
+          return { name: bindValue(invoke(`${prefix}_null`)), type: value.type }
         if (!/^-?(?:0|[1-9][0-9]*)$/u.test(value.value))
           throw new UnsupportedCheckRustExpression(
             `Unsupported Rust CHECK ${prefix} literal: ${value.value}`,
@@ -8875,8 +10034,8 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression(
             `Unsupported Rust CHECK ${prefix} literal: ${value.value}`,
           )
-        const literal = integer === -2147483648n ? '-2147483647 - 1' : integer.toString()
-        return { name: bind(`make_${prefix}_value(${literal})`), type: value.type }
+        const literal = integer === -2147483648n ? int4Minimum() : int(integer)
+        return { name: bindValue(invoke(`make_${prefix}_value`, literal)), type: value.type }
       }
       throw new UnsupportedCheckRustExpression(`Unsupported Rust CHECK constant: ${value.kind}`)
     }
@@ -8884,7 +10043,7 @@ export function emitCheckRustEvaluator(
       const item = input(node.name, node.type, true, node.enum)
       used.add(item.name)
       return {
-        name: node.negated ? bind(`bool_not_value(${item.rustName})`) : item.rustName,
+        name: node.negated ? bindValue(invoke('bool_not_value', item.rustName)) : item.rustName,
         type: node.type,
       }
     }
@@ -8894,16 +10053,16 @@ export function emitCheckRustEvaluator(
       const operand = emitScalar(node.operand, bindings, used)
       if (node.mapping === null)
         return {
-          name: bind(`invalid_composite_row_coercion(${ownedOperand(operand)})`),
+          name: bindValue(invoke('invalid_composite_row_coercion', ownedOperand(operand))),
           type: node.type,
         }
-      let value = bind(
-        `prepare_composite_row_coercion(${ownedOperand(operand)},${rustStringLiteral(profile.identity)})`,
+      let value = bindValue(
+        invoke('prepare_composite_row_coercion', ownedOperand(operand), str(profile.identity)),
       )
       for (const index of node.mapping) {
-        const position = bind(`make_int4_value(${index})`),
-          cell = bind(`composite_field_at(${ownedOperand(operand)},${position})`)
-        value = bind(`append_composite_field(${value},${cell})`)
+        const position = bindValue(invoke('make_int4_value', int(index))),
+          cell = bindValue(invoke('composite_field_at', ownedOperand(operand), position))
+        value = bindValue(invoke('append_composite_field', value, cell))
       }
       return { name: value, type: node.type }
     }
@@ -8934,17 +10093,20 @@ export function emitCheckRustEvaluator(
         return selected
       }
       const value = emitScalar(node.operand, bindings, used)
-      const index = bind(`make_int4_value(${node.index})`)
-      const cell = bind(`composite_field_at(${ownedOperand(value)},${index})`)
+      const index = bindValue(invoke('make_int4_value', int(node.index)))
+      const cell = bindValue(invoke('composite_field_at', ownedOperand(value), index))
       return {
-        name: bind(`array_element_to_${rustValuePrefix(rustType(node.type))}(${cell})`),
+        name: bindValue(invoke(`array_element_to_${rustValuePrefix(rustType(node.type))}`, cell)),
         type: node.type,
       }
     }
     if (node.kind === 'text-to-composite') {
       if (node.anonymous) {
         const operand = emitScalar(node.operand, bindings, used)
-        return { name: bind(`record_anonymous_input(${ownedOperand(operand)})`), type: node.type }
+        return {
+          name: bindValue(invoke('record_anonymous_input', ownedOperand(operand))),
+          type: node.type,
+        }
       }
       const profile = compositeProfile(node.type)
       const definition = profile?.graph.definitions.find((n) => n.identity === profile.identity)
@@ -8975,25 +10137,29 @@ export function emitCheckRustEvaluator(
           : null
       if (populateScope) {
         const value = fresh('json_populate_record'),
-          nested: string[] = [],
-          fallback: string[] = []
-        const bindNested = (source: string): string => {
-          const name = fresh('json_populate_nested')
-          nested.push(`let ${name} = ${source};`)
-          return name
-        }
-        const base = populateScope.base ?? bindNested('composite_null()')
+          nested = block(),
+          fallback = block()
+        const bindNested = (source: Value): string => nested.bind('json_populate_nested', source)
+        const base = populateScope.base ?? bindNested(invoke('composite_null'))
         const initial = bindNested(
-          `prepare_json_populate(${base}.clone(),${populateScope.input}.clone(),${rustStringLiteral(profile.identity)},${definition.fields.length},${executionContext.serverEncoding === 'UTF8'})`,
+          invoke(
+            'prepare_json_populate',
+            cloned(base),
+            cloned(populateScope.input),
+            str(profile.identity),
+            int(definition.fields.length),
+            bool(executionContext.serverEncoding === 'UTF8'),
+          ),
         )
         const state = renderJsonPopulateFields(initial, profile, node, nested, used)
         if (jsonPopulateHardError) {
-          const hard = bindNested(`json_populate_nested_hard(&${state})`)
-          nested.push(
-            `${jsonPopulateHardError} = json_populate_hard_error(${jsonPopulateHardError},${hard});`,
+          const hard = bindNested(invoke('json_populate_nested_hard', borrow(state)))
+          nested.assign(
+            jsonPopulateHardError,
+            invoke('json_populate_hard_error', jsonPopulateHardError, hard),
           )
         }
-        const populated = bindNested(`finish_json_populate(${state})`)
+        const populated = bindNested(invoke('finish_json_populate', state))
         const name = '__pgsid_json_record_text',
           key = JSON.stringify([name, false]),
           outer = localInputs.get(key),
@@ -9017,20 +10183,22 @@ export function emitCheckRustEvaluator(
           else localInputs.delete(key)
           jsonPopulateInput = outerInput
         }
-        bindings.push(
-          `let mut ${value}:CompositeValue = composite_unknown();`,
-          `if json_populate_record_object(${populateScope.input}.clone()) {`,
-          ...indent(nested),
-          `    ${value} = ${populated};`,
-          '} else {',
-          ...indent(fallback),
-          `    ${value} = ${ownedOperand(converted)};`,
-          '};',
+        bindings.declare(value, 'CompositeValue', invoke('composite_unknown'))
+        bindings.when(
+          invoke('json_populate_record_object', cloned(populateScope.input)),
+          (object) => {
+            object.append(nested)
+            object.assign(value, populated)
+          },
+          (other) => {
+            other.append(fallback)
+            other.assign(value, ownedOperand(converted))
+          },
         )
         return { name: value, type: node.type }
       }
-      let plan = bind(
-        `prepare_composite_text(${ownedOperand(operand)},${definition.fields.length})`,
+      let plan = bindValue(
+        invoke('prepare_composite_text', ownedOperand(operand), int(definition.fields.length)),
       )
       for (const [index, conversion] of node.conversions.entries()) {
         const fieldType = compositeFieldType(profile, definition.fields[index]!.type)
@@ -9092,12 +10260,12 @@ export function emitCheckRustEvaluator(
         const kind = rustType(fieldType),
           prefix = rustValuePrefix(kind),
           value = fresh('record_field_value')
-        bindings.push(`let mut ${value}:${kind}=${prefix}_unknown();`)
+        bindings.declare(value, kind, invoke(`${prefix}_unknown`))
         const text = fresh('record_field_text'),
           status = fresh('record_field_preparation'),
           start = fresh('record_field_start')
-        const prepared: string[] = [],
-          lines: string[] = []
+        const prepared = block(),
+          lines = block()
         const key = JSON.stringify(['__pgsid_composite_text_field', false])
         const outer = localInputs.get(key),
           outerValidity = arrayValidityScope,
@@ -9130,27 +10298,27 @@ export function emitCheckRustEvaluator(
         }
         const cell = fresh('record_field_cell'),
           finished = fresh('record_field_finished')
-        bindings.push(
-          `if composite_text_has_field(${plan}.clone()) {`,
-          `    let ${text}=composite_text_field(${plan}.clone());`,
-          `    let ${start}=make_bool_value(true);`,
-          `    let mut ${status}:CheckOutcome=check_from_bool(${start});`,
-          ...indent(prepared),
-          ...indent(lines),
-          `    let ${cell}=array_element_from_${prefix}(${ownedOperand(converted)});`,
-          `    let ${finished}=finish_domain_conversion(${cell},${status});`,
-          `    ${value}=array_element_to_${prefix}(${finished});`,
-          '}',
-        )
-        const element = bind(
-          `array_element_from_${prefix}(${ownedOperand({ name: value, type: fieldType })})`,
+        bindings.when(invoke('composite_text_has_field', cloned(plan)), (field) => {
+          field.let(text, invoke('composite_text_field', cloned(plan)))
+          field.let(start, invoke('make_bool_value', bool(true)))
+          field.declare(status, 'CheckOutcome', invoke('check_from_bool', start))
+          field.append(prepared)
+          field.append(lines)
+          field.let(cell, invoke(`array_element_from_${prefix}`, ownedOperand(converted)))
+          field.let(finished, invoke('finish_domain_conversion', cell, status))
+          field.assign(value, invoke(`array_element_to_${prefix}`, finished))
+        })
+        const element = bindValue(
+          invoke(`array_element_from_${prefix}`, ownedOperand({ name: value, type: fieldType })),
         )
         const decoded =
-          node.origin === 'stored' ? bind(`range_stored_text_bound(${element})`) : element
-        plan = bind(`append_composite_text(${plan},${decoded},${node.origin === 'stored'})`)
+          node.origin === 'stored' ? bindValue(invoke('range_stored_text_bound', element)) : element
+        plan = bindValue(
+          invoke('append_composite_text', plan, decoded, bool(node.origin === 'stored')),
+        )
       }
       return {
-        name: bind(`finish_composite_text(${plan},${rustStringLiteral(profile.identity)})`),
+        name: bindValue(invoke('finish_composite_text', plan, str(profile.identity))),
         type: node.type,
       }
     }
@@ -9184,24 +10352,27 @@ export function emitCheckRustEvaluator(
         return { name: renderAnonymousRecordOutput(operand, bindings), type: node.type }
       if (!profile || !definition)
         throw new UnsupportedCheckRustExpression('Composite output requires its captured layout')
-      let output = bind(
-        `prepare_composite_output(${ownedOperand(operand)},${rustStringLiteral(profile.identity)},${definition.fields.length})`,
+      let output = bindValue(
+        invoke(
+          'prepare_composite_output',
+          ownedOperand(operand),
+          str(profile.identity),
+          int(definition.fields.length),
+        ),
       )
       for (const [index, field] of definition.fields.entries()) {
         const fieldType = compositeFieldType(profile, field.type),
           physical = compositePhysicalType(profile, field.type)
         if (!fieldType || !physical)
           throw new UnsupportedCheckRustExpression('Missing composite output field carrier')
-        const lines: string[] = [],
+        const lines = block(),
           position = fresh('record_output_position'),
           cell = fresh('record_output_cell'),
           scalar = fresh('record_output_scalar'),
           rendered = fresh('record_output_text')
-        lines.push(
-          `let ${position}=make_int4_value(${index});`,
-          `let ${cell}=composite_field_at(${ownedOperand(operand)},${position});`,
-        )
-        let result: string
+        lines.let(position, invoke('make_int4_value', int(index)))
+        lines.let(cell, invoke('composite_field_at', ownedOperand(operand), position))
+        let result: Value
         if (usesTypedRangeOutput(rangeTypeProfile(fieldType) ?? multirangeTypeProfile(fieldType))) {
           if (physical.output !== rangeTypeOutput(fieldType))
             throw new UnsupportedCheckRustExpression(
@@ -9213,7 +10384,7 @@ export function emitCheckRustEvaluator(
             name = '__pgsid_composite_output_field',
             key = JSON.stringify([name, false]),
             outer = localInputs.get(key)
-          lines.push(`let ${scalar}=array_element_to_${prefix}(${cell});`)
+          lines.let(scalar, invoke(`array_element_to_${prefix}`, cell))
           localInputs.set(key, {
             name,
             type: fieldType,
@@ -9284,26 +10455,29 @@ export function emitCheckRustEvaluator(
               'Composite field output requires its selected catalog implementation',
             )
           if (conversion.scalarRequired)
-            lines.push(`let ${scalar}=array_element_to_${conversion.prefix}(${cell});`)
+            lines.let(scalar, invoke(`array_element_to_${conversion.prefix}`, cell))
           result =
             fieldType === 'pg_catalog.jsonb'
-              ? `jsonb_text_context(${scalar},${executionContext.serverEncoding === 'UTF8'})`
+              ? invoke(
+                  'jsonb_text_context',
+                  scalar,
+                  bool(executionContext.serverEncoding === 'UTF8'),
+                )
               : conversion.conversion
         }
         const value = fresh('record_output_field')
-        bindings.push(
-          `let mut ${value}:TextValue=text_unknown();`,
-          `if composite_output_has_field(${output}.clone()) {`,
-          ...indent(lines),
-          `    let ${rendered}=${result};`,
-          `    ${value}=${rendered};`,
-          '}',
-        )
-        output = bind(`append_composite_output(${output},${value},${index === 0})`)
+        bindings.declare(value, 'TextValue', invoke('text_unknown'))
+        bindings.when(invoke('composite_output_has_field', cloned(output)), (field) => {
+          field.append(lines)
+          field.let(rendered, result)
+          field.assign(value, rendered)
+        })
+        output = bindValue(invoke('append_composite_output', output, value, bool(index === 0)))
       }
-      return { name: bind(`finish_composite_output(${output})`), type: node.type }
+      return { name: bindValue(invoke('finish_composite_output', output)), type: node.type }
     }
-    if (node.kind === 'composite-null') return { name: bind('composite_null()'), type: node.type }
+    if (node.kind === 'composite-null')
+      return { name: bindValue(invoke('composite_null')), type: node.type }
     if (node.kind === 'composite-constructor') {
       for (const index of node.physical?.discarded ?? [])
         prepareCompositeOperand(node.physical!.operands[index]!)
@@ -9315,12 +10489,15 @@ export function emitCheckRustEvaluator(
       if (!identity)
         throw new UnsupportedCheckRustExpression('Missing composite constructor profile')
       const operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
-      let value = bind(`make_composite_fields(${rustStringLiteral(identity)})`)
+      let value = bindValue(invoke('make_composite_fields', str(identity)))
       for (const operand of operands) {
-        const cell = bind(
-          `array_element_from_${rustValuePrefix(rustType(operand.type))}(${ownedOperand(operand)})`,
+        const cell = bindValue(
+          invoke(
+            `array_element_from_${rustValuePrefix(rustType(operand.type))}`,
+            ownedOperand(operand),
+          ),
         )
-        value = bind(`append_composite_field(${value},${cell})`)
+        value = bindValue(invoke('append_composite_field', value, cell))
       }
       return { name: value, type: node.type }
     }
@@ -9405,12 +10582,12 @@ export function emitCheckRustEvaluator(
         )
         return conjunction
           ? emitScalar(conjunction, bindings, used)
-          : { name: bind('make_bool_value(true)'), type: node.type }
+          : { name: bindValue(invoke('make_bool_value', bool(true))), type: node.type }
       }
       const value = emitScalar(node.operand, bindings, used)
       return {
-        name: bind(
-          `composite_row_is_${node.negated ? 'not_null' : 'null'}(${ownedOperand(value)})`,
+        name: bindValue(
+          invoke(`composite_row_is_${node.negated ? 'not_null' : 'null'}`, ownedOperand(value)),
         ),
         type: node.type,
       }
@@ -9474,16 +10651,16 @@ export function emitCheckRustEvaluator(
         const item = input(node.operand.name, node.operand.type, true)
         used.add(item.name)
         return {
-          name: node.negated ? bind(`bool_not_value(${item.rustName})`) : item.rustName,
+          name: node.negated ? bindValue(invoke('bool_not_value', item.rustName)) : item.rustName,
           type: node.type,
         }
       }
       const operand = emitPreparedOperand(node.operand, bindings, used)
       const kind = rustType(operand.type)
       const helper = rustValuePrefix(kind) + '_is_null'
-      const result = bind(`${helper}(${ownedOperand(operand)})`)
+      const result = bindValue(invoke(helper, ownedOperand(operand)))
       return {
-        name: node.negated ? bind(`bool_not_value(${result})`) : result,
+        name: node.negated ? bindValue(invoke('bool_not_value', result)) : result,
         type: 'pg_catalog.bool',
       }
     }
@@ -9512,16 +10689,25 @@ export function emitCheckRustEvaluator(
           modifier = emitScalar(node.operands[1]!, bindings, used)
         if (operand.type !== 'pg_catalog.text' || modifier.type !== 'pg_catalog.int4')
           throw new UnsupportedCheckRustExpression('Interval precision requires text and int4')
-        const fields = bind(
-          `make_int4_value(${Math.floor((original.inputModifier ?? 32767 * 65536 + 65535) / 65536)})`,
+        const fields = bindValue(
+          invoke(
+            'make_int4_value',
+            int(Math.floor((original.inputModifier ?? 32767 * 65536 + 65535) / 65536)),
+          ),
         )
         const selected = builtinMetadata(node.call.signature!)
         if (selected.kind !== 'function')
           throw new UnsupportedCheckRustExpression('Interval precision requires its function')
         callables.add(selected.rustName)
         return {
-          name: bind(
-            `interval_text_precision_context(${ownedOperand(operand)},${fields},${modifier.name},${storedArrayInputScope ? 0 : intervalStyleCode(executionContext)})`,
+          name: bindValue(
+            invoke(
+              'interval_text_precision_context',
+              ownedOperand(operand),
+              fields,
+              modifier.name,
+              int(storedArrayInputScope ? 0 : intervalStyleCode(executionContext)),
+            ),
           ),
           type: 'pg_catalog."interval"',
         }
@@ -9539,15 +10725,15 @@ export function emitCheckRustEvaluator(
           node.call.signature === null ||
           (implementation?.kind === 'function' && implementation.strict)
         const guard = fresh('constant_operand_null')
-        declareConstant(guard, 'CheckOutcome', 'check_unknown()')
-        const initial = fresh('constant_operand_start')
-        preparationLines.push(
-          `let ${initial} = make_bool_value(false);`,
-          `${guard} = check_from_bool(${initial});`,
+        declareConstant(guard, 'CheckOutcome', invoke('check_unknown'))
+        const initial = preparationLines.bind(
+          'constant_operand_start',
+          invoke('make_bool_value', bool(false)),
         )
-        const lines: string[] = []
+        preparationLines.assign(guard, invoke('check_from_bool', initial))
+        const selected = block()
         const operands = node.operands.map((operand) => {
-          if (!constantScalarExpression(operand)) return emitScalar(operand, lines, used)
+          if (!constantScalarExpression(operand)) return emitScalar(operand, selected, used)
           preparationDepth++
           let value: { name: string; type: string }
           try {
@@ -9558,38 +10744,34 @@ export function emitCheckRustEvaluator(
           const kind = rustType(value.type)
           const prefix = rustValuePrefix(kind)
           const name = fresh('constant_argument')
-          declareConstant(name, kind, `${prefix}_unknown()`)
-          preparationLines.push(`${name} = ${ownedOperand(value)};`)
+          declareConstant(name, kind, invoke(`${prefix}_unknown`))
+          preparationLines.assign(name, ownedOperand(value))
           carryPreparedRequirement(name, value, preparationLines)
           if (strict) {
             const nullness = fresh('constant_argument_nullness')
             const state = fresh('constant_argument_state')
-            preparationLines.push(
-              `let ${nullness} = ${prefix}_is_null(${ownedOperand({ name, type: value.type })});`,
-              `let ${state} = check_from_bool(${nullness});`,
-              `${guard} = or_finish(${guard}, ${state});`,
+            preparationLines.let(
+              nullness,
+              invoke(`${prefix}_is_null`, ownedOperand({ name, type: value.type })),
             )
+            preparationLines.let(state, invoke('check_from_bool', nullness))
+            preparationLines.assign(guard, invoke('or_finish', guard, state))
           }
           return { name, type: value.type }
         })
-        const value = emitCall(node.call, operands, lines)
+        const value = emitCall(node.call, operands, selected)
         const kind = rustType(value.type)
         const prefix = rustValuePrefix(kind)
         const name = fresh('prepared_call')
-        const requirement = diagnostics.declared(name, bindings, '0')
-        const selectedRequirement = diagnostics.reason(value, lines)
-        bindings.push(
-          `let mut ${name}: ${kind} = ${prefix}_null();`,
-          `if case_guard_takes(${guard}) == false {`,
-          ...indent(lines),
-          `    ${name} = ${ownedOperand(value)};`,
-          ...(diagnostics.enabled
-            ? [
-                `    ${requirement} = ${selectedRequirement === '-1' || selectedRequirement === '0' ? `check_requirement_code(${selectedRequirement})` : selectedRequirement};`,
-              ]
-            : []),
-          '};',
-        )
+        const requirement = diagnostics.declared(name, bindings, codeReason(0))
+        const selectedRequirement = diagnostics.reason(value, selected)
+        bindings.declare(name, kind, invoke(`${prefix}_null`))
+        bindings.when(isFalse(invoke('case_guard_takes', guard)), (taken) => {
+          taken.append(selected)
+          taken.assign(name, ownedOperand(value))
+          if (diagnostics.enabled)
+            taken.assign(requirementBinding(requirement), requirementValue(selectedRequirement))
+        })
         return { name, type: value.type }
       }
       return emitCall(
@@ -9609,9 +10791,9 @@ export function emitCheckRustEvaluator(
         throw new UnsupportedCheckRustExpression(
           'Missing array element carrier: ' + node.elementType,
         )
-      const initial = bind('make_bool_value(true)'),
+      const initial = bindValue(invoke('make_bool_value', bool(true))),
         validity = fresh('array_constructor_validity')
-      bindings.push(`let mut ${validity}: CheckOutcome = check_from_bool(${initial});`)
+      bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
       const outer: string | null = arrayValidityScope
       arrayValidityScope = validity
       let operands: { name: string; type: string }[]
@@ -9620,27 +10802,38 @@ export function emitCheckRustEvaluator(
       } finally {
         arrayValidityScope = outer
       }
-      let builder = bind(
-        `${node.multidimensional ? 'make_array_children' : 'make_array_arguments'}(${rustStringLiteral(arrayElementIdentity(node.elementType))}, ${family})`,
+      let builder = bindValue(
+        invoke(
+          node.multidimensional ? 'make_array_children' : 'make_array_arguments',
+          str(arrayElementIdentity(node.elementType)),
+          int(family),
+        ),
       )
       for (const dimension of node.dimensions ?? [])
-        builder = bind(
-          `append_array_dimension(${builder}, ${dimension.lower}, ${dimension.length})`,
+        builder = bindValue(
+          invoke('append_array_dimension', builder, int(dimension.lower), int(dimension.length)),
         )
       for (const operand of operands) {
         if (node.multidimensional)
-          builder = bind(`append_array_child(${builder}, ${ownedOperand(operand)})`)
+          builder = bindValue(invoke('append_array_child', builder, ownedOperand(operand)))
         else {
           const prefix = rustValuePrefix(rustType(node.elementType))
-          const element = bind(`array_element_from_${prefix}(${ownedOperand(operand)})`)
-          builder = bind(`append_array_argument(${builder}, ${element})`)
+          const element = bindValue(invoke(`array_element_from_${prefix}`, ownedOperand(operand)))
+          builder = bindValue(invoke('append_array_argument', builder, element))
         }
       }
-      const finished = bind(
-        `${node.multidimensional ? 'finish_array_children' : node.dimensions !== undefined ? 'finish_array_arguments' : 'finish_array_constructor'}(${builder})`,
+      const finished = bindValue(
+        invoke(
+          node.multidimensional
+            ? 'finish_array_children'
+            : node.dimensions !== undefined
+              ? 'finish_array_arguments'
+              : 'finish_array_constructor',
+          builder,
+        ),
       )
       return {
-        name: bind(`array_constructor_from_validity(${finished}, ${validity})`),
+        name: bindValue(invoke('array_constructor_from_validity', finished, validity)),
         type: node.type,
       }
     }
@@ -9650,9 +10843,9 @@ export function emitCheckRustEvaluator(
         operation: node.operation,
         operands: node.operands.map((expression) => ({ kind: 'eval-scalar', expression })),
       })
-      bindings.push(...outcome.lines)
+      bindings.append(outcome.block)
       for (const input of outcome.inputs) used.add(input)
-      const result = { name: bind(`bool_from_check(${outcome.name})`), type: node.type }
+      const result = { name: bindValue(invoke('bool_from_check', outcome.name)), type: node.type }
       if (diagnostics.enabled)
         diagnostics.set(
           result.name,
@@ -9664,26 +10857,25 @@ export function emitCheckRustEvaluator(
       const operands = node.operands.map((operand) => emitPreparedOperand(operand, bindings, used))
       const nulls = operands.map((operand) => {
         const helper = rustValuePrefix(rustType(operand.type)) + '_is_null'
-        return bind(`${helper}(${ownedOperand(operand)})`)
+        return bindValue(invoke(helper, ownedOperand(operand)))
       })
       const name = fresh('distinct_result')
       const inputRequirement = diagnostics.merge(operands, bindings)
       const requirement = diagnostics.declared(name, bindings, inputRequirement)
-      bindings.push(`let mut ${name}: CheckOutcome = distinct_nulls_finish(${nulls.join(', ')});`)
-      const lines: string[] = []
-      const comparison = emitCall(node.comparison, operands, lines)
+      bindings.declare(name, 'CheckOutcome', invoke('distinct_nulls_finish', ...nulls))
+      const compared = block()
+      const comparison = emitCall(node.comparison, operands, compared)
       const outcome = fresh('distinct_comparison')
-      const comparisonRequirement = diagnostics.reason(comparison, lines)
-      bindings.push(
-        `if distinct_needs_comparison(${nulls.join(', ')}) {`,
-        ...indent(lines),
-        `    let ${outcome} = check_from_bool(${comparison.name});`,
-        `    ${name} = not_finish(${outcome});`,
-        ...(diagnostics.enabled ? [`    ${requirement} = ${comparisonRequirement};`] : []),
-        '}',
-      )
-      const result = node.negated ? bind(`not_finish(${name})`) : name
-      const value = { name: bind(`bool_from_check(${result})`), type: node.type }
+      const comparisonRequirement = diagnostics.reason(comparison, compared)
+      bindings.when(invoke('distinct_needs_comparison', ...nulls), (needed) => {
+        needed.append(compared)
+        needed.let(outcome, invoke('check_from_bool', comparison.name))
+        needed.assign(name, invoke('not_finish', outcome))
+        if (diagnostics.enabled)
+          needed.assign(requirementBinding(requirement), reasonOperand(comparisonRequirement))
+      })
+      const result = node.negated ? bindValue(invoke('not_finish', name)) : name
+      const value = { name: bindValue(invoke('bool_from_check', result)), type: node.type }
       if (diagnostics.enabled)
         diagnostics.set(value.name, diagnostics.filtered(value, requirement, bindings))
       return value
@@ -9698,33 +10890,37 @@ export function emitCheckRustEvaluator(
         emitCall(
           node.comparison,
           node.operands.map((operand) => ({ name: 'constant_operand', type: scalarType(operand) })),
-          [],
+          block(),
           { name: 'constant_comparison', type: 'pg_catalog.bool' },
         )
         return emitConstantNull(node.type, preparation)
       }
       const first = emitPreparedOperand(node.operands[0], bindings, used)
-      const lines: string[] = []
+      const lines = block()
       const second = emitPreparedOperand(node.operands[1], lines, used)
       const comparison = emitCall(node.comparison, [first, second], lines)
       const guard = fresh('nullif_comparison')
-      lines.push(`let ${guard} = check_from_bool(${comparison.name});`)
+      lines.let(guard, invoke('check_from_bool', comparison.name))
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
       const name = fresh('nullif_result')
-      lines.push(
-        `if case_guard_stops(${guard}) {`,
-        `    ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${guard});`,
-        `} else if case_guard_takes(${guard}) {`,
-        `    ${name} = ${prefix}_null();`,
-        '};',
+      lines.when(
+        invoke('case_guard_stops', guard),
+        (stopped) =>
+          stopped.assign(
+            name,
+            invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, guard),
+          ),
+        elseWhen(invoke('case_guard_takes', guard), (taken) =>
+          taken.assign(name, invoke(`${prefix}_null`)),
+        ),
       )
-      bindings.push(`let mut ${name}: ${kind} = ${ownedOperand(first)};`)
+      bindings.declare(name, kind, ownedOperand(first))
       if (preparationDepth === 0 && constantScalarExpression(node.operands[0])) {
-        const nullness = bind(`${prefix}_is_null(${ownedOperand(first)})`)
-        const guard = bind(`check_from_bool(${nullness})`)
-        bindings.push(`if case_guard_takes(${guard}) == false {`, ...indent(lines), '};')
-      } else bindings.push(...lines)
+        const nullness = bindings.bind('value', invoke(`${prefix}_is_null`, ownedOperand(first)))
+        const guard = bindings.bind('value', invoke('check_from_bool', nullness))
+        bindings.when(isFalse(invoke('case_guard_takes', guard)), lines)
+      } else bindings.append(lines)
       return { name, type: node.type }
     }
     if (node.kind === 'array-quantifier') {
@@ -9739,9 +10935,9 @@ export function emitCheckRustEvaluator(
         implementation.kind !== 'function'
       )
         throw new UnsupportedCheckRustExpression('Array quantifiers require a Boolean operator')
-      const initial = bind('make_bool_value(true)'),
+      const initial = bindValue(invoke('make_bool_value', bool(true))),
         validity = fresh('array_quantifier_validity')
-      bindings.push(`let mut ${validity}: CheckOutcome = check_from_bool(${initial});`)
+      bindings.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
       const outer: string | null = arrayValidityScope
       arrayValidityScope = validity
       let subject: { name: string; type: string }, array: { name: string; type: string }
@@ -9753,32 +10949,36 @@ export function emitCheckRustEvaluator(
       }
       if (arrayLikeElementType(array.type) !== node.elementType)
         throw new UnsupportedCheckRustExpression('Array quantifier element identity differs')
-      const nullness = bind(
-        `${rustValuePrefix(rustType(subject.type))}_is_null(${ownedOperand(subject)})`,
+      const nullness = bindValue(
+        invoke(`${rustValuePrefix(rustType(subject.type))}_is_null`, ownedOperand(subject)),
       )
-      const payload = bind(
-        `prepare_array_quantifier(${nullness}, ${ownedOperand(array)}, ${metadata.strict})`,
+      const payload = bindValue(
+        invoke('prepare_array_quantifier', nullness, ownedOperand(array), bool(metadata.strict)),
       )
-      const first = bind(`array_quantifier_initial(&${payload}, ${node.any})`)
-      const start = bind('make_int4_value(0)'),
+      const first = bindValue(invoke('array_quantifier_initial', borrow(payload), bool(node.any)))
+      const start = bindValue(invoke('make_int4_value', int(0))),
         index = fresh('array_quantifier_index'),
         result = fresh('array_quantifier_result')
-      bindings.push(
-        `let mut ${index}: Int4Value = ${start};`,
-        `let mut ${result}: CheckOutcome = ${first};`,
-      )
+      bindings.declare(index, 'Int4Value', start)
+      bindings.declare(result, 'CheckOutcome', first)
       const element = fresh('array_quantifier_element'),
         value = fresh('array_quantifier_value'),
         cellNull = fresh('array_quantifier_null'),
         pair = fresh('array_quantifier_pair')
       const prefix = rustValuePrefix(rustType(node.elementType))
-      const body: string[] = [
-        `let ${element} = array_comparison_element_at(&${payload}, ${index}, false);`,
-        `let ${value} = array_element_to_${prefix}(${element});`,
-        `let ${cellNull} = ${prefix}_is_null(${ownedOperand({ name: value, type: node.elementType })});`,
-        `let mut ${pair}: BoolValue = array_quantifier_cell(${cellNull}, ${metadata.strict});`,
-      ]
-      const comparisonLines: string[] = []
+      const body = block()
+      body.let(element, invoke('array_comparison_element_at', borrow(payload), index, bool(false)))
+      body.let(value, invoke(`array_element_to_${prefix}`, element))
+      body.let(
+        cellNull,
+        invoke(`${prefix}_is_null`, ownedOperand({ name: value, type: node.elementType })),
+      )
+      body.declare(
+        pair,
+        'BoolValue',
+        invoke('array_quantifier_cell', cellNull, bool(metadata.strict)),
+      )
+      const comparisonLines = block()
       const safe = !rustCallCanFail(
         node.comparison,
         [subject.type, arrayElementBaseType(node.elementType)],
@@ -9800,32 +11000,37 @@ export function emitCheckRustEvaluator(
           [subject, { name: value, type: arrayElementBaseType(node.elementType) }],
           comparisonLines,
         )
-        comparisonLines.push(`${pair} = ${compared.name};`)
+        comparisonLines.assign(pair, compared.name)
       } catch (error) {
         if (!(error instanceof UnsupportedCheckRustExpression)) throw error
-        comparisonLines.length = 0
-        comparisonLines.push(`${pair} = bool_unresolved(${error.context ? 1 : 2});`)
+        comparisonLines.rollback({ position: 0 })
+        comparisonLines.assign(pair, invoke('bool_unresolved', int(error.context ? 1 : 2)))
         appendArrayValidity({ name: pair, type: node.type }, safe, comparisonLines)
       } finally {
         arrayValidityScope = outer
       }
-      body.push(
-        `if array_quantifier_needs_call(${pair}) {`,
-        ...indent(comparisonLines),
-        '};',
-        `${result} = array_quantifier_step(${result}, ${pair}, ${node.any});`,
-        `${index} = array_text_next_index(${index});`,
-      )
-      bindings.push(
-        `while array_quantifier_continues(&${payload}, ${index}, ${result}, ${node.any}, ${safe}) {`,
-        ...indent(body),
-        '}',
+      body.when(invoke('array_quantifier_needs_call', pair), comparisonLines)
+      body.assign(result, invoke('array_quantifier_step', result, pair, bool(node.any)))
+      body.assign(index, invoke('array_text_next_index', index))
+      bindings.loop(
+        invoke(
+          'array_quantifier_continues',
+          borrow(payload),
+          index,
+          result,
+          bool(node.any),
+          bool(safe),
+        ),
+        body,
       )
       if (outer && preparationDepth === 0) {
-        bindings.push(`${outer} = array_validity_finish(${outer}, ${validity});`)
+        bindings.assign(outer, invoke('array_validity_finish', outer, validity))
         appendValidityRequirement(outer, validity, diagnostics.reference(validity), bindings)
       }
-      return { name: bind(`array_quantifier_finish(${result}, ${validity})`), type: node.type }
+      return {
+        name: bindValue(invoke('array_quantifier_finish', result, validity)),
+        type: node.type,
+      }
     }
     if (node.kind === 'membership') {
       if (!node.groups.length || node.groups.some((group) => !group.length))
@@ -9835,7 +11040,7 @@ export function emitCheckRustEvaluator(
       const stop = node.operation === 'or' ? 'or_stops' : 'and_stops'
       const emitGroup = (
         group: readonly EvalExpression[],
-        lines: string[],
+        lines: Block,
         groupIndex: number,
       ): string => {
         const members = group.map((member) => emitScalar(member, lines, used))
@@ -9844,11 +11049,11 @@ export function emitCheckRustEvaluator(
         for (const member of members) {
           const comparison = emitCall(call, [subject, member], lines)
           const outcome = fresh('membership_comparison')
-          lines.push(`let ${outcome} = check_from_bool(${comparison.name});`)
+          lines.let(outcome, invoke('check_from_bool', comparison.name))
           if (result === null) result = outcome
           else {
             const combined = fresh('membership_group')
-            lines.push(`let ${combined} = ${finish}(${result}, ${outcome});`)
+            lines.let(combined, invoke(finish, result, outcome))
             result = combined
           }
         }
@@ -9856,19 +11061,17 @@ export function emitCheckRustEvaluator(
       }
       const first = emitGroup(node.groups[0]!, bindings, 0)
       if (node.groups.length === 1)
-        return { name: bind(`bool_from_check(${first})`), type: node.type }
+        return { name: bindValue(invoke('bool_from_check', first)), type: node.type }
       const name = fresh('membership_result')
-      bindings.push(`let mut ${name}: CheckOutcome = ${first};`)
+      bindings.declare(name, 'CheckOutcome', first)
       for (const [offset, group] of node.groups.slice(1).entries()) {
-        const lines: string[] = []
+        const lines = block()
         const outer: string | null = arrayValidityScope
         const validity = outer && preparationDepth === 0 ? fresh('array_member_validity') : null
         if (validity) {
           const initial = fresh('array_member_start')
-          lines.push(
-            `let ${initial} = make_bool_value(true);`,
-            `let mut ${validity}: CheckOutcome = check_from_bool(${initial});`,
-          )
+          lines.let(initial, invoke('make_bool_value', bool(true)))
+          lines.declare(validity, 'CheckOutcome', invoke('check_from_bool', initial))
           arrayValidityScope = validity
         }
         let selected: string
@@ -9879,25 +11082,25 @@ export function emitCheckRustEvaluator(
         }
         if (validity && outer) {
           const possible = fresh('array_member_possible')
-          lines.push(
-            `if array_validity_unknown(${name}) {`,
-            `    let ${possible} = array_validity_possible_under(${validity}, ${name});`,
-            `    ${outer} = array_validity_finish(${outer}, ${possible});`,
-            ...indent(validityRequirementLines(outer, possible, diagnostics.reference(validity))),
-            `} else {`,
-            `    ${outer} = array_validity_finish(${outer}, ${validity});`,
-            ...indent(validityRequirementLines(outer, validity, diagnostics.reference(validity))),
-            '};',
+          lines.when(
+            invoke('array_validity_unknown', name),
+            (unknown) => {
+              unknown.let(possible, invoke('array_validity_possible_under', validity, name))
+              unknown.assign(outer, invoke('array_validity_finish', outer, possible))
+              appendValidityRequirement(outer, possible, diagnostics.reference(validity), unknown)
+            },
+            (known) => {
+              known.assign(outer, invoke('array_validity_finish', outer, validity))
+              appendValidityRequirement(outer, validity, diagnostics.reference(validity), known)
+            },
           )
         }
-        bindings.push(
-          `if ${stop}(${name}) == false {`,
-          ...indent(lines),
-          `    ${name} = ${finish}(${name}, ${selected});`,
-          '}',
-        )
+        bindings.when(isFalse(invoke(stop, name)), (running) => {
+          running.append(lines)
+          running.assign(name, invoke(finish, name, selected))
+        })
       }
-      return { name: bind(`bool_from_check(${name})`), type: node.type }
+      return { name: bindValue(invoke('bool_from_check', name)), type: node.type }
     }
     if (node.kind === 'row-compare') {
       if (node.pairs.length < 2)
@@ -9905,22 +11108,22 @@ export function emitCheckRustEvaluator(
       const pairs = node.pairs.map((pair) => ({
         ...pair,
         operands: pair.operands.map((operand) => {
-          const lines: string[] = []
+          const lines = block()
           const prepared = capturePreparation(() => emitPreparedOperand(operand, lines, used))
-          preparationLines.push(...prepared.lines)
+          preparationLines.append(prepared.preparation)
           if (constantScalarExpression(operand)) {
-            bindings.push(...lines)
-            lines.length = 0
+            bindings.append(lines)
+            lines.rollback({ position: 0 })
           }
           return { value: prepared.value, lines }
         }),
       }))
       const name = fresh('row_ordering')
-      bindings.push(`let mut ${name}: Int4Value = make_int4_value(0);`)
+      bindings.declare(name, 'Int4Value', invoke('make_int4_value', int(0)))
       for (const [index, pair] of pairs.entries()) {
         if (arrayValidityScope !== null && index > 0) {
-          const nullness = bind(`int4_is_null(${name})`)
-          const guard = bind(`check_from_bool(${nullness})`)
+          const nullness = bindValue(invoke('int4_is_null', name))
+          const guard = bindValue(invoke('check_from_bool', nullness))
           unresolvedArrayChoice(
             guard,
             node.pairs.slice(index).map((remaining) => ({
@@ -9932,7 +11135,8 @@ export function emitCheckRustEvaluator(
             used,
           )
         }
-        const lines = pair.operands.flatMap((operand) => operand.lines)
+        const lines = block()
+        for (const operand of pair.operands) lines.append(operand.lines)
         const comparison = emitCall(
           pair.comparison,
           pair.operands.map((operand) => operand.value),
@@ -9940,14 +11144,15 @@ export function emitCheckRustEvaluator(
         )
         if (comparison.type !== 'pg_catalog.int4')
           throw new UnsupportedCheckRustExpression('Row comparator must return int4')
-        bindings.push(
-          `if row_compare_continues(${name}) {`,
-          ...indent(lines),
-          `    ${name} = ${comparison.name};`,
-          '};',
-        )
+        bindings.when(invoke('row_compare_continues', name), (continued) => {
+          continued.append(lines)
+          continued.assign(name, comparison.name)
+        })
       }
-      return { name: bind(`row_compare_finish(${name}, ${node.strategy})`), type: node.type }
+      return {
+        name: bindValue(invoke('row_compare_finish', name, int(node.strategy))),
+        type: node.type,
+      }
     }
     if (node.kind === 'minmax') {
       if (
@@ -9961,15 +11166,17 @@ export function emitCheckRustEvaluator(
       if (operands.length === 1) return operands[0]!
       const name = fresh('minmax_result')
       const selected = { name, type: node.type }
-      bindings.push(`let mut ${name}: ${kind} = ${ownedOperand(operands[0]!)};`)
+      bindings.declare(name, kind, ownedOperand(operands[0]!))
       for (const operand of operands.slice(1)) {
-        const leftNull = bind(`${prefix}_is_null(${ownedOperand(selected)})`)
-        const rightNull = bind(`${prefix}_is_null(${ownedOperand(operand)})`)
+        const leftNull = bindings.bind('value', invoke(`${prefix}_is_null`, ownedOperand(selected)))
+        const rightNull = bindings.bind('value', invoke(`${prefix}_is_null`, ownedOperand(operand)))
         const guard = fresh('minmax_choice')
-        bindings.push(
-          `let mut ${guard}: CheckOutcome = minmax_nulls_choose_right(${leftNull}, ${rightNull});`,
+        bindings.declare(
+          guard,
+          'CheckOutcome',
+          invoke('minmax_nulls_choose_right', leftNull, rightNull),
         )
-        const lines: string[] = []
+        const lines = block()
         const metadata =
           node.comparison.signature === null ? null : builtinMetadata(node.comparison.signature)
         if (!metadata || metadata.args.length !== 2)
@@ -9993,16 +11200,20 @@ export function emitCheckRustEvaluator(
               )
         })
         const comparison = emitCall(node.comparison, compared, lines)
-        bindings.push(
-          `if distinct_needs_comparison(${leftNull}, ${rightNull}) {`,
-          ...indent(lines),
-          `    ${guard} = check_from_bool(${comparison.name});`,
-          '};',
-          `if case_guard_stops(${guard}) {`,
-          `    ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${guard});`,
-          `} else if case_guard_takes(${guard}) {`,
-          `    ${name} = ${ownedOperand(operand)};`,
-          '};',
+        bindings.when(invoke('distinct_needs_comparison', leftNull, rightNull), (needed) => {
+          needed.append(lines)
+          needed.assign(guard, invoke('check_from_bool', comparison.name))
+        })
+        bindings.when(
+          invoke('case_guard_stops', guard),
+          (stopped) =>
+            stopped.assign(
+              name,
+              invoke(prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`, guard),
+            ),
+          elseWhen(invoke('case_guard_takes', guard), (taken) =>
+            taken.assign(name, ownedOperand(operand)),
+          ),
         )
       }
       return selected
@@ -10013,84 +11224,62 @@ export function emitCheckRustEvaluator(
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
       const operands = node.operands.map((operand) => {
-        const lines: string[] = []
+        const lines = block()
         const prepared = capturePreparation(() => emitScalar(operand, lines, used))
         if (prepared.value.type !== node.type)
           throw new UnsupportedCheckRustExpression('COALESCE argument type mismatch')
-        return { value: prepared.value, lines, preparation: prepared.lines }
+        return { value: prepared.value, lines, preparation: prepared.preparation }
       })
-      const prepareOperand = (position: number): string[] => {
-        if (position === operands.length) return []
+      // Hoists each constant operand's preparation, nesting the rest under the guard that the
+      // operand was NULL, so a later operand is prepared only when every earlier one is NULL.
+      const prepareOperand = (position: number): Block => {
+        if (position === operands.length) return block()
         const operand = operands[position]!
         const rest = prepareOperand(position + 1)
-        if (!rest.length || !constantScalarExpression(node.operands[position]!))
-          return [...operand.preparation, ...rest]
+        if (rest.isEmpty() || !constantScalarExpression(node.operands[position]!))
+          return blockOf((prepared) => {
+            prepared.append(operand.preparation)
+            prepared.append(rest)
+          })
         const name = fresh('prepared_coalesce')
-        declareConstant(name, kind, `${prefix}_unknown()`)
+        declareConstant(name, kind, invoke(`${prefix}_unknown`))
         const nullness = fresh('prepared_nullness')
         const guard = fresh('prepared_null_guard')
-        const lines = [
-          ...operand.preparation,
-          ...operand.lines,
-          `${name} = ${ownedOperand(operand.value)};`,
-          `let ${nullness} = ${prefix}_is_null(${ownedOperand({ name, type: node.type })});`,
-          `let ${guard} = check_from_bool(${nullness});`,
-        ]
-        carryPreparedRequirement(name, operand.value, lines)
-        lines.push(
-          ...preparationFinishLines(guard, diagnostics.reference(name)),
-          `if case_guard_takes(${guard}) {`,
-          ...indent(rest),
-          '};',
-        )
+        const prepared = block()
+        prepared.append(operand.preparation)
+        prepared.append(operand.lines)
+        prepared.assign(name, ownedOperand(operand.value))
+        prepared.let(nullness, invoke(`${prefix}_is_null`, ownedOperand({ name, type: node.type })))
+        prepared.let(guard, invoke('check_from_bool', nullness))
+        carryPreparedRequirement(name, operand.value, prepared)
+        finishPreparation(guard, prepared, diagnostics.reference(name))
+        prepared.when(invoke('case_guard_takes', guard), rest)
         operand.value = { name, type: node.type }
-        operand.lines = []
-        return lines
+        operand.lines = block()
+        return prepared
       }
-      preparationLines.push(...prepareOperand(0))
+      preparationLines.append(prepareOperand(0))
       const first = operands[0]!.value
-      bindings.push(...operands[0]!.lines)
+      bindings.append(operands[0]!.lines)
       if (node.operands.length === 1) return first
       const name = fresh('coalesce_result')
       const firstRequirement = diagnostics.reason(first, bindings)
       const requirement = diagnostics.declared(name, bindings, firstRequirement)
-      bindings.push(`let mut ${name}: ${kind} = ${ownedOperand(first)};`)
+      bindings.declare(name, kind, ownedOperand(first))
       for (const [index, operand] of operands.slice(1).entries()) {
-        const nullness = bind(
-          `${prefix}_is_null(${
-            [
-              'JsonValue',
-              'JsonbValue',
-              'JsonpathValue',
-              'XmlValue',
-              'ArrayValue',
-              'TsvectorValue',
-              'TsqueryValue',
-              'SnapshotValue',
-              'RangeValue',
-              'MultirangeValue',
-              'CompositeValue',
-              'PolygonValue',
-              'PathValue',
-              'TextValue',
-              'ByteaValue',
-              'BitValue',
-              'NumericValue',
-            ].includes(kind)
-              ? `${name}.clone()`
-              : name
-          })`,
+        const nullness = bindings.bind(
+          'value',
+          invoke(`${prefix}_is_null`, ownedRustType(kind) ? cloned(name) : name),
         )
-        const guard = bind(`check_from_bool(${nullness})`)
+        const guard = bindings.bind('value', invoke('check_from_bool', nullness))
         unresolvedArrayChoice(guard, node.operands.slice(index + 1), bindings, used)
         const nextRequirement = diagnostics.reason(operand.value, operand.lines)
-        bindings.push(
-          `if case_guard_takes(${guard}) {`,
-          ...indent(operand.lines),
-          ...(diagnostics.enabled ? [`    ${requirement} = ${nextRequirement};`] : []),
-          `    ${name} = ${ownedOperand(operand.value)};`,
-          '}',
-        )
+        bindings.when(invoke('case_guard_takes', guard), (taken) => {
+          taken.append(operand.lines)
+          if (diagnostics.enabled)
+            taken.assign(requirementBinding(requirement), reasonOperand(nextRequirement))
+          taken.assign(name, ownedOperand(operand.value))
+        })
       }
       return { name, type: node.type }
     }
@@ -10106,36 +11295,34 @@ export function emitCheckRustEvaluator(
         proceeds = fresh('sublink_proceeds')
       const initial =
         node.sublink === 'exists' || node.sublink === 'any'
-          ? 'make_bool_value(false)'
+          ? invoke('make_bool_value', bool(false))
           : node.sublink === 'all'
-            ? 'make_bool_value(true)'
-            : `${prefix}_null()`
+            ? invoke('make_bool_value', bool(true))
+            : invoke(`${prefix}_null`)
       const no = fresh('sublink_no'),
         yes = fresh('sublink_yes')
-      bindings.push(
-        `let ${no} = make_bool_value(false);`,
-        `let ${stopped} = check_from_bool(${no});`,
-        `let ${yes} = make_bool_value(true);`,
-        `let ${proceeds} = check_from_bool(${yes});`,
-        `let mut ${result}: ${kind} = ${initial};`,
-        // Whether the scan fetches another row: the consumer stopping, an error or a limit
-        // reached ends it, though only the first two decide the result.
-        `let mut ${scanning}: CheckOutcome = ${proceeds};`,
-      )
+      bindings.let(no, invoke('make_bool_value', bool(false)))
+      bindings.let(stopped, invoke('check_from_bool', no))
+      bindings.let(yes, invoke('make_bool_value', bool(true)))
+      bindings.let(proceeds, invoke('check_from_bool', yes))
+      bindings.declare(result, kind, initial)
+      // Whether the scan fetches another row: the consumer stopping, an error or a limit
+      // reached ends it, though only the first two decide the result.
+      bindings.declare(scanning, 'CheckOutcome', proceeds)
       // Whether the consumer still decides the result, read only by the forms that finish one.
       const finishes =
         node.sublink === 'any' ||
         node.sublink === 'all' ||
         node.sublink === 'array' ||
         (node.rows.aggregates?.length ?? 0) > 0
-      if (finishes) bindings.push(`let mut ${running}: CheckOutcome = ${proceeds};`)
-      const stopAll = (indentation: string): string[] => [
-        ...(finishes ? [`${indentation}${running} = ${stopped};`] : []),
-        `${indentation}${scanning} = ${stopped};`,
-      ]
+      if (finishes) bindings.declare(running, 'CheckOutcome', proceeds)
+      const stopAll = (lines: Block): void => {
+        if (finishes) lines.assign(running, stopped)
+        lines.assign(scanning, stopped)
+      }
       // A second row for EXPR, a NULL comparison for ANY and ALL.
       if (node.sublink !== 'exists' && node.sublink !== 'array')
-        bindings.push(`let mut ${flag}: CheckOutcome = ${stopped};`)
+        bindings.declare(flag, 'CheckOutcome', stopped)
       let builder: string | null = null
       if (node.sublink === 'array') {
         const element = node.type.slice(6) as ArrayElementType
@@ -10143,32 +11330,34 @@ export function emitCheckRustEvaluator(
         if (family === null)
           throw new UnsupportedCheckRustExpression('Missing array element carrier: ' + element)
         builder = fresh('sublink_array')
-        bindings.push(
-          `let mut ${builder}: ArrayArguments = make_array_arguments(${rustStringLiteral(arrayElementIdentity(element))}, ${family});`,
+        bindings.declare(
+          builder,
+          'ArrayArguments',
+          invoke('make_array_arguments', str(arrayElementIdentity(element)), int(family)),
         )
       }
       // Each step runs only while the scan goes on; a value that stops evaluation ends it.
-      type Step = (lines: string[]) => void
-      const nest = (steps: readonly Step[]): string[] => {
-        if (!steps.length) return []
-        const lines: string[] = []
+      type Step = (lines: Block) => void
+      const nest = (steps: readonly Step[]): Block => {
+        const lines = block()
+        if (!steps.length) return lines
         steps[0]!(lines)
         const rest = nest(steps.slice(1))
-        return rest.length
-          ? [...lines, `if case_guard_takes(${scanning}) {`, ...indent(rest), '};']
-          : lines
+        if (!rest.isEmpty()) lines.when(invoke('case_guard_takes', scanning), rest)
+        return lines
       }
-      const stopOn = (value: { name: string; type: string }, lines: string[]): void => {
+      const stopOn = (value: { name: string; type: string }, lines: Block): void => {
         const status = fresh('sublink_status'),
           nullness = fresh('sublink_nullness')
-        lines.push(
-          `let ${nullness} = ${rustValuePrefix(rustType(value.type))}_is_null(${ownedOperand(value)});`,
-          `let ${status} = check_from_bool(${nullness});`,
-          `if case_guard_stops(${status}) {`,
-          `    ${result} = ${fromGuard}(${status});`,
-          ...stopAll('    '),
-          '};',
+        lines.let(
+          nullness,
+          invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
         )
+        lines.let(status, invoke('check_from_bool', nullness))
+        lines.when(invoke('case_guard_stops', status), (stops) => {
+          stops.assign(result, invoke(fromGuard, status))
+          stopAll(stops)
+        })
       }
       const bindLocal = (name: string, value: { name: string; type: string }): void => {
         localInputs.set(JSON.stringify([name, false]), {
@@ -10199,22 +11388,22 @@ export function emitCheckRustEvaluator(
           ? emitScalar(node.rows.limit.offset, bindings, used)
           : null
         const offsetValue = fresh('sublink_offset')
-        if (offset) bindings.push(`let ${offsetValue} = limit_offset_value(${offset.name});`)
-        else bindings.push(`let ${offsetValue} = make_int8_value(0i64);`)
+        if (offset) bindings.let(offsetValue, invoke('limit_offset_value', offset.name))
+        else bindings.let(offsetValue, invoke('make_int8_value', int(0, 'i64')))
         stopOn({ name: offsetValue, type: 'pg_catalog.int8' }, bindings)
         const count = node.rows.limit.count
           ? emitScalar(node.rows.limit.count, bindings, used)
           : null
         const countValue = fresh('sublink_count_limit')
-        if (count) bindings.push(`let ${countValue} = limit_count_value(${count.name});`)
-        else bindings.push(`let ${countValue} = int8_null();`)
+        if (count) bindings.let(countValue, invoke('limit_count_value', count.name))
+        else bindings.let(countValue, invoke('int8_null'))
         stopOn({ name: countValue, type: 'pg_catalog.int8' }, bindings)
-        bindings.push(
-          `let ${position}_start = make_int8_value(0i64);`,
-          `let mut ${position}: Int8Value = ${position}_start;`,
-          `if limit_reached(${position}, ${offsetValue}, ${countValue}) {`,
-          `    ${scanning} = ${stopped};`,
-          '};',
+        // The start is named after the position rather than drawn, as it always was.
+        const positionStart = `${position}_start`
+        bindings.let(positionStart, invoke('make_int8_value', int(0, 'i64')))
+        bindings.declare(position, 'Int8Value', positionStart)
+        bindings.when(invoke('limit_reached', position, offsetValue, countValue), (reached) =>
+          reached.assign(scanning, stopped),
         )
         limit = { offset: offsetValue, count: countValue, position }
       }
@@ -10228,12 +11417,13 @@ export function emitCheckRustEvaluator(
       const cellTypes: string[] = []
       if (sorter) {
         const empty = fresh('sublink_sort_empty')
-        bindings.push(
-          `let ${empty} = row_buffer_start(${outputWidth(node.rows) + order!.extras.length});`,
-          `let mut ${sorter}: RowSortPayload = ${empty};`,
+        bindings.let(
+          empty,
+          invoke('row_buffer_start', int(outputWidth(node.rows) + order!.extras.length)),
         )
+        bindings.declare(sorter, 'RowSortPayload', empty)
       }
-      const hold = (lines: string[], values: readonly { name: string; type: string }[]): void => {
+      const hold = (lines: Block, values: readonly { name: string; type: string }[]): void => {
         values.forEach((value, index) => {
           if (arrayElementFamily(value.type as ArrayElementType) === null)
             throw new UnsupportedCheckRustExpression('Missing row cell carrier: ' + value.type)
@@ -10241,27 +11431,27 @@ export function emitCheckRustEvaluator(
           else if (cellTypes[index] !== value.type)
             throw new UnsupportedCheckRustExpression('Row cell type mismatch')
           const cell = fresh('sublink_held')
-          lines.push(
-            `let ${cell} = array_element_from_${rustValuePrefix(rustType(value.type))}(${ownedOperand(value)});`,
-            `${sorter} = row_buffer_push(${sorter}, ${cell});`,
+          lines.let(
+            cell,
+            invoke(
+              `array_element_from_${rustValuePrefix(rustType(value.type))}`,
+              ownedOperand(value),
+            ),
           )
+          lines.assign(sorter!, invoke('row_buffer_push', sorter!, cell))
         })
       }
       // Below a limit, a row past the offset reaches the consumer, and the scan ends once the rows
       // reaching it make the count.
-      const deliver = (lines: string[], targets: readonly { name: string; type: string }[]) => {
+      const deliver = (lines: Block, targets: readonly { name: string; type: string }[]) => {
         if (!limit) return consumeRow(lines, targets)
-        const row: string[] = []
+        const row = block()
         consumeRow(row, targets)
-        lines.push(
-          `${limit.position} = limit_position_next(${limit.position});`,
-          `if limit_reached(${limit.position}, ${limit.offset}, ${limit.count}) {`,
-          `    ${scanning} = ${stopped};`,
-          '};',
-          `if limit_passes(${limit.position}, ${limit.offset}) {`,
-          ...indent(row),
-          '};',
+        lines.assign(limit.position, invoke('limit_position_next', limit.position))
+        lines.when(invoke('limit_reached', limit.position, limit.offset, limit.count), (reached) =>
+          reached.assign(scanning, stopped),
         )
+        lines.when(invoke('limit_passes', limit.position, limit.offset), row)
       }
       // What a row that passes the filter does: compute the targets, then feed the consumer, or
       // hold them with the keys' extra values for the sort.
@@ -10279,35 +11469,42 @@ export function emitCheckRustEvaluator(
         return steps
       }
       const consumeRow = (
-        lines: string[],
+        lines: Block,
         targets: readonly { name: string; type: string }[],
       ): void => {
         {
           if (node.sublink === 'exists') {
-            lines.push(`${result} = make_bool_value(true);`, ...stopAll(''))
+            lines.assign(result, invoke('make_bool_value', bool(true)))
+            stopAll(lines)
             return
           }
           const value = targets[0]!
           if (node.sublink === 'expr') {
             const violation = fresh('sublink_violation')
-            lines.push(
-              `let ${violation} = sublink_cardinality_violation();`,
-              `if case_guard_takes(${flag}) {`,
-              `    ${result} = ${fromGuard}(${violation});`,
-              ...stopAll('    '),
-              '} else {',
-              `    ${result} = ${ownedOperand(value)};`,
-              `    ${flag} = ${proceeds};`,
-              '};',
+            lines.let(violation, invoke('sublink_cardinality_violation'))
+            lines.when(
+              invoke('case_guard_takes', flag),
+              (second) => {
+                second.assign(result, invoke(fromGuard, violation))
+                stopAll(second)
+              },
+              (first) => {
+                first.assign(result, ownedOperand(value))
+                first.assign(flag, proceeds)
+              },
             )
             return
           }
           if (node.sublink === 'array') {
             const element = fresh('sublink_element')
-            lines.push(
-              `let ${element} = array_element_from_${rustValuePrefix(rustType(value.type))}(${ownedOperand(value)});`,
-              `${builder} = append_array_argument(${builder}, ${element});`,
+            lines.let(
+              element,
+              invoke(
+                `array_element_from_${rustValuePrefix(rustType(value.type))}`,
+                ownedOperand(value),
+              ),
             )
+            lines.assign(builder!, invoke('append_array_argument', builder!, element))
             return
           }
           if (!node.combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
@@ -10319,20 +11516,26 @@ export function emitCheckRustEvaluator(
             absent = fresh('sublink_absent')
           // ANY stops at the first true row and ALL at the first false one; a NULL row only
           // decides the result when no row does.
-          lines.push(
-            `let ${outcome} = check_from_bool(${comparison.name});`,
-            `let ${decisive} = ${node.sublink === 'any' ? outcome : `not_finish(${outcome})`};`,
-            `let ${nullness} = bool_is_null(${comparison.name});`,
-            `let ${absent} = check_from_bool(${nullness});`,
-            `if case_guard_stops(${outcome}) {`,
-            `    ${result} = bool_from_check(${outcome});`,
-            ...stopAll('    '),
-            `} else if case_guard_takes(${decisive}) {`,
-            `    ${result} = make_bool_value(${node.sublink === 'any'});`,
-            ...stopAll('    '),
-            `} else if case_guard_takes(${absent}) {`,
-            `    ${flag} = ${proceeds};`,
-            '};',
+          lines.let(outcome, invoke('check_from_bool', comparison.name))
+          lines.let(decisive, node.sublink === 'any' ? outcome : invoke('not_finish', outcome))
+          lines.let(nullness, invoke('bool_is_null', comparison.name))
+          lines.let(absent, invoke('check_from_bool', nullness))
+          lines.when(
+            invoke('case_guard_stops', outcome),
+            (stops) => {
+              stops.assign(result, invoke('bool_from_check', outcome))
+              stopAll(stops)
+            },
+            elseWhen(
+              invoke('case_guard_takes', decisive),
+              (decided) => {
+                decided.assign(result, invoke('make_bool_value', bool(node.sublink === 'any')))
+                stopAll(decided)
+              },
+              elseWhen(invoke('case_guard_takes', absent), (nullRow) =>
+                nullRow.assign(flag, proceeds),
+              ),
+            ),
           )
         }
       }
@@ -10349,17 +11552,20 @@ export function emitCheckRustEvaluator(
             if ([start, finish, step].some((value) => value.type !== source.type))
               throw new UnsupportedCheckRustExpression('Series argument type mismatch')
             const current = fresh('sublink_series')
-            lines.push(
-              `let mut ${current}: ${rustType(source.type)} = series_${prefix}_start(${start.name}, ${finish.name}, ${step.name});`,
+            lines.declare(
+              current,
+              rustType(source.type),
+              invoke(`series_${prefix}_start`, start.name, finish.name, step.name),
             )
             stopOn({ name: current, type: source.type }, lines)
             bindLocal(column.name, { name: current, type: source.type })
-            lines.push(
-              `while row_series_${prefix}_more(${scanning}, ${current}) {`,
-              ...indent(nest(body())),
-              `    ${current} = series_${prefix}_next(${current}, ${finish.name}, ${step.name});`,
-              '}',
-            )
+            lines.loop(invoke(`row_series_${prefix}_more`, scanning, current), (series) => {
+              series.append(nest(body()))
+              series.assign(
+                current,
+                invoke(`series_${prefix}_next`, current, finish.name, step.name),
+              )
+            })
             return
           }
           const array = emitScalar(source.array, lines, used)
@@ -10370,28 +11576,19 @@ export function emitCheckRustEvaluator(
             element = fresh('sublink_cell'),
             value = fresh('sublink_unnested')
           const prefix = rustValuePrefix(rustType(column.type))
-          lines.push(`let ${count} = array_flat_count(${ownedOperand(array)});`)
+          lines.let(count, invoke('array_flat_count', ownedOperand(array)))
           stopOn({ name: count, type: 'pg_catalog.int4' }, lines)
           const zero = fresh('sublink_zero')
-          lines.push(
-            `let ${zero} = make_int4_value(0);`,
-            `let mut ${index}: Int4Value = ${zero};`,
-            `while row_index_more(${scanning}, ${index}, ${count}) {`,
-          )
-          const inner: string[] = [
-            `let ${element} = array_flat_element(${ownedOperand(array)}, ${index});`,
-            `let ${value} = array_element_to_${prefix}(${element});`,
-          ]
-          stopOn({ name: value, type: column.type }, inner)
-          bindLocal(column.name, { name: value, type: column.type })
-          lines.push(
-            ...indent(inner),
-            `    if case_guard_takes(${scanning}) {`,
-            ...indent(indent(nest(body()))),
-            '    };',
-            `    ${index} = array_text_next_index(${index});`,
-            '}',
-          )
+          lines.let(zero, invoke('make_int4_value', int(0)))
+          lines.declare(index, 'Int4Value', zero)
+          lines.loop(invoke('row_index_more', scanning, index, count), (rows) => {
+            rows.let(element, invoke('array_flat_element', ownedOperand(array), index))
+            rows.let(value, invoke(`array_element_to_${prefix}`, element))
+            stopOn({ name: value, type: column.type }, rows)
+            bindLocal(column.name, { name: value, type: column.type })
+            rows.when(invoke('case_guard_takes', scanning), nest(body()))
+            rows.assign(index, invoke('array_text_next_index', index))
+          })
         }
       // Each aggregate's state, and whether it has a value yet, as the executor keeps them.
       const aggregates = (node.rows.aggregates ?? []).map((aggregation) => {
@@ -10400,10 +11597,10 @@ export function emitCheckRustEvaluator(
         const stateType = rustType(aggregation.state)
         const initial = aggregation.initial
           ? ownedOperand(emitScalar(aggregation.initial, bindings, used))
-          : `${rustValuePrefix(stateType)}_null()`
-        bindings.push(`let mut ${state}: ${stateType} = ${initial};`)
+          : invoke(`${rustValuePrefix(stateType)}_null`)
+        bindings.declare(state, stateType, initial)
         if (aggregation.transition.strict && !aggregation.initial)
-          bindings.push(`let mut ${empty}: CheckOutcome = ${proceeds};`)
+          bindings.declare(empty, 'CheckOutcome', proceeds)
         return { aggregation, state, empty }
       })
       // One row advances every aggregate in turn: a strict transition skips a NULL argument and
@@ -10419,7 +11616,7 @@ export function emitCheckRustEvaluator(
           const argumentInputs = values.map(() => fresh('sublink_argument'))
           bindLocal(stateInput, { name: state, type: aggregation.state })
           values.forEach((value, index) => bindLocal(argumentInputs[index]!, value))
-          const step: string[] = []
+          const step = block()
           const next = emitScalar(
             {
               kind: 'call',
@@ -10436,43 +11633,48 @@ export function emitCheckRustEvaluator(
             step,
             used,
           )
-          step.push(`${state} = ${ownedOperand(next)};`)
+          step.assign(state, ownedOperand(next))
           if (!aggregation.transition.strict) {
-            lines.push(...step)
+            lines.append(step)
             stopOn({ name: state, type: aggregation.state }, lines)
             return
           }
           const stateNull = fresh('sublink_state_null'),
             stateNullness = fresh('sublink_state_nullness')
-          const advanced = [
-            `let ${stateNullness} = ${rustValuePrefix(rustType(aggregation.state))}_is_null(${state}.clone());`,
-            `let ${stateNull} = check_from_bool(${stateNullness});`,
-            `if case_guard_takes(${stateNull}) == false {`,
-            ...indent(step),
-            '};',
-          ]
+          const advanced = blockOf((advancing) => {
+            advancing.let(
+              stateNullness,
+              invoke(`${rustValuePrefix(rustType(aggregation.state))}_is_null`, cloned(state)),
+            )
+            advancing.let(stateNull, invoke('check_from_bool', stateNullness))
+            advancing.when(isFalse(invoke('case_guard_takes', stateNull)), step)
+          })
           let body = aggregation.initial
             ? advanced
-            : [
-                `if case_guard_takes(${empty}) {`,
-                `    ${state} = ${ownedOperand(values[0]!)};`,
-                `    ${empty} = ${stopped};`,
-                '} else {',
-                ...indent(advanced),
-                '};',
-              ]
+            : blockOf((choosing) =>
+                choosing.when(
+                  invoke('case_guard_takes', empty),
+                  (first) => {
+                    first.assign(state, ownedOperand(values[0]!))
+                    first.assign(empty, stopped)
+                  },
+                  advanced,
+                ),
+              )
           for (const value of [...values].reverse()) {
             const absent = fresh('sublink_argument_null'),
-              nullness = fresh('sublink_argument_nullness')
-            body = [
-              `let ${nullness} = ${rustValuePrefix(rustType(value.type))}_is_null(${ownedOperand(value)});`,
-              `let ${absent} = check_from_bool(${nullness});`,
-              `if case_guard_takes(${absent}) == false {`,
-              ...indent(body),
-              '};',
-            ]
+              nullness = fresh('sublink_argument_nullness'),
+              inner = body
+            body = blockOf((present) => {
+              present.let(
+                nullness,
+                invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
+              )
+              present.let(absent, invoke('check_from_bool', nullness))
+              present.when(isFalse(invoke('case_guard_takes', absent)), inner)
+            })
           }
-          lines.push(...body)
+          lines.append(body)
           stopOn({ name: state, type: aggregation.state }, lines)
         })
       // A source row that passes the filter advances the aggregates, or is expanded, when an
@@ -10516,16 +11718,12 @@ export function emitCheckRustEvaluator(
           (lines) => {
             const value = emitScalar(filter, lines, used)
             const guard = fresh('sublink_filter')
-            lines.push(
-              `let ${guard} = check_from_bool(${value.name});`,
-              `if case_guard_stops(${guard}) {`,
-              `    ${result} = ${fromGuard}(${guard});`,
-              ...stopAll('    '),
-              '};',
-              `if case_guard_takes(${guard}) {`,
-              ...indent(nest(passing(set))),
-              '};',
-            )
+            lines.let(guard, invoke('check_from_bool', value.name))
+            lines.when(invoke('case_guard_stops', guard), (stops) => {
+              stops.assign(result, invoke(fromGuard, guard))
+              stopAll(stops)
+            })
+            lines.when(invoke('case_guard_takes', guard), nest(passing(set)))
           },
         ]
       }
@@ -10546,12 +11744,12 @@ export function emitCheckRustEvaluator(
               stopOn(value, lines)
             })
             steps.push(...rowBody(set))
-            bindings.push(`if case_guard_takes(${scanning}) {`, ...indent(nest(steps)), '};')
+            bindings.when(invoke('case_guard_takes', scanning), nest(steps))
           }
         else {
-          const lines: string[] = []
+          const lines = block()
           functionRows(source, set.columns[0]!, () => rowBody(set))(lines)
-          bindings.push(...lines)
+          bindings.append(lines)
         }
       }
       // The held rows sorted, each comparison computed key by key until one orders the two rows,
@@ -10563,7 +11761,7 @@ export function emitCheckRustEvaluator(
           throw new UnsupportedCheckRustExpression('Missing sorted row cells')
         const zero = fresh('sublink_sort_zero'),
           compared = fresh('sublink_sort_compared')
-        const chain = (index: number): string[] => {
+        const chain = (index: number): Block => {
           const key = keys[index]!
           if (cellTypes[key.cell] !== key.type)
             throw new UnsupportedCheckRustExpression('Sort key type mismatch')
@@ -10574,45 +11772,42 @@ export function emitCheckRustEvaluator(
           const leftValue = fresh('sublink_sort_left_value'),
             rightValue = fresh('sublink_sort_right_value')
           const prefix = rustValuePrefix(rustType(key.type))
-          const scalar = [
-            `let ${leftValue} = array_element_to_${prefix}(${left});`,
-            `let ${rightValue} = array_element_to_${prefix}(${right});`,
-          ]
+          const scalar = block()
+          scalar.let(leftValue, invoke(`array_element_to_${prefix}`, left))
+          scalar.let(rightValue, invoke(`array_element_to_${prefix}`, right))
           bindLocal(key.inputs[0], { name: leftValue, type: key.type })
           bindLocal(key.inputs[1], { name: rightValue, type: key.type })
           const value = emitScalar(key.comparison, scalar, used)
           if (value.type !== 'pg_catalog.int4')
             throw new UnsupportedCheckRustExpression('Sort comparison must return int4')
-          scalar.push(
-            `${outcome} = ${key.descending ? `row_sort_reverse(${value.name})` : value.name};`,
+          scalar.assign(
+            outcome,
+            key.descending ? invoke('row_sort_reverse', value.name) : value.name,
           )
-          return [
-            `let ${left} = row_sort_cell(&${sorter}, ${key.cell}, false);`,
-            `let ${right} = row_sort_cell(&${sorter}, ${key.cell}, true);`,
-            `let ${pair} = row_sort_null_pair(${left}.clone(), ${right}.clone(), ${key.nullsFirst});`,
-            `let mut ${outcome}: Int4Value = ${pair};`,
-            `if array_pair_requires_scalar(${pair}) {`,
-            ...indent(scalar),
-            '};',
-            `${compared} = ${outcome};`,
-            ...(index + 1 < keys.length
-              ? [`if row_sort_equal(${compared}) {`, ...indent(chain(index + 1)), '};']
-              : []),
-          ]
+          return blockOf((keyed) => {
+            keyed.let(left, invoke('row_sort_cell', borrow(sorter!), int(key.cell), bool(false)))
+            keyed.let(right, invoke('row_sort_cell', borrow(sorter!), int(key.cell), bool(true)))
+            keyed.let(
+              pair,
+              invoke('row_sort_null_pair', cloned(left), cloned(right), bool(key.nullsFirst)),
+            )
+            keyed.declare(outcome, 'Int4Value', pair)
+            keyed.when(invoke('array_pair_requires_scalar', pair), scalar)
+            keyed.assign(compared, outcome)
+            if (index + 1 < keys.length)
+              keyed.when(invoke('row_sort_equal', compared), chain(index + 1))
+          })
         }
-        const lines = [
-          `${sorter} = row_sort_begin(${sorter});`,
-          `let ${zero} = make_int4_value(0);`,
-          `while row_sort_continues(&${sorter}) {`,
-          `    let mut ${compared}: Int4Value = ${zero};`,
-          `    if row_sort_needs_pair(&${sorter}) {`,
-          ...indent(indent(chain(0))),
-          '    };',
-          `    ${sorter} = row_sort_step(${sorter}, ${compared});`,
-          '}',
-        ]
+        const lines = block()
+        lines.assign(sorter!, invoke('row_sort_begin', sorter!))
+        lines.let(zero, invoke('make_int4_value', int(0)))
+        lines.loop(invoke('row_sort_continues', borrow(sorter!)), (sorting) => {
+          sorting.declare(compared, 'Int4Value', zero)
+          sorting.when(invoke('row_sort_needs_pair', borrow(sorter!)), chain(0))
+          sorting.assign(sorter!, invoke('row_sort_step', sorter!, compared))
+        })
         const status = fresh('sublink_sort_status')
-        lines.push(`let ${status} = row_sort_status(&${sorter});`)
+        lines.let(status, invoke('row_sort_status', borrow(sorter!)))
         stopOn({ name: status, type: 'pg_catalog.int4' }, lines)
         // Rows that tie yet differ reach a consumer that reads their order in the order this
         // sort leaves them, which the server's need not match.
@@ -10622,40 +11817,33 @@ export function emitCheckRustEvaluator(
           node.sublink === 'all' ||
           !!node.rows.limit
         if (executionContext.rowOrder !== 'sorted' && orderSensitive)
-          lines.push(
-            `if row_sort_ambiguous(&${sorter}, ${width}) {`,
-            `    ${result} = ${prefix}_unknown();`,
-            ...stopAll('    '),
-            '};',
-          )
+          lines.when(invoke('row_sort_ambiguous', borrow(sorter!), int(width)), (ambiguous) => {
+            ambiguous.assign(result, invoke(`${prefix}_unknown`))
+            stopAll(ambiguous)
+          })
         const position = fresh('sublink_sorted_position')
-        const body: string[] = []
+        const body = block()
         // EXISTS reads only that a row arrives.
         const read = node.sublink === 'exists' ? 0 : width
         const values = cellTypes.slice(0, read).map((type, index) => {
           const cell = fresh('sublink_sorted_cell'),
             value = fresh('sublink_sorted_value')
-          body.push(
-            `let ${cell} = row_sorted_cell(&${sorter}, ${position}, ${index});`,
-            `let ${value} = array_element_to_${rustValuePrefix(rustType(type))}(${cell});`,
-          )
+          body.let(cell, invoke('row_sorted_cell', borrow(sorter!), position, int(index)))
+          body.let(value, invoke(`array_element_to_${rustValuePrefix(rustType(type))}`, cell))
           return { name: value, type }
         })
         deliver(body, values)
-        lines.push(
-          `let mut ${position}: Int4Value = ${zero};`,
-          `while row_sorted_more(${scanning}, ${position}, &${sorter}) {`,
-          ...indent(body),
-          `    ${position} = array_text_next_index(${position});`,
-          '}',
-        )
-        bindings.push(`if case_guard_takes(${scanning}) {`, ...indent(lines), '};')
+        lines.declare(position, 'Int4Value', zero)
+        lines.loop(invoke('row_sorted_more', scanning, position, borrow(sorter!)), (sorted) => {
+          sorted.append(body)
+          sorted.assign(position, invoke('array_text_next_index', position))
+        })
+        bindings.when(invoke('case_guard_takes', scanning), lines)
       }
       try {
         scan(node.rows)
         if (sorter) sortRows()
-        if (aggregates.length)
-          bindings.push(`if case_guard_takes(${running}) {`, ...indent(nest(finish())), '};')
+        if (aggregates.length) bindings.when(invoke('case_guard_takes', running), nest(finish()))
       } finally {
         arrayValidityScope = outerValidity
         scoped.forEach((key, index) => {
@@ -10665,21 +11853,18 @@ export function emitCheckRustEvaluator(
         })
       }
       if (node.sublink === 'any' || node.sublink === 'all')
-        bindings.push(
-          `if case_guard_takes(${running}) {`,
-          `    if case_guard_takes(${flag}) {`,
-          `        ${result} = bool_null();`,
-          '    };',
-          '};',
+        bindings.when(invoke('case_guard_takes', running), (decided) =>
+          decided.when(invoke('case_guard_takes', flag), (nullRow) =>
+            nullRow.assign(result, invoke('bool_null')),
+          ),
         )
       if (builder !== null) {
-        const finished = fresh('sublink_finished')
-        bindings.push(
-          `if case_guard_takes(${running}) {`,
-          `    let ${finished} = finish_array_constructor(${builder});`,
-          `    ${result} = array_constructor_from_validity(${finished}, ${proceeds});`,
-          '};',
-        )
+        const built = builder,
+          finished = fresh('sublink_finished')
+        bindings.when(invoke('case_guard_takes', running), (decided) => {
+          decided.let(finished, invoke('finish_array_constructor', built))
+          decided.assign(result, invoke('array_constructor_from_validity', finished, proceeds))
+        })
       }
       return { name: result, type: node.type }
     }
@@ -10687,25 +11872,24 @@ export function emitCheckRustEvaluator(
       if (!node.branches.length) throw new UnsupportedCheckRustExpression('Expected a CASE branch')
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
-      const scrutineeLines: string[] = []
+      const scrutineeLines = block()
       const scrutinee = node.scrutinee
         ? emitScalar(node.scrutinee.expression, scrutineeLines, used)
         : null
       const name = fresh('case_result')
       const requirement = diagnostics.declared(name, bindings)
-      bindings.push(`let mut ${name}: ${kind} = ${prefix}_unknown();`)
-      const branchLines = (position: number): string[] => {
-        const lines: string[] = []
+      bindings.declare(name, kind, invoke(`${prefix}_unknown`))
+      const branchLines = (position: number): Block => {
+        const lines = block()
         if (position === node.branches.length) {
           const otherwise = emitScalar(node.otherwise, lines, used)
           if (otherwise.type !== node.type)
             throw new UnsupportedCheckRustExpression('CASE result type mismatch')
           const reason = diagnostics.reason(otherwise, lines)
-          return [
-            ...lines,
-            `${name} = ${ownedOperand(otherwise)};`,
-            ...(diagnostics.enabled ? [`${requirement} = ${reason};`] : []),
-          ]
+          lines.assign(name, ownedOperand(otherwise))
+          if (diagnostics.enabled)
+            lines.assign(requirementBinding(requirement), reasonOperand(reason))
+          return lines
         }
         const branch = node.branches[position]!
         const when =
@@ -10716,13 +11900,14 @@ export function emitCheckRustEvaluator(
         if (scrutinee && node.scrutinee && !node.scrutinee.binding) {
           if (!branch.equality)
             throw new UnsupportedCheckRustExpression('Simple CASE needs equality for each WHEN')
-          condition = emitCall(branch.equality, [scrutinee, condition], lines)
+          const equality = branch.equality
+          const compared = condition
+          condition = emitCall(equality, [scrutinee, compared], lines)
         }
         if (condition.type !== 'pg_catalog.bool')
           throw new UnsupportedCheckRustExpression('CASE guard must return bool')
-        const guard = fresh('case_guard')
-        lines.push(`let ${guard} = check_from_bool(${condition.name});`)
-        const selectedLines: string[] = []
+        const guard = lines.bind('case_guard', invoke('check_from_bool', condition.name))
+        const selectedLines = block()
         const selectedPreparation = capturePreparation(() =>
           emitScalar(branch.then, selectedLines, used),
         )
@@ -10735,35 +11920,48 @@ export function emitCheckRustEvaluator(
             (!node.scrutinee || constantScalarExpression(node.scrutinee.expression)),
           lines,
           guard,
-          selectedPreparation.lines,
-          otherwise.lines,
+          selectedPreparation.preparation,
+          otherwise.preparation,
         )
         const conditionGuard = prepared ?? guard
-        const conditionRequirement = prepared
-          ? 'check_requirement_code(-1)'
-          : diagnostics.reason(condition, lines)
+        // A hoisted condition's reason stays in the preparation, so the branch reports none.
+        const conditionRequirement: Value = prepared
+          ? requirementValue(codeReason(-1))
+          : reasonOperand(diagnostics.reason(condition, lines))
         const selectedRequirement = diagnostics.reason(selected, selectedLines)
-        const validityLines: string[] = []
+        const branchBlock = block()
+        if (!prepared) branchBlock.append(lines)
         unresolvedArrayChoice(
           conditionGuard,
           [branch.then, ...node.branches.slice(position + 1), node.otherwise],
-          validityLines,
+          branchBlock,
           used,
         )
-        return [
-          ...(prepared ? [] : lines),
-          ...validityLines,
-          `if case_guard_stops(${conditionGuard}) {`,
-          `    ${name} = ${prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`}(${conditionGuard});`,
-          ...(diagnostics.enabled ? [`    ${requirement} = ${conditionRequirement};`] : []),
-          `} else if case_guard_takes(${conditionGuard}) {`,
-          ...indent(selectedLines),
-          `    ${name} = ${ownedOperand(selected)};`,
-          ...(diagnostics.enabled ? [`    ${requirement} = ${selectedRequirement};`] : []),
-          '} else {',
-          ...indent(otherwise.value),
-          '};',
-        ]
+        branchBlock.when(
+          invoke('case_guard_stops', conditionGuard),
+          (stopped) => {
+            stopped.assign(
+              name,
+              invoke(
+                prefix === 'bool' ? 'bool_from_check' : `${prefix}_from_case_guard`,
+                conditionGuard,
+              ),
+            )
+            if (diagnostics.enabled)
+              stopped.assign(requirementBinding(requirement), conditionRequirement)
+          },
+          elseWhen(
+            invoke('case_guard_takes', conditionGuard),
+            (taken) => {
+              taken.append(selectedLines)
+              taken.assign(name, ownedOperand(selected))
+              if (diagnostics.enabled)
+                taken.assign(requirementBinding(requirement), reasonOperand(selectedRequirement))
+            },
+            otherwise.value,
+          ),
+        )
+        return branchBlock
       }
       const binding = node.scrutinee?.binding,
         key = binding ? JSON.stringify([binding, false]) : undefined,
@@ -10775,7 +11973,7 @@ export function emitCheckRustEvaluator(
           rustName: scrutinee.name,
           rustType: rustType(scrutinee.type),
         })
-      let branches: ReturnType<typeof capturePreparation<string[]>>
+      let branches: ReturnType<typeof capturePreparation<Block>>
       try {
         branches = capturePreparation(() => branchLines(0))
       } finally {
@@ -10785,14 +11983,14 @@ export function emitCheckRustEvaluator(
         }
       }
       if (
-        branches.lines.length &&
+        !branches.preparation.isEmpty() &&
         node.scrutinee &&
         constantScalarExpression(node.scrutinee.expression)
       )
-        preparationLines.push(...scrutineeLines)
-      else bindings.push(...scrutineeLines)
-      preparationLines.push(...branches.lines)
-      bindings.push(...branches.value)
+        preparationLines.append(scrutineeLines)
+      else bindings.append(scrutineeLines)
+      preparationLines.append(branches.preparation)
+      bindings.append(branches.value)
       return { name, type: node.type }
     }
     throw new UnsupportedCheckRustExpression(
@@ -10800,13 +11998,13 @@ export function emitCheckRustEvaluator(
     )
   }
 
-  type Emitted = { lines: string[]; name: string; inputs: Set<string> }
+  type Emitted = { block: Block; name: string; inputs: Set<string> }
   const emit = (node: EvalBoolExpression): Emitted => {
     const outer: string | null = arrayValidityScope
     if (outer !== null && constantCheckExpression(node)) arrayValidityScope = null
     try {
       const value = emitWithValidity(node)
-      diagnostics.outcome(value.name, diagnostics.reference(value.name), value.lines)
+      diagnostics.outcome(value.name, diagnostics.reference(value.name), value.block)
       return value
     } finally {
       arrayValidityScope = outer
@@ -10818,15 +12016,9 @@ export function emitCheckRustEvaluator(
       const tested = fresh('test_result')
       const name = node.negated ? fresh('negated_test_result') : tested
       diagnostics.set(name, diagnostics.reference(operand.name))
-      return {
-        lines: [
-          ...operand.lines,
-          `let ${tested} = is_${node.test}_finish(${operand.name});`,
-          ...(node.negated ? [`let ${name} = not_finish(${tested});`] : []),
-        ],
-        name,
-        inputs: operand.inputs,
-      }
+      operand.block.let(tested, invoke(`is_${node.test}_finish`, operand.name))
+      if (node.negated) operand.block.let(name, invoke('not_finish', tested))
+      return { block: operand.block, name, inputs: operand.inputs }
     }
     if (node.kind === 'eval-boolean-logic') {
       if (node.operation === 'not') {
@@ -10835,11 +12027,8 @@ export function emitCheckRustEvaluator(
         const operand = emit(node.operands[0]!)
         const name = fresh('not_result')
         diagnostics.set(name, diagnostics.reference(operand.name))
-        return {
-          lines: [...operand.lines, `let ${name} = not_finish(${operand.name});`],
-          name,
-          inputs: operand.inputs,
-        }
+        operand.block.let(name, invoke('not_finish', operand.name))
+        return { block: operand.block, name, inputs: operand.inputs }
       }
       if (node.operands.length !== 2)
         throw new UnsupportedCheckRustExpression('Expected binary Boolean operation')
@@ -10866,91 +12055,105 @@ export function emitCheckRustEvaluator(
       const stop = node.operation === 'and' ? 'and_stops' : 'or_stops'
       const finish = node.operation === 'and' ? 'and_finish' : 'or_finish'
       let leftName = left.name
-      let leftLines = left.lines
-      if (rightPreparation.lines.length && constantCheckExpression(node.operands[0]!)) {
-        leftName = preparedGuard(left.lines, left.name)
-        leftLines = []
-        preparationLines.push(
-          `if case_guard_stops(${leftName}) == false {`,
-          `    if ${stop}(${leftName}) == false {`,
-          ...indent(indent(rightPreparation.lines)),
-          '    };',
-          '};',
+      let leftLines = left.block
+      if (!rightPreparation.preparation.isEmpty() && constantCheckExpression(node.operands[0]!)) {
+        // The right operand's preparation runs only when the hoisted left operand does not
+        // already decide the result.
+        const guard = preparedGuard(left.block, left.name)
+        leftName = guard
+        leftLines = block()
+        preparationLines.when(isFalse(invoke('case_guard_stops', guard)), (running) =>
+          running.when(isFalse(invoke(stop, guard)), rightPreparation.preparation),
         )
-      } else preparationLines.push(...rightPreparation.lines)
-      const rightLines: string[] = []
+      } else preparationLines.append(rightPreparation.preparation)
+      const decided = leftName
+      const rightLines = block()
       if (rightValidity) {
-        const start = fresh('array_right_start')
-        rightLines.push(
-          `let ${start} = make_bool_value(true);`,
-          `let mut ${rightValidity}: CheckOutcome = check_from_bool(${start});`,
-        )
+        const start = rightLines.bind('array_right_start', invoke('make_bool_value', bool(true)))
+        rightLines.declare(rightValidity, 'CheckOutcome', invoke('check_from_bool', start))
       }
-      rightLines.push(...right.lines)
+      rightLines.append(right.block)
       if (rightValidity && outerValidity) {
         const possible = fresh('array_right_possible')
-        rightLines.push(
-          `if array_validity_unknown(${leftName}) {`,
-          `    let ${possible} = array_validity_possible_under(${rightValidity}, ${leftName});`,
-          `    ${outerValidity} = array_validity_finish(${outerValidity}, ${possible});`,
-          ...indent(
-            validityRequirementLines(outerValidity, possible, diagnostics.reference(rightValidity)),
-          ),
-          `} else {`,
-          `    ${outerValidity} = array_validity_finish(${outerValidity}, ${rightValidity});`,
-          ...indent(
-            validityRequirementLines(
+        rightLines.when(
+          invoke('array_validity_unknown', decided),
+          (unknown) => {
+            unknown.let(possible, invoke('array_validity_possible_under', rightValidity, decided))
+            unknown.assign(outerValidity, invoke('array_validity_finish', outerValidity, possible))
+            appendValidityRequirement(
+              outerValidity,
+              possible,
+              diagnostics.reference(rightValidity),
+              unknown,
+            )
+          },
+          (known) => {
+            known.assign(
+              outerValidity,
+              invoke('array_validity_finish', outerValidity, rightValidity),
+            )
+            appendValidityRequirement(
               outerValidity,
               rightValidity,
               diagnostics.reference(rightValidity),
-            ),
-          ),
-          '};',
+              known,
+            )
+          },
         )
       }
-      const diagnosticLines: string[] = []
-      const leftRequirement = diagnostics.enabled ? fresh('left_requirement') : '0'
+      const diagnosticLines = block()
+      const leftRequirement = diagnostics.enabled
+        ? bindingReason(fresh('left_requirement'))
+        : codeReason(0)
       if (diagnostics.enabled)
-        diagnosticLines.push(
-          `let ${leftRequirement} = check_requirement_for_outcome(${leftName}, ${leftName === left.name ? diagnostics.reference(left.name) : '-1'});`,
+        diagnosticLines.let(
+          requirementBinding(leftRequirement),
+          invoke(
+            'check_requirement_for_outcome',
+            decided,
+            reasonOperand(
+              decided === left.name ? diagnostics.reference(left.name) : codeReason(-1),
+            ),
+          ),
         )
       const requirement = diagnostics.declared(name, diagnosticLines, leftRequirement)
       if (diagnostics.enabled)
-        rightLines.push(
-          `${requirement} = check_requirement_merge(${leftRequirement}, ${diagnostics.reference(right.name)});`,
+        rightLines.assign(
+          requirementBinding(requirement),
+          invoke(
+            'check_requirement_merge',
+            reasonOperand(leftRequirement),
+            reasonOperand(diagnostics.reference(right.name)),
+          ),
         )
-      return {
-        lines: [
-          ...leftLines,
-          ...diagnosticLines,
-          `let mut ${name}: CheckOutcome = ${leftName};`,
-          `if ${stop}(${leftName}) == false {`,
-          ...indent(rightLines),
-          `    ${name} = ${finish}(${leftName}, ${right.name});`,
-          '}',
-        ],
-        name,
-        inputs: new Set([...left.inputs, ...right.inputs]),
-      }
+      const lines = block()
+      lines.append(leftLines)
+      lines.append(diagnosticLines)
+      lines.declare(name, 'CheckOutcome', decided)
+      lines.when(isFalse(invoke(stop, decided)), (undecided) => {
+        undecided.append(rightLines)
+        undecided.assign(name, invoke(finish, decided, right.name))
+      })
+      return { block: lines, name, inputs: new Set([...left.inputs, ...right.inputs]) }
     }
     if (node.kind === 'eval-case') {
       if (node.branches.length === 0)
         throw new UnsupportedCheckRustExpression('Expected a CASE branch')
       const name = fresh('case_result')
-      const initialLines: string[] = []
-      const requirement = diagnostics.declared(name, initialLines)
+      const lines = block()
+      const requirement = diagnostics.declared(name, lines)
       const used = new Set<string>()
-      const branchLines = (position: number): string[] => {
+      const branchLines = (position: number): Block => {
         if (position === node.branches.length) {
           const otherwise = emit(node.otherwise)
           for (const input of otherwise.inputs) used.add(input)
-          return [
-            ...otherwise.lines,
-            `${name} = ${otherwise.name};`,
-            ...(diagnostics.enabled
-              ? [`${requirement} = ${diagnostics.reference(otherwise.name)};`]
-              : []),
-          ]
+          otherwise.block.assign(name, otherwise.name)
+          if (diagnostics.enabled)
+            otherwise.block.assign(
+              requirementBinding(requirement),
+              reasonOperand(diagnostics.reference(otherwise.name)),
+            )
+          return otherwise.block
         }
         const branch = node.branches[position]!
         const condition = emit(branch.when)
@@ -10961,102 +12164,98 @@ export function emitCheckRustEvaluator(
         for (const input of selected.inputs) used.add(input)
         const prepared = prepareBranches(
           constantCheckExpression(branch.when),
-          condition.lines,
+          condition.block,
           condition.name,
-          selectedPreparation.lines,
-          otherwise.lines,
+          selectedPreparation.preparation,
+          otherwise.preparation,
         )
         const guard = prepared ?? condition.name
-        const validityLines: string[] = []
+        const branchBlock = block()
+        if (!prepared) branchBlock.append(condition.block)
         unresolvedArrayChoice(
           guard,
           [branch.then, ...node.branches.slice(position + 1), node.otherwise],
-          validityLines,
+          branchBlock,
           used,
         )
-        return [
-          ...(prepared ? [] : condition.lines),
-          ...validityLines,
-          `if case_guard_stops(${guard}) {`,
-          `    ${name} = ${guard};`,
-          ...(diagnostics.enabled
-            ? [
-                `    ${requirement} = ${prepared ? 'check_requirement_code(-1)' : diagnostics.reference(condition.name)};`,
-              ]
-            : []),
-          `} else if case_guard_takes(${guard}) {`,
-          ...indent(selected.lines),
-          `    ${name} = ${selected.name};`,
-          ...(diagnostics.enabled
-            ? [`    ${requirement} = ${diagnostics.reference(selected.name)};`]
-            : []),
-          '} else {',
-          ...indent(otherwise.value),
-          '};',
-        ]
+        branchBlock.when(
+          invoke('case_guard_stops', guard),
+          (stopped) => {
+            stopped.assign(name, guard)
+            if (diagnostics.enabled)
+              stopped.assign(
+                requirementBinding(requirement),
+                // A hoisted condition's reason stays in the preparation.
+                prepared
+                  ? requirementValue(codeReason(-1))
+                  : reasonOperand(diagnostics.reference(condition.name)),
+              )
+          },
+          elseWhen(
+            invoke('case_guard_takes', guard),
+            (taken) => {
+              taken.append(selected.block)
+              taken.assign(name, selected.name)
+              if (diagnostics.enabled)
+                taken.assign(
+                  requirementBinding(requirement),
+                  reasonOperand(diagnostics.reference(selected.name)),
+                )
+            },
+            otherwise.value,
+          ),
+        )
+        return branchBlock
       }
-      return {
-        lines: [
-          ...initialLines,
-          `let mut ${name}: CheckOutcome = check_unknown();`,
-          ...branchLines(0),
-        ],
-        name,
-        inputs: used,
-      }
+      lines.declare(name, 'CheckOutcome', invoke('check_unknown'))
+      lines.append(branchLines(0))
+      return { block: lines, name, inputs: used }
     }
-    if (node.kind === 'eval-scalar') {
+    if (node.kind === 'eval-scalar' || node.kind === 'certain') {
       const used = new Set<string>()
-      const bindings: string[] = []
-      const result = emitScalar(node.expression, bindings, used)
+      const lines = block()
+      const result = emitScalar(
+        node.kind === 'certain'
+          ? { kind: 'certain', expression: node.expression }
+          : node.expression,
+        lines,
+        used,
+      )
       if (result.type !== 'pg_catalog.bool')
-        throw new UnsupportedCheckRustExpression('A Rust CHECK scalar must return bool')
-      const name = fresh('scalar_result')
-      diagnostics.set(name, diagnostics.reason(result, bindings))
-      return {
-        lines: [...bindings, `let ${name} = check_from_bool(${result.name});`],
-        name,
-        inputs: used,
-      }
-    }
-    if (node.kind === 'certain') {
-      const used = new Set<string>()
-      const bindings: string[] = []
-      const result = emitScalar({ kind: 'certain', expression: node.expression }, bindings, used)
-      if (result.type !== 'pg_catalog.bool')
-        throw new UnsupportedCheckRustExpression('A Rust CHECK constant must be bool')
-      const name = fresh('constant_result')
-      diagnostics.set(name, diagnostics.reason(result, bindings))
-      return {
-        lines: [...bindings, `let ${name} = check_from_bool(${result.name});`],
-        name,
-        inputs: used,
-      }
+        throw new UnsupportedCheckRustExpression(
+          node.kind === 'certain'
+            ? 'A Rust CHECK constant must be bool'
+            : 'A Rust CHECK scalar must return bool',
+        )
+      const name = fresh(node.kind === 'certain' ? 'constant_result' : 'scalar_result')
+      diagnostics.set(name, diagnostics.reason(result, lines))
+      lines.let(name, invoke('check_from_bool', result.name))
+      return { block: lines, name, inputs: used }
     }
     if (node.kind === 'uncertain') {
       const name = fresh('unknown_result')
       if (node.preparation !== 'runtime') prepareOpaque(node.reason === 'context' ? 1 : 2)
       // An unbound expression is unimplemented unless its binder found it needs database context.
-      return {
-        lines: [`let ${name} = check_unresolved(${node.reason === 'context' ? 1 : 2});`],
-        name,
-        inputs: new Set(),
-      }
+      const lines = block()
+      lines.let(name, invoke('check_unresolved', int(node.reason === 'context' ? 1 : 2)))
+      return { block: lines, name, inputs: new Set() }
     }
     throw new UnsupportedCheckRustExpression(
       `Unsupported Rust CHECK expression: ${(node as { kind: string }).kind}`,
     )
   }
 
+  const entryParameters = (names: ReadonlySet<string>): { name: string; type: string }[] =>
+    ordered(names).map((item) => ({ name: item.rustName, type: item.rustType }))
   const validityStart = fresh('expression_validity_start')
   const validity = fresh('expression_validity')
-  const validityDiagnosticLines: string[] = []
-  const validityRequirement = diagnostics.declared(validity, validityDiagnosticLines, '0')
+  const validityDiagnosticLines = block()
+  const validityRequirement = diagnostics.declared(validity, validityDiagnosticLines, codeReason(0))
   if (valueEntry) {
     if (expression.kind !== 'eval-scalar' || preparationOnly)
       throw new UnsupportedCheckRustExpression('A Rust value entry needs a bound scalar')
     const used = new Set<string>()
-    const bindings: string[] = []
+    const bindings = block()
     arrayValidityScope = validity
     const result = emitScalar(expression.expression, bindings, used)
     arrayValidityScope = null
@@ -11073,46 +12272,58 @@ export function emitCheckRustEvaluator(
     // The CHECK entry's own merge, over the value's state: an unimplemented value outranks a
     // validity that is only unknown, any other stopping validity replaces the value, and a value
     // that is itself unresolved or an error stops on its own.
-    const evaluation = [
-      `let ${validityStart} = make_bool_value(true);`,
-      `let mut ${validity}: CheckOutcome = check_from_bool(${validityStart});`,
-      ...bindings,
-      `let ${valueNull} = ${rustValuePrefix(valueType)}_is_null(${ownedOperand({ name: result.name, type: result.type })});`,
-      `let ${valueState} = check_from_bool(${valueNull});`,
-      `let ${merged} = array_validity_result(${validity}, ${valueState});`,
-    ]
-    const settle = (assign: string): string[] => [
-      `${assign}${result.name};`,
-      `if case_guard_stops(${merged}) {`,
-      `    ${resultName} = ${fromGuard}(${merged});`,
-      '};',
-    ]
+    const evaluation = block()
+    evaluation.let(validityStart, invoke('make_bool_value', bool(true)))
+    evaluation.declare(validity, 'CheckOutcome', invoke('check_from_bool', validityStart))
+    evaluation.append(bindings)
+    evaluation.let(
+      valueNull,
+      invoke(
+        `${rustValuePrefix(valueType)}_is_null`,
+        ownedOperand({ name: result.name, type: result.type }),
+      ),
+    )
+    evaluation.let(valueState, invoke('check_from_bool', valueNull))
+    evaluation.let(merged, invoke('array_validity_result', validity, valueState))
+    const settle = (settled: Block): void =>
+      settled.when(invoke('case_guard_stops', merged), (stopped) =>
+        stopped.assign(resultName, invoke(fromGuard, merged)),
+      )
     const start = fresh('preparation_start')
+    const body = block()
     // A stopped preparation is the result; otherwise the evaluation replaces it.
-    const lines =
-      constantLines.length || literalLines.length
-        ? [
-            ...constantDeclarations,
-            `let ${start} = make_bool_value(true);`,
-            `let mut ${preparationState}: CheckOutcome = check_from_bool(${start});`,
-            ...(domainPreparationState ? [`${domainPreparationState} = ${preparationState};`] : []),
-            ...literalLines,
-            ...constantLines,
-            ...(domainPreparationState
-              ? [
-                  `${preparationState} = array_validity_finish(${domainPreparationState}, ${preparationState});`,
-                ]
-              : []),
-            `let mut ${resultName}: ${valueType} = ${fromGuard}(${preparationState});`,
-            `if case_guard_stops(${preparationState}) == false {`,
-            ...indent([...evaluation, ...settle(`${resultName} = `)]),
-            '};',
-          ]
-        : [...evaluation, ...settle(`let mut ${resultName}: ${valueType} = `)]
+    if (!constantLines.isEmpty() || !literalLines.isEmpty()) {
+      body.append(constantDeclarations)
+      body.let(start, invoke('make_bool_value', bool(true)))
+      body.declare(preparationState, 'CheckOutcome', invoke('check_from_bool', start))
+      if (domainPreparationState) body.assign(domainPreparationState, preparationState)
+      body.append(literalLines)
+      body.append(constantLines)
+      if (domainPreparationState)
+        body.assign(
+          preparationState,
+          invoke('array_validity_finish', domainPreparationState, preparationState),
+        )
+      body.declare(resultName, valueType, invoke(fromGuard, preparationState))
+      body.when(isFalse(invoke('case_guard_stops', preparationState)), (prepared) => {
+        prepared.append(evaluation)
+        prepared.assign(resultName, result.name)
+        settle(prepared)
+      })
+    } else {
+      body.append(evaluation)
+      body.declare(resultName, valueType, result.name)
+      settle(body)
+    }
+    const entry = entryFunction(
+      entryName,
+      entryParameters(used),
+      valueType,
+      body.statements(),
+      resultName,
+    )
     return {
-      source:
-        `pub fn ${entryName}(${parameters(used)}) -> ${valueType} {\n${indent(lines).join('\n')}\n    ${resultName}\n}\n` +
-        domainHelpers.join('\n'),
+      items: [entry, ...domainHelpers],
       sharedDeclarations: [...sharedDeclarations.values()],
       entryName,
       inputs: ordered(used),
@@ -11124,135 +12335,134 @@ export function emitCheckRustEvaluator(
   const emitted = emit(expression)
   arrayValidityScope = null
   const validated = fresh('validated_expression')
-  const entryRequirement = diagnostics.enabled ? fresh('entry_requirement') : '0'
-  const entry = {
-    ...emitted,
-    name: validated,
-    lines: [
-      `let ${validityStart} = make_bool_value(true);`,
-      `let mut ${validity}: CheckOutcome = check_from_bool(${validityStart});`,
-      ...validityDiagnosticLines,
-      ...emitted.lines,
-      `let mut ${validated}: CheckOutcome = ${emitted.name};`,
-      `if case_guard_stops(${validity}) {`,
-      `    ${validated} = array_validity_result(${validity}, ${validated});`,
-      '};',
-      ...(diagnostics.enabled
-        ? [
-            `${entryRequirement} = ${diagnostics.reference(emitted.name)};`,
-            `if case_guard_stops(${validity}) { ${entryRequirement} = check_requirement_merge(${validityRequirement}, ${entryRequirement}); };`,
-          ]
-        : []),
-    ],
+  const entryRequirement = diagnostics.enabled
+    ? bindingReason(fresh('entry_requirement'))
+    : codeReason(0)
+  const entryLines = block()
+  entryLines.let(validityStart, invoke('make_bool_value', bool(true)))
+  entryLines.declare(validity, 'CheckOutcome', invoke('check_from_bool', validityStart))
+  entryLines.append(validityDiagnosticLines)
+  entryLines.append(emitted.block)
+  entryLines.declare(validated, 'CheckOutcome', emitted.name)
+  entryLines.when(invoke('case_guard_stops', validity), (stopped) =>
+    stopped.assign(validated, invoke('array_validity_result', validity, validated)),
+  )
+  if (diagnostics.enabled) {
+    const target = requirementBinding(entryRequirement)
+    entryLines.assign(target, reasonOperand(diagnostics.reference(emitted.name)))
+    entryLines.when(invoke('case_guard_stops', validity), (stopped) =>
+      stopped.assign(
+        target,
+        invoke('check_requirement_merge', reasonOperand(validityRequirement), target),
+      ),
+    )
   }
-  let lines = entry.lines
-  let resultName = entry.name
-  if (constantLines.length || literalLines.length || preparationOnly) {
+  let lines = entryLines
+  let resultName = validated
+  if (!constantLines.isEmpty() || !literalLines.isEmpty() || preparationOnly) {
     const start = fresh('preparation_start')
     resultName = fresh('prepared_result')
-    const observed: string[] = []
+    const observed = block()
     if (preparationOnly)
       for (const binding of constantBindings) {
         const nullness = fresh('prepared_binding_nullness')
         const status = fresh('prepared_binding_status')
-        const owned = [
-          'JsonValue',
-          'JsonbValue',
-          'JsonpathValue',
-          'XmlValue',
-          'ArrayValue',
-          'TsvectorValue',
-          'TsqueryValue',
-          'SnapshotValue',
-          'RangeValue',
-          'MultirangeValue',
-          'CompositeValue',
-          'PolygonValue',
-          'PathValue',
-          'TextValue',
-          'ByteaValue',
-          'BitValue',
-          'NumericValue',
-        ].includes(binding.type)
-        const argument = binding.name + (owned ? '.clone()' : '')
-        observed.push(
-          `let ${nullness} = ${binding.type === 'CheckOutcome' ? 'bool_from_check' : rustValuePrefix(binding.type) + '_is_null'}(${argument});`,
-          `let ${status} = array_value_validity(${nullness}, true);`,
-          ...preparationFinishLines(status),
-        )
+        observed.let(nullness, preparedBindingNullness(binding))
+        observed.let(status, invoke('array_value_validity', nullness, bool(true)))
+        finishPreparation(status, observed)
       }
-    const domainPreparationLines = domainPreparationState
-      ? [
-          `${preparationState} = array_validity_finish(${domainPreparationState}, ${preparationState});`,
-          ...validityRequirementLines(preparationState, domainPreparationState, '-1'),
-        ]
-      : []
-    lines = [
-      ...constantDeclarations,
-      ...preparationDiagnosticDeclarations,
-      `let ${start} = make_bool_value(true);`,
-      `let mut ${preparationState}: CheckOutcome = check_from_bool(${start});`,
-      ...(domainPreparationState ? [`${domainPreparationState} = ${preparationState};`] : []),
-      ...literalLines,
-      ...constantLines,
-      ...observed,
-      ...(hasPreparedXml && domainPreparationLines.length
-        ? [
-            `if case_guard_stops(${preparationState}) == false {`,
-            ...indent(domainPreparationLines),
-            '};',
-          ]
-        : domainPreparationLines),
-      `let mut ${resultName}: CheckOutcome = ${preparationState};`,
-      ...(diagnostics.enabled ? [`${entryRequirement} = ${preparationRequirement};`] : []),
-      ...(preparationOnly
-        ? []
-        : [
-            `if case_guard_stops(${preparationState}) == false {`,
-            ...indent(entry.lines),
-            `    ${resultName} = ${entry.name};`,
-            '}',
-          ]),
-    ]
+    const domainPreparation = block()
+    if (domainPreparationState) {
+      domainPreparation.assign(
+        preparationState,
+        invoke('array_validity_finish', domainPreparationState, preparationState),
+      )
+      appendValidityRequirement(
+        preparationState,
+        domainPreparationState,
+        codeReason(-1),
+        domainPreparation,
+      )
+    }
+    const body = block()
+    body.append(constantDeclarations)
+    body.append(preparationDiagnosticDeclarations)
+    body.let(start, invoke('make_bool_value', bool(true)))
+    body.declare(preparationState, 'CheckOutcome', invoke('check_from_bool', start))
+    if (domainPreparationState) body.assign(domainPreparationState, preparationState)
+    body.append(literalLines)
+    body.append(constantLines)
+    body.append(observed)
+    if (hasPreparedXml && !domainPreparation.isEmpty())
+      body.when(isFalse(invoke('case_guard_stops', preparationState)), domainPreparation)
+    else body.append(domainPreparation)
+    body.declare(resultName, 'CheckOutcome', preparationState)
+    if (diagnostics.enabled)
+      body.assign(requirementBinding(entryRequirement), reasonOperand(preparationRequirement))
+    if (!preparationOnly)
+      body.when(isFalse(invoke('case_guard_stops', preparationState)), (prepared) => {
+        prepared.append(entryLines)
+        prepared.assign(resultName, validated)
+      })
+    lines = body
   }
-  let source: string
-  const diagnosticEntryName = diagnostics.enabled
-    ? /_h[a-z0-9]{4}$/u.test(entryName)
-      ? entryName.replace(/(_h[a-z0-9]{4})$/u, '_diagnostic$1')
-      : entryName + '_diagnostic'
-    : undefined
+  const diagnosticEntryName = diagnostics.enabled ? entryNames.diagnostic : undefined
+  const parameters = entryParameters(emitted.inputs)
+  const argumentNames = ordered(emitted.inputs).map((item) => item.rustName)
+  const items: RustFunction[] = []
   if (diagnosticEntryName) {
     const finished = fresh('final_requirement')
-    const detailLines = [
-      `let mut ${entryRequirement}:i32 = check_requirement_code(-1);`,
-      ...lines,
-      `let ${finished} = check_requirement_for_outcome(${resultName}, ${entryRequirement});`,
-    ]
-    source =
-      `pub fn ${entryName}(${parameters(entry.inputs)}) -> CheckOutcome {\n    let result = ${diagnosticEntryName}(${ordered(
-        entry.inputs,
-      )
-        .map((item) => item.rustName)
-        .join(', ')});\n    check_evaluation_outcome(result)\n}\n` +
-      `pub fn ${diagnosticEntryName}(${parameters(entry.inputs)}) -> CheckEvaluationResult {\n${indent(detailLines).join('\n')}\n    make_check_evaluation_result(${resultName}, ${finished})\n}\n`
+    const detail = block()
+    detail.declare(
+      requirementBinding(entryRequirement),
+      'i32',
+      invoke('check_requirement_code', int(-1)),
+    )
+    detail.append(lines)
+    detail.let(
+      finished,
+      invoke('check_requirement_for_outcome', resultName, reasonOperand(entryRequirement)),
+    )
+    const wrapper = block()
+    wrapper.let('result', invoke(diagnosticEntryName, ...argumentNames))
+    items.push(
+      entryFunction(
+        entryName,
+        parameters,
+        'CheckOutcome',
+        wrapper.statements(),
+        invoke('check_evaluation_outcome', 'result'),
+      ),
+      entryFunction(
+        diagnosticEntryName,
+        parameters,
+        'CheckEvaluationResult',
+        detail.statements(),
+        invoke('make_check_evaluation_result', resultName, finished),
+      ),
+    )
   } else
-    source = `pub fn ${entryName}(${parameters(entry.inputs)}) -> CheckOutcome {\n${indent(lines).join('\n')}\n    ${resultName}\n}\n`
-  const bodySource =
-    source +
-    domainHelpers.join('\n') +
-    (value
-      ? `\npub fn ${value.entryName}(${parameters(entry.inputs)}) -> BoolValue {\n    let outcome = ${entryName}(${ordered(
-          entry.inputs,
-        )
-          .map((item) => item.rustName)
-          .join(', ')});\n    bool_from_check(outcome)\n}\n`
-      : '')
+    items.push(entryFunction(entryName, parameters, 'CheckOutcome', lines.statements(), resultName))
+  const valueItems: RustFunction[] = []
+  if (value) {
+    const wrapper = block()
+    wrapper.let('outcome', invoke(entryName, ...argumentNames))
+    valueItems.push(
+      entryFunction(
+        value.entryName,
+        parameters,
+        'BoolValue',
+        wrapper.statements(),
+        invoke('bool_from_check', 'outcome'),
+      ),
+    )
+  }
   return {
-    source: bodySource,
+    items: [...items, ...domainHelpers, ...valueItems],
     sharedDeclarations: [...sharedDeclarations.values()],
     entryName: value?.entryName ?? entryName,
     ...(diagnosticEntryName ? { diagnosticEntryName } : {}),
-    inputs: ordered(entry.inputs),
+    inputs: ordered(emitted.inputs),
     callables: [...callables],
     requiresRegex,
   }

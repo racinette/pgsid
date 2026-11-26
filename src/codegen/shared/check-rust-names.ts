@@ -19,7 +19,10 @@ function identityParts(identity: CheckConstraintIdentity): string[] {
   return parts
 }
 
-function hashedEntryName(kind: 'check' | 'value', parts: readonly string[]): string {
+// An evaluator entry and the diagnostic entry beside it, named from the same parts.
+export type CheckRustEntryNames = { entry: string; diagnostic: string }
+
+function hashedEntryNames(kind: 'check' | 'value', parts: readonly string[]): CheckRustEntryNames {
   const canonical = JSON.stringify([kind, ...parts])
   const digest = createHash('sha256').update(canonical, 'utf8').digest('hex')
   const suffix = (BigInt(`0x${digest}`) % 36n ** 4n).toString(36).padStart(4, '0')
@@ -30,16 +33,37 @@ function hashedEntryName(kind: 'check' | 'value', parts: readonly string[]): str
         .replace(/[^a-z0-9]+/gu, '_')
         .replace(/^_+|_+$/gu, '') || 'unnamed',
   )
-  return `evaluate_${kind}_${readable.join('_')}_h${suffix}`
+  const stem = `evaluate_${kind}_${readable.join('_')}`
+  return { entry: `${stem}_h${suffix}`, diagnostic: `${stem}_diagnostic_h${suffix}` }
+}
+
+// A CHECK's entries; a check without an identity is the one anonymous evaluator of its source.
+export function checkRustEntryNames(identity?: CheckConstraintIdentity): CheckRustEntryNames {
+  return identity
+    ? hashedEntryNames('check', identityParts(identity))
+    : { entry: 'evaluate_check', diagnostic: 'evaluate_check_diagnostic' }
 }
 
 export function checkRustEntryName(identity: CheckConstraintIdentity): string {
-  return hashedEntryName('check', identityParts(identity))
+  return checkRustEntryNames(identity).entry
 }
 
 // The entry computing one expression's value; the name parts say which expression it is.
 export function checkRustValueEntryName(...parts: readonly string[]): string {
-  return hashedEntryName('value', parts)
+  return hashedEntryNames('value', parts).entry
+}
+
+// The CHECK entries a boolean value entry reads its outcome from. Value entries reach the
+// evaluator as names, not as the parts they were made from, so the twin is respelled from the name.
+export function checkRustValueCheckEntryNames(valueEntryName: string): CheckRustEntryNames {
+  const entry = valueEntryName.replace(/^evaluate_value_/u, 'evaluate_check_value_')
+  const hashed = /_h[a-z0-9]{4}$/u.test(entry)
+  return {
+    entry,
+    diagnostic: hashed
+      ? entry.replace(/(_h[a-z0-9]{4})$/u, '_diagnostic$1')
+      : `${entry}_diagnostic`,
+  }
 }
 
 export function assertUniqueCheckEntryNames(identities: readonly CheckConstraintIdentity[]): void {

@@ -7,6 +7,7 @@ import {
   type CheckExecutionContext,
 } from './check-rust-evaluator.js'
 import { createCheckRustSourceCache, checkRustSourceCallables } from './check-rust-source-cache.js'
+import { printItem, type RustFunction, type RustItem } from '../rust/ast.js'
 
 export type CheckRustSource = {
   schemaVersion: 1
@@ -17,6 +18,21 @@ export type CheckRustSource = {
   }[]
 }
 
+// Items several evaluators share, such as a regex profile's data, declared once under their name.
+export type CheckRustSharedDeclaration = { name: string; items: readonly RustItem[] }
+
+// What an evaluators file is assembled from, kept as items so that groups can be combined.
+export type CheckRustParts = {
+  evaluatorItems: readonly RustFunction[]
+  sharedDeclarations: readonly CheckRustSharedDeclaration[]
+  callables: readonly string[]
+  requiresRegex: boolean
+}
+
+// Generated items as the text of one file of the checks module.
+export const printCheckRustItems = (items: readonly RustItem[]): string =>
+  items.map((item) => printItem(item)).join('\n\n')
+
 const maintainedSources = createCheckRustSourceCache(() =>
   checkRustAsset('check-rust-sources.json'),
 )
@@ -26,10 +42,11 @@ export function checkRustCallableNames(source?: CheckRustSource): Set<string> {
 }
 
 export function assembleCheckRust(evaluator: {
+  // The evaluators file.
   source: string
   callables: readonly string[]
   requiresRegex?: boolean
-  sharedDeclarations?: readonly { name: string; source: string }[]
+  sharedDeclarations?: readonly CheckRustSharedDeclaration[]
 }): CheckRustSource {
   const maintained = maintainedSources.source()
   const timezoneCallables = checkRustCallableNames({
@@ -142,7 +159,7 @@ export function assembleCheckRust(evaluator: {
           { path: 'evaluators.rs', source: evaluator.source },
           ...(evaluator.sharedDeclarations ?? []).map((declaration) => ({
             path: `profiles/${declaration.name}.rs`,
-            source: declaration.source,
+            source: printCheckRustItems(declaration.items),
           })),
         ],
       },
@@ -163,7 +180,12 @@ export function prepareCheckRust(
   | { kind: 'unsupported'; reason: string } {
   try {
     const evaluator = emitCheckRustEvaluator(expression, identity, executionContext)
-    const source = assembleCheckRust(evaluator)
+    const source = assembleCheckRust({
+      source: printCheckRustItems(evaluator.items),
+      callables: evaluator.callables,
+      requiresRegex: evaluator.requiresRegex,
+      sharedDeclarations: evaluator.sharedDeclarations,
+    })
     return {
       kind: 'supported',
       evaluator: {
@@ -179,14 +201,7 @@ export function prepareCheckRust(
   }
 }
 
-export function prepareCheckRustGroup(
-  constraints: readonly { expression: EvalBoolExpression; identity: CheckConstraintIdentity }[],
-  executionContext: CheckExecutionContext = {},
-  // Inputs may parse values whose input needs the regular expression engine, e.g. jsonpath.
-  inputsRequireRegex = false,
-  // Callables the inputs' reads call beyond those the checks do, e.g. a type modifier's coercion.
-  inputCallables: readonly string[] = [],
-): {
+type CheckRustGroup = {
   checks: readonly (
     | {
         kind: 'supported'
@@ -196,13 +211,39 @@ export function prepareCheckRustGroup(
       }
     | { kind: 'unsupported'; reason: string }
   )[]
+  // The evaluators file of `source`.
   evaluatorSource: string | null
-  sharedDeclarations?: readonly { name: string; source: string }[]
+  sharedDeclarations?: readonly CheckRustSharedDeclaration[]
   source: CheckRustSource | null
   requiresRegex: boolean
   // The runtime callables the checks and the inputs' reads call.
   callables?: readonly string[]
-} {
+}
+
+export function prepareCheckRustGroup(
+  constraints: readonly { expression: EvalBoolExpression; identity: CheckConstraintIdentity }[],
+  executionContext: CheckExecutionContext = {},
+  // Inputs may parse values whose input needs the regular expression engine, e.g. jsonpath.
+  inputsRequireRegex = false,
+  // Callables the inputs' reads call beyond those the checks do, e.g. a type modifier's coercion.
+  inputCallables: readonly string[] = [],
+): CheckRustGroup {
+  return prepareCheckRustGroupParts(
+    constraints,
+    executionContext,
+    inputsRequireRegex,
+    inputCallables,
+  ).group
+}
+
+// A group of checks with the items its evaluators file is printed from, for a caller that
+// combines several groups' evaluators.
+export function prepareCheckRustGroupParts(
+  constraints: readonly { expression: EvalBoolExpression; identity: CheckConstraintIdentity }[],
+  executionContext: CheckExecutionContext = {},
+  inputsRequireRegex = false,
+  inputCallables: readonly string[] = [],
+): { group: CheckRustGroup; parts: CheckRustParts | null } {
   assertUniqueCheckEntryNames(constraints.map((constraint) => constraint.identity))
   const prepared = constraints.map(({ expression, identity }) =>
     prepareCheckRust(expression, identity, executionContext),
@@ -211,35 +252,49 @@ export function prepareCheckRustGroup(
   const declarations = new Map(
     supported.flatMap((item) => item.sharedDeclarations.map((d) => [d.name, d] as const)),
   )
-  const evaluatorSource = supported.length ? supported.map((item) => item.source).join('\n') : null
+  const evaluatorItems = supported.flatMap((item) => item.items)
+  const evaluatorSource = supported.length ? printCheckRustItems(evaluatorItems) : null
   const callables = [
     ...new Set([...supported.flatMap((item) => item.callables), ...inputCallables]),
   ]
+  const requiresRegex = inputsRequireRegex || supported.some((item) => item.requiresRegex)
+  const source = evaluatorSource
+    ? assembleCheckRust({
+        source: evaluatorSource,
+        sharedDeclarations: [...declarations.values()],
+        callables,
+        requiresRegex,
+      })
+    : null
   return {
-    callables,
-    checks: prepared.map((item) =>
-      item.kind === 'supported'
+    group: {
+      callables,
+      checks: prepared.map((item) =>
+        item.kind === 'supported'
+          ? {
+              kind: 'supported',
+              entryName: item.evaluator.entryName,
+              inputs: item.evaluator.inputs,
+              ...(item.evaluator.diagnosticEntryName
+                ? { diagnosticEntryName: item.evaluator.diagnosticEntryName }
+                : {}),
+            }
+          : item,
+      ),
+      evaluatorSource,
+      sharedDeclarations: [...declarations.values()],
+      requiresRegex,
+      source,
+    },
+    parts:
+      source && evaluatorSource
         ? {
-            kind: 'supported',
-            entryName: item.evaluator.entryName,
-            inputs: item.evaluator.inputs,
-            ...(item.evaluator.diagnosticEntryName
-              ? { diagnosticEntryName: item.evaluator.diagnosticEntryName }
-              : {}),
+            evaluatorItems,
+            sharedDeclarations: [...declarations.values()],
+            callables,
+            requiresRegex,
           }
-        : item,
-    ),
-    evaluatorSource,
-    sharedDeclarations: [...declarations.values()],
-    requiresRegex: inputsRequireRegex || supported.some((item) => item.requiresRegex),
-    source: evaluatorSource
-      ? assembleCheckRust({
-          source: evaluatorSource,
-          sharedDeclarations: [...declarations.values()],
-          callables,
-          requiresRegex: inputsRequireRegex || supported.some((item) => item.requiresRegex),
-        })
-      : null,
+        : null,
   }
 }
 
@@ -260,12 +315,7 @@ export function prepareCheckRustValueGroup(
   )[]
   source: CheckRustSource | null
   // What the source is assembled from, for combining with other groups' entries.
-  parts: {
-    evaluatorSource: string
-    sharedDeclarations: readonly { name: string; source: string }[]
-    callables: readonly string[]
-    requiresRegex: boolean
-  } | null
+  parts: CheckRustParts | null
 } {
   const prepared = values.map(({ expression, type, entryName }) => {
     try {
@@ -289,7 +339,7 @@ export function prepareCheckRustValueGroup(
   )
   const parts = supported.length
     ? {
-        evaluatorSource: supported.map((item) => item.source).join('\n'),
+        evaluatorItems: supported.flatMap((item) => item.items),
         sharedDeclarations: [...declarations.values()],
         callables: [...new Set(supported.flatMap((item) => item.callables))],
         requiresRegex: supported.some((item) => item.requiresRegex),
@@ -308,7 +358,7 @@ export function prepareCheckRustValueGroup(
     ),
     source: parts
       ? assembleCheckRust({
-          source: parts.evaluatorSource,
+          source: printCheckRustItems(parts.evaluatorItems),
           sharedDeclarations: parts.sharedDeclarations,
           callables: parts.callables,
           requiresRegex: parts.requiresRegex,

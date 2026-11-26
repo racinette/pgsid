@@ -4,7 +4,10 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { captureTsvectorConstantContext } from '../../../src/catalog/coercion-context.js'
 import { tsvectorConstantStorage } from '../../../src/catalog/tsvector-constant-storage.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRust } from '../../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRust,
+  printCheckRustItems,
+} from '../../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../../src/codegen/shared/check-atom-support.js'
 
 it('captures validated tsvector storage size and count in either native byte order without reading a packed runtime representation', () => {
@@ -83,7 +86,7 @@ it('captures tsvector constants at semantic sites in independent catalogs and re
         )
         expect(prepared.kind, c.name).toBe('supported')
         if (prepared.kind === 'supported')
-          expect(prepared.evaluator.source, c.name).toContain(
+          expect(printCheckRustItems(prepared.evaluator.items), c.name).toContain(
             c.name === 'checked'
               ? 'tsvector_from_stored_text_native_context'
               : 'make_stored_tsvector_payload',

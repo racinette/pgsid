@@ -135,7 +135,9 @@ export function planRustChecks(
             items: splitRustItems(
               [
                 prepared.evaluatorSource,
-                ...(prepared.sharedDeclarations ?? []).map((item) => item.source),
+                ...(prepared.sharedDeclarations ?? []).flatMap((declaration) =>
+                  declaration.items.map((item) => printItem(item)),
+                ),
                 asset('check-inputs.rs'),
                 ...containers.items.map((item) => printItem(item)),
               ].join('\n'),

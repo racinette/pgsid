@@ -35,6 +35,7 @@ import {
   checkRustCallableNames,
   prepareCheckRust,
   prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { transpileCheckRustFiles } from '../../src/codegen/shared/check-rust-transpile.js'
 import { typescriptSqlRuntime } from '../../src/codegen/typescript/sql/runtime.js'
@@ -481,7 +482,7 @@ describe('generated PostgreSQL scalar evaluation', () => {
         expect(expression, name).not.toBeNull()
         const prepared = prepareCheckRust(expression!, undefined, context)
         if (prepared.kind === 'unsupported') throw new Error(`${name}: ${prepared.reason}`)
-        sources.push(`// ${name}\n${prepared.evaluator.source}`)
+        sources.push(`// ${name}\n${printCheckRustItems(prepared.evaluator.items)}`)
       }
       // A change to what an isolated case generates, such as a callable it newly needs, is
       // reviewed here.
@@ -628,8 +629,9 @@ describe('generated PostgreSQL scalar evaluation', () => {
       }),
     )
     // Ordering under a nondeterministic collation waits on the deployment's collation provider.
-    expect(ordering.source).not.toMatch(/sql__pg_catalog__text_lt__/u)
-    expect(ordering.source).toMatch(/check_unknown\(\)/u)
+    const printed = printCheckRustItems(ordering.items)
+    expect(printed).not.toMatch(/sql__pg_catalog__text_lt__/u)
+    expect(printed).toMatch(/check_unknown\(\)/u)
   })
 
   it('evaluates unary cast implementations linked from the catalog', () => {

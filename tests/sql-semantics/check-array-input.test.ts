@@ -9,6 +9,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import {
   assembleCheckRust,
   prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -390,7 +391,7 @@ it('distinguishes explicit array_nulls settings, missing context, stored NULL el
         references.push({ name, storedConstraintInsert: true, expected: { kind: 'True' } })
       }
     }
-    const evaluatorSource = evaluators.map((item) => item.source).join('\n')
+    const evaluatorSource = printCheckRustItems(evaluators.flatMap((item) => item.items))
     const source = assembleCheckRust({
       source: evaluatorSource,
       callables: [...new Set(evaluators.flatMap((item) => item.callables))],

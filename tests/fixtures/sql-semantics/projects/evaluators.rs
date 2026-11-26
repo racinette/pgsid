@@ -33,10 +33,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","bit_length"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int4Value = int4_unknown();
@@ -72,10 +71,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","bpchar"](pg_catalog.bpchar,pg_catalog.int4,pg_catalog.bool) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -167,10 +165,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // text utility function:["pg_catalog","bpchareq"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -297,10 +294,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpchariclike"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -385,10 +381,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility function:["pg_catalog","bpcharicnlike"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -473,10 +468,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility function:["pg_catalog","bpcharlike"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -561,10 +555,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility function:["pg_catalog","bpcharge"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -691,10 +684,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpchargt"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -821,10 +813,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpcharle"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -951,10 +942,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpcharlt"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1081,10 +1071,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpcharne"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1211,10 +1200,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility function:["pg_catalog","bpcharnlike"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1299,10 +1287,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility function:["pg_catalog","btrim"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -1338,10 +1325,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","btrim"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -1384,10 +1370,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","casefold"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -1423,10 +1408,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","char_length"](pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1504,10 +1488,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text utility function:["pg_catalog","char_length"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int4Value = int4_unknown();
@@ -1543,10 +1526,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","character_length"](pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1624,10 +1606,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text utility function:["pg_catalog","character_length"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int4Value = int4_unknown();
@@ -1663,10 +1644,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","left"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -1709,10 +1689,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","initcap"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -1748,10 +1727,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","like"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -1794,10 +1772,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","like_escape"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -1840,10 +1817,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","length"](pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -1921,10 +1897,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text utility function:["pg_catalog","length"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int4Value = int4_unknown();
@@ -1960,10 +1935,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","lower"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -1999,10 +1973,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","lpad"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2045,10 +2018,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","lpad"](pg_catalog.text,pg_catalog.int4,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -2098,10 +2070,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","ltrim"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -2137,10 +2108,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","ltrim"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2183,10 +2153,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","notlike"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -2229,10 +2198,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","octet_length"](pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -2310,10 +2278,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text utility function:["pg_catalog","octet_length"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int4Value = int4_unknown();
@@ -2349,10 +2316,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","overlay"](pg_catalog.text,pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -2402,10 +2368,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","overlay"](pg_catalog.text,pg_catalog.text,pg_catalog.int4,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_24: TextValue = text_unknown();
@@ -2462,10 +2427,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_30 = array_validity_result(expression_validity_1, validated_expression_30);
         };
         prepared_result_32 = validated_expression_30;
-    }
+    };
     prepared_result_32
 }
-
 // text utility function:["pg_catalog","repeat"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2508,10 +2472,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","replace"](pg_catalog.text,pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -2561,10 +2524,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","reverse"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -2600,10 +2562,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","right"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2646,10 +2607,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","rpad"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2692,10 +2652,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","rpad"](pg_catalog.text,pg_catalog.int4,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -2745,10 +2704,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","rtrim"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -2784,10 +2742,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","rtrim"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2830,10 +2787,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","similar_to_escape"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -2869,10 +2825,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","similar_to_escape"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -2915,10 +2870,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","split_part"](pg_catalog.text,pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -2968,10 +2922,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","starts_with"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3014,10 +2967,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","strpos"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: Int4Value = int4_unknown();
@@ -3060,10 +3012,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","substr"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -3106,10 +3057,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","substr"](pg_catalog.text,pg_catalog.int4,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -3159,10 +3109,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","substring"](pg_catalog.text,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -3205,10 +3154,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","substring"](pg_catalog.text,pg_catalog.int4,pg_catalog.int4) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -3258,10 +3206,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","text"](pg_catalog.bool) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -3327,10 +3274,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_34 = array_validity_result(expression_validity_1, validated_expression_34);
         };
         prepared_result_36 = validated_expression_34;
-    }
+    };
     prepared_result_36
 }
-
 // text utility function:["pg_catalog","text"](pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -3408,10 +3354,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text utility function:["pg_catalog","text_ge"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3454,10 +3399,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","text_gt"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3500,10 +3444,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","text_le"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3546,10 +3489,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","text_lt"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3592,10 +3534,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","textcat"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -3638,10 +3579,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","texteq"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3684,10 +3624,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","texticlike"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3730,10 +3669,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","texticnlike"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3776,10 +3714,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","textlike"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3822,10 +3759,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","textne"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3868,10 +3804,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","textnlike"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -3914,10 +3849,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility function:["pg_catalog","translate"](pg_catalog.text,pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_19: TextValue = text_unknown();
@@ -3967,10 +3901,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // text utility function:["pg_catalog","upper"](pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: TextValue = text_unknown();
@@ -4006,10 +3939,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // text utility function:["pg_catalog","varchar"](pg_catalog."varchar",pg_catalog.int4,pg_catalog.bool) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_11: TextValue = text_unknown();
@@ -4073,10 +4005,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_32 = array_validity_result(expression_validity_1, validated_expression_32);
         };
         prepared_result_34 = validated_expression_32;
-    }
+    };
     prepared_result_34
 }
-
 // text utility operator:["pg_catalog","<"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -4203,10 +4134,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog","<"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -4249,10 +4179,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","<="](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -4379,10 +4308,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog","<="](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -4425,10 +4353,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","<>"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -4555,10 +4482,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog","<>"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -4601,10 +4527,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","="](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -4731,10 +4656,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog","="](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -4777,10 +4701,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog",">"](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -4907,10 +4830,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog",">"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -4953,10 +4875,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog",">="](pg_catalog.bpchar,pg_catalog.bpchar) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -5083,10 +5004,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_68 = array_validity_result(expression_validity_1, validated_expression_68);
         };
         prepared_result_70 = validated_expression_68;
-    }
+    };
     prepared_result_70
 }
-
 // text utility operator:["pg_catalog",">="](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -5129,10 +5049,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","||"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: TextValue = text_unknown();
@@ -5175,10 +5094,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","!~~"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -5263,10 +5181,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility operator:["pg_catalog","!~~"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -5309,10 +5226,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","!~~*"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -5397,10 +5313,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility operator:["pg_catalog","!~~*"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -5443,10 +5358,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","~~"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -5531,10 +5445,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility operator:["pg_catalog","~~"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -5577,10 +5490,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text utility operator:["pg_catalog","~~*"](pg_catalog.bpchar,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_13: TextValue = text_unknown();
@@ -5665,10 +5577,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // text utility operator:["pg_catalog","~~*"](pg_catalog.text,pg_catalog.text) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_14: BoolValue = bool_unknown();
@@ -5711,10 +5622,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_20 = array_validity_result(expression_validity_1, validated_expression_20);
         };
         prepared_result_22 = validated_expression_20;
-    }
+    };
     prepared_result_22
 }
-
 // text pg_catalog.bpchar CASE padding
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -5854,10 +5764,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_80 = array_validity_result(expression_validity_1, validated_expression_80);
         };
         prepared_result_82 = validated_expression_80;
-    }
+    };
     prepared_result_82
 }
-
 // text pg_catalog."varchar" COALESCE padding
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -5910,7 +5819,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_29 = array_value_validity(prepared_value_nullness_28, true);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_29);
         coalesce_result_30 = strict_call_27.clone();
-    }
+    };
     let prepared_value_nullness_33 = text_is_null(coalesce_result_30.clone());
     let prepared_value_state_34 = array_value_validity(prepared_value_nullness_33, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_34);
@@ -5956,10 +5865,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_56 = array_validity_result(expression_validity_1, validated_expression_56);
         };
         prepared_result_58 = validated_expression_56;
-    }
+    };
     prepared_result_58
 }
-
 // boolean literal false
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6025,10 +5933,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_34 = array_validity_result(expression_validity_1, validated_expression_34);
         };
         prepared_result_36 = validated_expression_34;
-    }
+    };
     prepared_result_36
 }
-
 // boolean and null/false
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6051,7 +5958,7 @@ pub fn evaluate_check() -> CheckOutcome {
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
         let scalar_result_12 = check_from_bool(value_9);
         and_result_8 = and_finish(scalar_result_7, scalar_result_12);
-    }
+    };
     let value_13 = bool_from_check(and_result_8);
     let prepared_value_nullness_14 = bool_is_null(value_13);
     let prepared_value_state_15 = array_value_validity(prepared_value_nullness_14, true);
@@ -6108,10 +6015,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // boolean or null/true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6134,7 +6040,7 @@ pub fn evaluate_check() -> CheckOutcome {
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
         let scalar_result_12 = check_from_bool(value_9);
         or_result_8 = or_finish(scalar_result_7, scalar_result_12);
-    }
+    };
     let value_13 = bool_from_check(or_result_8);
     let prepared_value_nullness_14 = bool_is_null(value_13);
     let prepared_value_state_15 = array_value_validity(prepared_value_nullness_14, true);
@@ -6191,10 +6097,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // boolean not null
 pub fn evaluate_check() -> CheckOutcome {
     let mut prepared_operand_10: BoolValue = bool_unknown();
@@ -6222,10 +6127,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_13 = array_validity_result(expression_validity_1, validated_expression_13);
         };
         prepared_result_15 = validated_expression_13;
-    }
+    };
     prepared_result_15
 }
-
 // boolean comparison < false/true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6311,10 +6215,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // text literal 8
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -6341,7 +6244,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_13
 }
-
 // text length 8
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6414,10 +6316,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text octet_length 8
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6490,10 +6391,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // text comparison < 8/9
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6579,10 +6479,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // text comparison || 8/9
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6655,10 +6554,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // null-test pg_catalog.text 0/false
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6728,10 +6626,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // null-test pg_catalog.int4 0/true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6802,10 +6699,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_38 = array_validity_result(expression_validity_1, validated_expression_38);
         };
         prepared_result_40 = validated_expression_38;
-    }
+    };
     prepared_result_40
 }
-
 // case pg_catalog.text first match
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -6917,10 +6813,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_56 = array_validity_result(expression_validity_1, validated_expression_56);
         };
         prepared_result_58 = validated_expression_56;
-    }
+    };
     prepared_result_58
 }
-
 // case pg_catalog.int4 true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7003,10 +6898,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // case pg_catalog.float4 true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7123,10 +7017,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_65 = array_validity_result(expression_validity_1, validated_expression_65);
         };
         prepared_result_67 = validated_expression_65;
-    }
+    };
     prepared_result_67
 }
-
 // case pg_catalog.float8 true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7243,10 +7136,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_65 = array_validity_result(expression_validity_1, validated_expression_65);
         };
         prepared_result_67 = validated_expression_65;
-    }
+    };
     prepared_result_67
 }
-
 // case pg_catalog."numeric" true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7329,10 +7221,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // case pg_catalog.bool true
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7427,10 +7318,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // coalesce pg_catalog.text 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7453,7 +7343,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
         coalesce_result_10 = value_7.clone();
-    }
+    };
     let prepared_value_nullness_13 = text_is_null(coalesce_result_10.clone());
     let prepared_value_state_14 = array_value_validity(prepared_value_nullness_13, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_14);
@@ -7496,10 +7386,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_34 = array_validity_result(expression_validity_1, validated_expression_34);
         };
         prepared_result_36 = validated_expression_34;
-    }
+    };
     prepared_result_36
 }
-
 // coalesce pg_catalog.int4 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7522,7 +7411,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
         coalesce_result_10 = value_7;
-    }
+    };
     let prepared_value_nullness_13 = int4_is_null(coalesce_result_10);
     let prepared_value_state_14 = array_value_validity(prepared_value_nullness_13, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_14);
@@ -7572,10 +7461,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // coalesce pg_catalog.float4 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7602,7 +7490,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_12 = array_value_validity(prepared_value_nullness_11, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_12);
         coalesce_result_13 = value_10;
-    }
+    };
     let prepared_value_nullness_16 = float4_is_null(coalesce_result_13);
     let prepared_value_state_17 = array_value_validity(prepared_value_nullness_16, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_17);
@@ -7678,10 +7566,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // coalesce pg_catalog.float8 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7708,7 +7595,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_12 = array_value_validity(prepared_value_nullness_11, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_12);
         coalesce_result_13 = value_10;
-    }
+    };
     let prepared_value_nullness_16 = float8_is_null(coalesce_result_13);
     let prepared_value_state_17 = array_value_validity(prepared_value_nullness_16, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_17);
@@ -7755,10 +7642,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_40 = array_validity_result(expression_validity_1, validated_expression_40);
         };
         prepared_result_42 = validated_expression_40;
-    }
+    };
     prepared_result_42
 }
-
 // coalesce pg_catalog."numeric" 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7781,7 +7667,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
         coalesce_result_10 = value_7.clone();
-    }
+    };
     let prepared_value_nullness_13 = numeric_is_null(coalesce_result_10.clone());
     let prepared_value_state_14 = array_value_validity(prepared_value_nullness_13, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_14);
@@ -7831,10 +7717,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // coalesce pg_catalog.bool 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7863,7 +7748,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_13 = array_value_validity(prepared_value_nullness_12, true);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_13);
         coalesce_result_14 = value_9;
-    }
+    };
     let prepared_value_nullness_17 = bool_is_null(coalesce_result_14);
     let prepared_value_state_18 = array_value_validity(prepared_value_nullness_17, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_18);
@@ -7919,10 +7804,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // uuid input 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -7980,10 +7864,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_30 = array_validity_result(expression_validity_1, validated_expression_30);
         };
         prepared_result_32 = validated_expression_30;
-    }
+    };
     prepared_result_32
 }
-
 // uuid operator < 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8071,10 +7954,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // uuid function eq
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8162,10 +8044,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // uuid cmp 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8247,10 +8128,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // uuid extract version 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8324,10 +8204,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_40 = array_validity_result(expression_validity_1, validated_expression_40);
         };
         prepared_result_42 = validated_expression_40;
-    }
+    };
     prepared_result_42
 }
-
 // uuid from text 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8388,10 +8267,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_32 = array_validity_result(expression_validity_1, validated_expression_32);
         };
         prepared_result_34 = validated_expression_32;
-    }
+    };
     prepared_result_34
 }
-
 // uuid to text 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8449,10 +8327,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_30 = array_validity_result(expression_validity_1, validated_expression_30);
         };
         prepared_result_32 = validated_expression_30;
-    }
+    };
     prepared_result_32
 }
-
 // uuid null test
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8522,10 +8399,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // uuid case
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8607,10 +8483,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // uuid coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8634,7 +8509,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_10 = array_value_validity(prepared_value_nullness_9, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_10);
         coalesce_result_11 = value_8;
-    }
+    };
     let prepared_value_nullness_14 = uuid_is_null(coalesce_result_11);
     let prepared_value_state_15 = array_value_validity(prepared_value_nullness_14, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_15);
@@ -8681,10 +8556,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_38 = array_validity_result(expression_validity_1, validated_expression_38);
         };
         prepared_result_40 = validated_expression_38;
-    }
+    };
     prepared_result_40
 }
-
 // enum input 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8744,10 +8618,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_31 = array_validity_result(expression_validity_1, validated_expression_31);
         };
         prepared_result_33 = validated_expression_31;
-    }
+    };
     prepared_result_33
 }
-
 // enum operator < 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8833,10 +8706,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // enum declaration order differs from lexical order beta
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -8922,10 +8794,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // enum from text 1
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -8972,7 +8843,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_27
 }
-
 // enum to text 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9032,10 +8902,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_31 = array_validity_result(expression_validity_1, validated_expression_31);
         };
         prepared_result_33 = validated_expression_31;
-    }
+    };
     prepared_result_33
 }
-
 // enum null test
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9105,10 +8974,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // enum case
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9191,10 +9059,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // enum coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9217,7 +9084,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
         constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
         coalesce_result_10 = value_7;
-    }
+    };
     let prepared_value_nullness_13 = enum_is_null(coalesce_result_10);
     let prepared_value_state_14 = array_value_validity(prepared_value_nullness_13, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_14);
@@ -9267,10 +9134,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // array input 6
 pub fn evaluate_check() -> CheckOutcome {
     let mut array_literal_20: ArrayValue = array_unknown();
@@ -9293,8 +9159,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_12 = finish_prepared_array_text(value_3, value_11);
     let value_13 = array_element_from_array(value_12.clone());
     let value_14 = make_array_storage_plan();
-    let value_15 = append_array_storage(value_14,"",2,4,false);
-    let value_16 = apply_array_storage(value_13,&value_15);
+    let value_15 = append_array_storage(value_14, "", 2, 4, false);
+    let value_16 = apply_array_storage(value_13, &value_15);
     let value_17 = array_element_to_array(value_16);
     let prepared_value_nullness_18 = array_is_null(value_17.clone());
     let prepared_value_state_19 = array_value_validity(prepared_value_nullness_18, false);
@@ -9354,10 +9220,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // array cardinality 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9383,8 +9248,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,3,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 3, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -9451,10 +9316,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_55 = array_validity_result(expression_validity_1, validated_expression_55);
         };
         prepared_result_57 = validated_expression_55;
-    }
+    };
     prepared_result_57
 }
-
 // array dims 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9480,8 +9344,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,4,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 4, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -9541,10 +9405,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // array lower 4/1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9570,8 +9433,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,4,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 4, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -9645,10 +9508,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // array comparison > 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9675,8 +9537,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,3,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 3, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -9699,8 +9561,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_33 = finish_prepared_array_text(value_24, value_32);
     let value_34 = array_element_from_array(value_33.clone());
     let value_35 = make_array_storage_plan();
-    let value_36 = append_array_storage(value_35,"",1,3,false);
-    let value_37 = apply_array_storage(value_34,&value_36);
+    let value_36 = append_array_storage(value_35, "", 1, 3, false);
+    let value_37 = apply_array_storage(value_34, &value_36);
     let value_38 = array_element_to_array(value_37);
     let prepared_value_nullness_39 = array_is_null(value_38.clone());
     let prepared_value_state_40 = array_value_validity(prepared_value_nullness_39, false);
@@ -9808,10 +9670,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_98 = array_validity_result(expression_validity_1, validated_expression_98);
         };
         prepared_result_100 = validated_expression_98;
-    }
+    };
     prepared_result_100
 }
-
 // array contains 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -9838,8 +9699,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,3,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 3, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -9862,8 +9723,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_33 = finish_prepared_array_text(value_24, value_32);
     let value_34 = array_element_from_array(value_33.clone());
     let value_35 = make_array_storage_plan();
-    let value_36 = append_array_storage(value_35,"",1,1,false);
-    let value_37 = apply_array_storage(value_34,&value_36);
+    let value_36 = append_array_storage(value_35, "", 1, 1, false);
+    let value_37 = apply_array_storage(value_34, &value_36);
     let value_38 = array_element_to_array(value_37);
     let prepared_value_nullness_39 = array_is_null(value_38.clone());
     let prepared_value_state_40 = array_value_validity(prepared_value_nullness_39, false);
@@ -9976,10 +9837,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_100 = array_validity_result(expression_validity_1, validated_expression_100);
         };
         prepared_result_102 = validated_expression_100;
-    }
+    };
     prepared_result_102
 }
-
 // array concat 7
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10006,8 +9866,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,2,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 2, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -10030,8 +9890,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_34 = finish_prepared_array_text(value_25, value_33);
     let value_35 = array_element_from_array(value_34.clone());
     let value_36 = make_array_storage_plan();
-    let value_37 = append_array_storage(value_36,"",2,4,false);
-    let value_38 = apply_array_storage(value_35,&value_37);
+    let value_37 = append_array_storage(value_36, "", 2, 4, false);
+    let value_38 = apply_array_storage(value_35, &value_37);
     let value_39 = array_element_to_array(value_38);
     let prepared_value_nullness_40 = array_is_null(value_39.clone());
     let prepared_value_state_41 = array_value_validity(prepared_value_nullness_40, false);
@@ -10100,10 +9960,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_77 = array_validity_result(expression_validity_1, validated_expression_77);
         };
         prepared_result_79 = validated_expression_77;
-    }
+    };
     prepared_result_79
 }
-
 // array subscript 5
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10129,8 +9988,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,4,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 4, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -10204,10 +10063,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_61 = array_validity_result(expression_validity_1, validated_expression_61);
         };
         prepared_result_63 = validated_expression_61;
-    }
+    };
     prepared_result_63
 }
-
 // array null test
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10277,10 +10135,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // array case
 pub fn evaluate_check() -> CheckOutcome {
     let mut array_literal_23: ArrayValue = array_unknown();
@@ -10304,8 +10161,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_15 = finish_prepared_array_text(value_6, value_14);
     let value_16 = array_element_from_array(value_15.clone());
     let value_17 = make_array_storage_plan();
-    let value_18 = append_array_storage(value_17,"",1,3,false);
-    let value_19 = apply_array_storage(value_16,&value_18);
+    let value_18 = append_array_storage(value_17, "", 1, 3, false);
+    let value_19 = apply_array_storage(value_16, &value_18);
     let value_20 = array_element_to_array(value_19);
     let prepared_value_nullness_21 = array_is_null(value_20.clone());
     let prepared_value_state_22 = array_value_validity(prepared_value_nullness_21, false);
@@ -10328,8 +10185,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_34 = finish_prepared_array_text(value_25, value_33);
     let value_35 = array_element_from_array(value_34.clone());
     let value_36 = make_array_storage_plan();
-    let value_37 = append_array_storage(value_36,"",0,0,false);
-    let value_38 = apply_array_storage(value_35,&value_37);
+    let value_37 = append_array_storage(value_36, "", 0, 0, false);
+    let value_38 = apply_array_storage(value_35, &value_37);
     let value_39 = array_element_to_array(value_38);
     let prepared_value_nullness_40 = array_is_null(value_39.clone());
     let prepared_value_state_41 = array_value_validity(prepared_value_nullness_40, false);
@@ -10399,10 +10256,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_74 = array_validity_result(expression_validity_1, validated_expression_74);
         };
         prepared_result_76 = validated_expression_74;
-    }
+    };
     prepared_result_76
 }
-
 // array coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let mut array_literal_21: ArrayValue = array_unknown();
@@ -10425,8 +10281,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_13 = finish_prepared_array_text(value_4, value_12);
     let value_14 = array_element_from_array(value_13.clone());
     let value_15 = make_array_storage_plan();
-    let value_16 = append_array_storage(value_15,"",2,4,false);
-    let value_17 = apply_array_storage(value_14,&value_16);
+    let value_16 = append_array_storage(value_15, "", 2, 4, false);
+    let value_17 = apply_array_storage(value_14, &value_16);
     let value_18 = array_element_to_array(value_17);
     let prepared_value_nullness_19 = array_is_null(value_18.clone());
     let prepared_value_state_20 = array_value_validity(prepared_value_nullness_19, false);
@@ -10442,7 +10298,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let value_24 = check_from_bool(value_23);
         if case_guard_takes(value_24) {
             coalesce_result_22 = array_literal_21.clone();
-        }
+        };
         let value_25 = prepare_array_output(coalesce_result_22.clone());
         let array_initial_32 = make_array_conversion();
         let array_first_33 = make_int4_value(0);
@@ -10493,10 +10349,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_56 = array_validity_result(expression_validity_1, validated_expression_56);
         };
         prepared_result_58 = validated_expression_56;
-    }
+    };
     prepared_result_58
 }
-
 // array slice multidimensional
 pub fn evaluate_check() -> CheckOutcome {
     let mut array_literal_20: ArrayValue = array_unknown();
@@ -10519,8 +10374,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_12 = finish_prepared_array_text(value_3, value_11);
     let value_13 = array_element_from_array(value_12.clone());
     let value_14 = make_array_storage_plan();
-    let value_15 = append_array_storage(value_14,"",2,6,false);
-    let value_16 = apply_array_storage(value_13,&value_15);
+    let value_15 = append_array_storage(value_14, "", 2, 6, false);
+    let value_16 = apply_array_storage(value_13, &value_15);
     let value_17 = array_element_to_array(value_16);
     let prepared_value_nullness_18 = array_is_null(value_17.clone());
     let prepared_value_state_19 = array_value_validity(prepared_value_nullness_18, false);
@@ -10593,10 +10448,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_62 = array_validity_result(expression_validity_1, validated_expression_62);
         };
         prepared_result_64 = validated_expression_62;
-    }
+    };
     prepared_result_64
 }
-
 // array assign 1
 // unbound
 
@@ -10628,8 +10482,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,3,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 3, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -10703,10 +10557,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_62 = array_validity_result(expression_validity_1, validated_expression_62);
         };
         prepared_result_64 = validated_expression_62;
-    }
+    };
     prepared_result_64
 }
-
 // array prepend 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10732,8 +10585,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_18 = finish_prepared_array_text(value_9, value_17);
     let value_19 = array_element_from_array(value_18.clone());
     let value_20 = make_array_storage_plan();
-    let value_21 = append_array_storage(value_20,"",0,0,false);
-    let value_22 = apply_array_storage(value_19,&value_21);
+    let value_21 = append_array_storage(value_20, "", 0, 0, false);
+    let value_22 = apply_array_storage(value_19, &value_21);
     let value_23 = array_element_to_array(value_22);
     let prepared_value_nullness_24 = array_is_null(value_23.clone());
     let prepared_value_state_25 = array_value_validity(prepared_value_nullness_24, false);
@@ -10807,10 +10660,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_62 = array_validity_result(expression_validity_1, validated_expression_62);
         };
         prepared_result_64 = validated_expression_62;
-    }
+    };
     prepared_result_64
 }
-
 // array scalar concat append
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10836,8 +10688,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,3,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 3, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -10911,10 +10763,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_62 = array_validity_result(expression_validity_1, validated_expression_62);
         };
         prepared_result_64 = validated_expression_62;
-    }
+    };
     prepared_result_64
 }
-
 // array position 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -10940,8 +10791,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,4,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 4, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11036,10 +10887,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_74 = array_validity_result(expression_validity_1, validated_expression_74);
         };
         prepared_result_76 = validated_expression_74;
-    }
+    };
     prepared_result_76
 }
-
 // array positions 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11065,8 +10915,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,4,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 4, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11176,10 +11026,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_85 = array_validity_result(expression_validity_1, validated_expression_85);
         };
         prepared_result_87 = validated_expression_85;
-    }
+    };
     prepared_result_87
 }
-
 // array remove 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11205,8 +11054,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,4,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 4, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11320,10 +11169,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_88 = array_validity_result(expression_validity_1, validated_expression_88);
         };
         prepared_result_90 = validated_expression_88;
-    }
+    };
     prepared_result_90
 }
-
 // array replace 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11350,8 +11198,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,4,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 4, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11469,10 +11317,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_91 = array_validity_result(expression_validity_1, validated_expression_91);
         };
         prepared_result_93 = validated_expression_91;
-    }
+    };
     prepared_result_93
 }
-
 // array fill custom bounds
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11500,8 +11347,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_18 = finish_prepared_array_text(value_9, value_17);
     let value_19 = array_element_from_array(value_18.clone());
     let value_20 = make_array_storage_plan();
-    let value_21 = append_array_storage(value_20,"",1,2,false);
-    let value_22 = apply_array_storage(value_19,&value_21);
+    let value_21 = append_array_storage(value_20, "", 1, 2, false);
+    let value_22 = apply_array_storage(value_19, &value_21);
     let value_23 = array_element_to_array(value_22);
     let prepared_value_nullness_24 = array_is_null(value_23.clone());
     let prepared_value_state_25 = array_value_validity(prepared_value_nullness_24, false);
@@ -11524,8 +11371,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_38 = finish_prepared_array_text(value_29, value_37);
     let value_39 = array_element_from_array(value_38.clone());
     let value_40 = make_array_storage_plan();
-    let value_41 = append_array_storage(value_40,"",1,2,false);
-    let value_42 = apply_array_storage(value_39,&value_41);
+    let value_41 = append_array_storage(value_40, "", 1, 2, false);
+    let value_42 = apply_array_storage(value_39, &value_41);
     let value_43 = array_element_to_array(value_42);
     let prepared_value_nullness_44 = array_is_null(value_43.clone());
     let prepared_value_state_45 = array_value_validity(prepared_value_nullness_44, false);
@@ -11600,10 +11447,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_82 = array_validity_result(expression_validity_1, validated_expression_82);
         };
         prepared_result_84 = validated_expression_82;
-    }
+    };
     prepared_result_84
 }
-
 // array trim 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11629,8 +11475,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,6,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 6, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11721,10 +11567,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_72 = array_validity_result(expression_validity_1, validated_expression_72);
         };
         prepared_result_74 = validated_expression_72;
-    }
+    };
     prepared_result_74
 }
-
 // array reverse multidimensional
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11749,8 +11594,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,6,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 6, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -11830,10 +11675,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_64 = array_validity_result(expression_validity_1, validated_expression_64);
         };
         prepared_result_66 = validated_expression_64;
-    }
+    };
     prepared_result_66
 }
-
 // array sort 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -11860,8 +11704,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,4,true);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 4, true);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -12000,10 +11844,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_100 = array_validity_result(expression_validity_1, validated_expression_100);
         };
         prepared_result_102 = validated_expression_100;
-    }
+    };
     prepared_result_102
 }
-
 // array sort multidimensional
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12028,8 +11871,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",2,6,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 2, 6, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -12147,10 +11990,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_85 = array_validity_result(expression_validity_1, validated_expression_85);
         };
         prepared_result_87 = validated_expression_85;
-    }
+    };
     prepared_result_87
 }
-
 // array anycompatible int2 int4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12177,8 +12019,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,1,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 1, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -12201,8 +12043,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_53 = finish_prepared_array_text(value_44, value_52);
     let value_54 = array_element_from_array(value_53.clone());
     let value_55 = make_array_storage_plan();
-    let value_56 = append_array_storage(value_55,"",1,1,false);
-    let value_57 = apply_array_storage(value_54,&value_56);
+    let value_56 = append_array_storage(value_55, "", 1, 1, false);
+    let value_57 = apply_array_storage(value_54, &value_56);
     let value_58 = array_element_to_array(value_57);
     let prepared_value_nullness_59 = array_is_null(value_58.clone());
     let prepared_value_state_60 = array_value_validity(prepared_value_nullness_59, false);
@@ -12299,10 +12141,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_96 = array_validity_result(expression_validity_1, validated_expression_96);
         };
         prepared_result_98 = validated_expression_96;
-    }
+    };
     prepared_result_98
 }
-
 // array anycompatible int8 numeric
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12329,8 +12170,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,1,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 1, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -12354,8 +12195,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_54 = finish_prepared_array_text(value_44, value_53);
     let value_55 = array_element_from_array(value_54.clone());
     let value_56 = make_array_storage_plan();
-    let value_57 = append_array_storage(value_56,"",1,1,false);
-    let value_58 = apply_array_storage(value_55,&value_57);
+    let value_57 = append_array_storage(value_56, "", 1, 1, false);
+    let value_58 = apply_array_storage(value_55, &value_57);
     let value_59 = array_element_to_array(value_58);
     let prepared_value_nullness_60 = array_is_null(value_59.clone());
     let prepared_value_state_61 = array_value_validity(prepared_value_nullness_60, false);
@@ -12452,10 +12293,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_97 = array_validity_result(expression_validity_1, validated_expression_97);
         };
         prepared_result_99 = validated_expression_97;
-    }
+    };
     prepared_result_99
 }
-
 // array anycompatible int4 float4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12482,8 +12322,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = finish_prepared_array_text(value_5, value_13);
     let value_15 = array_element_from_array(value_14.clone());
     let value_16 = make_array_storage_plan();
-    let value_17 = append_array_storage(value_16,"",1,1,false);
-    let value_18 = apply_array_storage(value_15,&value_17);
+    let value_17 = append_array_storage(value_16, "", 1, 1, false);
+    let value_18 = apply_array_storage(value_15, &value_17);
     let value_19 = array_element_to_array(value_18);
     let prepared_value_nullness_20 = array_is_null(value_19.clone());
     let prepared_value_state_21 = array_value_validity(prepared_value_nullness_20, false);
@@ -12507,8 +12347,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_54 = finish_prepared_array_text(value_44, value_53);
     let value_55 = array_element_from_array(value_54.clone());
     let value_56 = make_array_storage_plan();
-    let value_57 = append_array_storage(value_56,"",1,1,false);
-    let value_58 = apply_array_storage(value_55,&value_57);
+    let value_57 = append_array_storage(value_56, "", 1, 1, false);
+    let value_58 = apply_array_storage(value_55, &value_57);
     let value_59 = array_element_to_array(value_58);
     let prepared_value_nullness_60 = array_is_null(value_59.clone());
     let prepared_value_state_61 = array_value_validity(prepared_value_nullness_60, false);
@@ -12563,7 +12403,7 @@ pub fn evaluate_check() -> CheckOutcome {
         while array_output_has_element(&value_66, array_index_68) {
             let array_element_69 = array_output_element_at(&value_66, array_index_68);
             let array_scalar_70 = array_element_to_float4(array_element_69);
-            let array_rendered_71 = float4_output_context(array_scalar_70,1,true);
+            let array_rendered_71 = float4_output_context(array_scalar_70, 1, true);
             let array_converted_72 = array_element_from_text(array_rendered_71);
             array_builder_67 = append_array_conversion(array_builder_67, array_converted_72, true);
             array_index_68 = array_text_next_index(array_index_68);
@@ -12605,10 +12445,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_97 = array_validity_result(expression_validity_1, validated_expression_97);
         };
         prepared_result_99 = validated_expression_97;
-    }
+    };
     prepared_result_99
 }
-
 // array anycompatible float4 float8
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12636,8 +12475,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_15 = finish_prepared_array_text(value_5, value_14);
     let value_16 = array_element_from_array(value_15.clone());
     let value_17 = make_array_storage_plan();
-    let value_18 = append_array_storage(value_17,"",1,1,false);
-    let value_19 = apply_array_storage(value_16,&value_18);
+    let value_18 = append_array_storage(value_17, "", 1, 1, false);
+    let value_19 = apply_array_storage(value_16, &value_18);
     let value_20 = array_element_to_array(value_19);
     let prepared_value_nullness_21 = array_is_null(value_20.clone());
     let prepared_value_state_22 = array_value_validity(prepared_value_nullness_21, false);
@@ -12661,8 +12500,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_55 = finish_prepared_array_text(value_45, value_54);
     let value_56 = array_element_from_array(value_55.clone());
     let value_57 = make_array_storage_plan();
-    let value_58 = append_array_storage(value_57,"",1,1,false);
-    let value_59 = apply_array_storage(value_56,&value_58);
+    let value_58 = append_array_storage(value_57, "", 1, 1, false);
+    let value_59 = apply_array_storage(value_56, &value_58);
     let value_60 = array_element_to_array(value_59);
     let prepared_value_nullness_61 = array_is_null(value_60.clone());
     let prepared_value_state_62 = array_value_validity(prepared_value_nullness_61, false);
@@ -12717,7 +12556,7 @@ pub fn evaluate_check() -> CheckOutcome {
         while array_output_has_element(&value_67, array_index_69) {
             let array_element_70 = array_output_element_at(&value_67, array_index_69);
             let array_scalar_71 = array_element_to_float8(array_element_70);
-            let array_rendered_72 = float8_output_context(array_scalar_71,1,true);
+            let array_rendered_72 = float8_output_context(array_scalar_71, 1, true);
             let array_converted_73 = array_element_from_text(array_rendered_72);
             array_builder_68 = append_array_conversion(array_builder_68, array_converted_73, true);
             array_index_69 = array_text_next_index(array_index_69);
@@ -12759,10 +12598,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_98 = array_validity_result(expression_validity_1, validated_expression_98);
         };
         prepared_result_100 = validated_expression_98;
-    }
+    };
     prepared_result_100
 }
-
 // array anycompatible text varchar
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12790,8 +12628,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_15 = finish_prepared_array_text(value_5, value_14);
     let value_16 = array_element_from_array(value_15.clone());
     let value_17 = make_array_storage_plan();
-    let value_18 = append_array_storage(value_17,"",1,1,false);
-    let value_19 = apply_array_storage(value_16,&value_18);
+    let value_18 = append_array_storage(value_17, "", 1, 1, false);
+    let value_19 = apply_array_storage(value_16, &value_18);
     let value_20 = array_element_to_array(value_19);
     let prepared_value_nullness_21 = array_is_null(value_20.clone());
     let prepared_value_state_22 = array_value_validity(prepared_value_nullness_21, false);
@@ -12815,8 +12653,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_36 = finish_prepared_array_text(value_26, value_35);
     let value_37 = array_element_from_array(value_36.clone());
     let value_38 = make_array_storage_plan();
-    let value_39 = append_array_storage(value_38,"",1,1,false);
-    let value_40 = apply_array_storage(value_37,&value_39);
+    let value_39 = append_array_storage(value_38, "", 1, 1, false);
+    let value_40 = apply_array_storage(value_37, &value_39);
     let value_41 = array_element_to_array(value_40);
     let prepared_value_nullness_42 = array_is_null(value_41.clone());
     let prepared_value_state_43 = array_value_validity(prepared_value_nullness_42, false);
@@ -12903,10 +12741,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_92 = array_validity_result(expression_validity_1, validated_expression_92);
         };
         prepared_result_94 = validated_expression_92;
-    }
+    };
     prepared_result_94
 }
-
 // array anycompatible varchar bpchar
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -12934,8 +12771,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_15 = finish_prepared_array_text(value_5, value_14);
     let value_16 = array_element_from_array(value_15.clone());
     let value_17 = make_array_storage_plan();
-    let value_18 = append_array_storage(value_17,"",1,1,false);
-    let value_19 = apply_array_storage(value_16,&value_18);
+    let value_18 = append_array_storage(value_17, "", 1, 1, false);
+    let value_19 = apply_array_storage(value_16, &value_18);
     let value_20 = array_element_to_array(value_19);
     let prepared_value_nullness_21 = array_is_null(value_20.clone());
     let prepared_value_state_22 = array_value_validity(prepared_value_nullness_21, false);
@@ -12959,8 +12796,8 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_36 = finish_prepared_array_text(value_26, value_35);
     let value_37 = array_element_from_array(value_36.clone());
     let value_38 = make_array_storage_plan();
-    let value_39 = append_array_storage(value_38,"",1,1,false);
-    let value_40 = apply_array_storage(value_37,&value_39);
+    let value_39 = append_array_storage(value_38, "", 1, 1, false);
+    let value_40 = apply_array_storage(value_37, &value_39);
     let value_41 = array_element_to_array(value_40);
     let prepared_value_nullness_42 = array_is_null(value_41.clone());
     let prepared_value_state_43 = array_value_validity(prepared_value_nullness_42, false);
@@ -13075,10 +12912,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_111 = array_validity_result(expression_validity_1, validated_expression_111);
         };
         prepared_result_113 = validated_expression_111;
-    }
+    };
     prepared_result_113
 }
-
 // json input 11
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13141,10 +12977,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_33 = array_validity_result(expression_validity_1, validated_expression_33);
         };
         prepared_result_35 = validated_expression_33;
-    }
+    };
     prepared_result_35
 }
-
 // jsonb input 11
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13207,10 +13042,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_33 = array_validity_result(expression_validity_1, validated_expression_33);
         };
         prepared_result_35 = validated_expression_33;
-    }
+    };
     prepared_result_35
 }
-
 // json typeof object
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13279,10 +13113,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_36 = array_validity_result(expression_validity_1, validated_expression_36);
         };
         prepared_result_38 = validated_expression_36;
-    }
+    };
     prepared_result_38
 }
-
 // jsonb typeof number
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13351,10 +13184,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_36 = array_validity_result(expression_validity_1, validated_expression_36);
         };
         prepared_result_38 = validated_expression_36;
-    }
+    };
     prepared_result_38
 }
-
 // json array length
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13430,10 +13262,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_41 = array_validity_result(expression_validity_1, validated_expression_41);
         };
         prepared_result_43 = validated_expression_41;
-    }
+    };
     prepared_result_43
 }
-
 // json object field 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13516,10 +13347,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // jsonb object field text 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut jsonb_literal_6: JsonbValue = jsonb_unknown();
@@ -13564,10 +13394,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_23 = array_validity_result(expression_validity_1, validated_expression_23);
         };
         prepared_result_25 = validated_expression_23;
-    }
+    };
     prepared_result_25
 }
-
 // json array element 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13650,10 +13479,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // jsonb array element on scalar
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13736,10 +13564,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // json path 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13844,10 +13671,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_65 = array_validity_result(expression_validity_1, validated_expression_65);
         };
         prepared_result_67 = validated_expression_65;
-    }
+    };
     prepared_result_67
 }
-
 // jsonb path text 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut jsonb_literal_6: JsonbValue = jsonb_unknown();
@@ -13902,10 +13728,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_32 = array_validity_result(expression_validity_1, validated_expression_32);
         };
         prepared_result_34 = validated_expression_32;
-    }
+    };
     prepared_result_34
 }
-
 // jsonb operator < 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -13997,10 +13822,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_51 = array_validity_result(expression_validity_1, validated_expression_51);
         };
         prepared_result_53 = validated_expression_51;
-    }
+    };
     prepared_result_53
 }
-
 // jsonb cmp 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14086,10 +13910,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }
-
 // jsonb contains 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14181,10 +14004,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_51 = array_validity_result(expression_validity_1, validated_expression_51);
         };
         prepared_result_53 = validated_expression_51;
-    }
+    };
     prepared_result_53
 }
-
 // jsonb exists 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14273,10 +14095,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // jsonb exists all 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14381,10 +14202,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_63 = array_validity_result(expression_validity_1, validated_expression_63);
         };
         prepared_result_65 = validated_expression_63;
-    }
+    };
     prepared_result_65
 }
-
 // json from text 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14448,10 +14268,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_34 = array_validity_result(expression_validity_1, validated_expression_34);
         };
         prepared_result_36 = validated_expression_34;
-    }
+    };
     prepared_result_36
 }
-
 // jsonb to json 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14518,10 +14337,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_36 = array_validity_result(expression_validity_1, validated_expression_36);
         };
         prepared_result_38 = validated_expression_36;
-    }
+    };
     prepared_result_38
 }
-
 // json null test
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14591,10 +14409,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // json case
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14683,10 +14500,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // jsonb coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14712,7 +14528,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_14 = check_from_bool(value_13);
     if case_guard_takes(value_14) {
         coalesce_result_12 = jsonb_literal_11.clone();
-    }
+    };
     let prepared_value_nullness_15 = jsonb_is_null(coalesce_result_12.clone());
     let prepared_value_state_16 = array_value_validity(prepared_value_nullness_15, true);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_16);
@@ -14762,10 +14578,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_41 = array_validity_result(expression_validity_1, validated_expression_41);
         };
         prepared_result_43 = validated_expression_41;
-    }
+    };
     prepared_result_43
 }
-
 // jsonb concat 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14851,10 +14666,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }
-
 // jsonb delete key
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -14937,10 +14751,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // jsonb set replace
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15050,10 +14863,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_67 = array_validity_result(expression_validity_1, validated_expression_67);
         };
         prepared_result_69 = validated_expression_67;
-    }
+    };
     prepared_result_69
 }
-
 // jsonb insert before
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15163,10 +14975,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_67 = array_validity_result(expression_validity_1, validated_expression_67);
         };
         prepared_result_69 = validated_expression_67;
-    }
+    };
     prepared_result_69
 }
-
 // jsonb set_lax delete
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15259,10 +15070,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_57 = array_validity_result(expression_validity_1, validated_expression_57);
         };
         prepared_result_59 = validated_expression_57;
-    }
+    };
     prepared_result_59
 }
-
 // json strip nulls
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15345,10 +15155,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // jsonb pretty object
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15417,10 +15226,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_36 = array_validity_result(expression_validity_1, validated_expression_36);
         };
         prepared_result_38 = validated_expression_36;
-    }
+    };
     prepared_result_38
 }
-
 // jsonb to int4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15496,10 +15304,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_41 = array_validity_result(expression_validity_1, validated_expression_41);
         };
         prepared_result_43 = validated_expression_41;
-    }
+    };
     prepared_result_43
 }
-
 // json object pairs
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15600,10 +15407,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_63 = array_validity_result(expression_validity_1, validated_expression_63);
         };
         prepared_result_65 = validated_expression_63;
-    }
+    };
     prepared_result_65
 }
-
 // to json array
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15720,10 +15526,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_72 = array_validity_result(expression_validity_1, validated_expression_72);
         };
         prepared_result_74 = validated_expression_72;
-    }
+    };
     prepared_result_74
 }
-
 // json build array values
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -15847,10 +15652,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_76 = array_validity_result(expression_validity_1, validated_expression_76);
         };
         prepared_result_78 = validated_expression_76;
-    }
+    };
     prepared_result_78
 }
-
 // json build object values
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -15925,7 +15729,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_49
 }
-
 // bytea order operator:["pg_catalog","="](pg_catalog.bytea,pg_catalog.bytea) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16019,10 +15822,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_53 = array_validity_result(expression_validity_1, validated_expression_53);
         };
         prepared_result_55 = validated_expression_53;
-    }
+    };
     prepared_result_55
 }
-
 // bytea order function:["pg_catalog","byteacmp"](pg_catalog.bytea,pg_catalog.bytea) 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16110,10 +15912,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // bytea order operator:["pg_catalog","||"](pg_catalog.bytea,pg_catalog.bytea) 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16155,7 +15956,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_24 = bytea_is_null(strict_call_23.clone());
     let prepared_value_state_25 = array_value_validity(prepared_value_nullness_24, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_25);
-    let value_26 = bytea_output_context(strict_call_23.clone(),1,true);
+    let value_26 = bytea_output_context(strict_call_23.clone(), 1, true);
     let prepared_value_nullness_27 = text_is_null(value_26.clone());
     let prepared_value_state_28 = array_value_validity(prepared_value_nullness_27, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_28);
@@ -16201,10 +16002,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // bytea length function:["pg_catalog","length"](pg_catalog.bytea) 7
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16281,10 +16081,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // bytea length function:["pg_catalog","bit_length"](pg_catalog.bytea) 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16352,10 +16151,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // bytea length function:["pg_catalog","bit_count"](pg_catalog.bytea) 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16432,10 +16230,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // bytea slice substring 2/4/2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16480,7 +16277,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_26 = bytea_is_null(strict_call_25.clone());
     let prepared_value_state_27 = array_value_validity(prepared_value_nullness_26, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_27);
-    let value_28 = bytea_output_context(strict_call_25.clone(),1,true);
+    let value_28 = bytea_output_context(strict_call_25.clone(), 1, true);
     let prepared_value_nullness_29 = text_is_null(value_28.clone());
     let prepared_value_state_30 = array_value_validity(prepared_value_nullness_29, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_30);
@@ -16526,10 +16323,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // bytea position 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16617,10 +16413,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // bytea overlay 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16676,7 +16471,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_34 = bytea_is_null(strict_call_33.clone());
     let prepared_value_state_35 = array_value_validity(prepared_value_nullness_34, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_35);
-    let value_36 = bytea_output_context(strict_call_33.clone(),1,true);
+    let value_36 = bytea_output_context(strict_call_33.clone(), 1, true);
     let prepared_value_nullness_37 = text_is_null(value_36.clone());
     let prepared_value_state_38 = array_value_validity(prepared_value_nullness_37, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_38);
@@ -16722,10 +16517,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // bytea trim btrim 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16767,7 +16561,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_24 = bytea_is_null(strict_call_23.clone());
     let prepared_value_state_25 = array_value_validity(prepared_value_nullness_24, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_25);
-    let value_26 = bytea_output_context(strict_call_23.clone(),1,true);
+    let value_26 = bytea_output_context(strict_call_23.clone(), 1, true);
     let prepared_value_nullness_27 = text_is_null(value_26.clone());
     let prepared_value_state_28 = array_value_validity(prepared_value_nullness_27, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_28);
@@ -16813,10 +16607,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // bytea reverse 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16847,7 +16640,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_16 = bytea_is_null(strict_call_15.clone());
     let prepared_value_state_17 = array_value_validity(prepared_value_nullness_16, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_17);
-    let value_18 = bytea_output_context(strict_call_15.clone(),1,true);
+    let value_18 = bytea_output_context(strict_call_15.clone(), 1, true);
     let prepared_value_nullness_19 = text_is_null(value_18.clone());
     let prepared_value_state_20 = array_value_validity(prepared_value_nullness_19, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_20);
@@ -16893,10 +16686,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // bytea get byte 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -16980,10 +16772,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // bytea get bit 4
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17067,10 +16858,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // bytea set byte 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17115,7 +16905,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_26 = bytea_is_null(strict_call_25.clone());
     let prepared_value_state_27 = array_value_validity(prepared_value_nullness_26, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_27);
-    let value_28 = bytea_output_context(strict_call_25.clone(),1,true);
+    let value_28 = bytea_output_context(strict_call_25.clone(), 1, true);
     let prepared_value_nullness_29 = text_is_null(value_28.clone());
     let prepared_value_state_30 = array_value_validity(prepared_value_nullness_29, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_30);
@@ -17161,10 +16951,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // bytea set bit 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17209,7 +16998,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_26 = bytea_is_null(strict_call_25.clone());
     let prepared_value_state_27 = array_value_validity(prepared_value_nullness_26, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_27);
-    let value_28 = bytea_output_context(strict_call_25.clone(),1,true);
+    let value_28 = bytea_output_context(strict_call_25.clone(), 1, true);
     let prepared_value_nullness_29 = text_is_null(value_28.clone());
     let prepared_value_state_30 = array_value_validity(prepared_value_nullness_29, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_30);
@@ -17255,10 +17044,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // bytea from pg_catalog.int2 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17285,7 +17073,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_13 = bytea_is_null(strict_call_12.clone());
     let prepared_value_state_14 = array_value_validity(prepared_value_nullness_13, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_14);
-    let value_15 = bytea_output_context(strict_call_12.clone(),1,true);
+    let value_15 = bytea_output_context(strict_call_12.clone(), 1, true);
     let prepared_value_nullness_16 = text_is_null(value_15.clone());
     let prepared_value_state_17 = array_value_validity(prepared_value_nullness_16, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_17);
@@ -17331,10 +17119,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // bytea to int8 18
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17411,10 +17198,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // bytea encode 10
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17491,10 +17277,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // bytea decode 5
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17528,7 +17313,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let prepared_value_nullness_18 = bytea_is_null(strict_call_17.clone());
     let prepared_value_state_19 = array_value_validity(prepared_value_nullness_18, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_19);
-    let value_20 = bytea_output_context(strict_call_17.clone(),1,true);
+    let value_20 = bytea_output_context(strict_call_17.clone(), 1, true);
     let prepared_value_nullness_21 = text_is_null(value_20.clone());
     let prepared_value_state_22 = array_value_validity(prepared_value_nullness_21, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_22);
@@ -17574,10 +17359,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // bit compare operator:["pg_catalog","<"](pg_catalog."bit",pg_catalog."bit") 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17671,10 +17455,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_53 = array_validity_result(expression_validity_1, validated_expression_53);
         };
         prepared_result_55 = validated_expression_53;
-    }
+    };
     prepared_result_55
 }
-
 // bit logic operator:["pg_catalog","&"](pg_catalog."bit",pg_catalog."bit") 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17759,10 +17542,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }
-
 // bit shift operator:["pg_catalog","<<"](pg_catalog."bit",pg_catalog.int4) 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17843,10 +17625,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_45 = array_validity_result(expression_validity_1, validated_expression_45);
         };
         prepared_result_47 = validated_expression_45;
-    }
+    };
     prepared_result_47
 }
-
 // bit from int8 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -17923,10 +17704,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // varbit typmod 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18017,17 +17797,16 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // date input 1
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
     let value_2 = make_text_value("2020-01-02");
     let value_3 = date_from_text(value_2);
-    let value_4 = date_output_context(value_3,1);
+    let value_4 = date_output_context(value_3, 1);
     let array_value_nullness_5 = text_is_null(value_4.clone());
     let array_value_validity_6 = array_value_validity(array_value_nullness_5, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_6);
@@ -18064,7 +17843,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_25
 }
-
 // date operator < 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18152,10 +17930,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // date function eq
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18243,10 +18020,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // date cmp 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18328,10 +18104,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_46 = array_validity_result(expression_validity_1, validated_expression_46);
         };
         prepared_result_48 = validated_expression_46;
-    }
+    };
     prepared_result_48
 }
-
 // date finite infinity
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18411,10 +18186,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // make date
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -18438,7 +18212,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let value_13 = sql__pg_catalog__make_date__z9pv(value_2, value_3, value_4);
         strict_call_14 = value_13;
     };
-    let value_15 = date_output_context(strict_call_14,1);
+    let value_15 = date_output_context(strict_call_14, 1);
     let array_value_nullness_16 = text_is_null(value_15.clone());
     let array_value_validity_17 = array_value_validity(array_value_nullness_16, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_17);
@@ -18475,7 +18249,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_36
 }
-
 // date null test
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18545,10 +18318,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_37 = array_validity_result(expression_validity_1, validated_expression_37);
         };
         prepared_result_39 = validated_expression_37;
-    }
+    };
     prepared_result_39
 }
-
 // date case
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -18567,7 +18339,7 @@ pub fn evaluate_check() -> CheckOutcome {
         let value_8 = date_from_text(value_7);
         case_result_2 = value_8;
     };
-    let value_9 = date_output_context(case_result_2,1);
+    let value_9 = date_output_context(case_result_2, 1);
     let array_value_nullness_10 = text_is_null(value_9.clone());
     let array_value_validity_11 = array_value_validity(array_value_nullness_10, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_11);
@@ -18604,7 +18376,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_30
 }
-
 // date coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -18617,8 +18388,8 @@ pub fn evaluate_check() -> CheckOutcome {
         let value_3 = make_text_value("2020-01-02");
         let value_4 = date_from_text(value_3);
         coalesce_result_5 = value_4;
-    }
-    let value_8 = date_output_context(coalesce_result_5,1);
+    };
+    let value_8 = date_output_context(coalesce_result_5, 1);
     let array_value_nullness_9 = text_is_null(value_8.clone());
     let array_value_validity_10 = array_value_validity(array_value_nullness_9, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_10);
@@ -18655,7 +18426,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_29
 }
-
 // time input 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18718,10 +18488,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_33 = array_validity_result(expression_validity_1, validated_expression_33);
         };
         prepared_result_35 = validated_expression_33;
-    }
+    };
     prepared_result_35
 }
-
 // time operator < 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18813,10 +18582,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_51 = array_validity_result(expression_validity_1, validated_expression_51);
         };
         prepared_result_53 = validated_expression_51;
-    }
+    };
     prepared_result_53
 }
-
 // time cmp 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18902,10 +18670,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }
-
 // make time
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -18996,17 +18763,16 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // timestamp input 2
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
     let value_2 = make_text_value("2020-01-02 03:04:05");
     let value_3 = timestamp_from_text(value_2);
-    let value_4 = timestamp_output_context(value_3,1);
+    let value_4 = timestamp_output_context(value_3, 1);
     let array_value_nullness_5 = text_is_null(value_4.clone());
     let array_value_validity_6 = array_value_validity(array_value_nullness_5, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_6);
@@ -19043,7 +18809,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_25
 }
-
 // timestamp operator < 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19131,10 +18896,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_49 = array_validity_result(expression_validity_1, validated_expression_49);
         };
         prepared_result_51 = validated_expression_49;
-    }
+    };
     prepared_result_51
 }
-
 // timestamp finite
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19214,10 +18978,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // make timestamp
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19316,7 +19079,7 @@ pub fn evaluate_check() -> CheckOutcome {
             };
             prepared_call_59 = strict_call_58;
         };
-        let value_60 = timestamp_output_context(prepared_call_59,1);
+        let value_60 = timestamp_output_context(prepared_call_59, 1);
         let array_value_nullness_61 = text_is_null(value_60.clone());
         let array_value_validity_62 = array_value_validity(array_value_nullness_61, true);
         expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_62);
@@ -19352,10 +19115,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_81 = array_validity_result(expression_validity_1, validated_expression_81);
         };
         prepared_result_83 = validated_expression_81;
-    }
+    };
     prepared_result_83
 }
-
 // timestamp coalesce
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -19368,8 +19130,8 @@ pub fn evaluate_check() -> CheckOutcome {
         let value_3 = make_text_value("2020-01-02 03:04:05");
         let value_4 = timestamp_from_text(value_3);
         coalesce_result_5 = value_4;
-    }
-    let value_8 = timestamp_output_context(coalesce_result_5,1);
+    };
+    let value_8 = timestamp_output_context(coalesce_result_5, 1);
     let array_value_nullness_9 = text_is_null(value_8.clone());
     let array_value_validity_10 = array_value_validity(array_value_nullness_9, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_10);
@@ -19406,13 +19168,12 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_29
 }
-
 // interval input 6
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
-    let value_2 = make_interval_value(14,3,14706000000i64);
-    let value_3 = interval_output_context(value_2,1);
+    let value_2 = make_interval_value(14, 3, 14706000000i64);
+    let value_3 = interval_output_context(value_2, 1);
     let array_value_nullness_4 = text_is_null(value_3.clone());
     let array_value_validity_5 = array_value_validity(array_value_nullness_4, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_5);
@@ -19449,7 +19210,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_24
 }
-
 // interval operator = 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19459,11 +19219,11 @@ pub fn evaluate_check() -> CheckOutcome {
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_48);
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
-    let value_4 = make_interval_value(12,0,0i64);
+    let value_4 = make_interval_value(12, 0, 0i64);
     let prepared_value_nullness_5 = interval_is_null(value_4);
     let prepared_value_state_6 = array_value_validity(prepared_value_nullness_5, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_6);
-    let value_7 = make_interval_value(0,360,0i64);
+    let value_7 = make_interval_value(0, 360, 0i64);
     let prepared_value_nullness_8 = interval_is_null(value_7);
     let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
@@ -19535,10 +19295,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_47 = array_validity_result(expression_validity_1, validated_expression_47);
         };
         prepared_result_49 = validated_expression_47;
-    }
+    };
     prepared_result_49
 }
-
 // interval cmp 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19548,11 +19307,11 @@ pub fn evaluate_check() -> CheckOutcome {
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_45);
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
-    let value_4 = make_interval_value(12,0,0i64);
+    let value_4 = make_interval_value(12, 0, 0i64);
     let prepared_value_nullness_5 = interval_is_null(value_4);
     let prepared_value_state_6 = array_value_validity(prepared_value_nullness_5, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_6);
-    let value_7 = make_interval_value(0,360,0i64);
+    let value_7 = make_interval_value(0, 360, 0i64);
     let prepared_value_nullness_8 = interval_is_null(value_7);
     let prepared_value_state_9 = array_value_validity(prepared_value_nullness_8, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_9);
@@ -19618,10 +19377,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // interval finite infinity
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19631,7 +19389,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_43);
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
-    let value_4 = make_interval_value(2147483647,2147483647,9223372036854775807i64);
+    let value_4 = make_interval_value(2147483647, 2147483647, 9223372036854775807i64);
     let prepared_value_nullness_5 = interval_is_null(value_4);
     let prepared_value_state_6 = array_value_validity(prepared_value_nullness_5, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_6);
@@ -19700,10 +19458,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // make interval
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -19814,7 +19571,7 @@ pub fn evaluate_check() -> CheckOutcome {
             };
             prepared_call_67 = strict_call_66;
         };
-        let value_68 = interval_output_context(prepared_call_67,1);
+        let value_68 = interval_output_context(prepared_call_67, 1);
         let array_value_nullness_69 = text_is_null(value_68.clone());
         let array_value_validity_70 = array_value_validity(array_value_nullness_69, true);
         expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_70);
@@ -19850,10 +19607,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_89 = array_validity_result(expression_validity_1, validated_expression_89);
         };
         prepared_result_91 = validated_expression_89;
-    }
+    };
     prepared_result_91
 }
-
 // interval case
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -19864,13 +19620,13 @@ pub fn evaluate_check() -> CheckOutcome {
     if case_guard_stops(case_guard_4) {
         case_result_2 = interval_from_case_guard(case_guard_4);
     } else if case_guard_takes(case_guard_4) {
-        let value_5 = make_interval_value(12,0,0i64);
+        let value_5 = make_interval_value(12, 0, 0i64);
         case_result_2 = value_5;
     } else {
-        let value_6 = make_interval_value(1,0,0i64);
+        let value_6 = make_interval_value(1, 0, 0i64);
         case_result_2 = value_6;
     };
-    let value_7 = interval_output_context(case_result_2,1);
+    let value_7 = interval_output_context(case_result_2, 1);
     let array_value_nullness_8 = text_is_null(value_7.clone());
     let array_value_validity_9 = array_value_validity(array_value_nullness_8, true);
     expression_validity_1 = array_validity_finish(expression_validity_1, array_value_validity_9);
@@ -19907,7 +19663,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_28
 }
-
 // polymorphic array int2 input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -19977,7 +19732,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array int2 ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20133,10 +19887,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array int2 subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20233,10 +19986,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // polymorphic array int8 input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -20306,7 +20058,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array int8 ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20462,10 +20213,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array int8 subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20562,10 +20312,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // polymorphic array float4 input
 pub fn evaluate_check() -> CheckOutcome {
     let mut prepared_operand_10: Float4Value = float4_unknown();
@@ -20614,7 +20363,7 @@ pub fn evaluate_check() -> CheckOutcome {
         while array_output_has_element(&value_28, array_index_30) {
             let array_element_31 = array_output_element_at(&value_28, array_index_30);
             let array_scalar_32 = array_element_to_float4(array_element_31);
-            let array_rendered_33 = float4_output_context(array_scalar_32,1,true);
+            let array_rendered_33 = float4_output_context(array_scalar_32, 1, true);
             let array_converted_34 = array_element_from_text(array_rendered_33);
             array_builder_29 = append_array_conversion(array_builder_29, array_converted_34, true);
             array_index_30 = array_text_next_index(array_index_30);
@@ -20656,10 +20405,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_59 = array_validity_result(expression_validity_1, validated_expression_59);
         };
         prepared_result_61 = validated_expression_59;
-    }
+    };
     prepared_result_61
 }
-
 // polymorphic array float4 ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20831,10 +20579,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_111 = array_validity_result(expression_validity_1, validated_expression_111);
         };
         prepared_result_113 = validated_expression_111;
-    }
+    };
     prepared_result_113
 }
-
 // polymorphic array float4 subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -20936,10 +20683,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_64 = array_validity_result(expression_validity_1, validated_expression_64);
         };
         prepared_result_66 = validated_expression_64;
-    }
+    };
     prepared_result_66
 }
-
 // polymorphic array float8 input
 pub fn evaluate_check() -> CheckOutcome {
     let mut prepared_operand_10: Float8Value = float8_unknown();
@@ -20988,7 +20734,7 @@ pub fn evaluate_check() -> CheckOutcome {
         while array_output_has_element(&value_28, array_index_30) {
             let array_element_31 = array_output_element_at(&value_28, array_index_30);
             let array_scalar_32 = array_element_to_float8(array_element_31);
-            let array_rendered_33 = float8_output_context(array_scalar_32,1,true);
+            let array_rendered_33 = float8_output_context(array_scalar_32, 1, true);
             let array_converted_34 = array_element_from_text(array_rendered_33);
             array_builder_29 = append_array_conversion(array_builder_29, array_converted_34, true);
             array_index_30 = array_text_next_index(array_index_30);
@@ -21030,10 +20776,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_59 = array_validity_result(expression_validity_1, validated_expression_59);
         };
         prepared_result_61 = validated_expression_59;
-    }
+    };
     prepared_result_61
 }
-
 // polymorphic array float8 ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21205,10 +20950,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_111 = array_validity_result(expression_validity_1, validated_expression_111);
         };
         prepared_result_113 = validated_expression_111;
-    }
+    };
     prepared_result_113
 }
-
 // polymorphic array float8 subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21310,10 +21054,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_64 = array_validity_result(expression_validity_1, validated_expression_64);
         };
         prepared_result_66 = validated_expression_64;
-    }
+    };
     prepared_result_66
 }
-
 // polymorphic array numeric input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -21383,7 +21126,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array numeric ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21539,10 +21281,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array numeric subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21639,10 +21380,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // polymorphic array boolean input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -21712,7 +21452,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array boolean ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21868,10 +21607,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array boolean subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -21974,10 +21712,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_63 = array_validity_result(expression_validity_1, validated_expression_63);
         };
         prepared_result_65 = validated_expression_63;
-    }
+    };
     prepared_result_65
 }
-
 // polymorphic array text input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -22047,7 +21784,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array text ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22203,10 +21939,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array text subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22296,10 +22031,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_55 = array_validity_result(expression_validity_1, validated_expression_55);
         };
         prepared_result_57 = validated_expression_55;
-    }
+    };
     prepared_result_57
 }
-
 // polymorphic array varchar input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -22369,7 +22103,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array varchar ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22525,10 +22258,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array varchar subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22621,10 +22353,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_57 = array_validity_result(expression_validity_1, validated_expression_57);
         };
         prepared_result_59 = validated_expression_57;
-    }
+    };
     prepared_result_59
 }
-
 // polymorphic array bpchar input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -22694,7 +22425,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array bpchar ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22850,10 +22580,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array bpchar subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -22977,10 +22706,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_77 = array_validity_result(expression_validity_1, validated_expression_77);
         };
         prepared_result_79 = validated_expression_77;
-    }
+    };
     prepared_result_79
 }
-
 // polymorphic array uuid input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -23052,7 +22780,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_49
 }
-
 // polymorphic array uuid ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23212,10 +22939,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_103 = array_validity_result(expression_validity_1, validated_expression_103);
         };
         prepared_result_105 = validated_expression_103;
-    }
+    };
     prepared_result_105
 }
-
 // polymorphic array uuid subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23311,10 +23037,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // polymorphic array enum input
 pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
@@ -23384,7 +23109,6 @@ pub fn evaluate_check() -> CheckOutcome {
     };
     validated_expression_47
 }
-
 // polymorphic array enum ordering
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23540,10 +23264,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_99 = array_validity_result(expression_validity_1, validated_expression_99);
         };
         prepared_result_101 = validated_expression_99;
-    }
+    };
     prepared_result_101
 }
-
 // polymorphic array enum subscript
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23640,10 +23363,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_60 = array_validity_result(expression_validity_1, validated_expression_60);
         };
         prepared_result_62 = validated_expression_60;
-    }
+    };
     prepared_result_62
 }
-
 // numeric utility scale 1.2300
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23716,10 +23438,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // numeric utility min_scale 1.2300
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23792,10 +23513,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // numeric utility trim_scale 1.2300
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23868,10 +23588,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // numeric width_bucket boundary 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -23977,10 +23696,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_62 = array_validity_result(expression_validity_1, validated_expression_62);
         };
         prepared_result_64 = validated_expression_62;
-    }
+    };
     prepared_result_64
 }
-
 // float width_bucket boundary 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24086,10 +23804,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_63 = array_validity_result(expression_validity_1, validated_expression_63);
         };
         prepared_result_65 = validated_expression_63;
-    }
+    };
     prepared_result_65
 }
-
 // float math exp 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24192,10 +23909,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float math ln 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24298,10 +24014,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float math log10 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24404,10 +24119,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float math power 5/5
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24521,10 +24235,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_66 = array_validity_result(expression_validity_1, validated_expression_66);
         };
         prepared_result_68 = validated_expression_66;
-    }
+    };
     prepared_result_68
 }
-
 // pg_catalog.float4 literal 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24614,10 +24327,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_50 = array_validity_result(expression_validity_1, validated_expression_50);
         };
         prepared_result_52 = validated_expression_50;
-    }
+    };
     prepared_result_52
 }
-
 // pg_catalog.float4/pg_catalog.float8 / 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24731,10 +24443,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_66 = array_validity_result(expression_validity_1, validated_expression_66);
         };
         prepared_result_68 = validated_expression_66;
-    }
+    };
     prepared_result_68
 }
-
 // pg_catalog.float4/pg_catalog.float8 = 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24828,10 +24539,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_53 = array_validity_result(expression_validity_1, validated_expression_53);
         };
         prepared_result_55 = validated_expression_53;
-    }
+    };
     prepared_result_55
 }
-
 // pg_catalog.float8 to pg_catalog.float4 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -24934,10 +24644,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // pg_catalog.float4 to pg_catalog.int8 0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_null_9: Int8Value = int8_unknown();
@@ -24973,10 +24682,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_15 = array_validity_result(expression_validity_1, validated_expression_15);
         };
         prepared_result_17 = validated_expression_15;
-    }
+    };
     prepared_result_17
 }
-
 // pg_catalog.int8 to pg_catalog.float4 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25075,10 +24783,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_55 = array_validity_result(expression_validity_1, validated_expression_55);
         };
         prepared_result_57 = validated_expression_55;
-    }
+    };
     prepared_result_57
 }
-
 // pg_catalog.int8 gcd 12/18
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25158,10 +24865,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // pg_catalog.int8 lcm 12/18
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25241,10 +24947,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // pg_catalog.int2 shift << 1/15
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25324,10 +25029,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // pg_catalog.int8 bitwise # -1/3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25407,10 +25111,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // pg_catalog.int4 integer unary ~ -1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25483,10 +25186,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // float8 utility round 19
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25589,10 +25291,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float8 utility sqrt 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25695,10 +25396,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float8 utility cbrt 3
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25801,10 +25501,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // float8 utility sign 14
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25907,10 +25606,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_58 = array_validity_result(expression_validity_1, validated_expression_58);
         };
         prepared_result_60 = validated_expression_58;
-    }
+    };
     prepared_result_60
 }
-
 // numeric parsing: parse 1.2300
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -25970,10 +25668,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_31 = array_validity_result(expression_validity_1, validated_expression_31);
         };
         prepared_result_33 = validated_expression_31;
-    }
+    };
     prepared_result_33
 }
-
 // numeric finite arithmetic: add 0.1 / 0.2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26053,10 +25750,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // numeric comparisons: eq NaN / NaN
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26154,10 +25850,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_55 = array_validity_result(expression_validity_1, validated_expression_55);
         };
         prepared_result_57 = validated_expression_55;
-    }
+    };
     prepared_result_57
 }
-
 // numeric rounding: round -1.005 at 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26243,10 +25938,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }
-
 // numeric function gcd 12.00/18.0
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26326,10 +26020,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_44 = array_validity_result(expression_validity_1, validated_expression_44);
         };
         prepared_result_46 = validated_expression_44;
-    }
+    };
     prepared_result_46
 }
-
 // numeric to pg_catalog.int8 2.5
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26402,10 +26095,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_39 = array_validity_result(expression_validity_1, validated_expression_39);
         };
         prepared_result_41 = validated_expression_39;
-    }
+    };
     prepared_result_41
 }
-
 // pg_catalog.float4 to numeric 0.1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26482,10 +26174,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_42 = array_validity_result(expression_validity_1, validated_expression_42);
         };
         prepared_result_44 = validated_expression_42;
-    }
+    };
     prepared_result_44
 }
-
 // numeric to pg_catalog.float4 7.038531e-26
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26584,10 +26275,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_55 = array_validity_result(expression_validity_1, validated_expression_55);
         };
         prepared_result_57 = validated_expression_55;
-    }
+    };
     prepared_result_57
 }
-
 // numeric typmod 3/2 9.995
 pub fn evaluate_check() -> CheckOutcome {
     let mut numeric_literal_8: NumericValue = numeric_unknown();
@@ -26635,10 +26325,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_25 = array_validity_result(expression_validity_1, validated_expression_25);
         };
         prepared_result_27 = validated_expression_25;
-    }
+    };
     prepared_result_27
 }
-
 // numeric math sqrt 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26717,10 +26406,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // numeric math power 2 / 10
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26760,7 +26448,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_18 = or_finish(strict_call_null_18, strict_argument_state_23);
     let mut strict_call_25: NumericValue = numeric_null();
     if case_guard_takes(strict_call_null_18) == false {
-        let value_24 = sql__pg_catalog__power__jfdf(numeric_literal_10.clone(), numeric_literal_17.clone());
+        let value_24 = sql__pg_catalog__power__jfdf(numeric_literal_10.clone(), numeric_literal_17.clone(), true);
         strict_call_25 = value_24.clone();
     };
     let prepared_value_nullness_26 = numeric_is_null(strict_call_25.clone());
@@ -26812,10 +26500,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_52 = array_validity_result(expression_validity_1, validated_expression_52);
         };
         prepared_result_54 = validated_expression_52;
-    }
+    };
     prepared_result_54
 }
-
 // numeric math exp 1
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26894,10 +26581,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // numeric math ln 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26924,7 +26610,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_11 = or_finish(strict_call_null_11, strict_argument_state_14);
     let mut strict_call_16: NumericValue = numeric_null();
     if case_guard_takes(strict_call_null_11) == false {
-        let value_15 = sql__pg_catalog__ln__05bs(numeric_literal_10.clone());
+        let value_15 = sql__pg_catalog__ln__05bs(numeric_literal_10.clone(), true);
         strict_call_16 = value_15.clone();
     };
     let prepared_value_nullness_17 = numeric_is_null(strict_call_16.clone());
@@ -26976,10 +26662,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_43 = array_validity_result(expression_validity_1, validated_expression_43);
         };
         prepared_result_45 = validated_expression_43;
-    }
+    };
     prepared_result_45
 }
-
 // numeric math log10 2
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -26999,7 +26684,7 @@ pub fn evaluate_check() -> CheckOutcome {
     numeric_literal_10 = value_7;
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
-    let value_11 = sql__pg_catalog__log10__dgh7(numeric_literal_10.clone());
+    let value_11 = sql__pg_catalog__log10__dgh7(numeric_literal_10.clone(), true);
     let prepared_value_nullness_12 = numeric_is_null(value_11.clone());
     let prepared_value_state_13 = array_value_validity(prepared_value_nullness_12, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_13);
@@ -27049,10 +26734,9 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_38 = array_validity_result(expression_validity_1, validated_expression_38);
         };
         prepared_result_40 = validated_expression_38;
-    }
+    };
     prepared_result_40
 }
-
 // numeric math log 2 / 1.00000000000000000001
 pub fn evaluate_check() -> CheckOutcome {
     let mut constant_operand_null_2: CheckOutcome = check_unknown();
@@ -27086,7 +26770,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_14 = or_finish(strict_call_null_14, strict_argument_state_19);
     let mut strict_call_21: NumericValue = numeric_null();
     if case_guard_takes(strict_call_null_14) == false {
-        let value_20 = sql__pg_catalog__log__94cu(value_4.clone(), numeric_literal_13.clone());
+        let value_20 = sql__pg_catalog__log__94cu(value_4.clone(), numeric_literal_13.clone(), true);
         strict_call_21 = value_20.clone();
     };
     let prepared_value_nullness_22 = numeric_is_null(strict_call_21.clone());
@@ -27138,6 +26822,6 @@ pub fn evaluate_check() -> CheckOutcome {
             validated_expression_48 = array_validity_result(expression_validity_1, validated_expression_48);
         };
         prepared_result_50 = validated_expression_48;
-    }
+    };
     prepared_result_50
 }

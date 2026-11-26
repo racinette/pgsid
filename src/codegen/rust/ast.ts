@@ -1,3 +1,5 @@
+import { rustStringLiteral } from '../shared/rust-literals.js'
+
 // Generated Rust is built as a syntax tree and printed here, so that no generated declaration is
 // assembled from text. The printer writes one statement per line with four-space indentation, the
 // layout rustfmt gives code of this shape.
@@ -106,6 +108,7 @@ export type RustStatement =
   | { kind: 'expression'; value: RustExpression; semicolon?: boolean }
   | { kind: 'item'; item: RustItem }
   | { kind: 'for'; pattern: RustPattern; iterable: RustExpression; body: RustStatement[] }
+  | { kind: 'while'; condition: RustExpression; body: RustStatement[] }
 
 export type RustAttribute = { path: string; arguments?: string[] }
 export type RustVisibility = 'pub' | 'pub(crate)' | 'pub(super)' | undefined
@@ -264,6 +267,24 @@ export const rust = {
     semicolon: false,
   }),
   binding: (name: string): RustPattern => ({ kind: 'ident', name }),
+  assign: (target: RustExpression, value: RustExpression): RustStatement => ({
+    kind: 'expression',
+    value: { kind: 'binary', operator: '=', left: target, right: value },
+  }),
+  // An if statement, closed by a semicolon so that it never yields a value.
+  if: (
+    condition: RustExpression,
+    then: RustStatement[],
+    otherwise?: RustStatement[] | RustExpression,
+  ): RustStatement => ({
+    kind: 'expression',
+    value: { kind: 'if', condition, then, ...(otherwise ? { else: otherwise } : {}) },
+  }),
+  while: (condition: RustExpression, body: RustStatement[]): RustStatement => ({
+    kind: 'while',
+    condition,
+    body,
+  }),
   derive: (...names: string[]): RustAttribute => ({ path: 'derive', arguments: names }),
 }
 
@@ -390,21 +411,6 @@ function printPattern(pattern: RustPattern): string {
 
 const indentation = (depth: number): string => '    '.repeat(depth)
 
-function stringLiteral(value: string): string {
-  let text = '"'
-  for (const char of value) {
-    const code = char.codePointAt(0)!
-    if (char === '"') text += '\\"'
-    else if (char === '\\') text += '\\\\'
-    else if (char === '\n') text += '\\n'
-    else if (char === '\r') text += '\\r'
-    else if (char === '\t') text += '\\t'
-    else if (code < 0x20 || code === 0x7f) text += `\\u{${code.toString(16)}}`
-    else text += char
-  }
-  return `${text}"`
-}
-
 function printBlock(statements: RustStatement[], depth: number): string {
   if (!statements.length) return '{}'
   return `{\n${statements.map((statement) => printStatement(statement, depth + 1)).join('\n')}\n${indentation(depth)}}`
@@ -415,7 +421,7 @@ function printExpression(expression: RustExpression, depth: number): string {
     case 'path':
       return `${pathText(expression.path)}${expression.generics?.length ? `::<${expression.generics.map(printRustType).join(', ')}>` : ''}`
     case 'string':
-      return stringLiteral(expression.value)
+      return rustStringLiteral(expression.value)
     case 'number':
       return expression.value
     case 'bool':
@@ -507,6 +513,8 @@ function printStatement(statement: RustStatement, depth: number): string {
       return printItem(statement.item, depth)
     case 'for':
       return `${pad}for ${printPattern(statement.pattern)} in ${printExpression(statement.iterable, depth)} ${printBlock(statement.body, depth)}`
+    case 'while':
+      return `${pad}while ${printExpression(statement.condition, depth)} ${printBlock(statement.body, depth)}`
   }
 }
 

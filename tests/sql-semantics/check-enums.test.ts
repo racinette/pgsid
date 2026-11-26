@@ -9,7 +9,10 @@ import { promisify } from 'node:util'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { lowerTableCheck, lowerDomainCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRust,
+  printCheckRustItems,
+} from '../../src/codegen/shared/check-rust-source.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
@@ -370,7 +373,7 @@ describe('catalog enum CHECKs', () => {
     if (prepared.kind !== 'supported') throw new Error(prepared.reason)
     const native = join(directory, 'native')
     await mkdir(native)
-    await assertEvaluatorDialect(prepared.evaluator.source)
+    await assertEvaluatorDialect(printCheckRustItems(prepared.evaluator.items))
     writeCheckRustSources(join(native, 'engine.rs'), prepared.source)
     await run('rustc', [
       '--edition=2021',

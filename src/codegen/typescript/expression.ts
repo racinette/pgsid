@@ -10,7 +10,7 @@ import {
 import { checkRustValueEntryName } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
-import type { CheckRustParts } from './sql/catalog-checks.js'
+import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   typescriptArrayDimensions,
   typescriptCodec,

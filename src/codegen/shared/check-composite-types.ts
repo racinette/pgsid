@@ -1,5 +1,5 @@
 import { arrayElementBaseType } from '../../sql-semantics/expressions.js'
-import { rustStringLiteral } from './rust-literals.js'
+import { bool, int, invoke, str, type Value } from './check-rust-block.js'
 import {
   compositeProfile,
   compositePhysicalType,
@@ -167,31 +167,60 @@ export function compositeNodes(
   return append(p.identity) === 0 ? nodes : null
 }
 
+// Builds the evaluator's plan of a composite type through `bind`, which binds each call to a
+// fresh name and returns the name.
 export function compositePlanExpression(
   type: string,
   context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
-  bind: (call: string) => string,
+  bind: (value: Value) => string,
 ): string | null {
   const nodes = compositeNodes(type, context)
   if (!nodes) return null
-  let plan = bind('empty_composite_type_plan()')
+  let plan = bind(invoke('empty_composite_type_plan'))
   for (const node of nodes) {
-    let bounds = bind('empty_range_bound_context()')
+    let bounds = bind(invoke('empty_range_bound_context'))
     for (const n of node.boundProfile)
       bounds = bind(
-        `append_range_bound_profile_with_canonical(${bounds},${rustStringLiteral(n.typeName)},${n.kind},${n.comparison},${n.canonical},${n.missingComparison},${rustStringLiteral(n.elementType)},${n.child},${rustStringLiteral(n.enumLabels)},${n.enumCount})`,
+        invoke(
+          'append_range_bound_profile_with_canonical',
+          bounds,
+          str(n.typeName),
+          int(n.kind),
+          int(n.comparison),
+          int(n.canonical),
+          bool(n.missingComparison),
+          str(n.elementType),
+          int(n.child),
+          str(n.enumLabels),
+          int(n.enumCount),
+        ),
       )
     for (const [index, n] of node.boundProfile.entries())
       for (const field of n.fields ?? [])
         bounds = bind(
-          `append_range_bound_field(${bounds},${index},${field.child},${rustStringLiteral(field.typeName)},${field.comparisonAvailable})`,
+          invoke(
+            'append_range_bound_field',
+            bounds,
+            int(index),
+            int(field.child),
+            str(field.typeName),
+            bool(field.comparisonAvailable),
+          ),
         )
     plan = bind(
-      `append_composite_type_node(${plan},${rustStringLiteral(node.typeName)},${node.kind},${rustStringLiteral(node.elementType)},${node.child},${bounds})`,
+      invoke(
+        'append_composite_type_node',
+        plan,
+        str(node.typeName),
+        int(node.kind),
+        str(node.elementType),
+        int(node.child),
+        bounds,
+      ),
     )
   }
   for (const [index, node] of nodes.entries())
     for (const child of node.fields)
-      plan = bind(`append_composite_type_field(${plan},${index},${child})`)
+      plan = bind(invoke('append_composite_type_field', plan, int(index), int(child)))
   return plan
 }

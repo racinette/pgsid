@@ -9,6 +9,7 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import {
   prepareCheckRustGroup,
   assembleCheckRust,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import {
@@ -342,7 +343,7 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
         )
         names.push(constraint)
       }
-    const evaluatorSource = evaluators.map((item) => item.source).join('\n')
+    const evaluatorSource = printCheckRustItems(evaluators.flatMap((item) => item.items))
     const source = assembleCheckRust({
       source: evaluatorSource,
       callables: [...new Set(evaluators.flatMap((item) => item.callables))],

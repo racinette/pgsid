@@ -3,7 +3,10 @@ import type { EvalExpression } from '../../src/sql-semantics/eval-expressions.js
 import type { SqlExpression } from '../../src/sql-semantics/expressions.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
-import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRust,
+  printCheckRustItems,
+} from '../../src/codegen/shared/check-rust-source.js'
 import { scalarSpecs } from '../fixtures/sql-semantics/operations/scalar-specs.js'
 import { numericSpecs } from '../fixtures/sql-semantics/operations/numeric-specs.js'
 import { integerOperationCases } from '../fixtures/sql-semantics/operations/integer-operations.js'
@@ -39,7 +42,9 @@ describe('typed partial SQL expressions in the CHECK evaluator', () => {
       const prepared = prepareCheckRust(nullTest(node))
       expect(prepared.kind).toBe('supported')
       if (prepared.kind === 'supported')
-        expect(prepared.evaluator.source).not.toMatch(/sql__pg_catalog__(namein|charin)_/u)
+        expect(printCheckRustItems(prepared.evaluator.items)).not.toMatch(
+          /sql__pg_catalog__(namein|charin)_/u,
+        )
     }
   })
   it('shares lexical CASE operands through nested scalar and Boolean emission without external inputs', () => {

@@ -71,7 +71,7 @@ import type { EvalBoolExpression } from '../../../sql-semantics/check-expression
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkUnknownMessage } from '../../shared/check-diagnostics.js'
-import { prepareCheckRustGroup } from '../../shared/check-rust-source.js'
+import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import {
   transpileCheckRustTypescriptFiles,
@@ -353,7 +353,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     }
     return typeMod
   }
-  const rustGroup = prepareCheckRustGroup(
+  const { group: rustGroup, parts: rustGroupParts } = prepareCheckRustGroupParts(
     groups.flatMap((group) =>
       group.checks.map(({ plan, source }) => ({
         expression: portableCheckAtoms(
@@ -1541,15 +1541,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     rustGroup.source && !options.deferRust
       ? transpileCheckRustTypescriptFiles(rustGroup.source)
       : null
-  const rustParts: CheckRustParts | null =
-    rustGroup.source && rustGroup.evaluatorSource
-      ? {
-          evaluatorSource: rustGroup.evaluatorSource,
-          sharedDeclarations: rustGroup.sharedDeclarations ?? [],
-          callables: rustGroup.callables ?? [],
-          requiresRegex: rustGroup.requiresRegex,
-        }
-      : null
+  const rustParts: CheckRustParts | null = rustGroupParts
   return {
     checks: printFile([
       ...(rustGroup.source
@@ -1697,14 +1689,6 @@ export function renderTypescriptSchemaCheckArtifacts(
     rustFiles,
     ...(options.deferRust ? { rustParts } : {}),
   }
-}
-
-/** A check group's evaluator source, to be translated together with other groups'. */
-export interface CheckRustParts {
-  evaluatorSource: string
-  sharedDeclarations: readonly { name: string; source: string }[]
-  callables: readonly string[]
-  requiresRegex: boolean
 }
 
 // An adapter can call shared helpers, so every function a kept adapter names is kept with it.

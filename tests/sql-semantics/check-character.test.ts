@@ -11,6 +11,7 @@ import { lowerTableCheck, lowerDomainCheck } from '../../src/sql-semantics/catal
 import {
   prepareCheckRust,
   prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
@@ -340,10 +341,12 @@ describe('Rust CHECK character comparisons', () => {
     const operation = call.call
     if (operation.kind !== 'operator') throw new Error('Expected operator')
     expect(
-      emitCheckRustEvaluator({
-        ...expression,
-        expression: { ...call, call: { ...operation, collation: 'deterministic' } },
-      }).source,
+      printCheckRustItems(
+        emitCheckRustEvaluator({
+          ...expression,
+          expression: { ...call, call: { ...operation, collation: 'deterministic' } },
+        }).items,
+      ),
     ).not.toMatch(/sql__pg_catalog__bpcharlt__/u)
     const cast = {
       kind: 'call' as const,

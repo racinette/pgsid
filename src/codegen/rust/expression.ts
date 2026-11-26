@@ -13,6 +13,7 @@ import {
 } from '../shared/check-rust-evaluator.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import {
+  printItem,
   printRustFile,
   rust,
   type RustExpression,
@@ -486,8 +487,10 @@ export function renderRustExpressionModule(
     dependencies: ['checkruntime', 'pg_catalog'],
     items: splitRustItems(
       [
-        group.parts.evaluatorSource,
-        ...group.parts.sharedDeclarations.map((item) => item.source),
+        ...group.parts.evaluatorItems.map((item) => printItem(item)),
+        ...group.parts.sharedDeclarations.flatMap((declaration) =>
+          declaration.items.map((item) => printItem(item)),
+        ),
       ].join('\n'),
     ),
   }

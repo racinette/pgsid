@@ -14,6 +14,7 @@ import { lowerTableCheck, catalogCheckGroups } from '../../src/sql-semantics/cat
 import {
   prepareCheckRust,
   prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -194,13 +195,15 @@ describe('CHECK text collation', () => {
     if (call.call.kind === 'cast') throw new Error('Expected operator')
     const operation = call.call
     expect(
-      emitCheckRustEvaluator({
-        ...expression,
-        expression: {
-          ...call,
-          call: { ...operation, collation: 'deterministic' },
-        },
-      }).source,
+      printCheckRustItems(
+        emitCheckRustEvaluator({
+          ...expression,
+          expression: {
+            ...call,
+            call: { ...operation, collation: 'deterministic' },
+          },
+        }).items,
+      ),
     ).not.toMatch(/sql__pg_catalog__text_lt__/u)
   })
 

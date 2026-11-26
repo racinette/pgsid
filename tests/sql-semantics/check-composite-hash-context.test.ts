@@ -9,6 +9,7 @@ import {
   assembleCheckRust,
   prepareCheckRust,
   type prepareCheckRustGroup,
+  printCheckRustItems,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
@@ -94,7 +95,7 @@ CREATE OPERATOR CLASS custom_hash DEFAULT FOR TYPE custom USING hash AS OPERATOR
           inputs: prepared.evaluator.inputs,
         })
       }
-    const evaluatorSource = evaluators.map((e) => e.source).join('\n'),
+    const evaluatorSource = printCheckRustItems(evaluators.flatMap((e) => e.items)),
       group = {
         checks,
         evaluatorSource,
