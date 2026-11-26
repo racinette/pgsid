@@ -14,16 +14,12 @@ import {
 } from '../sql-semantics/expression-simplification.js'
 import { arrayLikeElementType, domainElementDefinition } from '../sql-semantics/expressions.js'
 import { builtinTypeIO } from '../postgres/builtins/inventory.js'
-import {
-  evaluateBound,
-  evaluatorErrorMessage,
-  type EvaluatedResult,
-} from './expression-evaluation.js'
+import { evaluateBound, evaluatorError, type EvaluatedResult } from './expression-evaluation.js'
 
 // Constants the planner's simplification computes, computed by the CHECK evaluator: each node the
 // pass would execute becomes one closed bound expression, and the evaluator's answer for it is
-// the engine's. A value the evaluator does not tell for certain, because it depends on the
-// database or is not computed, is not computed here either.
+// the engine's. A value the evaluator does not tell for certain is not computed here either, for
+// the evaluator's reason: the value depends on the database, or computing it is not supported.
 export type EvaluatorEngine = {
   // Answers each node when it is asked, running the evaluator for one not answered before.
   readonly engine: ConstantEngine
@@ -36,21 +32,26 @@ export type EvaluatorEngine = {
 
 type Question = { readonly expression: EvalExpression; readonly type: string }
 
-const notComputed: EngineAnswer = { kind: 'not-computed' }
+const unsupported: EngineAnswer = { kind: 'not-computed', reason: 'unsupported' }
+const databaseDependent: EngineAnswer = { kind: 'not-computed', reason: 'database' }
 
-// States of a value, or of a part of one, that leave it short of a certain value.
-const unresolved = new Set(['Unknown', 'Unimplemented', 'NonNull', 'Error'])
-
-function certain(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return true
-  if (Array.isArray(value)) return value.every(certain)
-  const kind = (value as { kind?: unknown }).kind
-  if (typeof kind === 'string' && unresolved.has(kind)) return false
-  return Object.values(value).every(certain)
+// The states of a value, or of a part of one, that leave it short of a certain value, as the
+// runtime ranks them: a part not implemented outranks one the database decides, and a value
+// known only to be present is one the database decides.
+const unresolved: Readonly<Record<string, number>> = {
+  Unknown: 1,
+  NonNull: 1,
+  Unimplemented: 2,
+  Error: 2,
 }
 
-// The runtime packs a SQLSTATE's five characters as one base-36 number.
-const sqlstate = (state: number): string => state.toString(36).toUpperCase().padStart(5, '0')
+function shortfall(value: unknown): number {
+  if (!value || typeof value !== 'object') return 0
+  const parts = Array.isArray(value) ? value : Object.values(value)
+  const kind = (value as { kind?: unknown }).kind
+  const own = typeof kind === 'string' ? (unresolved[kind] ?? 0) : 0
+  return parts.reduce((worst: number, part) => Math.max(worst, shortfall(part)), own)
+}
 
 // The output functions of text and varchar give the string the value stores.
 const storedTextOutputs = new Set(
@@ -82,21 +83,19 @@ function literal(type: string, value: unknown): EvalExpression | null {
 }
 
 function engineAnswer(question: Question, result: EvaluatedResult | undefined): EngineAnswer {
-  if (result === undefined) return notComputed
+  if (result === undefined) return unsupported
   if (result.kind === 'Error') {
-    const state = (result.value as { state?: unknown } | undefined)?.state
-    if (typeof state !== 'number') return notComputed
-    return {
-      kind: 'raises',
-      error: { sqlstate: sqlstate(state), message: evaluatorErrorMessage(state) },
-    }
+    const error = evaluatorError(result.value)
+    return error === null ? unsupported : { kind: 'raises', error }
   }
   if (result.kind === 'Null')
     return {
       kind: 'value',
       value: { isNull: true, truth: null, expression: question.expression },
     }
-  if (result.kind !== 'Value' || !certain(result.value)) return notComputed
+  const missing = result.kind === 'Value' ? shortfall(result.value) : shortfall(result)
+  if (result.kind !== 'Value' && missing === 0) return unsupported
+  if (missing > 0) return missing === 1 ? databaseDependent : unsupported
   const value: ComputedValue = {
     isNull: false,
     truth: typeof result.value === 'boolean' ? result.value : null,
@@ -356,7 +355,10 @@ export function createEvaluatorEngine(): EvaluatorEngine {
         break
       }
       case 'array-coerce': {
-        const bound = origin(node, 'array-coerce')
+        const bound =
+          origin(node, 'array-coerce') ??
+          origin(node, 'array-io-coerce') ??
+          origin(node, 'array-domain-coerce')
         const value = operand(node.operand)
         if (bound !== null && value !== null) expression = { ...bound, operand: value }
         break
@@ -392,7 +394,7 @@ export function createEvaluatorEngine(): EvaluatorEngine {
 
   const engine: ConstantEngine = (node) => {
     const asked = question(node)
-    if (asked === null) return notComputed
+    if (asked === null) return unsupported
     const key = keyOf(asked)
     if (!answers.has(key)) learn(new Map([[key, asked]]))
     return answers.get(key)!
@@ -410,7 +412,7 @@ export function createEvaluatorEngine(): EvaluatorEngine {
         const missing = new Map<string, Question>()
         const recording: ConstantEngine = (node) => {
           const asked = question(node)
-          if (asked === null) return notComputed
+          if (asked === null) return unsupported
           const key = keyOf(asked)
           const known = answers.get(key)
           if (known !== undefined) return known

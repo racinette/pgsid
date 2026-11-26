@@ -339,12 +339,19 @@ export function namesReachBuiltins(
 
 type Candidate = { node: Node; expression: EvalBoolExpression; type: string }
 
-// The message the evaluator's runtime gives the error condition a SQLSTATE code names.
-export function evaluatorErrorMessage(state: number): string {
+// The error a generated function returns for the runtime's error value: its SQLSTATE, which the
+// runtime packs as one base-36 number, and the message the runtime gives that value. Null for a
+// value that is no runtime error.
+export function evaluatorError(error: unknown): { code: string; message: string } | null {
+  const state = (error as { state?: unknown } | null | undefined)?.state
+  if (typeof state !== 'number') return null
   const checkRuntime = loadRuntimeModule(
     fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')),
-  ) as { sqlErrorMessage(error: { state: number }): { message: string } }
-  return checkRuntime.sqlErrorMessage({ state }).message
+  ) as { sqlErrorMessage(error: unknown): { message: string } }
+  return {
+    code: state.toString(36).toUpperCase().padStart(5, '0'),
+    message: checkRuntime.sqlErrorMessage(error).message,
+  }
 }
 
 // What the evaluator's entry for one closed expression returns: its state, and the value in the

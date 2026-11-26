@@ -757,6 +757,8 @@ type Bound = {
   enumDomain?: number
   nominalDomain?: string
   unknownField?: true
+  // Parse nodes above a literal not yet given a type, which its value carries once it has one.
+  pendingOmitted?: readonly OmittedNode[]
 }
 
 function storedCollation(value: unknown): BoundCollation | null | undefined {
@@ -937,17 +939,24 @@ const withOmitted = (bound: Bound, node: OmittedNode): Bound =>
     : bound
 
 // A column's type modifier and collation, recorded on its input where the catalog gives the
-// modifier. A column of a domain type is left without: its Var has the domain's type, and the
-// input has the base type.
+// modifier. A column of a domain type also records the domain: its Var has the domain's type, and
+// the input has the base type.
 const columnFacts = (
   column: CheckColumn,
   type: ScalarType,
   domain: DomainInfo | undefined,
   collation: BoundCollation | undefined,
-): { facts?: ModifierFacts } => {
-  if (!parseFacts || column.typeMod === undefined || domain) return {}
+): { facts?: ModifierFacts; nominalType?: string } => {
+  if (!parseFacts) return {}
+  const nominal =
+    domain && !type.startsWith('domain:')
+      ? {
+          nominalType: domainElementType(domain, type as Exclude<ScalarType, `domain:${string}`>),
+        }
+      : {}
+  if (column.typeMod === undefined) return nominal
   const fact = collationFact(type, collation)
-  return fact ? { facts: { typmod: column.typeMod ?? -1, collation: fact } } : {}
+  return fact ? { facts: { typmod: column.typeMod ?? -1, collation: fact }, ...nominal } : nominal
 }
 
 // A function or operator call as written has no type modifier, and the collation of its collatable
@@ -995,6 +1004,7 @@ const nodeTypmod = (value: EvalExpression): number | null => {
       const parsed = value.parsed
       if (parsed?.form === 'none') return parsedTypmod(value.operands[0]!)
       if (parsed?.form === 'unknown') return null
+      if (parsed?.form === 'coerce-via-io') return -1
       if (parsed) return parsed.typmod
       if (value.call.kind === 'operator') return -1
       if (value.call.signature === null) return null
@@ -1222,7 +1232,22 @@ const literalValue = (literal: Literal, type: ScalarType): SqlExpression | null 
   }
   return null
 }
+// The value of a bound operand as the type, with the parse nodes recorded above a literal that had
+// none: a COLLATE the parser rejects on a type without collations is not told.
 const materialize = (
+  bound: Bound,
+  type: ScalarType,
+  definition = bound.enum,
+): EvalExpression | null => {
+  const value = materializeValue(bound, type, definition)
+  const pending = bound.pendingOmitted
+  if (!value || !pending?.length) return value
+  const above = pending.map((node): OmittedNode =>
+    node.form === 'collate' && typeCollatable(type) !== true ? { form: 'unknown' } : node,
+  )
+  return { ...value, omitted: [...(value.omitted ?? []), ...above] }
+}
+const materializeValue = (
   bound: Bound,
   type: ScalarType,
   definition = bound.enum,
@@ -3028,12 +3053,19 @@ export function bindCatalogCheck(
     // A value of a domain has the domain's type in the parser's tree, which a cast to the base
     // type relabels; the bound tree gives it the base type.
     const domainValue = operand.nominalDomain !== undefined
-    if (value === operand.value)
+    if (value === operand.value) {
+      // A cast of a domain's value to the base type is a RelabelType with no modifier, which
+      // the base type's own lack of one leaves alone.
+      const collation = collationFact(result.type, result.collation)
       return domainValue
-        ? withOmitted(result, { form: 'unknown' })
+        ? withOmitted(
+            result,
+            collation ? { form: 'relabel', typmod: -1, collation } : { form: 'unknown' },
+          )
         : modifierStep
           ? { ...result, value: unmodifiedStep(operand, value) }
           : result
+    }
     if (
       value.kind !== 'call' ||
       value.call.kind !== 'cast' ||
@@ -3054,12 +3086,15 @@ export function bindCatalogCheck(
     }
     const stepped = modifierStep ? unmodifiedStep(operand, operand.value) : operand.value
     const step = stepped.omitted?.at(-1)
+    const domainCollation = domainValue ? collationFact(result.type, result.collation) : null
     return {
       ...result,
       value: {
         ...value,
         parsed: domainValue
-          ? { form: 'unknown' }
+          ? domainCollation
+            ? { form: 'relabel', typmod: -1, collation: domainCollation }
+            : { form: 'unknown' }
           : stepped === operand.value
             ? { form: 'none' }
             : step?.form === 'relabel'
@@ -8262,8 +8297,8 @@ export function bindCatalogCheck(
         }
         if (!value) return unbound()
         // The parser casts a non-string operand to varchar or bpchar in one step, which the bound
-        // tree takes through text; whether that step is a CoerceViaIO or a RelabelType is not
-        // recorded.
+        // tree takes through text: through input and output where the catalog has no cast
+        // between the two builtin types, otherwise by the cast it has, which is not recorded.
         if (
           parseFacts &&
           operand !== written &&
@@ -8271,8 +8306,15 @@ export function bindCatalogCheck(
           value.call.kind === 'cast' &&
           value.call.signature === null &&
           value.operands[0] === operand.value
-        )
-          value = { ...value, parsed: { form: 'unknown' } }
+        ) {
+          const writtenType = boundType(written)
+          const throughIo =
+            writtenType !== null &&
+            written.nominalDomain === undefined &&
+            writtenType.startsWith('pg_catalog.') &&
+            (builtinCast(writtenType, type)?.method ?? 'i') === 'i'
+          value = { ...value, parsed: { form: throughIo ? 'coerce-via-io' : 'unknown' } }
+        }
         const collation = operand.collation ?? defaultCollation
         if (width === null) return castFacts({ type, value, collation }, operand, modifierStep)
         const conversion = builtinCast(type, type)
@@ -9240,6 +9282,12 @@ export function bindCatalogCheck(
           : typeCollatable(inner.type) === false
             ? { form: 'unknown' }
             : { form: 'collate', collation: fact }
+      if (omitted && !inner.value && inner.literal)
+        return {
+          ...inner,
+          pendingOmitted: [...(inner.pendingOmitted ?? []), omitted],
+          collation,
+        }
       return { ...(omitted ? withOmitted(inner, omitted) : inner), collation }
     }
     const operator = fields(wrapper['A_Expr'])

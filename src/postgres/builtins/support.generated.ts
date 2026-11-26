@@ -929,6 +929,8 @@ export const PG18_SUPPORT = {
     args: ['pg_catalog.internal'],
     result: 'pg_catalog.internal',
     strict: true,
+    plannerSupport:
+      'function:["pg_catalog","array_subscript_handler_support"](pg_catalog.internal)',
     volatility: 'i',
     returnsSet: false,
     cost: 1,

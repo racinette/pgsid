@@ -15,15 +15,27 @@ import {
 } from './node-string.js'
 import {
   constantKnown,
+  simplifiedNodes,
   type IrNode,
   type Simplified,
 } from '../../../src/sql-semantics/expression-simplification.js'
+import type { CollationFact } from '../../../src/sql-semantics/eval-expressions.js'
+
+// A node's type modifier and collation OID; null where a side does not state it, which is
+// counted and never compared. On the simplifier's side a collation it states but whose OID the
+// catalog does not give is 'unresolved'.
+export type ShapeFacts = {
+  readonly typmod: number | null
+  readonly collation: number | null | 'unresolved'
+}
 
 // Expression trees reduced to what both sides can state: node kinds, the operators and functions
-// they call by catalog identity, result types where the bound tree has them, constants with their
-// nullness and, for booleans, integers and text, their values, and columns by name. Type
-// modifiers and collations are left out.
-export type Shape =
+// they call by catalog identity, result types where the bound tree has them, each node's type
+// modifier and collation, constants with their nullness and, for booleans, integers and text,
+// their values, and columns by name.
+export type Shape = ShapeNode & { readonly facts?: ShapeFacts }
+
+type ShapeNode =
   | {
       readonly k: 'const'
       readonly type: string | null
@@ -33,6 +45,8 @@ export type Shape =
       // PostgreSQL's, the Const itself.
       readonly computed?: IrNode
       readonly node?: PgNode
+      // On PostgreSQL's side, the type the Const's bytes have: a domain's base type.
+      readonly storage?: string
     }
   // A constant whose value is not computed: any constant of the type matches it.
   | { readonly k: 'pending'; readonly type: string | null }
@@ -104,8 +118,26 @@ function literalValue(node: Simplified & { kind: 'constant' }): string | null {
 
 const booleanTests = { true: 0, false: 2, unknown: 4 } as const
 
-export function simplifiedShape(node: Simplified): Shape {
-  const all = (nodes: readonly Simplified[]): Shape[] => nodes.map(simplifiedShape)
+// The OID of a collation the simplified tree states, from what `readCollations` read; undefined
+// for one it did not read.
+export type CollationOids = (fact: CollationFact) => number | undefined
+
+export function simplifiedShape(node: Simplified, collations: CollationOids): Shape {
+  const shape = shapeNode(node, collations)
+  if (node.kind === 'unknown') return shape
+  const collation = node.facts.collation
+  return {
+    ...shape,
+    facts: {
+      typmod: node.facts.typmod,
+      collation: collation === null ? null : (collations(collation) ?? 'unresolved'),
+    },
+  }
+}
+
+function shapeNode(node: Simplified, collations: CollationOids): ShapeNode {
+  const shape = (child: Simplified): Shape => simplifiedShape(child, collations)
+  const all = (nodes: readonly Simplified[]): Shape[] => nodes.map(shape)
   switch (node.kind) {
     case 'constant': {
       if (node.value.kind === 'not-computed') return { k: 'pending', type: node.type }
@@ -142,11 +174,11 @@ export function simplifiedShape(node: Simplified): Shape {
     case 'case':
       return {
         k: 'case',
-        arg: node.arg === null ? null : simplifiedShape(node.arg),
+        arg: node.arg === null ? null : shape(node.arg),
         whens: node.branches.map(
-          (branch) => [simplifiedShape(branch.condition), simplifiedShape(branch.result)] as const,
+          (branch) => [shape(branch.condition), shape(branch.result)] as const,
         ),
-        otherwise: simplifiedShape(node.otherwise),
+        otherwise: shape(node.otherwise),
       }
     case 'coalesce':
     case 'array':
@@ -160,23 +192,23 @@ export function simplifiedShape(node: Simplified): Shape {
         k: 'null-test',
         isNull: !node.negated,
         row: node.row,
-        arg: simplifiedShape(node.operand),
+        arg: shape(node.operand),
       }
     case 'boolean-test':
       return {
         k: 'boolean-test',
         test: booleanTests[node.test] + (node.negated ? 1 : 0),
-        arg: simplifiedShape(node.operand),
+        arg: shape(node.operand),
       }
     case 'relabel':
     case 'coerce-io':
     case 'coerce-domain':
-      return { k: node.kind, type: node.type, arg: simplifiedShape(node.operand) }
+      return { k: node.kind, type: node.type, arg: shape(node.operand) }
     case 'array-coerce':
       return {
         k: 'array-coerce',
-        arg: simplifiedShape(node.operand),
-        element: simplifiedShape(node.element),
+        arg: shape(node.operand),
+        element: shape(node.element),
       }
     case 'row-compare':
       return { k: 'row-compare', left: all(node.left), right: all(node.right) }
@@ -184,13 +216,61 @@ export function simplifiedShape(node: Simplified): Shape {
       return {
         k: 'subscript',
         args: [...node.upper, ...node.lower, node.operand].map((child) =>
-          child === null ? ({ k: 'other', name: 'none' } as const) : simplifiedShape(child),
+          child === null ? ({ k: 'other', name: 'none' } as const) : shape(child),
         ),
       }
     case 'field':
-      return { k: 'field', index: node.index + 1, arg: simplifiedShape(node.operand) }
+      return { k: 'field', index: node.index + 1, arg: shape(node.operand) }
     case 'sublink':
       return { k: 'sublink' }
+  }
+}
+
+// Every collation a simplified tree states.
+export function statedCollations(tree: Simplified): CollationFact[] {
+  return [...simplifiedNodes(tree)].flatMap((node) =>
+    node.facts.collation === null ? [] : [node.facts.collation],
+  )
+}
+
+// The OIDs of the collations the trees state, read from the catalog: a name as the binder writes
+// it, schema first where it has one, and a column's own collation in the given table.
+export async function readCollations(
+  pg: PGlite,
+  facts: readonly CollationFact[],
+  table: string | null,
+): Promise<CollationOids> {
+  const named = new Map<string, number>()
+  const columns = new Map<string, number>()
+  for (const fact of facts) {
+    if (fact.form === 'named') {
+      const key = JSON.stringify(fact.names)
+      if (named.has(key)) continue
+      const { rows } = await pg.query<{ oid: number | null }>(
+        `SELECT to_regcollation($1)::oid::int AS oid`,
+        [fact.names.map((name) => `"${name.replaceAll('"', '""')}"`).join('.')],
+      )
+      if (rows[0]?.oid != null) named.set(key, rows[0].oid)
+    } else if (fact.form === 'column' && table !== null && !columns.has(fact.column)) {
+      const { rows } = await pg.query<{ oid: number }>(
+        `SELECT attcollation::int AS oid FROM pg_attribute
+         WHERE attrelid = to_regclass($1) AND attname = $2`,
+        [table, fact.column],
+      )
+      if (rows[0]) columns.set(fact.column, rows[0].oid)
+    }
+  }
+  return (fact) => {
+    switch (fact.form) {
+      case 'none':
+        return 0
+      case 'oid':
+        return fact.oid
+      case 'named':
+        return named.get(JSON.stringify(fact.names))
+      case 'column':
+        return columns.get(fact.column)
+    }
   }
 }
 
@@ -243,6 +323,8 @@ type Catalog = {
   readonly operators: ReadonlyMap<number, string>
   readonly functions: ReadonlyMap<number, string>
   readonly types: ReadonlyMap<number, string>
+  // Each type's storage: a domain's base type, an array of domains' the array of that base.
+  readonly storage: ReadonlyMap<number, string>
 }
 
 const typeIdentity = (column: string): string =>
@@ -281,6 +363,7 @@ export async function readCatalog(pg: PGlite, values: readonly PgValue[]): Promi
   const operators = new Map<number, string>()
   const functions = new Map<number, string>()
   const types = new Map<number, string>()
+  const storage = new Map<number, string>()
   if (oids.operators.size > 0) {
     const rows = await pg.query<{
       oid: number
@@ -318,16 +401,32 @@ export async function readCatalog(pg: PGlite, values: readonly PgValue[]): Promi
       )
   }
   if (oids.types.size > 0) {
-    const rows = await pg.query<{ oid: number; identity: string; element: string | null }>(
+    const base = (column: string) =>
+      `(WITH RECURSIVE chain(oid, base) AS (SELECT ${column}, ${column}
+          UNION ALL SELECT chain.oid, b.typbasetype FROM chain JOIN pg_type b ON b.oid = chain.base
+          WHERE b.typtype = 'd')
+        SELECT ${typeIdentity('chain.base')} FROM chain JOIN pg_type c ON c.oid = chain.base
+        WHERE c.typtype <> 'd')`
+    const rows = await pg.query<{
+      oid: number
+      identity: string
+      element: string | null
+      base: string
+      element_base: string | null
+    }>(
       `SELECT t.oid::int AS oid, ${typeIdentity('t.oid')} AS identity,
-         CASE WHEN t.typcategory = 'A' AND t.typelem <> 0 THEN ${typeIdentity('t.typelem')} END AS element
+         CASE WHEN t.typcategory = 'A' AND t.typelem <> 0 THEN ${typeIdentity('t.typelem')} END AS element,
+         ${base('t.oid')} AS base,
+         CASE WHEN t.typcategory = 'A' AND t.typelem <> 0 THEN ${base('t.typelem')} END AS element_base
        FROM pg_type t WHERE t.oid = ANY($1::oid[])`,
       [[...oids.types]],
     )
-    for (const row of rows.rows)
+    for (const row of rows.rows) {
       types.set(row.oid, row.element === null ? row.identity : `array:${row.element}`)
+      storage.set(row.oid, row.element_base === null ? row.base : `array:${row.element_base}`)
+    }
   }
-  return { operators, functions, types }
+  return { operators, functions, types, storage }
 }
 
 function lookup(map: ReadonlyMap<number, string>, oid: number, what: string): string {
@@ -364,10 +463,8 @@ export function constValue(node: PgNode, type: string): string | null {
   const datum = field(node, 'constvalue')
   if (datum.kind !== 'datum') return null
   if (type === 'pg_catalog.bool') return String((datum.bytes[0]! & 0xff) !== 0)
-  if (
-    ['pg_catalog.int2', 'pg_catalog.int4', 'pg_catalog.int8'].includes(type) &&
-    boolField(node, 'constbyval')
-  )
+  // An integer prints its bytes whether it is passed by value or not.
+  if (['pg_catalog.int2', 'pg_catalog.int4', 'pg_catalog.int8'].includes(type))
     return signedLittleEndian(datum.bytes, intField(node, 'constlen'))
   if (['pg_catalog.text', 'pg_catalog."varchar"', 'pg_catalog.bpchar'].includes(type))
     return varlenaText(datum.bytes)
@@ -413,6 +510,66 @@ const integerWidths: Readonly<Record<string, number>> = {
 
 const runtimeIntegerKinds: Readonly<Record<string, number>> = { Int2: 2, Int4: 4, Int8: 8 }
 
+const rangeIntegerWidths: Readonly<Record<string, number>> = {
+  'pg_catalog.int4range': 4,
+  'pg_catalog.int8range': 8,
+}
+
+type IntegerRange = {
+  empty: boolean
+  lower: string | null
+  upper: string | null
+  lowerInclusive: boolean
+  upperInclusive: boolean
+}
+
+// A range's bounds after its type OID, then its flags byte: empty, lower
+// and upper inclusive, lower and upper infinite.
+function integerRange(bytes: readonly number[], width: number): IntegerRange {
+  const data = varlenaData(bytes)
+  const flags = data.at(-1)!
+  const empty = (flags & 0x01) !== 0
+  const lowerInfinite = (flags & 0x08) !== 0
+  const upperInfinite = (flags & 0x10) !== 0
+  let offset = 4
+  const read = (): string => {
+    offset = 4 + align(offset - 4, width)
+    const value = readSigned(data, offset, width).toString()
+    offset += width
+    return value
+  }
+  const lower = empty || lowerInfinite ? null : read()
+  const upper = empty || upperInfinite ? null : read()
+  return {
+    empty,
+    lower,
+    upper,
+    lowerInclusive: (flags & 0x02) !== 0,
+    upperInclusive: (flags & 0x04) !== 0,
+  }
+}
+
+function runtimeRange(value: {
+  empty: boolean
+  lowerInclusive: boolean
+  upperInclusive: boolean
+  bounds: { kind: string; value?: unknown }[]
+}): IntegerRange {
+  const bound = (index: number): string | null => {
+    const item = value.bounds[index]
+    return item === undefined || runtimeIntegerKinds[item.kind] === undefined
+      ? null
+      : String(item.value)
+  }
+  return {
+    empty: value.empty,
+    lower: value.empty ? null : bound(0),
+    upper: value.empty ? null : bound(1),
+    lowerInclusive: value.lowerInclusive,
+    upperInclusive: value.upperInclusive,
+  }
+}
+
 // The array's dimensions and its elements' integer values, NULL as null.
 function integerArray(
   bytes: readonly number[],
@@ -437,6 +594,36 @@ function integerArray(
     offset = align(offset, width)
     elements.push(readSigned(bytes, offset, width).toString())
     offset += width
+  }
+  return { dimensions, elements }
+}
+
+// A text array's dimensions and elements, NULL as null. An element starts at a four-byte boundary
+// unless its first byte is a one-byte header's, as att_align_pointer reads it.
+function textArray(bytes: readonly number[]): {
+  dimensions: { lower: number; length: number }[]
+  elements: (string | null)[]
+} {
+  if ((bytes[0]! & 1) === 1) throw new Error('an array Const with a short header')
+  const dimensionCount = Number(readSigned(bytes, 4, 4))
+  const dataOffset = Number(readSigned(bytes, 8, 4))
+  const dimensions = Array.from({ length: dimensionCount }, (_, index) => ({
+    length: Number(readSigned(bytes, 16 + 4 * index, 4)),
+    lower: Number(readSigned(bytes, 16 + 4 * (dimensionCount + index), 4)),
+  }))
+  const count = dimensions.reduce((product, dimension) => product * dimension.length, 1)
+  const bitmap = 16 + 8 * dimensionCount
+  let offset = dataOffset === 0 ? align(bitmap, 8) : dataOffset
+  const elements: (string | null)[] = []
+  for (let index = 0; index < count; index++) {
+    if (dataOffset !== 0 && ((bytes[bitmap + (index >> 3)]! >> (index & 7)) & 1) === 0) {
+      elements.push(null)
+      continue
+    }
+    if (bytes[offset] === 0) offset = align(offset, 4)
+    const data = varlenaData(bytes, offset)
+    elements.push(Buffer.from(data).toString('utf8'))
+    offset += (bytes[offset]! & 1) === 1 ? data.length + 1 : data.length + 4
   }
   return { dimensions, elements }
 }
@@ -500,6 +687,19 @@ export function constMatchesRuntime(node: PgNode, type: string, value: unknown):
     ).join('')
     return bits === value
   }
+  if (type === 'array:pg_catalog.text') {
+    const ours = value as {
+      dimensions: { lower: number; length: number }[]
+      elements: unknown[]
+    }
+    return (
+      JSON.stringify(textArray(bytes)) ===
+      JSON.stringify({
+        dimensions: ours.dimensions.map(({ length, lower }) => ({ length, lower })),
+        elements: ours.elements.map(runtimeScalar),
+      })
+    )
+  }
   const width = type.startsWith('array:') ? integerWidths[type.slice('array:'.length)] : undefined
   if (width !== undefined) {
     const ours = value as {
@@ -514,6 +714,16 @@ export function constMatchesRuntime(node: PgNode, type: string, value: unknown):
         elements: ours.elements.map(runtimeScalar),
       })
     )
+  }
+  const rangeWidth = rangeIntegerWidths[type]
+  if (rangeWidth !== undefined) {
+    const ours = value as {
+      empty: boolean
+      lowerInclusive: boolean
+      upperInclusive: boolean
+      bounds: { kind: string; value?: unknown }[]
+    }
+    return JSON.stringify(integerRange(bytes, rangeWidth)) === JSON.stringify(runtimeRange(ours))
   }
   if (type === 'pg_catalog.record') {
     const row = value as { typeName: string; fields: { kind: string; value?: unknown }[] }
@@ -539,6 +749,179 @@ export function pgShape(
   catalog: Catalog,
   columnName: (node: PgNode) => string,
 ): Shape {
+  return { ...pgShapeNode(node, catalog, columnName), facts: pgFacts(node) }
+}
+
+const int4Oid = 23
+const boolOid = 16
+// CoercionForm's COERCE_EXPLICIT_CAST and COERCE_IMPLICIT_CAST.
+const castForms = new Set([1, 2])
+// XmlExprOp's IS_XMLSERIALIZE, and DEFAULT_COLLATION_OID.
+const xmlSerialize = 6
+const defaultCollationOid = 100
+
+// exprType of the node kinds whose type a derived modifier reads; null for any other.
+function pgType(node: PgNode): number | null {
+  const field = (name: string): number => intField(node, name)
+  switch (node.name) {
+    case 'VAR':
+      return field('vartype')
+    case 'CONST':
+      return field('consttype')
+    case 'PARAM':
+      return field('paramtype')
+    case 'FUNCEXPR':
+      return field('funcresulttype')
+    case 'OPEXPR':
+    case 'DISTINCTEXPR':
+    case 'NULLIFEXPR':
+      return field('opresulttype')
+    case 'SCALARARRAYOPEXPR':
+    case 'BOOLEXPR':
+    case 'NULLTEST':
+    case 'BOOLEANTEST':
+    case 'ROWCOMPAREEXPR':
+      return boolOid
+    case 'RELABELTYPE':
+    case 'COERCEVIAIO':
+    case 'ARRAYCOERCEEXPR':
+    case 'COERCETODOMAIN':
+    case 'FIELDSELECT':
+      return field('resulttype')
+    case 'CASEEXPR':
+      return field('casetype')
+    case 'CASETESTEXPR':
+      return field('typeId')
+    case 'ARRAYEXPR':
+      return field('array_typeid')
+    case 'COALESCEEXPR':
+      return field('coalescetype')
+    case 'MINMAXEXPR':
+      return field('minmaxtype')
+    case 'SUBSCRIPTINGREF':
+      return field('refrestype')
+    default:
+      return null
+  }
+}
+
+// exprTypmod of a CASE, COALESCE, GREATEST or LEAST and an array constructor.
+function sharedPgTypmod(type: number, alternatives: readonly PgNode[]): number | null {
+  if (alternatives.length === 0) return -1
+  let typmod: number | null = null
+  for (const [index, alternative] of alternatives.entries()) {
+    const own = pgType(alternative)
+    if (own === null) return null
+    if (own !== type) return -1
+    const modifier = pgFacts(alternative).typmod
+    if (modifier === null) return null
+    if (index === 0) {
+      if (modifier < 0) return -1
+      typmod = modifier
+    } else if (modifier !== typmod) return -1
+  }
+  return typmod
+}
+
+// exprTypmod and exprCollation of a plan's expression node, null where not ported here.
+function pgFacts(node: PgNode): {
+  readonly typmod: number | null
+  readonly collation: number | null
+} {
+  const field = (name: string): number => intField(node, name)
+  switch (node.name) {
+    case 'VAR':
+      return { typmod: field('vartypmod'), collation: field('varcollid') }
+    case 'CONST':
+      return { typmod: field('consttypmod'), collation: field('constcollid') }
+    case 'PARAM':
+      return { typmod: field('paramtypmod'), collation: field('paramcollid') }
+    case 'FUNCEXPR': {
+      const args = listField(node, 'args')
+      const second = args[1]
+      const length =
+        castForms.has(field('funcformat')) &&
+        args.length >= 2 &&
+        args.length <= 3 &&
+        second?.name === 'CONST' &&
+        intField(second, 'consttype') === int4Oid &&
+        !boolField(second, 'constisnull')
+      return {
+        typmod: length ? Number(constValue(second!, 'pg_catalog.int4')) : -1,
+        collation: field('funccollid'),
+      }
+    }
+    case 'OPEXPR':
+    case 'DISTINCTEXPR':
+      return { typmod: -1, collation: field('opcollid') }
+    case 'NULLIFEXPR': {
+      const first = listField(node, 'args')[0]
+      return {
+        typmod: first === undefined ? -1 : pgFacts(first).typmod,
+        collation: field('opcollid'),
+      }
+    }
+    case 'SCALARARRAYOPEXPR':
+    case 'BOOLEXPR':
+    case 'NULLTEST':
+    case 'BOOLEANTEST':
+    case 'ROWEXPR':
+    case 'ROWCOMPAREEXPR':
+      return { typmod: -1, collation: 0 }
+    case 'RELABELTYPE':
+    case 'ARRAYCOERCEEXPR':
+    case 'COERCETODOMAIN':
+    case 'FIELDSELECT':
+      return { typmod: field('resulttypmod'), collation: field('resultcollid') }
+    case 'COERCEVIAIO':
+      return { typmod: -1, collation: field('resultcollid') }
+    case 'CASEEXPR': {
+      const results = [
+        nodeField(node, 'defresult'),
+        ...listField(node, 'args').map((when) => nodeField(when, 'result')),
+      ]
+      return {
+        typmod: results.some((result) => result === null)
+          ? -1
+          : sharedPgTypmod(field('casetype'), results as PgNode[]),
+        collation: field('casecollid'),
+      }
+    }
+    case 'CASETESTEXPR':
+      return { typmod: field('typeMod'), collation: field('collation') }
+    case 'ARRAYEXPR':
+      return {
+        typmod: sharedPgTypmod(
+          boolField(node, 'multidims') ? field('array_typeid') : field('element_typeid'),
+          listField(node, 'elements'),
+        ),
+        collation: field('array_collid'),
+      }
+    case 'COALESCEEXPR':
+      return {
+        typmod: sharedPgTypmod(field('coalescetype'), listField(node, 'args')),
+        collation: field('coalescecollid'),
+      }
+    case 'MINMAXEXPR':
+      return {
+        typmod: sharedPgTypmod(field('minmaxtype'), listField(node, 'args')),
+        collation: field('minmaxcollid'),
+      }
+    case 'SUBSCRIPTINGREF':
+      return { typmod: field('reftypmod'), collation: field('refcollid') }
+    // XMLSERIALIZE has the default collation, every other XML node none.
+    case 'XMLEXPR':
+      return { typmod: -1, collation: field('op') === xmlSerialize ? defaultCollationOid : 0 }
+    default:
+      return { typmod: null, collation: null }
+  }
+}
+
+function pgShapeNode(
+  node: PgNode,
+  catalog: Catalog,
+  columnName: (node: PgNode) => string,
+): ShapeNode {
   const shape = (child: PgNode): Shape => pgShape(child, catalog, columnName)
   const list = (name: string): Shape[] => listField(node, name).map(shape)
   const child = (name: string): Shape => {
@@ -549,13 +932,15 @@ export function pgShape(
   switch (node.name) {
     case 'CONST': {
       const constType = type('consttype')
+      const storage = lookup(catalog.storage, intField(node, 'consttype'), 'type')
       const isNull = boolField(node, 'constisnull')
       return {
         k: 'const',
         type: constType,
         isNull,
-        value: isNull ? null : constValue(node, constType),
+        value: isNull ? null : constValue(node, storage),
         node,
+        storage,
       }
     }
     case 'VAR':
@@ -703,6 +1088,9 @@ export type Comparison = {
   readonly pending: number
   readonly sublinks: number
   readonly computed: readonly ComputedPair[]
+  // Nodes compared whose modifier, or collation, one side does not state.
+  readonly unstatedTypmods: number
+  readonly unstatedCollations: number
 }
 
 // Whether the two types can be compared: the bound tree names composite, record, enum and domain
@@ -717,9 +1105,21 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
   const computed: ComputedPair[] = []
   let pending = 0
   let sublinks = 0
+  let unstatedTypmods = 0
+  let unstatedCollations = 0
   const types = (path: string, ours: string | null, theirs: string | null): void => {
     if (comparableType(ours) && ours !== theirs)
       mismatches.push(`${path}: type ${ours} vs ${theirs}`)
+  }
+  const facts = (path: string, ours: Shape, theirs: Shape): void => {
+    if (ours.facts === undefined || theirs.facts === undefined) return
+    const [mine, other] = [ours.facts, theirs.facts]
+    if (mine.typmod === null || other.typmod === null) unstatedTypmods++
+    else if (mine.typmod !== other.typmod)
+      mismatches.push(`${path}: typmod ${mine.typmod} vs ${other.typmod}`)
+    if (mine.collation === null || other.collation === null) unstatedCollations++
+    else if (mine.collation !== other.collation)
+      mismatches.push(`${path}: collation ${mine.collation} vs ${other.collation}`)
   }
   const many = (path: string, ours: readonly Shape[], theirs: readonly Shape[]): void => {
     if (ours.length !== theirs.length) {
@@ -738,6 +1138,7 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
       else {
         pending++
         types(path, ours.type, theirs.type)
+        facts(path, ours, theirs)
       }
       return
     }
@@ -750,6 +1151,7 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
       mismatches.push(`${path}: ${describe(ours)} vs ${describe(theirs)}`)
       return
     }
+    facts(path, ours, theirs)
     switch (ours.k) {
       case 'const': {
         const other = theirs as typeof ours
@@ -759,7 +1161,12 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
         if (ours.value !== null && other.value !== null && ours.value !== other.value)
           mismatches.push(`${path}: value ${ours.value} vs ${other.value}`)
         if (ours.computed && other.node && other.type !== null && !ours.isNull && !other.isNull)
-          computed.push({ path, type: other.type, computed: ours.computed, node: other.node })
+          computed.push({
+            path,
+            type: other.storage ?? other.type,
+            computed: ours.computed,
+            node: other.node,
+          })
         return
       }
       case 'var':
@@ -871,7 +1278,7 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
     }
   }
   walk('$', simplified, actual)
-  return { mismatches, holes, pending, sublinks, computed }
+  return { mismatches, holes, pending, sublinks, computed, unstatedTypmods, unstatedCollations }
 }
 
 function describe(shape: Shape): string {

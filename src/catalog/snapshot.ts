@@ -221,6 +221,10 @@ interface FunctionRow {
   prorows: number
   proconfig: string[] | null
   acl: string[] | null
+  support_schema: string | null
+  support_name: string | null
+  support_args: string[] | null
+  identity_args: string[] | null
   prosrc: string
   definition: string
   // Raw argument arrays:
@@ -1313,6 +1317,11 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       rows: f.prorows,
       config: f.proconfig,
       acl: f.acl,
+      identity: `function:${JSON.stringify([f.schema, f.name])}(${(f.identity_args ?? []).join(',')})`,
+      support:
+        f.support_name === null
+          ? null
+          : `function:${JSON.stringify([f.support_schema, f.support_name])}(${(f.support_args ?? []).join(',')})`,
       body: f.prosrc,
       definition: f.definition,
     }))
@@ -1828,6 +1837,15 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
             p.prorows,
             p.proconfig,
             p.proacl::text[] AS acl,
+            sn.nspname AS support_schema, sp.proname AS support_name,
+            (SELECT array_agg(${catalogIdentifierSql('stn.nspname')} || '.' || ${catalogIdentifierSql('st.typname')} ORDER BY u.ord)
+               FROM unnest(sp.proargtypes) WITH ORDINALITY AS u(t, ord)
+               JOIN pg_type st ON st.oid = u.t JOIN pg_namespace stn ON stn.oid = st.typnamespace)
+              AS support_args,
+            (SELECT array_agg(${catalogIdentifierSql('itn.nspname')} || '.' || ${catalogIdentifierSql('it.typname')} ORDER BY u.ord)
+               FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, ord)
+               JOIN pg_type it ON it.oid = u.t JOIN pg_namespace itn ON itn.oid = it.typnamespace)
+              AS identity_args,
             p.prosrc,
             -- pg_get_functiondef raises "is an aggregate function" (42809,
             -- ruleutils.c) for prokind 'a' — it supports only functions and
@@ -1878,6 +1896,8 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
      LEFT JOIN pg_namespace tn ON tn.oid = tf.pronamespace
      LEFT JOIN pg_proc ff ON ff.oid = a.aggfinalfn
      LEFT JOIN pg_namespace fn ON fn.oid = ff.pronamespace
+     LEFT JOIN pg_proc sp ON sp.oid = p.prosupport
+     LEFT JOIN pg_namespace sn ON sn.oid = sp.pronamespace
      WHERE ${USER_NS}
      ORDER BY n.nspname, p.proname;`,
   )

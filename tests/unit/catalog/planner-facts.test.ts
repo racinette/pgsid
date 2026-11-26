@@ -166,6 +166,39 @@ describe('builtin planner facts', () => {
     }
   })
 
+  it('names the planner support function of exactly the routines the catalog gives one', async () => {
+    const { rows } = await pg.query<{ routine: string; support: string }>(
+      `SELECT p.oid::regprocedure::text AS routine, p.prosupport::regprocedure::text AS support
+       FROM pg_proc p WHERE p.prosupport <> 0 AND p.pronamespace = 'pg_catalog'::regnamespace
+       ORDER BY 1`,
+    )
+    const captured = builtinCallables().filter(
+      (callable) => callable.kind !== 'operator' && callable.plannerSupport !== undefined,
+    )
+    expect(captured).toHaveLength(rows.length)
+    for (const [regprocedure, identity, support] of [
+      [
+        'varchar(varchar,int4,bool)',
+        'function:["pg_catalog","varchar"](pg_catalog."varchar",pg_catalog.int4,pg_catalog.bool)',
+        fn('varchar_support', 'internal'),
+      ],
+      [
+        'elem_contained_by_range(anyelement,anyrange)',
+        fn('elem_contained_by_range', 'anyelement', 'anyrange'),
+        fn('elem_contained_by_range_support', 'internal'),
+      ],
+      ['textlike(text,text)', fn('textlike', 'text', 'text'), fn('textlike_support', 'internal')],
+    ] as const) {
+      expect(functionMetadata(identity).plannerSupport).toBe(support)
+      const live = await pg.query<{ support: string }>(
+        'SELECT prosupport::regprocedure::text AS support FROM pg_proc WHERE oid = $1::regprocedure',
+        [regprocedure],
+      )
+      expect(live.rows[0]!.support).toBe(`${functionMetadata(support).name}(internal)`)
+    }
+    expect(functionMetadata(fn('bpchar', 'bpchar', 'int4', 'bool')).plannerSupport).toBeUndefined()
+  })
+
   it("reaches an operator's cost through the function that implements it", async () => {
     for (const [regoperator, identity] of [
       ['@@(text,text)', operator('@@', 'text', 'text')],
@@ -404,6 +437,8 @@ ALTER OPERATOR FAMILY public.hashed_builtin USING hash ADD OPERATOR 1 pg_catalog
 CREATE FUNCTION public.configured() RETURNS int4 LANGUAGE sql SET search_path = public AS 'SELECT 1';
 REVOKE EXECUTE ON FUNCTION public.configured() FROM PUBLIC;
 CREATE FUNCTION public.plain() RETURNS int4 LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION public.supported(varchar, int4, bool) RETURNS varchar LANGUAGE sql
+  SUPPORT pg_catalog.varchar_support AS 'SELECT $1';
 CREATE TABLE t1 (a int4);
 CREATE TABLE t2 (b int4);
 `
@@ -582,6 +617,21 @@ describe('user planner facts', () => {
     } finally {
       await pg.exec('RESET enable_hashjoin; RESET enable_nestloop')
     }
+  })
+
+  it("captures a routine's identity and planner support function as the catalog has them", async () => {
+    const supported = snapshot.functions.find((entry) => entry.name === 'supported')!
+    const plain = snapshot.functions.find((entry) => entry.name === 'plain')!
+    expect(supported.identity).toBe(
+      'function:["public","supported"](pg_catalog."varchar",pg_catalog.int4,pg_catalog.bool)',
+    )
+    expect(supported.support).toBe(fn('varchar_support', 'internal'))
+    expect([plain.identity, plain.support]).toEqual(['function:["public","plain"]()', null])
+    const { rows } = await pg.query<{ support: string }>(
+      `SELECT prosupport::regprocedure::text AS support FROM pg_proc
+       WHERE oid = 'public.supported(varchar, int4, bool)'::regprocedure`,
+    )
+    expect(rows[0]!.support).toBe('varchar_support(internal)')
   })
 
   it("captures a routine's settings and privileges, null where it has the defaults", async () => {

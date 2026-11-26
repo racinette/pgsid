@@ -107,6 +107,11 @@ try {
       throw new Error(`SQL function is absent from the inventory: ${routine.identity}`)
   }
   for (const { metadata } of catalog.functions)
+    if (metadata.plannerSupport !== undefined && !callableIds.has(metadata.plannerSupport))
+      throw new Error(
+        `Planner support function is absent from the inventory: ${metadata.plannerSupport}`,
+      )
+  for (const { metadata } of catalog.functions)
     if (metadata.sqlBody && !sqlKeys.has(callableIdentity(metadata)))
       throw new Error(`SQL function body was not read: ${callableIdentity(metadata)}`)
   sources.set(

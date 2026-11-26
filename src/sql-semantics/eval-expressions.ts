@@ -52,6 +52,9 @@ export type CastForm =
   | { readonly form: 'relabel'; readonly typmod: number; readonly collation: CollationFact }
   // A FuncExpr in cast form that coerces to this type modifier.
   | { readonly form: 'length'; readonly typmod: number }
+  // One CoerceViaIO from the input of the operand's conversion to text, which the parser does not
+  // build.
+  | { readonly form: 'coerce-via-io' }
   // One of these, depending on a fact the binder does not have.
   | { readonly form: 'unknown' }
 
@@ -139,6 +142,9 @@ type EvalNode =
       enum?: EnumDefinition
       // A table column's, where the catalog gives them.
       facts?: ModifierFacts
+      // The domain a column is declared with, which its Var has as its type where the bound tree
+      // reads the base type.
+      nominalType?: string
     }
   | {
       kind: 'certain'

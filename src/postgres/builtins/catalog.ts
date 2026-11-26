@@ -19,6 +19,8 @@ export interface FunctionMetadata extends CallableMetadata {
   kind: 'function' | 'aggregate' | 'window'
   rustName: string
   sqlBody?: true
+  // pg_proc.prosupport: the planner support function, absent for none.
+  plannerSupport?: string
   cost: number
   variadic: string | null
   numArgDefaults: number
@@ -164,6 +166,9 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         final_name: string | null
         final_args: string[] | null
         final_extra: boolean | null
+        support_schema: string | null
+        support_name: string | null
+        support_args: string[] | null
       }>(`SELECT n.nspname AS schema, p.proname AS name,
       (SELECT array_agg(format_type(t, null) ORDER BY o)
         FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, o)) AS args,
@@ -186,9 +191,14 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
       fn.nspname AS final_schema, fp.proname AS final_name,
       (SELECT array_agg((${typeIdentity} u.t) ORDER BY o)
         FROM unnest(fp.proargtypes) WITH ORDINALITY AS u(t, o)) AS final_args,
-      a.aggfinalextra AS final_extra
+      a.aggfinalextra AS final_extra,
+      sn.nspname AS support_schema, sp.proname AS support_name,
+      (SELECT array_agg((${typeIdentity} u.t) ORDER BY o)
+        FROM unnest(sp.proargtypes) WITH ORDINALITY AS u(t, o)) AS support_args
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
       JOIN pg_language l ON l.oid = p.prolang
+      LEFT JOIN pg_proc sp ON sp.oid = p.prosupport
+      LEFT JOIN pg_namespace sn ON sn.oid = sp.pronamespace
       LEFT JOIN pg_aggregate a ON a.aggfnoid = p.oid
       LEFT JOIN pg_proc tp ON tp.oid = a.aggtransfn
       LEFT JOIN pg_namespace tn ON tn.oid = tp.pronamespace
@@ -384,6 +394,9 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         result: r.result,
         strict: r.strict,
         ...(r.language === 'sql' ? { sqlBody: true as const } : {}),
+        ...(r.support_name !== null
+          ? { plannerSupport: functionIdentity(r.support_schema!, r.support_name, r.support_args) }
+          : {}),
         volatility: r.volatility,
         returnsSet: r.returns_set,
         cost: r.cost,

@@ -620,6 +620,10 @@ export interface FunctionInfo {
   config: string[] | null
   /** pg_proc.proacl as text, null for the default privileges. */
   acl: string[] | null
+  /** The routine as the builtin inventory names one: schema, name and input type identities. */
+  identity: string
+  /** pg_proc.prosupport: the planner support function's identity, null for none. */
+  support: string | null
   /** Function body (`prosrc`) — for future dependency extraction. */
   body: string
   /** Full definition from `pg_get_functiondef`. */

@@ -120,6 +120,8 @@ export const PG18_RANGES = {
     args: ['pg_catalog.anyelement', 'pg_catalog.anyrange'],
     result: 'pg_catalog.bool',
     strict: true,
+    plannerSupport:
+      'function:["pg_catalog","elem_contained_by_range_support"](pg_catalog.internal)',
     volatility: 'i',
     returnsSet: false,
     cost: 1,
@@ -1247,6 +1249,7 @@ export const PG18_RANGES = {
     args: ['pg_catalog.anyrange', 'pg_catalog.anyelement'],
     result: 'pg_catalog.bool',
     strict: true,
+    plannerSupport: 'function:["pg_catalog","range_contains_elem_support"](pg_catalog.internal)',
     volatility: 'i',
     returnsSet: false,
     cost: 1,

@@ -57,6 +57,10 @@ export function builtinBtreeComparisons(operator: string): readonly BuiltinBtree
   return btree.get(operator) ?? []
 }
 
+export function builtinBtreeComparisonRows(): readonly BuiltinBtreeComparison[] {
+  return PG18_BTREE_COMPARISONS
+}
+
 const hash = new Map<string, BuiltinHashComparison[]>()
 for (const comparison of PG18_HASH_COMPARISONS) {
   const entries = hash.get(comparison.operator) ?? []

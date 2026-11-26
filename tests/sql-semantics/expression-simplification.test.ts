@@ -6,8 +6,11 @@ import type { DomainInfo } from '../../src/catalog/types.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { bindCatalogValue, type CheckColumn } from '../../src/sql-semantics/catalog-check-binder.js'
 import {
+  catalogSimplificationFacts,
   irType,
   noEngine,
+  plannerSupportHandling,
+  rangeBoundOperators,
   simplifiedByOrigin,
   simplifiedNodes,
   simplifyExpression,
@@ -30,11 +33,21 @@ import {
   planColumnName,
   planTargetExpression,
   readCatalog,
+  readCollations,
   simplifiedShape,
+  statedCollations,
 } from '../support/planner-oracle/compare.js'
 import { readOracleCorpus, type CorpusEntry } from '../support/planner-oracle/corpus-source.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
-import { evaluateBound } from '../../src/query/expression-evaluation.js'
+import { evaluateBound, evaluatorError } from '../../src/query/expression-evaluation.js'
+import {
+  builtinCallables,
+  builtinRangeType,
+  functionMetadata,
+  operatorMetadata,
+} from '../../src/postgres/builtins/inventory.js'
+import { callableIdentity } from '../../src/postgres/builtins/catalog.js'
+import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { planExpressions, queryExpressions } from '../support/planner-oracle/extract.js'
 import { runOracle } from '../support/planner-oracle/run.js'
 
@@ -189,6 +202,77 @@ const handWritten: readonly string[] = [
   'SELECT 1 / 0 FROM t WHERE 2147483647 + 1 > 0',
   'SELECT a FROM t WHERE 1 / 0 = 1 LIMIT 2147483647 + 1',
   'SELECT a FROM t WHERE 2147483647 + 1 > 0 LIMIT 1 / 0',
+  // Length coercions the planner support functions drop, and those they keep.
+  'SELECT v::varchar(10) FROM tm',
+  'SELECT n::numeric(10,3) FROM tm',
+  'SELECT n::numeric(8,2) FROM tm',
+  'SELECT ts::timestamp(6) FROM tm',
+  'SELECT ts::timestamp(1) FROM tm',
+  'SELECT vb::varbit(8) FROM tl',
+  'SELECT vb::varbit(2) FROM tl',
+  'SELECT tt::time(4) FROM tl',
+  'SELECT tt::time(1) FROM tl',
+  'SELECT tz::timetz(6) FROM tl',
+  'SELECT tsz::timestamptz(0) FROM tl',
+  'SELECT iv::interval day to second(4) FROM tl',
+  'SELECT iv::interval hour to minute FROM tl',
+  'SELECT iy::interval month FROM tl',
+  "SELECT 'abc'::varchar(3)",
+  // An element tested against a constant range, and support functions that simplify nothing.
+  "SELECT a <@ '[1,)'::int4range FROM t",
+  "SELECT a <@ '(,10]'::int4range FROM t",
+  "SELECT a <@ '(,)'::int4range FROM t",
+  'SELECT a <@ NULL::int4range FROM t',
+  'SELECT (a + 1) <@ int4range(1, 10) FROM t',
+  'SELECT a::int8 <@ int8range(1, 10) FROM t',
+  'SELECT random()::int <@ int4range(1, 10)',
+  "SELECT random()::int <@ '[1,)'::int4range",
+  "SELECT b LIKE 'x%' FROM t",
+  "SELECT starts_with(b, 'x') FROM t",
+  // Columns of domain types: read as they are, read as the base type, and read where not told.
+  'SELECT x FROM td',
+  'SELECT x + 1 FROM td',
+  'SELECT y + 1 FROM td',
+  'SELECT z + 1 FROM td',
+  'SELECT w FROM td',
+  "SELECT w || 'a' FROM td",
+  "SELECT u || 'a' FROM td",
+  'SELECT lower(u) FROM td',
+  'SELECT x IS NULL FROM td',
+  'SELECT x IS DISTINCT FROM 1 FROM td',
+  'SELECT nullif(x, 1) FROM td',
+  'SELECT x::int FROM td',
+  'SELECT w::text FROM td',
+  'SELECT u::text FROM td',
+  'SELECT w::varchar FROM td',
+  "SELECT x = ANY('{1,2}') FROM td",
+  'SELECT COALESCE(x, 1) FROM td',
+  // Array casts with other element conversions, casts through text and a COLLATE they drop.
+  "SELECT '{1,2}'::int[]::dfree[]",
+  'SELECT d::text[] FROM t',
+  'SELECT a::varchar(3) FROM t',
+  'SELECT 12::varchar',
+  'SELECT (b COLLATE "C")::bool FROM t',
+  // Modifiers and collations a node takes from its arguments.
+  "SELECT CASE WHEN v = 'a' THEN v ELSE 'b'::varchar(5) END FROM tm",
+  'SELECT COALESCE(v, v) FROM tm',
+  'SELECT ARRAY[v, v] FROM tm',
+  'SELECT GREATEST(v, v) FROM tm',
+  'SELECT nullif(v, v) FROM tm',
+  "SELECT CASE v WHEN 'a' THEN 1 ELSE 2 END FROM tm",
+  // Arguments the pass runs over a second time: spliced into an enclosing OR or AND after a NOT,
+  // a boolean equality, a NULL test of a row or a planner support function made them that
+  // clause; a CASE's constant test value; a support function's result; an expanded SQL body.
+  "SELECT c OR NOT (a > 1 AND b = 'x') FROM t",
+  'SELECT c OR NOT (a > 1 AND NULL) FROM t',
+  "SELECT c OR NOT (a = ANY('{1,2}') AND c) FROM t",
+  'SELECT c AND ((a > 1 AND c) = true) FROM t',
+  'SELECT c AND ROW(a, b) IS NULL FROM t',
+  'SELECT c AND a <@ int4range(1, 10) FROM t',
+  "SELECT CASE 1 WHEN a THEN 'x' ELSE 'y' END FROM t",
+  "SELECT CASE 'x'::varchar(3) WHEN 'a' THEN 1 ELSE 2 END",
+  'SELECT (v::varchar(10))::text FROM tm',
+  'SELECT lpad(b, 3) FROM t',
 ]
 
 // Relations and domains for statements the corpus does not reach.
@@ -197,16 +281,25 @@ CREATE TABLE tm (v varchar(5), n numeric(10,2), ch char(3), ts timestamp(2), bt 
   bc text COLLATE "C");
 CREATE DOMAIN dfree2 AS dfree;
 CREATE DOMAIN dpos2 AS dpos;
+CREATE DOMAIN dvar AS varchar(5);
+CREATE DOMAIN dtext AS text COLLATE "C";
+CREATE TABLE td (x dpos, y dfree, z dpos2, w dvar, u dtext);
+INSERT INTO td VALUES (1, 2, 3, 'ab', 'cd');
+CREATE TABLE tl (vb varbit(4), tt time(2), tz timetz(3), tsz timestamptz(1),
+  iv interval day to second(2), iy interval year);
 `
 
 // The relations statements may read, with their columns and the domains as the catalog has them.
-const boundRelations = ['t', 'tm']
+const boundRelations = ['t', 'tm', 'td', 'tl']
 let relationColumns: ReadonlyMap<string, readonly CheckColumn[]>
 let domains: readonly DomainInfo[]
 
 type Category =
   | 'claimed'
-  | 'value-not-computed'
+  // The top node is a constant whose value depends on the database, or whose computing is not
+  // supported.
+  | 'value-database'
+  | 'value-unsupported'
   | 'cant-tell'
   | 'not-bindable'
   | 'planning-failed'
@@ -224,6 +317,8 @@ type UnitResult = {
   readonly holes: readonly string[]
   readonly pending: number
   readonly computed: readonly ComputedPair[]
+  readonly unstatedTypmods: number
+  readonly unstatedCollations: number
 }
 
 let pg: PGlite
@@ -245,26 +340,9 @@ beforeAll(async () => {
       .map((table) => [table.name, table.columns]),
   )
   domains = catalog.domains
-  const rows = await pg.query<{
-    schema: string
-    name: string
-    args: string[] | null
-    support: string | null
-  }>(
-    `SELECT n.nspname AS schema, p.proname AS name,
-       (SELECT array_agg((SELECT quote_ident(tn.nspname) || '.' || quote_ident(ty.typname)
-          FROM pg_type ty JOIN pg_namespace tn ON tn.oid = ty.typnamespace WHERE ty.oid = u.t) ORDER BY u.o)
-        FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, o)) AS args,
-       (SELECT s.proname FROM pg_proc s WHERE s.oid = p.prosupport) AS support
-     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'pg_catalog'`,
+  facts = catalogSimplificationFacts(
+    new Map(catalog.functions.map((routine) => [routine.identity, routine])),
   )
-  const support = new Map<string, string | null>()
-  for (const row of rows.rows)
-    support.set(
-      `function:${JSON.stringify([row.schema, row.name])}(${(row.args ?? []).join(',')})`,
-      row.support,
-    )
-  facts = { support: (identity) => support.get(identity) }
 })
 
 afterAll(async () => {
@@ -364,6 +442,8 @@ async function examine(
     holes: [],
     pending: 0,
     computed: [],
+    unstatedTypmods: 0,
+    unstatedCollations: 0,
   })
   if (columns === null)
     return targets.map((_, index) => unit(`target ${index + 1}`, 'not-bindable'))
@@ -412,7 +492,7 @@ async function examine(
         return simplified.map((item) =>
           unit(item.label, item.simplification ? 'planning-failed-in-subquery' : 'not-bindable'),
         )
-      expect(told, `${sql} failed while planning`).toMatchObject({ sqlstate: run.error.code })
+      expect(told, `${sql} failed while planning`).toMatchObject({ code: run.error.code })
     }
     return simplified.map((item) =>
       unit(item.label, item.simplification ? 'planning-failed' : 'not-bindable'),
@@ -424,6 +504,9 @@ async function examine(
   ).toBe(true)
   const plan = planExpressions(run.statement)
   const columnName = planColumnName(plan.rangeTable)
+  const relation = (
+    (select['fromClause'] as Raw[] | undefined)?.[0]?.['RangeVar'] as Raw | undefined
+  )?.['relname']
   const outcomes: UnitResult[] = []
   for (const item of simplified) {
     if (item.simplification === null) {
@@ -436,12 +519,22 @@ async function examine(
       tree.kind === 'unknown'
         ? 'cant-tell'
         : tree.kind === 'constant' && tree.value.kind === 'not-computed'
-          ? 'value-not-computed'
+          ? tree.value.reason === 'database'
+            ? 'value-database'
+            : 'value-unsupported'
           : 'claimed'
     const actual = planTargetExpression(plan.root.node, item.resno)
     if (actual === null) throw new Error(`${sql}: the plan has no column ${item.resno}`)
     const catalog = await readCatalog(pg, [actual])
-    const comparison = compareShapes(simplifiedShape(tree), pgShape(actual, catalog, columnName))
+    const collations = await readCollations(
+      pg,
+      statedCollations(tree),
+      typeof relation === 'string' ? relation : null,
+    )
+    const comparison = compareShapes(
+      simplifiedShape(tree, collations),
+      pgShape(actual, catalog, columnName),
+    )
     outcomes.push({
       sql,
       unit: item.label,
@@ -451,6 +544,8 @@ async function examine(
       holes: comparison.holes,
       pending: comparison.pending,
       computed: comparison.computed,
+      unstatedTypmods: comparison.unstatedTypmods,
+      unstatedCollations: comparison.unstatedCollations,
     })
   }
   return outcomes
@@ -472,7 +567,8 @@ function tally(units: readonly UnitResult[]): Counts {
   return {
     statements: statements.length,
     claimed: count('claimed'),
-    valueNotComputed: count('value-not-computed'),
+    valueDatabase: count('value-database'),
+    valueUnsupported: count('value-unsupported'),
     cantTell: count('cant-tell'),
     notBindable: count('not-bindable'),
     planningFailed: count('planning-failed'),
@@ -481,6 +577,8 @@ function tally(units: readonly UnitResult[]): Counts {
       : {}),
     innerHoles: units.reduce((sum, result) => sum + result.holes.length, 0),
     innerPending: units.reduce((sum, result) => sum + result.pending, 0),
+    unstatedTypmods: units.reduce((sum, result) => sum + result.unstatedTypmods, 0),
+    unstatedCollations: units.reduce((sum, result) => sum + result.unstatedCollations, 0),
   }
 }
 
@@ -495,14 +593,17 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 309,
-      claimed: 198,
-      valueNotComputed: 28,
-      cantTell: 29,
+      statements: 372,
+      claimed: 255,
+      valueDatabase: 0,
+      valueUnsupported: 32,
+      cantTell: 31,
       notBindable: 41,
       planningFailed: 21,
-      innerHoles: 29,
-      innerPending: 42,
+      innerHoles: 31,
+      innerPending: 47,
+      unstatedTypmods: 0,
+      unstatedCollations: 7,
     })
   })
 })
@@ -545,15 +646,18 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 309,
-      claimed: 240,
-      valueNotComputed: 1,
-      cantTell: 14,
+      statements: 372,
+      claimed: 313,
+      valueDatabase: 1,
+      valueUnsupported: 0,
+      cantTell: 4,
       notBindable: 41,
       planningFailed: 19,
       planningFailedInSubquery: 2,
-      innerHoles: 14,
+      innerHoles: 4,
       innerPending: 1,
+      unstatedTypmods: 0,
+      unstatedCollations: 7,
     })
     const before = new Map(results.map((result) => [`${result.sql} | ${result.unit}`, result]))
     for (const result of engineResults) {
@@ -563,30 +667,22 @@ describe("with the evaluator's constants", () => {
     }
     expect(
       engineResults
-        .filter((result) => ['value-not-computed', 'cant-tell'].includes(result.category))
-        .map((result) => `${result.reason ?? 'value'}: ${result.sql} | ${result.unit}`)
+        .filter((result) =>
+          ['value-database', 'value-unsupported', 'cant-tell'].includes(result.category),
+        )
+        .map((result) => `${result.reason ?? result.category}: ${result.sql} | ${result.unit}`)
         .sort(),
     ).toEqual([
       "constant-value: SELECT CASE WHEN 'a' < 'B' THEN 1 ELSE a END FROM t | target 1",
-      "support-function: SELECT a <@ 'empty'::int4range FROM t | target 1",
-      'support-function: SELECT a <@ int4range(1, 10) FROM t | target 1',
-      'support-function: SELECT a::numeric(10,2) FROM t | target 1',
-      'support-function: SELECT int4range(1, 10) @> a FROM t | target 1',
-      'support-function: SELECT n::numeric(12,2) FROM tm | target 1',
-      'support-function: SELECT ts::timestamp(4) FROM tm | target 1',
-      'support-function: SELECT v::varchar(3) FROM tm | target 1',
-      'typmod-or-collation: SELECT a::varchar FROM t | target 1',
-      'undecided-child: SELECT (a::numeric(10,2))::numeric(12,2) FROM t | target 1',
-      'undecided-child: SELECT (b COLLATE "C")::int FROM t | target 1',
-      'undecided-child: SELECT (b::varchar(5))::varchar(10) FROM t | target 1',
-      "unported-node: SELECT '{1,2}'::int[]::dpos[] | target 1",
-      "unported-node: SELECT '{1,2}'::int[]::text[] | target 1",
-      "value: SELECT 'a' < 'B' | target 1",
+      'sql-function-inlining: SELECT lpad(b, 3) FROM t | target 1',
+      'undecided-child: SELECT COALESCE(x, 1) FROM td | target 1',
+      "undecided-child: SELECT x = ANY('{1,2}') FROM td | target 1",
+      "value-database: SELECT 'a' < 'B' | target 1",
     ])
   })
 })
 
-const parseFactKeys = new Set(['facts', 'parsed', 'untyped', 'omitted'])
+const parseFactKeys = new Set(['facts', 'parsed', 'untyped', 'omitted', 'nominalType'])
 
 function withoutParseFacts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutParseFacts)
@@ -664,11 +760,13 @@ const computed = (expression: SqlExpression, truth: boolean | null = null): Engi
 })
 
 // Integer +, / and = over literals, failing on a zero divisor as PostgreSQL does.
+const notSupported: EngineAnswer = { kind: 'not-computed', reason: 'unsupported' }
+
 const arithmetic: ConstantEngine = (node) => {
-  if (node.kind !== 'call') return { kind: 'not-computed' }
+  if (node.kind !== 'call') return notSupported
   const [left, right] = node.operands.map(integerOf)
   if (left === null || right === null || left === undefined || right === undefined)
-    return { kind: 'not-computed' }
+    return notSupported
   const integer = (value: bigint) =>
     computed({ kind: 'integer', type: int4, value: value.toString() })
   switch (node.call.signature) {
@@ -676,7 +774,7 @@ const arithmetic: ConstantEngine = (node) => {
       return integer(left + right)
     case operator('/'):
       return right === 0n
-        ? { kind: 'raises', error: { sqlstate: '22012', message: 'division by zero' } }
+        ? { kind: 'raises', error: { code: '22012', message: 'division by zero' } }
         : integer(left / right)
     case operator('='):
       return computed(
@@ -684,14 +782,14 @@ const arithmetic: ConstantEngine = (node) => {
         left === right,
       )
     default:
-      return { kind: 'not-computed' }
+      return notSupported
   }
 }
 
 describe('with an engine', () => {
   it('fails planning at the first execution that fails while every earlier node is told', () => {
     const result = simplifyExpression(bound('(1 / 0 = 1) OR true'), facts, arithmetic)
-    expect(result).toMatchObject({ outcome: 'raises', error: { sqlstate: '22012' } })
+    expect(result).toMatchObject({ outcome: 'raises', error: { code: '22012' } })
   })
 
   it('never reaches an argument after a forcing constant', () => {
@@ -725,15 +823,11 @@ describe('with an engine', () => {
       facts,
       arithmetic,
     )
-    expect(result).toMatchObject({ outcome: 'raises', error: { sqlstate: '22012' } })
+    expect(result).toMatchObject({ outcome: 'raises', error: { code: '22012' } })
   })
 
   it('records a failure behind a node it cannot tell without claiming it', () => {
-    const result = simplifyExpression(
-      bound("(b::varchar(3) = 'x') OR (1 / 0 = 1)"),
-      facts,
-      arithmetic,
-    )
+    const result = simplifyExpression(bound("(b || 1 = 'x') OR (1 / 0 = 1)"), facts, arithmetic)
     if (result.outcome !== 'simplified') throw new Error(result.outcome)
     expect(result.tree.kind).toBe('unknown')
     expect(
@@ -801,8 +895,11 @@ describe("with the evaluator's engine", () => {
     "timezone('UTC', '2020-01-01 00:00'::timestamp)",
   ])('leaves %s not computed', (expression) => {
     const result = simplified(expression)
-    expect(result.tree).toMatchObject({ kind: 'constant', value: { kind: 'not-computed' } })
-    expect(result.evaluations.at(-1)?.answer).toEqual({ kind: 'not-computed' })
+    expect(result.tree).toMatchObject({
+      kind: 'constant',
+      value: { kind: 'not-computed', reason: 'database' },
+    })
+    expect(result.evaluations.at(-1)?.answer).toEqual({ kind: 'not-computed', reason: 'database' })
   })
 
   it('computes a comparison under the C collation', () => {
@@ -820,7 +917,7 @@ describe("with the evaluator's engine", () => {
   ])('fails planning at the first failure reached in %s', (expression, sqlstate) => {
     expect(simplifyExpression(bound(expression), facts, evaluator.engine)).toMatchObject({
       outcome: 'raises',
-      error: { sqlstate },
+      error: { code: sqlstate },
     })
   })
 
@@ -881,6 +978,164 @@ describe("with the evaluator's engine", () => {
     )
     expect(aloneInRounds.result).toEqual(alone.result)
     expect(allInRounds.result).toEqual(alone.result)
+  })
+})
+
+describe('why a value is not computed', () => {
+  const answering =
+    (answer: EngineAnswer): ConstantEngine =>
+    (node) =>
+      node.kind === 'call' ? answer : notSupported
+
+  it.each(['database', 'unsupported'] as const)(
+    'carries the reason %s from the engine to the constant and what depends on it',
+    (reason) => {
+      const engine = answering({ kind: 'not-computed', reason })
+      const result = simplifyExpression(bound('(1 + 1) IS NULL'), facts, engine)
+      if (result.outcome !== 'simplified') throw new Error(result.outcome)
+      expect(result.tree).toMatchObject({
+        kind: 'constant',
+        value: { kind: 'not-computed', reason },
+      })
+      expect(result.evaluations.map((evaluation) => evaluation.answer)).toEqual([
+        { kind: 'not-computed', reason },
+      ])
+    },
+  )
+
+  it('takes a value the database decides over one not supported in the same operands', () => {
+    const engine: ConstantEngine = (node) =>
+      node.kind === 'call' && node.call.signature === operator('+')
+        ? { kind: 'not-computed', reason: 'unsupported' }
+        : { kind: 'not-computed', reason: 'database' }
+    const result = simplifyExpression(bound('(1 + 1) * (2 * 2)'), facts, engine)
+    if (result.outcome !== 'simplified') throw new Error(result.outcome)
+    expect(result.tree).toMatchObject({ value: { kind: 'not-computed', reason: 'unsupported' } })
+  })
+
+  it("answers with the evaluator's reason", () => {
+    const database = simplifyExpression(bound("'a' < 'B'"), facts, evaluator.engine)
+    if (database.outcome !== 'simplified') throw new Error(database.outcome)
+    expect(database.evaluations.map((evaluation) => evaluation.answer)).toEqual([
+      { kind: 'not-computed', reason: 'database' },
+    ])
+    // An element of a constant array whose value the database decides leaves the array so.
+    const array = simplifyExpression(bound("ARRAY[lower('A')]"), facts, evaluator.engine)
+    if (array.outcome !== 'simplified') throw new Error(array.outcome)
+    expect(array.tree).toMatchObject({ value: { kind: 'not-computed', reason: 'database' } })
+    // A subscript the engine cannot write as a bound expression is not supported.
+    const one: Simplified = {
+      kind: 'constant',
+      type: int4,
+      value: { kind: 'made', isNull: false, truth: null },
+      origins: [],
+      facts: { typmod: -1, collation: { form: 'none' } },
+    }
+    expect(
+      evaluator.engine({
+        kind: 'subscript',
+        type: int4,
+        operand: one,
+        upper: [one],
+        lower: [],
+        origins: [],
+        facts: one.facts,
+      }),
+    ).toEqual({ kind: 'not-computed', reason: 'unsupported' })
+  })
+})
+
+describe('a planning failure', () => {
+  it('carries what the evaluator returns for the same failure at run time', () => {
+    const runtime = evaluateBound([
+      { expression: bound('1 / 0') as Extract<IrNode, { kind: 'eval-scalar' }>, type: int4 },
+    ])?.[0]
+    expect(runtime?.kind).toBe('Error')
+    const error = evaluatorError(runtime!.value)
+    expect(error).toEqual({ code: '22012', message: 'division by zero' })
+    expect(simplifyExpression(bound('a + 1 / 0'), facts, evaluator.engine)).toEqual({
+      outcome: 'raises',
+      error,
+      evaluations: [expect.objectContaining({ answer: { kind: 'raises', error } })],
+    })
+  })
+})
+
+describe('planner support functions', () => {
+  it('knows of every one the inventory names whether it simplifies a call', () => {
+    const named = new Set(
+      builtinCallables().flatMap((callable) =>
+        callable.kind !== 'operator' && callable.plannerSupport ? [callable.plannerSupport] : [],
+      ),
+    )
+    expect(named.size).toBeGreaterThan(0)
+    for (const identity of named) expect(plannerSupportHandling(identity), identity).not.toBeNull()
+  })
+
+  it('reads the support function from the inventory and a user routine from the catalog', () => {
+    const varchar =
+      'function:["pg_catalog","varchar"](pg_catalog."varchar",pg_catalog.int4,pg_catalog.bool)'
+    expect(facts.support(varchar)).toBe(functionMetadata(varchar).plannerSupport)
+    expect(plannerSupportHandling(facts.support(varchar)!)).toBe('simplifies')
+    expect(
+      facts.support('function:["pg_catalog","int4pl"](pg_catalog.int4,pg_catalog.int4)'),
+    ).toBeNull()
+    const user = 'function:["public","f_add1"](pg_catalog.int4)'
+    expect(facts.support(user)).toBeNull()
+    expect(catalogSimplificationFacts(new Map([[user, { support: varchar }]])).support(user)).toBe(
+      varchar,
+    )
+    expect(facts.support('function:["public","nowhere"]()')).toBeUndefined()
+  })
+
+  it("finds each builtin range's bound comparisons in exactly one B-tree family", () => {
+    for (const range of Object.keys(PG18_RANGE_TYPES)) {
+      const operators = rangeBoundOperators(range)
+      const subtype = builtinRangeType(range)!.subtype
+      for (const [strategy, identity] of Object.entries(operators)) {
+        expect(identity, `${range} ${strategy}`).not.toBeNull()
+        expect(operatorMetadata(identity!).args).toEqual([subtype, subtype])
+      }
+    }
+  })
+})
+
+// The pass runs again over the arguments it splices into an enclosing AND or OR. Those are its own
+// output, which it leaves as it is, given these catalog facts for the nodes made by another route
+// than the node's own case.
+describe('a second pass over spliced arguments', () => {
+  it("gives a negated operator a function with the decisive facts of the original's", () => {
+    const decisive = (identity: string) => {
+      const routine = functionMetadata(identity)
+      return [
+        routine.volatility,
+        routine.strict,
+        routine.sqlBody === true,
+        routine.returnsSet,
+        routine.result === 'pg_catalog.record',
+        routine.plannerSupport !== undefined &&
+        plannerSupportHandling(routine.plannerSupport) !== 'other'
+          ? routine.plannerSupport
+          : null,
+      ]
+    }
+    const operators = builtinCallables().filter((callable) => callable.kind === 'operator')
+    const negated = operators.filter((callable) => callable.negator !== null)
+    expect(negated.length).toBeGreaterThan(0)
+    for (const callable of negated)
+      expect(
+        decisive(operatorMetadata(callable.negator!).implementation),
+        callableIdentity(callable),
+      ).toEqual(decisive(callable.implementation))
+  })
+
+  it("compares a range's bounds with operators no support function or SQL body rewrites", () => {
+    for (const range of Object.keys(PG18_RANGE_TYPES))
+      for (const identity of Object.values(rangeBoundOperators(range))) {
+        const routine = functionMetadata(operatorMetadata(identity!).implementation)
+        expect(routine.plannerSupport, identity!).toBeUndefined()
+        expect(routine.sqlBody, identity!).toBeUndefined()
+      }
   })
 })
 
