@@ -374,11 +374,11 @@ export async function groundEnforcedChecks(
 /** One evaluator-core call for the whole statement's grounded bodies: the
  *  List wrapper is open (unknown kind), so collection descends into every
  *  body and the batch protocol amortizes as usual. */
-export async function evaluateGroundedChecks(
+export function evaluateGroundedChecks(
   checks: readonly GroundedCheck[],
   catalog: GrounderCatalog,
   evaluate: ExpressionEvaluator,
-): Promise<ReadonlyMap<Node, EvalResult>> {
+): ReadonlyMap<Node, EvalResult> {
   if (checks.length === 0) return new Map()
   const root = { List: { items: checks.map((c) => c.body) } } as unknown as Node
   return evaluateClosedSubtrees(root, catalog, evaluate)

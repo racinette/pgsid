@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import ts from 'typescript'
 import type { Node } from 'libpg-query'
@@ -22,7 +24,7 @@ import type { SubtreeEvaluationCatalog } from './types.js'
 // consumer reads as no knowledge.
 export interface ExpressionEvaluator {
   // Every outermost subtree under the root that names nothing and binds, evaluated at once.
-  evaluateClosed(root: Node, catalog: NameResolution): Promise<Map<Node, EvalResult>>
+  evaluateClosed(root: Node, catalog: NameResolution): Map<Node, EvalResult>
 }
 
 export type NameResolution = Pick<
@@ -92,47 +94,89 @@ export function callsAreImmutable(expression: EvalBoolExpression): boolean {
   return immutable
 }
 
-// Relative imports of the runtime resolve to the packaged runtime files, so an evaluator module
-// loads from memory without being written anywhere.
-function linkedJavascript(typescript: string): string {
-  const base = checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')
-  const link: ts.TransformerFactory<ts.SourceFile> = (context) => (file) =>
-    ts.visitEachChild(
-      file,
-      (node) => {
-        const specifier =
-          (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-          node.moduleSpecifier &&
-          ts.isStringLiteral(node.moduleSpecifier) &&
-          node.moduleSpecifier.text.startsWith('./')
-            ? context.factory.createStringLiteral(
-                new URL(`../${node.moduleSpecifier.text}`, base).href,
-              )
-            : undefined
-        if (!specifier) return node
-        return ts.isImportDeclaration(node)
-          ? context.factory.updateImportDeclaration(
-              node,
-              node.modifiers,
-              node.importClause,
-              specifier,
-              node.attributes,
-            )
-          : context.factory.updateExportDeclaration(
-              node as ts.ExportDeclaration,
-              (node as ts.ExportDeclaration).modifiers,
-              (node as ts.ExportDeclaration).isTypeOnly,
-              (node as ts.ExportDeclaration).exportClause,
-              specifier,
-              (node as ts.ExportDeclaration).attributes,
-            )
-      },
-      context,
+// The packaged runtime modules have no top-level await, so they load synchronously, and the
+// module cache keeps each one for every later evaluator in the process.
+const loadRuntimeModule = createRequire(import.meta.url)
+
+// The evaluator module's namespace imports become the parameters of one function and its exports
+// the object that function returns, so it runs as a plain call over the packaged runtime modules.
+// Its re-exports of runtime values are dropped: only its own entries are read from it. The
+// rewrite runs after type erasure, so the imports left are exactly those a module load would
+// perform.
+function evaluatorModule(typescript: string): Record<string, unknown> {
+  const parameters: string[] = []
+  const specifiers: string[] = []
+  const toFunctionBody: ts.TransformerFactory<ts.SourceFile> = (context) => (file) => {
+    const factory = context.factory
+    // Module code is strict, and the body keeps that.
+    const body: ts.Statement[] = [
+      factory.createExpressionStatement(factory.createStringLiteral('use strict')),
+    ]
+    const exported: string[] = []
+    for (const statement of file.statements) {
+      if (ts.isImportDeclaration(statement)) {
+        const clause = statement.importClause
+        if (
+          !clause?.namedBindings ||
+          clause.name ||
+          !ts.isNamespaceImport(clause.namedBindings) ||
+          !ts.isStringLiteral(statement.moduleSpecifier)
+        )
+          throw new Error('An evaluator module imports the runtime other than by namespace.')
+        parameters.push(clause.namedBindings.name.text)
+        specifiers.push(statement.moduleSpecifier.text)
+        continue
+      }
+      if (ts.isExportDeclaration(statement)) continue
+      const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) : undefined
+      if (!modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+        body.push(statement)
+        continue
+      }
+      const names =
+        ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)
+          ? [statement.name]
+          : ts.isVariableStatement(statement)
+            ? statement.declarationList.declarations.map((declaration) => declaration.name)
+            : []
+      const identifiers = names.flatMap((name) =>
+        name && ts.isIdentifier(name) ? [name.text] : [],
+      )
+      if (
+        !names.length ||
+        identifiers.length !== names.length ||
+        modifiers.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)
+      )
+        throw new Error('An evaluator module exports other than a named declaration.')
+      exported.push(...identifiers)
+      body.push(
+        factory.replaceModifiers(
+          statement as ts.HasModifiers & ts.Statement,
+          modifiers.filter((modifier) => modifier.kind !== ts.SyntaxKind.ExportKeyword),
+        ),
+      )
+    }
+    body.push(
+      factory.createReturnStatement(
+        factory.createObjectLiteralExpression(
+          exported.map((name) => factory.createShorthandPropertyAssignment(name)),
+        ),
+      ),
     )
-  return ts.transpileModule(typescript, {
+    return factory.updateSourceFile(file, body)
+  }
+  const javascript = ts.transpileModule(typescript, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    transformers: { before: [link] },
+    transformers: { after: [toFunctionBody] },
   }).outputText
+  const base = checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')
+  const modules: unknown[] = specifiers.map((specifier) =>
+    loadRuntimeModule(fileURLToPath(new URL(`../${specifier}`, base))),
+  )
+  const evaluator = new Function(...parameters, javascript) as (
+    ...modules: unknown[]
+  ) => Record<string, unknown>
+  return evaluator(...modules)
 }
 
 // Whether each element is known to be present: NULL, and an element whose state the evaluator
@@ -351,14 +395,12 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     JSON.stringify([candidate.expression, candidate.type], (_, value: unknown) =>
       typeof value === 'bigint' ? `${value}n` : value,
     )
-  const evaluateCandidates = async (
-    candidates: readonly Candidate[],
-  ): Promise<Map<Node, EvalResult>> => {
+  const evaluateCandidates = (candidates: readonly Candidate[]): Map<Node, EvalResult> => {
     const answers = new Map<Node, EvalResult>()
     const keys = candidates.map(keyOf)
     const fresh = [...new Set(keys.filter((key) => !known.has(key)))]
     if (fresh.length) {
-      const computed = await computeAnswers(fresh.map((key) => candidates[keys.indexOf(key)]!))
+      const computed = computeAnswers(fresh.map((key) => candidates[keys.indexOf(key)]!))
       fresh.forEach((key, index) => known.set(key, computed[index] ?? null))
     }
     candidates.forEach((candidate, index) => {
@@ -367,9 +409,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     })
     return answers
   }
-  const computeAnswers = async (
-    candidates: readonly Candidate[],
-  ): Promise<(EvalResult | undefined)[]> => {
+  const computeAnswers = (candidates: readonly Candidate[]): (EvalResult | undefined)[] => {
     const answers: (EvalResult | undefined)[] = []
     const group = prepareCheckRustValueGroup(
       candidates.map((candidate, index) => ({
@@ -381,12 +421,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     if (!group.source) return answers
     let module: Record<string, unknown>
     try {
-      const javascript = linkedJavascript(
-        translateCheckRustTypescriptChecks(group.source, runtimeState()),
-      )
-      module = (await import(
-        `data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`
-      )) as Record<string, unknown>
+      module = evaluatorModule(translateCheckRustTypescriptChecks(group.source, runtimeState()))
     } catch {
       return answers
     }

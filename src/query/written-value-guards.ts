@@ -303,11 +303,11 @@ export function writtenColumnConstants(
 export type WrittenConstantMaps = ReadonlyMap<object, ReadonlyMap<string, Node>>
 
 /** Coerced literals for the synchronous entailment consumer, keyed by DML body. */
-export async function evaluateWrittenConstants(
+export function evaluateWrittenConstants(
   stmt: Node,
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
   evaluate: ExpressionEvaluator,
-): Promise<WrittenConstantMaps> {
+): WrittenConstantMaps {
   const maps = new Map<object, Map<string, Node>>()
   const questions: {
     columns: Map<string, Node>
@@ -342,7 +342,7 @@ export async function evaluateWrittenConstants(
   }
   visit(stmt)
   if (questions.length === 0) return maps
-  const answers = await evaluateClosedSubtrees(
+  const answers = evaluateClosedSubtrees(
     { List: { items: questions.map((q) => q.tree) } } as Node,
     catalog,
     evaluate,
@@ -455,11 +455,11 @@ function substitute(
  * by the ORIGINAL guard node so the answers merge into the statement
  * evaluation map.
  */
-export async function writtenGuardTruths(
+export function writtenGuardTruths(
   stmt: Node,
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
   evaluate: ExpressionEvaluator | undefined,
-): Promise<Map<Node, EvalResult>> {
+): Map<Node, EvalResult> {
   const out = new Map<Node, EvalResult>()
   if (!evaluate) return out
   const shape = shapeOf(stmt)
@@ -506,7 +506,7 @@ export async function writtenGuardTruths(
   if (questions.length === 0) return out
 
   const root = { List: { items: questions.map((q) => q.tree) } } as unknown as Node
-  const answers = await evaluateClosedSubtrees(root, catalog, evaluate)
+  const answers = evaluateClosedSubtrees(root, catalog, evaluate)
   for (const q of questions) {
     const a = answers.get(q.tree)
     if (a !== undefined) out.set(q.original, a)

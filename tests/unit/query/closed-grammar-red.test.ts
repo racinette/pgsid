@@ -53,7 +53,7 @@ async function witness(sql: string): Promise<{ rows: number; anyNull: boolean }>
 async function closesWhole(expr: string): Promise<boolean> {
   const stmt = (await parseSql(`SELECT ${expr} AS v`)).stmts![0]!.stmt!
   const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-  const answers = await expressionEvaluator.evaluateClosed(stmt, face)
+  const answers = expressionEvaluator.evaluateClosed(stmt, face)
   if (answers.size !== 1) return false
   const val = (
     (stmt as Record<string, unknown>)['SelectStmt'] as {

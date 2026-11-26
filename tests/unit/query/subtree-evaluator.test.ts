@@ -261,7 +261,7 @@ async function subtreesOf(
 ): Promise<{ stmt: Node; roots: Node[]; map: Map<Node, EvalResult> }> {
   const parsed = await parseSql(sql)
   const stmt = parsed.stmts![0]!.stmt!
-  const map = await evaluateClosedSubtrees(stmt, catalog, evaluator)
+  const map = evaluateClosedSubtrees(stmt, catalog, evaluator)
   return { stmt, roots: [...map.keys()], map }
 }
 
@@ -309,7 +309,7 @@ describe('allowlist census', () => {
     }
     // One evaluation over the whole corpus: every statement's roots at once.
     const all = { List: { items: statements } } as unknown as Node
-    for (const root of (await evaluateClosedSubtrees(all, catalog, evaluator)).keys()) {
+    for (const root of evaluateClosedSubtrees(all, catalog, evaluator).keys()) {
       rootTags.add(Object.keys(root)[0]!)
       collectTags(root, insideTags)
     }
@@ -561,7 +561,7 @@ describe('evaluation protocol', () => {
         SelectStmt: { targetList: { ResTarget: { val: Node } }[] }
       }
     ).SelectStmt.targetList[0]!.ResTarget.val
-    const map = await evaluateClosedSubtrees(stmt, catalog, evaluator)
+    const map = evaluateClosedSubtrees(stmt, catalog, evaluator)
     // The MAXIMAL subtree is the whole CaseExpr — the very object in the
     // caller's tree, so a consumer holding the node needs no translation.
     expect(map.size).toBe(1)
@@ -595,11 +595,18 @@ describe('evaluation protocol', () => {
   it('an evaluator that fails outright leaves the round empty instead of failing it', async () => {
     const { stmt } = await subtreesOf('SELECT 2 + 2 AS ok')
     const broken = {
-      evaluateClosed: async (): Promise<never> => {
+      evaluateClosed: (): never => {
         throw new Error('evaluator unavailable')
       },
     }
-    expect((await evaluateClosedSubtrees(stmt, catalog, broken)).size).toBe(0)
+    expect(evaluateClosedSubtrees(stmt, catalog, broken).size).toBe(0)
+  })
+
+  it('computes a closed expression within the call that asks for it', async () => {
+    const stmt = (await parseSql('SELECT 2 + 2 AS ok')).stmts![0]!.stmt!
+    const answers = createExpressionEvaluator().evaluateClosed(stmt, catalog)
+    expect(answers).toBeInstanceOf(Map)
+    expect([...answers.values()]).toEqual([{ isNull: false, value: 4, type: 'pg_catalog.int4' }])
   })
 
   it('a NULL answer is isNull with its resolved type', async () => {

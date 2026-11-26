@@ -197,10 +197,10 @@ function recordingEvaluate(
 ): ExpressionEvaluator {
   if (!sink) return evaluator
   const recorded =
-    <T extends unknown[], R>(run: (...args: T) => Promise<R>) =>
-    async (...args: T): Promise<R> => {
+    <T extends unknown[], R>(run: (...args: T) => R) =>
+    (...args: T): R => {
       try {
-        return await run(...args)
+        return run(...args)
       } catch (e) {
         sink.push({ round, detail: e instanceof Error ? e.message : String(e) })
         throw e
@@ -229,31 +229,31 @@ interface StatementEvaluation {
   written: WrittenConstantMaps
 }
 
-/** The pre-walk evaluation round: one async step, answers in, sync walk. */
-async function statementEvaluation(
+/** The pre-walk evaluation round: answers in, sync walk. */
+function statementEvaluation(
   stmt: Node,
   catalog: NullabilityCatalog,
   evaluate: ExpressionEvaluator | undefined,
-): Promise<StatementEvaluation | undefined> {
+): StatementEvaluation | undefined {
   if (!evaluate) return undefined
   // Every adapter product carries the face (WalkOptions documents the
   // requirement); a catalog without it belongs to a caller that never
   // passes `evaluate`.
   const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
-  const map = await evaluateClosedSubtrees(stmt, face, evaluate)
+  const map = evaluateClosedSubtrees(stmt, face, evaluate)
   // Written-value guards (written-value-guards.ts) answer the same question
   // for trees the scope-blind collector must call open — a RETURNING CASE
   // guard over a column the statement WROTE as a constant. Keyed by the
   // original guard node, so they merge here and `evaluatedGuardTruth` reads
   // one map without knowing which pass filled the entry.
-  for (const [node, result] of await writtenGuardTruths(stmt, face, evaluate)) {
+  for (const [node, result] of writtenGuardTruths(stmt, face, evaluate)) {
     if (!map.has(node)) map.set(node, result)
   }
-  return { expressions: map, written: await evaluateWrittenConstants(stmt, face, evaluate) }
+  return { expressions: map, written: evaluateWrittenConstants(stmt, face, evaluate) }
 }
 
 /** The entailment consumer's pre-walk round (comparison-groundings.ts):
- *  same shape as `statementEvaluation`, one async step, answers as data. */
+ *  same shape as `statementEvaluation`, answers as data. */
 async function comparisonGroundings(
   stmt: Node,
   catalog: NullabilityCatalog,
@@ -295,12 +295,12 @@ async function comparisonGroundings(
  * than re-asked; what needs a probe is the CHECK constraints of the
  * statement's tables, which are catalog trees the statement map never sees.
  */
-async function closedTruths(
+function closedTruths(
   stmt: Node,
   catalog: NullabilityCatalog,
   evaluate: ExpressionEvaluator | undefined,
   evaluation: ReadonlyMap<Node, EvalResult> | undefined,
-): Promise<ReadonlyMap<string, boolean> | undefined> {
+): ReadonlyMap<string, boolean> | undefined {
   if (!evaluate) return undefined
   const face = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
   const out = new Map<string, boolean>()
@@ -309,7 +309,7 @@ async function closedTruths(
   }
   const questions = collectClosedTruthQuestions(stmt, face)
   if (questions.length > 0) {
-    for (const [key, value] of await evaluateClosedTruths(questions, face, evaluate)) {
+    for (const [key, value] of evaluateClosedTruths(questions, face, evaluate)) {
       out.set(key, value)
     }
   }
@@ -317,8 +317,8 @@ async function closedTruths(
 }
 
 /**
- * The type-resolution round: one async step, answers as data, sync walk —
- * the same shape as the three beside it.
+ * The type-resolution round: answers as data, sync walk — the same shape as
+ * the three beside it, and the one that waits on the database.
  *
  * It differs from them in ONE way, and the reason is worth stating. The other
  * rounds ask their questions off the AST alone; this one needs to know what
@@ -369,7 +369,7 @@ export async function inferNullability(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<OutputNullability[]> {
-  const evaluation = await statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
   const comparisons = await comparisonGroundings(
     stmt,
     catalog,
@@ -377,7 +377,7 @@ export async function inferNullability(
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = await closedTruths(
+  const truths = closedTruths(
     stmt,
     catalog,
     evalWith('closed-truths', options),
@@ -470,8 +470,8 @@ export async function inferQueryContract(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<QueryContract> {
-  const evaluation = await statementEvaluation(stmt, catalog, evalWith('statement-map', options))
-  // The CHECK grounder: the same pre-walk async step over synthesized
+  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  // The CHECK grounder: the same pre-walk step over synthesized
   // trees, answers consumed by
   // the collector as data. Same catalog-face requirement as `evaluate`
   // documents; no evaluator → no E claims, everything else identical.
@@ -481,7 +481,7 @@ export async function inferQueryContract(
     const grounderCatalog = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
     const grounded = await groundEnforcedChecks(stmt, grounderCatalog)
     if (grounded.length > 0) {
-      const answers = await evaluateGroundedChecks(grounded, grounderCatalog, grounderEvaluate)
+      const answers = evaluateGroundedChecks(grounded, grounderCatalog, grounderEvaluate)
       mechanismE = groundedCheckClaims(grounded, answers, catalog)
     }
   }
@@ -493,7 +493,7 @@ export async function inferQueryContract(
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = await closedTruths(
+  const truths = closedTruths(
     stmt,
     catalog,
     evalWith('closed-truths', options),
@@ -565,7 +565,7 @@ export async function inferNullabilityTraced(
   onUnhandled?: UnhandledNodeObserver,
   options?: WalkOptions,
 ): Promise<OutputNullabilityTraced[]> {
-  const evaluation = await statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
   const comparisons = await comparisonGroundings(
     stmt,
     catalog,
@@ -573,7 +573,7 @@ export async function inferNullabilityTraced(
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = await closedTruths(
+  const truths = closedTruths(
     stmt,
     catalog,
     evalWith('closed-truths', options),
@@ -1427,7 +1427,7 @@ class NullabilityEngine {
   /**
    * The statement map: each maximal
    * closed subtree's PostgreSQL answer, keyed by node identity over the
-   * statement's own AST — computed by the async entry point, consumed here
+   * statement's own AST — computed by the entry point, consumed here
    * as data. The consumption rule allows exactly three readings, and all
    * three rest on the one fact that closure means no row can move the value:
    * `isNull` BOTH WAYS (a non-null answer claims the subtree notNull, a NULL

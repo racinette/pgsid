@@ -30,13 +30,13 @@ export interface EvalResult {
  *  generator, keyed by node identity over the caller's own AST. A subtree the evaluator cannot
  *  decide contributes nothing, and an evaluator that fails outright leaves the round with no
  *  answers rather than failing the statement. */
-export async function evaluateClosedSubtrees(
+export function evaluateClosedSubtrees(
   root: Node,
   catalog: SubtreeEvaluationCatalog,
   evaluator: ExpressionEvaluator,
-): Promise<Map<Node, EvalResult>> {
+): Map<Node, EvalResult> {
   try {
-    return await evaluator.evaluateClosed(root, catalog)
+    return evaluator.evaluateClosed(root, catalog)
   } catch {
     return new Map()
   }

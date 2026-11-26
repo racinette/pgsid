@@ -93,7 +93,7 @@ async function answersWhole(expr: string): Promise<boolean> {
   const stmt = (await parseSql(`SELECT ${expr} AS v`)).stmts![0]!.stmt!
   const val = (stmt as { SelectStmt: { targetList: { ResTarget: { val: unknown } }[] } }).SelectStmt
     .targetList[0]!.ResTarget.val
-  const answers = await expressionEvaluator.evaluateClosed(
+  const answers = expressionEvaluator.evaluateClosed(
     stmt,
     catalog as NullabilityCatalog & SubtreeEvaluationCatalog,
   )

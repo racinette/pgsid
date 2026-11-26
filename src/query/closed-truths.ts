@@ -208,15 +208,15 @@ export function collectClosedTruthQuestions(
  * notFALSE and therefore not droppable, and anything non-boolean was never a
  * truth to begin with. A missing answer claims nothing.
  */
-export async function evaluateClosedTruths(
+export function evaluateClosedTruths(
   questions: readonly Node[],
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
   evaluate: ExpressionEvaluator,
-): Promise<ReadonlyMap<string, boolean>> {
+): ReadonlyMap<string, boolean> {
   const out = new Map<string, boolean>()
   if (questions.length === 0) return out
   const root = { List: { items: [...questions] } } as unknown as Node
-  const answers = await evaluateClosedSubtrees(root, catalog, evaluate)
+  const answers = evaluateClosedSubtrees(root, catalog, evaluate)
   for (const question of questions) {
     const answer = answers.get(question)
     if (answer && !answer.isNull && typeof answer.value === 'boolean') {

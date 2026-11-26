@@ -219,15 +219,15 @@ export async function collectComparisonQuestions(
  * comparison over a NULL-adjacent literal the extraction already refused,
  * so it never arises, and anything else is not a truth.
  */
-export async function evaluateComparisonQuestions(
+export function evaluateComparisonQuestions(
   questions: readonly { key: string; tree: Node }[],
   catalog: NullabilityCatalog & SubtreeEvaluationCatalog,
   evaluate: ExpressionEvaluator,
-): Promise<ReadonlyMap<string, boolean>> {
+): ReadonlyMap<string, boolean> {
   const out = new Map<string, boolean>()
   if (questions.length === 0) return out
   const root = { List: { items: questions.map((q) => q.tree) } } as unknown as Node
-  const answers = await evaluateClosedSubtrees(root, catalog, evaluate)
+  const answers = evaluateClosedSubtrees(root, catalog, evaluate)
   for (const q of questions) {
     const a = answers.get(q.tree)
     if (a !== undefined && !a.isNull && typeof a.value === 'boolean') {

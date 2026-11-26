@@ -152,7 +152,7 @@ it('retains conservative typed evidence when evaluation fails', async () => {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
   const result = await inferQueryContract(stmt, catalog, {
     evaluate: {
-      evaluateClosed: async () => {
+      evaluateClosed: () => {
         throw new Error('probe unavailable')
       },
     },

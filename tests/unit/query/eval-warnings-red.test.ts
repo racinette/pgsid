@@ -59,7 +59,7 @@ afterAll(async () => {
 
 const live = createExpressionEvaluator()
 const broken: NonNullable<WalkOptions['evaluate']> = {
-  evaluateClosed: async () => {
+  evaluateClosed: () => {
     throw new Error('evaluator module failed to load')
   },
 }

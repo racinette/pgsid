@@ -85,7 +85,7 @@ async function answered(sql: string, path: readonly string[]): Promise<boolean> 
       SelectStmt: { targetList: { ResTarget: { val: Node } }[] }
     }
   ).SelectStmt.targetList[0]!.ResTarget.val
-  const answers = await createExpressionEvaluator().evaluateClosed(
+  const answers = createExpressionEvaluator().evaluateClosed(
     { List: { items: [node] } } as unknown as Node,
     catalog,
   )
