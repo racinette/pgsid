@@ -2,20 +2,19 @@
 -- @param-rejections none
 -- A closed sublink is evaluated when its rows are written out in its text or
 -- yielded by a set-returning call: a SELECT over no relation, a VALUES list,
--- a WHERE without FROM, a generated series however long, any of them limited
--- or sorted. One whose body deduplicates is not, so every guard below over
--- such a body that PostgreSQL answers TRUE stays nullable without a NULL to
--- witness it, and each is recorded so. The
+-- a WHERE without FROM, a generated series however long, any of them limited,
+-- sorted or deduplicated. Where a body deduplicates without sorting, the plan
+-- decides the order of its rows, so a guard over such a body that reads that
+-- order stays nullable even when PostgreSQL answers TRUE, without a NULL to
+-- witness it, and is recorded so. The
 -- `_kept` columns are nullable on their own data: their NULL arm fires on
 -- every row, whether the body is correlated, over-cap, sliced, or simply
 -- TRUE.
--- @unwitnessable 1: the UNION body is the one row 1, so the NULL arm never
---   fires.
 -- @unwitnessable 2: 5 is in the UNION body, so the NULL arm never fires.
 SELECT
   CASE WHEN (SELECT 7) = 7 THEN t.id ELSE NULL END AS closed_expr,     -- @notNull
   CASE WHEN (SELECT 1 UNION SELECT 1) = 1
-       THEN t.id ELSE NULL END AS setop_expr,                          -- @nullable
+       THEN t.id ELSE NULL END AS setop_expr,                          -- @notNull
   CASE WHEN 5 IN (SELECT 5 UNION SELECT 6)
        THEN t.id ELSE NULL END AS setop_membership,                    -- @nullable
   CASE WHEN t.id IN (SELECT t.id UNION SELECT 9)

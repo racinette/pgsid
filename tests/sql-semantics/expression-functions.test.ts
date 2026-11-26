@@ -68,6 +68,19 @@ const expressions: Record<string, string> = {
   Totaled: '(SELECT sum(x) FROM unnest(@items::integer[]) x)',
   // Rows that tie under ORDER BY yet differ take the evaluator's order, which keeps them as read.
   Sorted: 'ARRAY(SELECT x FROM unnest(@items::integer[]) x ORDER BY x % 2)',
+  Distinct: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x ORDER BY x DESC)',
+  // A UNION leaves its rows' order to the plan, and an expression function takes the evaluator's.
+  United: '@n::integer IN (SELECT x FROM unnest(@items::integer[]) x UNION SELECT 0)',
+  // A set-returning output no sort key names is expanded only for the sorted rows reached.
+  Expanded:
+    '(SELECT generate_series(1, 10 / x) FROM unnest(@items::integer[]) x ORDER BY x DESC LIMIT 1)',
+  // DISTINCT over a constant keeps the first row, by the plan that stops there.
+  Once: 'ARRAY(SELECT DISTINCT 1 FROM unnest(@items::integer[]) x WHERE 10 / x > 0)',
+  // A WHERE equality that may leave the sort without keys.
+  Pinned:
+    '(SELECT 10 / x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1)',
+  // DISTINCT a WHERE equality may make one row: a LIMIT 1 or a hash of every row, as cost picks.
+  Equated: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1)',
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -329,6 +342,12 @@ describe('expression functions in TypeScript', () => {
     ['Totaled', [{ items: [1, null, 3] }]],
     ['Totaled', [{ items: [] }]],
     ['Sorted', [{ items: [3, 1, 2, 4] }]],
+    ['Distinct', [{ items: [2, null, 1, 2, null] }]],
+    ['United', [{ n: 2, items: [3, 2, 2] }]],
+    ['United', [{ n: 5, items: [1, null] }]],
+    ['Expanded', [{ items: [1, 0] }]],
+    ['Once', [{ items: [1, 0] }]],
+    ['Pinned', [{ items: [3, 1] }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -342,7 +361,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 64, errors: 12 })
+    expect(outcomes).toEqual({ values: 70, errors: 12 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -469,6 +488,27 @@ void numeric
         result: shown({ ok: false, error: { kind: 'undecided' } }),
       })
   })
+  it('leaves undecided what turns on a WHERE equality it does not model', () => {
+    // The server reads no row past the first only when the WHERE leaves the sort no key, and
+    // the second row fails.
+    const result = expressionsModule['pinned']!({ items: [1, 0] }) as {
+      ok: boolean
+      error?: { kind: string; reason?: string }
+    }
+    expect({ ok: result.ok, kind: result.error?.kind, reason: result.error?.reason }).toEqual({
+      ok: false,
+      kind: 'undecided',
+      reason: 'unsupported',
+    })
+  })
+  it('takes one of the answers the plans cost picks between', () => {
+    // The server keeps the first row by a LIMIT 1 or hashes every row, raising on the second;
+    // without knowing the WHERE makes the row one, the evaluator takes the plan that reads them
+    // all, which the server may also take.
+    expect(actual('Equated', [{ items: [1, 0] }])).toEqual(
+      shown({ ok: false, error: { kind: 'sql', code: '22012' } }),
+    )
+  })
 })
 
 // The same expressions in Go. A case gives each parameter as the text a client sends; the Go test
@@ -550,6 +590,12 @@ const goCases: [string, (string | null)[]][] = [
   ['Totaled', ['{1,2,3}']],
   ['Totaled', ['{}']],
   ['Sorted', ['{3,1,2,4}']],
+  ['Distinct', ['{3,1,3,2}']],
+  ['United', ['2', '{3,2,2}']],
+  ['United', ['5', '{1,1}']],
+  ['Expanded', ['{1,0}']],
+  ['Once', ['{1,0}']],
+  ['Pinned', ['{3,1}']],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
@@ -557,6 +603,10 @@ const goUndecided: [string, (string | null)[]][] = [
   ['Ordered', ['a', 'b']],
   ['Upper', ['straße']],
 ]
+// What turns on a WHERE equality the evaluator does not model, which it does not compute.
+const goUnsupported: [string, (string | null)[]][] = [['Pinned', ['{1,0}']]]
+// One of the answers the plans cost picks between, with the SQLSTATE the evaluator's choice raises.
+const goChosen: [string, (string | null)[], string][] = [['Equated', ['{1,0}'], '22012']]
 
 describe('expression functions in Go', () => {
   it('computes what PostgreSQL computes, or the error it raises', async () => {
@@ -603,10 +653,26 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 62, errors: 11 })
+    expect(outcomes).toEqual({ values: 68, errors: 11 })
+    for (const [name, params] of goUnsupported)
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        unsupported: true,
+      })
+    for (const [name, params, code] of goChosen)
+      cases.push({
+        name,
+        params,
+        parameterOids: oids[name]!.parameters,
+        valueOid: oids[name]!.value,
+        code,
+      })
     const directory = join(root, 'generated/go/expressions/values')
     await writeFile(join(directory, 'cases.json'), JSON.stringify(cases))
-    const names = [...new Set([...goCases, ...goUndecided].map(([name]) => name))]
+    const names = [...new Set([...goCases, ...goUndecided, ...goChosen].map(([name]) => name))]
     await writeFile(
       join(directory, 'expressions_test.go'),
       `package values
@@ -630,6 +696,7 @@ type expressionCase struct {
 	Text          *string
 	Code          string
 	Undecided     bool
+	Unsupported   bool
 	Unrepresentable bool
 }
 
@@ -698,6 +765,11 @@ func TestExpressions(t *testing.T) {
 			var undecided *pgsid.UndecidedError
 			if !errors.As(err, &undecided) || undecided.Reason != pgsid.UndecidedDatabase {
 				t.Errorf("%s %v: got %v, %v; want undecided", c.Name, texts(c.Params), value, err)
+			}
+		case c.Unsupported:
+			var undecided *pgsid.UndecidedError
+			if !errors.As(err, &undecided) || undecided.Reason != pgsid.UndecidedUnsupported {
+				t.Errorf("%s %v: got %v, %v; want not computed", c.Name, texts(c.Params), value, err)
 			}
 		case c.Code != "":
 			var sqlError *pgsid.SQLError

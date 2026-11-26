@@ -20,9 +20,9 @@
 -- the same rule and is still NULL, because what the row CONTAINS is the AND
 -- across branches — a guaranteed row is not a guaranteed value. And the last
 -- two are the rejected operators at identical shape: same constants, one
--- keyword different, zero rows, NULL. All three are always NULL, and none is
--- claimed so: a sublink body is a query, which the expression evaluator does
--- not compute.
+-- keyword different, zero rows, NULL. All three are always NULL. Only the
+-- UNION is claimed so: the expression evaluator computes a UNION of rows the
+-- text writes out, and no EXCEPT or INTERSECT.
 SELECT
   p.id                                            AS product_id,       -- @notNull
 
@@ -36,7 +36,7 @@ SELECT
   (SELECT 7::bigint UNION SELECT 7::bigint)       AS union_agreeing,   -- @notNull
 
   -- Same rule, same guaranteed row, and NULL anyway.
-  (SELECT NULL::bigint UNION SELECT NULL::bigint) AS union_null_both,  -- @nullable
+  (SELECT NULL::bigint UNION SELECT NULL::bigint) AS union_null_both,  -- @alwaysNull
 
   -- EXCEPT deletes the row it was given.
   (SELECT 7::bigint EXCEPT SELECT 7::bigint)      AS except_empties,   -- @nullable
@@ -49,7 +49,7 @@ SELECT
   -- does not, which is why the guard is on the node and not inside a branch.
   (
     SELECT 7::bigint UNION SELECT 7::bigint LIMIT 0
-  )                                               AS union_limited,    -- @nullable
+  )                                               AS union_limited,    -- @alwaysNull
 
   -- `A UNION B UNION C` nests to the LEFT, so here the only branch that
   -- guarantees a row is buried one level down and the outer node's own two

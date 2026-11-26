@@ -79,6 +79,19 @@ const expressions: Record<string, string> = {
   Totaled: '(SELECT sum(x) FROM unnest(@items::integer[]) x)',
   // Rows that tie under ORDER BY yet differ take the evaluator's order, which keeps them as read.
   Sorted: 'ARRAY(SELECT x FROM unnest(@items::integer[]) x ORDER BY x % 2)',
+  Distinct: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x ORDER BY x DESC)',
+  // A UNION leaves its rows' order to the plan, and an expression function takes the evaluator's.
+  United: '@n::integer IN (SELECT x FROM unnest(@items::integer[]) x UNION SELECT 0)',
+  // A set-returning output no sort key names is expanded only for the sorted rows reached.
+  Expanded:
+    '(SELECT generate_series(1, 10 / x) FROM unnest(@items::integer[]) x ORDER BY x DESC LIMIT 1)',
+  // DISTINCT over a constant keeps the first row, by the plan that stops there.
+  Once: 'ARRAY(SELECT DISTINCT 1 FROM unnest(@items::integer[]) x WHERE 10 / x > 0)',
+  // A WHERE equality that may leave the sort without keys.
+  Pinned:
+    '(SELECT 10 / x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1)',
+  // DISTINCT a WHERE equality may make one row: a LIMIT 1 or a hash of every row, as cost picks.
+  Equated: 'ARRAY(SELECT DISTINCT x FROM unnest(@items::integer[]) x WHERE 10 / x > 0 AND x = 1)',
   Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
 }
@@ -193,6 +206,12 @@ const cases: [string, Parameter[]][] = [
   ['Totaled', ['{1,NULL,3}']],
   ['Totaled', ['{}']],
   ['Sorted', ['{3,1,2,4}']],
+  ['Distinct', ['{2,NULL,1,2,NULL}']],
+  ['United', ['2', '{3,2,2}']],
+  ['United', ['5', '{1,NULL}']],
+  ['Expanded', ['{1,0}']],
+  ['Once', ['{1,0}']],
+  ['Pinned', ['{3,1}']],
   ['Coded', [{ rust: 'Some(db::public::Tagged { code: Some("abcd".to_owned()), n: Some(1) })' }]],
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
@@ -205,6 +224,12 @@ const undecided: [string, Parameter[]][] = [
   ['Upper', ['straße']],
   ['Ratio', ['NaN', '1']],
 ]
+// What turns on a WHERE equality the evaluator does not model: the server reads no row past the
+// first only when the WHERE leaves the sort no key, and the second row fails.
+const unsupported: [string, Parameter[]][] = [['Pinned', ['{1,0}']]]
+// One of the answers the plans cost picks between: a LIMIT 1 keeps the first row, a hash reads
+// every row and raises; the evaluator takes the plan that reads them all.
+const chosen: [string, Parameter[], string][] = [['Equated', ['{1,0}'], '22012']]
 
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
@@ -370,6 +395,8 @@ async fn main() {
     let mut outcomes = [0u32; 3];
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
 ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Database))) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
+${unsupported.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Unsupported))) { failures.push(format!("{}: computed", NAME)); }')).join('\n')}
+${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql { ref code, .. }) if code == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
     for failure in &failures {
         eprintln!("{failure}");
     }
@@ -393,7 +420,7 @@ ${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CA
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 82 15 1')
+    expect(result.stdout).toContain('outcomes 88 15 1')
   },
   1_000_000,
 )

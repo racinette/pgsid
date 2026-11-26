@@ -66440,6 +66440,7 @@ type RowSortPayload struct {
 	Order   []int
 	Buffer  []int
 	Ties    []int
+	Levels  []int
 	Rows    int
 	Width   int
 	Run     int
@@ -66454,20 +66455,21 @@ type RowSortPayload struct {
 }
 
 func CopyRowSortPayload(value RowSortPayload) RowSortPayload {
-	return RowSortPayload{Cells: langruntime.CheckedStructs(value.Cells, checkruntime.CopyArrayElement), Order: langruntime.CheckedIndices(value.Order), Buffer: langruntime.CheckedIndices(value.Buffer), Ties: langruntime.CheckedIndices(value.Ties), Rows: langruntime.CheckedI32(value.Rows), Width: langruntime.CheckedI32(value.Width), Run: langruntime.CheckedI32(value.Run), Segment: langruntime.CheckedI32(value.Segment), Left: langruntime.CheckedI32(value.Left), Right: langruntime.CheckedI32(value.Right), Output: langruntime.CheckedI32(value.Output), Phase: langruntime.CheckedI32(value.Phase), Tie: langruntime.CheckedI32(value.Tie), State: langruntime.CheckedI32(value.State), Error: value.Error}
+	return RowSortPayload{Cells: langruntime.CheckedStructs(value.Cells, checkruntime.CopyArrayElement), Order: langruntime.CheckedIndices(value.Order), Buffer: langruntime.CheckedIndices(value.Buffer), Ties: langruntime.CheckedIndices(value.Ties), Levels: langruntime.CheckedIndices(value.Levels), Rows: langruntime.CheckedI32(value.Rows), Width: langruntime.CheckedI32(value.Width), Run: langruntime.CheckedI32(value.Run), Segment: langruntime.CheckedI32(value.Segment), Left: langruntime.CheckedI32(value.Left), Right: langruntime.CheckedI32(value.Right), Output: langruntime.CheckedI32(value.Output), Phase: langruntime.CheckedI32(value.Phase), Tie: langruntime.CheckedI32(value.Tie), State: langruntime.CheckedI32(value.State), Error: value.Error}
 }
 func RowBufferStart(width int) RowSortPayload {
 	cells := []checkruntime.ArrayElement{}
 	order := []int{}
 	buffer := []int{}
 	ties := []int{}
-	return RowSortPayload{Cells: cells, Order: order, Buffer: buffer, Ties: ties, Rows: 0, Width: width, Run: 1, Segment: 0, Left: 0, Right: 0, Output: 0, Phase: 1, Tie: 1, State: 0, Error: checkruntime.MakeSqlError(0)}
+	levels := []int{}
+	return RowSortPayload{Cells: cells, Order: order, Buffer: buffer, Ties: ties, Levels: levels, Rows: 0, Width: width, Run: 1, Segment: 0, Left: 0, Right: 0, Output: 0, Phase: 1, Tie: 1, State: 0, Error: checkruntime.MakeSqlError(0)}
 }
 func RowBufferPush(input RowSortPayload, cell checkruntime.ArrayElement) RowSortPayload {
 	cells := input.Cells
 	langruntime.CheckedAdd(len(cells), 1)
 	cells = append(cells, checkruntime.CopyArrayElement(cell))
-	return RowSortPayload{Cells: cells, Order: input.Order, Buffer: input.Buffer, Ties: input.Ties, Rows: input.Rows, Width: input.Width, Run: input.Run, Segment: input.Segment, Left: input.Left, Right: input.Right, Output: input.Output, Phase: input.Phase, Tie: input.Tie, State: input.State, Error: input.Error}
+	return RowSortPayload{Cells: cells, Order: input.Order, Buffer: input.Buffer, Ties: input.Ties, Levels: input.Levels, Rows: input.Rows, Width: input.Width, Run: input.Run, Segment: input.Segment, Left: input.Left, Right: input.Right, Output: input.Output, Phase: input.Phase, Tie: input.Tie, State: input.State, Error: input.Error}
 }
 func RowSortBegin(input RowSortPayload) RowSortPayload {
 	rows := 0
@@ -66477,6 +66479,7 @@ func RowSortBegin(input RowSortPayload) RowSortPayload {
 	order := []int{}
 	buffer := []int{}
 	ties := []int{}
+	levels := []int{}
 	index := 0
 	for index < rows {
 		position := langruntime.IndexFromI32(index, 0)
@@ -66486,13 +66489,15 @@ func RowSortBegin(input RowSortPayload) RowSortPayload {
 		buffer = append(buffer, langruntime.CheckedIndex(position))
 		langruntime.CheckedAdd(len(ties), 1)
 		ties = append(ties, langruntime.CheckedIndex(0))
+		langruntime.CheckedAdd(len(levels), 1)
+		levels = append(levels, langruntime.CheckedIndex(0))
 		index = langruntime.CheckedI32(langruntime.CheckedSignedAdd(index, 1))
 	}
 	state := 1
 	if rows < 2 {
 		state = langruntime.CheckedI32(4)
 	}
-	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Rows: rows, Width: input.Width, Run: 1, Segment: 0, Left: 0, Right: 1, Output: 0, Phase: 1, Tie: 1, State: state, Error: input.Error}
+	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Levels: levels, Rows: rows, Width: input.Width, Run: 1, Segment: 0, Left: 0, Right: 1, Output: 0, Phase: 1, Tie: 1, State: state, Error: input.Error}
 }
 func RowSortContinues(input *RowSortPayload) bool {
 	return input.State == 1
@@ -66567,7 +66572,7 @@ func RowSortReverse(input checkruntime.Int4Value) checkruntime.Int4Value {
 func RowSortEqual(input checkruntime.Int4Value) bool {
 	return input == (checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 0})
 }
-func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value) RowSortPayload {
+func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value, level checkruntime.Int4Value) RowSortPayload {
 	state := input.State
 	error := input.Error
 	run := input.Run
@@ -66583,6 +66588,7 @@ func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value) RowSortP
 	order := input.Order
 	buffer := input.Buffer
 	ties := input.Ties
+	levels := input.Levels
 	if state == 1 {
 		comparison := 0
 		if required {
@@ -66607,6 +66613,10 @@ func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value) RowSortP
 				position := langruntime.IndexFromI32(tie, len(ties))
 				if comparison == 0 {
 					ties[position] = langruntime.CheckedIndex(1)
+				}
+				if level.Kind == checkruntime.Int4ValueValue {
+					shared := langruntime.CheckedI32(level.Value)
+					levels[position] = langruntime.CheckedIndex(langruntime.IndexFromI32(shared, 0))
 				}
 				tie = langruntime.CheckedI32(langruntime.CheckedSignedAdd(tie, 1))
 				if tie >= input.Rows {
@@ -66645,13 +66655,13 @@ func RowSortStep(input RowSortPayload, compared checkruntime.Int4Value) RowSortP
 						if run >= input.Rows {
 							phase = langruntime.CheckedI32(2)
 						}
-						return RowSortPayload{Cells: input.Cells, Order: buffer, Buffer: order, Ties: ties, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
+						return RowSortPayload{Cells: input.Cells, Order: buffer, Buffer: order, Ties: ties, Levels: levels, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
 					}
 				}
 			}
 		}
 	}
-	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
+	return RowSortPayload{Cells: input.Cells, Order: order, Buffer: buffer, Ties: ties, Levels: levels, Rows: input.Rows, Width: input.Width, Run: run, Segment: segment, Left: left, Right: right, Output: output, Phase: phase, Tie: tie, State: state, Error: error}
 }
 func RowSortStatus(input *RowSortPayload) checkruntime.Int4Value {
 	if input.State == langruntime.CheckedSignedNegate(2) {
@@ -66716,6 +66726,18 @@ func RowSortAmbiguous(input *RowSortPayload, columns int) bool {
 				}
 				column = langruntime.CheckedI32(langruntime.CheckedSignedAdd(column, 1))
 			}
+		}
+		index = langruntime.CheckedI32(langruntime.CheckedSignedAdd(index, 1))
+	}
+	return false
+}
+func RowSortOrderOpen(input *RowSortPayload, written int) bool {
+	index := 1
+	for index < input.Rows {
+		rowIndex := langruntime.IndexFromI32(index, 0)
+		shared := int(int32(input.Levels[rowIndex]))
+		if input.Ties[rowIndex] == 0 && shared >= written {
+			return true
 		}
 		index = langruntime.CheckedI32(langruntime.CheckedSignedAdd(index, 1))
 	}

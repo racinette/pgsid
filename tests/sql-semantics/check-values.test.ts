@@ -180,6 +180,70 @@ const expressions = [
   'EXISTS (SELECT 10 / x FROM generate_series(0, 2) x ORDER BY 1 OFFSET 1)',
   '3 = ANY (SELECT x FROM generate_series(1, 5) x ORDER BY x DESC)',
   'ARRAY(SELECT generate_series(1, x) FROM generate_series(1, 3) x ORDER BY 1 DESC)',
+  // A sort key without a row column orders nothing, so a limit stops the scan as if unsorted.
+  "(SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text LIMIT 1)",
+  '(SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 2 + 3 LIMIT 1)',
+  '(SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 ORDER BY 1 LIMIT 1)',
+  'EXISTS (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 2 + 3)',
+  '10 <= ANY (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 2 + 3)',
+  "20 < ALL (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text)",
+  "(SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text)",
+  "(SELECT 10 / x FROM generate_series(1, -1, -2) x ORDER BY 'a'::text)",
+  "ARRAY(SELECT x FROM generate_series(1, 3) x ORDER BY 'a'::text LIMIT 2)",
+  "EXISTS (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY 'a'::text)",
+  '(SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY 2 + 3 LIMIT 1)',
+  // A dropped key is still computed for each row the scan reaches.
+  '(SELECT x FROM generate_series(1, 2) x ORDER BY 10 / (SELECT 0) LIMIT 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 0) x ORDER BY 10 / (SELECT 0))',
+  // A key that reads the row still sorts, so every row is read first.
+  "(SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text, x DESC LIMIT 1)",
+  '10 <= ANY (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 2 + 3, x)',
+  'ARRAY(SELECT x FROM generate_series(1, 4) x ORDER BY 2 + 3, x % 2, x DESC)',
+  'EXISTS (SELECT DISTINCT 1, x % 2 FROM generate_series(1, 4) x ORDER BY 1 OFFSET 1)',
+  'EXISTS (SELECT DISTINCT 1, x % 2 FROM generate_series(1, 4) x ORDER BY 1 OFFSET 2)',
+  '(SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION ALL SELECT 2 ORDER BY 1 LIMIT 1)',
+  // A set-returning output no key names is expanded once the rows are sorted, only for the
+  // rows the consumer reaches.
+  '(SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC LIMIT 1)',
+  'ARRAY(SELECT generate_series(1, 2 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC LIMIT 2)',
+  'EXISTS (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  '3 <= ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  'ARRAY(SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
+  'ARRAY(SELECT generate_series(1, x) FROM generate_series(1, 3) x ORDER BY x DESC LIMIT 4)',
+  // Plans cost chooses between, where the evaluator's choice is the one the server takes here:
+  // DISTINCT over outputs that are one value keeps the first row (a LIMIT 1, or a hash of every
+  // row), and a UNION arm of such outputs is read whole (a hash, or a merge that reads it
+  // lazily).
+  'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
+  '(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
+  'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 3) x)',
+  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 3) x WHERE x = 2)',
+  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE x = 1 AND 10 / x > 0)',
+  'ARRAY(SELECT DISTINCT 10 / x FROM generate_series(1, 0, -1) x WHERE x = 1 OR x = 0)',
+  'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
+  'ARRAY(SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2 ORDER BY 1)',
+  'ARRAY(SELECT x FROM generate_series(1, 3) x WHERE x = 2 UNION SELECT 5 ORDER BY 1)',
+  // A WHERE that may equate the key with a constant, where no later row fails.
+  '(SELECT x FROM generate_series(1, 3) x WHERE x = 2 ORDER BY x LIMIT 1)',
+  // A WHERE that equates no key with a constant leaves the sort in place.
+  '(SELECT 10 / x FROM generate_series(-1, 1) x WHERE x > -1 ORDER BY x DESC LIMIT 1)',
+  '(SELECT 10 / x FROM generate_series(-2, 2) x WHERE x % 2 = 0 ORDER BY x DESC LIMIT 1)',
+  // DISTINCT and UNION: rows equal on every output are one row.
+  'ARRAY(SELECT DISTINCT x % 3 FROM generate_series(1, 9) x ORDER BY 1)',
+  'ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[2, NULL, 1, 2, NULL]) x ORDER BY x DESC)',
+  '(SELECT DISTINCT x % 2 FROM generate_series(2, 8, 2) x)',
+  '(SELECT DISTINCT x % 2 FROM generate_series(1, 4) x)',
+  'ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[1.0, 2, 1.00]) x ORDER BY x)',
+  '(SELECT DISTINCT x FROM unnest(ARRAY[5, 5, 5]) x)',
+  'EXISTS (SELECT DISTINCT 10 / x FROM generate_series(0, 1) x)',
+  '3 IN (SELECT 1 UNION SELECT 3 UNION SELECT 1)',
+  'ARRAY(SELECT 2 UNION SELECT 1 UNION SELECT 2 ORDER BY 1)',
+  '(SELECT 1 UNION SELECT 1)',
+  '(SELECT 1 UNION SELECT 2)',
+  'ARRAY(SELECT NULL::integer UNION SELECT NULL::integer)',
+  'ARRAY(SELECT x FROM unnest(ARRAY[1, 2]) x UNION SELECT 2 UNION SELECT 3 ORDER BY 1 DESC LIMIT 2)',
+  'EXISTS (SELECT 10 / x FROM generate_series(0, 1) x UNION SELECT 1)',
+  'ARRAY(SELECT 1 UNION SELECT 1.5 UNION SELECT 1.0 ORDER BY 1)',
 ]
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.
@@ -228,12 +292,18 @@ const prefixOf = (type: string): string =>
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
 
-it('evaluates closed expressions to the values and states PostgreSQL computes in every target', async () => {
+// Each expression's text and state in every target against PostgreSQL's, except that those
+// `unresolved` names must come out unknown, and those `unmodelled` names not computed.
+const verify = async (
+  all: readonly string[],
+  unresolved: readonly string[],
+  context: Parameters<typeof prepareCheckRustValueGroup>[1],
+  unmodelled: readonly string[] = [],
+): Promise<void> => {
   const pg = await PGlite.create()
   await pg.exec(
     "SET TimeZone = 'UTC'; SET DateStyle = 'ISO, MDY'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 1; SET bytea_output = 'hex'",
   )
-  const all = [...expressions, ...contextual]
   const server: Outcome[] = []
   const texts: (string | null)[] = []
   for (const sql of all) {
@@ -290,23 +360,27 @@ it('evaluates closed expressions to the values and states PostgreSQL computes in
     )
     names.push(`text_${index}`, `state_${index}`)
     const expected = server[index]!
-    const unresolved = contextual.includes(sql)
+    const open: Outcome | null = unresolved.includes(sql)
+      ? { kind: 'Unknown' }
+      : unmodelled.includes(sql)
+        ? { kind: 'Unimplemented' }
+        : null
     fixtures.push(
       {
         name: `text_${index}`,
         row: {},
-        expected: unresolved ? { kind: 'Unknown' } : expected,
+        expected: open ?? expected,
       },
       {
         name: `state_${index}`,
         row: {},
-        expected: unresolved
-          ? { kind: 'Unknown' }
-          : expected.kind === 'True'
+        expected:
+          open ??
+          (expected.kind === 'True'
             ? { kind: 'False' }
             : expected.kind === 'Null'
               ? { kind: 'True' }
-              : expected,
+              : expected),
       },
     )
   })
@@ -327,4 +401,34 @@ it('evaluates closed expressions to the values and states PostgreSQL computes in
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+}
+
+it('evaluates closed expressions to the values and states PostgreSQL computes in every target', async () => {
+  await verify([...expressions, ...contextual], contextual, context)
+}, 900_000)
+
+// Where cost picks between plans that compute different rows, a context that does not declare
+// the evaluator's own choice gets an answer only where every plan gives it.
+const planned = [
+  '(SELECT DISTINCT 1 FROM generate_series(1, 3) x)',
+  'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
+  '(SELECT DISTINCT 1 FROM generate_series(0, 1) x WHERE 10 / x > 0)',
+  'EXISTS (SELECT 1 FROM generate_series(1, 3) x WHERE 10 / x > 0 UNION SELECT 2)',
+  'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
+  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1)',
+  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 3) x WHERE x = 2)',
+]
+// A plan that stops after the first row and one that reads every row part where a later row
+// fails: a LIMIT 1 or a hash for DISTINCT, a merge or a hash for a UNION arm.
+const parted = [
+  'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
+  'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
+]
+// Whether the WHERE equality leaves those plans, or one that reads every row, is not modelled.
+const equated = [
+  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1)',
+]
+it('leaves open what the plan cost picks decides, unless the context takes its own', async () => {
+  const { rowOrder: _rowOrder, ...undeclared } = context
+  await verify(planned, parted, undeclared, equated)
 }, 900_000)

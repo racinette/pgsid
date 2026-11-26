@@ -235,7 +235,14 @@ before any reaches the limit or the consumer, then sorts them by each key in
 turn with the btree comparison the key's type defaults to, ascending with NULLs
 last unless written otherwise. A key that names an output, by its name or its
 position, reads that output; any other key is computed for each row after its
-outputs. The consumer stops where the executor stops: EXISTS at the first row, IN and ANY at the first true comparison, ALL at the first false one,
+outputs. A key that reads no column of the row is one value across the rows, and
+the planner drops it; with every key dropped the rows are not sorted, and are
+read only as far as the consumer reads, each key still computed per row. A
+set-returning output no key names is expanded once the rows are sorted, only for
+the rows the consumer reaches. DISTINCT, and UNION without ALL, keep one row of each group that is
+equal on every output by the equality the outputs' types default to: every row
+is read and sorted by the keys ORDER BY writes and then by each output, and a
+row equal to the one before it is dropped before the limit counts it. The consumer stops where the executor stops: EXISTS at the first row, IN and ANY at the first true comparison, ALL at the first false one,
 and a scalar subquery raises on a second row. A NULL comparison decides ANY or
 ALL only when no row decides it. With no rows, ANY is false, ALL true, a scalar
 subquery NULL and ARRAY empty. EXISTS reads no outputs, because whether a row
@@ -246,8 +253,26 @@ or the body aggregates.
 Rows that tie under ORDER BY keep the order they were read in. The server's sort
 need not keep them so, so where rows that tie differ and the consumer reads
 their order — ARRAY, IN, ANY and ALL, or a limit — the subtree has no one value
-and stays open. A generated expression function returns one answer, and takes
-the evaluator's order.
+and stays open. Of rows that DISTINCT or UNION make one, the first in that order
+is kept, where the server's plan may keep another, so where those rows differ,
+as numerics of different scales do, a consumer that reads a value of the row
+kept — any but EXISTS — stays open too. The rows they leave come out sorted only
+by the keys ORDER BY writes, and in the order the plan picks among rows that
+share those keys, or among all of them when it writes none, so ARRAY, IN, ANY
+and ALL, or a limit under any consumer but EXISTS, over two such rows stays
+open. A generated expression function returns one answer, and takes the
+evaluator's order.
+
+Cost also picks which rows some plans compute. A DISTINCT whose outputs are each
+one value across the rows, reading no column of the row or equated with a
+constant by WHERE, keeps its first row by a plan that reads no further, or hashes
+every row; an arm of a UNION with such outputs is merged lazily or read whole.
+Only a failing row after the first parts the plans, and leaves the subtree open.
+A generated expression function takes the plan that stops for a DISTINCT of
+constants, which the planner always offers, and the plan that reads every row
+otherwise. A WHERE equality may also leave an ORDER BY no key, and the server
+then reads lazily; which equalities do is not modelled, so a failing row after
+the first stays open there in every context, unless an ARRAY reads every row.
 
 The rows are evaluated as written. The planner may compute a subquery's
 constant parts before the first row, and so raise an error from a row the scan
@@ -257,9 +282,9 @@ plan, not of the expression, and it is not reproduced.
 ## Not evaluated
 
 **Subqueries over other rows.** A subquery that reads a relation, another
-set-returning call or another statement's name, or that groups or deduplicates
-its rows, including by a set operation other than UNION ALL, has a
-row set's value the evaluator does not compute, and keeps its subtree open.
+set-returning call or another statement's name, or that groups its rows or
+combines them by a set operation other than UNION, has a row set's value the
+evaluator does not compute, and keeps its subtree open.
 
 **Row counts of set-returning calls.** How many rows a closed set-returning
 call emits is a row set's property too. The walk counts the shapes it can

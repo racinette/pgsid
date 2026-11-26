@@ -446,7 +446,30 @@ export type RowSet = {
       inputs: readonly [string, string]
       comparison: EvalExpression
     }[]
+    // DISTINCT, or a UNION without ALL: the keys then cover every output but those that are
+    // one value across the rows, and rows equal on every key are one row, the first of them in
+    // the sorted order. The first `written` keys are the ones ORDER BY wrote; the order among
+    // rows that share them is left open.
+    distinct?: { written: number }
   }
+  // Where the server may stop reading these rows after the first that passes the filter, or
+  // read them all, which a failure in a later row tells apart. 'plan': cost picks between such
+  // plans, and a context that declares the evaluator's own choice takes one, otherwise the
+  // result is unknown. 'equated': a WHERE equality this does not model makes them such plans or
+  // leaves one that reads every row, which the evaluator's choice is; otherwise the result is
+  // not computed. 'unsorted': a WHERE equality this does not model may leave the sort no key,
+  // so the one plan reads lazily or reads every row, and the result is not computed in any
+  // context.
+  lazy?: 'plan' | 'equated' | 'unsorted'
+  // DISTINCT whose every output is one value across the rows: the first row is the one row, and
+  // the evaluator's own choice is the plan that stops there, which the planner always offers.
+  firstOnly?: true
+  // A set-returning output no sort key names, expanded only once the rows are sorted.
+  expandAfterSort?: true
+  // Values computed for each row after its targets and then dropped: the ORDER BY expressions
+  // of a body whose every key is one value across the rows, which the server leaves unsorted
+  // but still computes.
+  junk?: readonly EvalExpression[]
   targets: readonly EvalExpression[]
 }
 

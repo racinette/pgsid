@@ -1,7 +1,7 @@
 // The rows a sorted subquery holds until its scan ends, each a run of cells, and a stable merge
 // sort over them, stepped so the caller computes each comparison from the cells it names. A
 // second pass compares each row with the one before it in the sorted order, marking the rows
-// that tie with it.
+// that tie with it and how many leading keys the two share.
 
 // A state of 0 is collecting rows, 1 sorting, 4 sorted; -2 a comparison failed, 3 one waited on
 // database state and 5 one was not computed.
@@ -11,6 +11,7 @@ pub(crate) struct RowSortPayload {
     pub order: Vec<usize>,
     pub buffer: Vec<usize>,
     pub ties: Vec<usize>,
+    pub levels: Vec<usize>,
     pub rows: i32,
     pub width: i32,
     pub run: i32,
@@ -29,11 +30,13 @@ pub(crate) fn row_buffer_start(width: i32) -> RowSortPayload {
     let order: Vec<usize> = Vec::new();
     let buffer: Vec<usize> = Vec::new();
     let ties: Vec<usize> = Vec::new();
+    let levels: Vec<usize> = Vec::new();
     RowSortPayload {
         cells: cells,
         order: order,
         buffer: buffer,
         ties: ties,
+        levels: levels,
         rows: 0,
         width: width,
         run: 1,
@@ -56,6 +59,7 @@ pub(crate) fn row_buffer_push(input: RowSortPayload, cell: ArrayElement) -> RowS
         order: input.order,
         buffer: input.buffer,
         ties: input.ties,
+        levels: input.levels,
         rows: input.rows,
         width: input.width,
         run: input.run,
@@ -79,12 +83,14 @@ pub(crate) fn row_sort_begin(input: RowSortPayload) -> RowSortPayload {
     let mut order: Vec<usize> = Vec::new();
     let mut buffer: Vec<usize> = Vec::new();
     let mut ties: Vec<usize> = Vec::new();
+    let mut levels: Vec<usize> = Vec::new();
     let mut index: i32 = 0;
     while index < rows {
         let position = usize::try_from(index).unwrap_or(0);
         order.push(position);
         buffer.push(position);
         ties.push(0);
+        levels.push(0);
         index = index + 1;
     }
     let mut state: i32 = 1;
@@ -96,6 +102,7 @@ pub(crate) fn row_sort_begin(input: RowSortPayload) -> RowSortPayload {
         order: order,
         buffer: buffer,
         ties: ties,
+        levels: levels,
         rows: rows,
         width: input.width,
         run: 1,
@@ -196,7 +203,8 @@ pub(crate) fn row_sort_equal(input: Int4Value) -> bool {
     input == Int4Value::Value(0)
 }
 
-pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value) -> RowSortPayload {
+// One step, given the comparison of the pair it names and how many leading keys compared equal.
+pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value, level: Int4Value) -> RowSortPayload {
     let mut state = input.state;
     let mut error = input.error;
     let mut run = input.run;
@@ -212,6 +220,7 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value) -> RowSo
     let order = input.order;
     let mut buffer = input.buffer;
     let mut ties = input.ties;
+    let mut levels = input.levels;
     if state == 1 {
         let mut comparison: i32 = 0;
         if required {
@@ -234,6 +243,9 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value) -> RowSo
                 let position = usize::try_from(tie).unwrap_or(ties.len());
                 if comparison == 0 {
                     ties[position] = 1;
+                };
+                if let Int4Value::Value(shared) = level {
+                    levels[position] = usize::try_from(shared).unwrap_or(0);
                 };
                 tie = tie + 1;
                 if tie >= input.rows {
@@ -279,6 +291,7 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value) -> RowSo
                             order: buffer,
                             buffer: order,
                             ties: ties,
+                            levels: levels,
                             rows: input.rows,
                             width: input.width,
                             run: run,
@@ -301,6 +314,7 @@ pub(crate) fn row_sort_step(input: RowSortPayload, compared: Int4Value) -> RowSo
         order: order,
         buffer: buffer,
         ties: ties,
+        levels: levels,
         rows: input.rows,
         width: input.width,
         run: run,
@@ -385,6 +399,21 @@ pub(crate) fn row_sort_ambiguous(input: &RowSortPayload, columns: i32) -> bool {
                 };
                 column = column + 1;
             }
+        };
+        index = index + 1;
+    }
+    false
+}
+
+// Whether two rows that differ share the leading keys ORDER BY wrote, so a sort that orders them
+// otherwise yields them in another order; with no keys written, whether two rows differ at all.
+pub(crate) fn row_sort_order_open(input: &RowSortPayload, written: i32) -> bool {
+    let mut index: i32 = 1;
+    while index < input.rows {
+        let row_index = usize::try_from(index).unwrap_or(0);
+        let shared = input.levels[row_index] as i32;
+        if input.ties[row_index] == 0 && shared >= written {
+            return true;
         };
         index = index + 1;
     }

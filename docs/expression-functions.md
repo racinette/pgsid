@@ -20,10 +20,17 @@ the file is read, since nothing the expression names may come from the
 database. A subquery inside the expression is allowed where its rows are
 written out in the text or yielded by an integer `generate_series` or an
 `unnest`: a VALUES list, or a SELECT over no relation, over one VALUES list or
-over one such call, filtered by WHERE, sorted by ORDER BY, limited by LIMIT and
-OFFSET, and by nothing else, whose outputs may aggregate its rows, or such
-subqueries joined by UNION ALL. Rows that tie under ORDER BY come out in the
-order they were read, one of the orders the server may return. Parameters are written as
+over one such call, filtered by WHERE, deduplicated by DISTINCT, sorted by ORDER
+BY, limited by LIMIT and OFFSET, and by nothing else, whose outputs may aggregate
+its rows, or such subqueries joined by UNION or UNION ALL. Rows that tie under
+ORDER BY come out in the order they were read, one of the orders the server may
+return, and of rows that DISTINCT or UNION make one, the first in that order is
+kept. Where the server's plan, chosen by cost, decides which rows it computes,
+the function takes one of the plans: for a DISTINCT whose outputs are each one
+value across the rows, the one that keeps the first row and reads no further,
+and otherwise the one that reads every row. Where a WHERE equality may leave a
+sort no key, a failure in a row after the first leaves the answer undecided.
+Parameters are written as
 in queries, by name or by position, and take the types PostgreSQL resolves for
 them. An array parameter or value has one dimension unless the entry declares
 others beside its name, as a query entry does.

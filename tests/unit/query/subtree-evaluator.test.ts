@@ -84,7 +84,7 @@ const CLASSIFICATION: Record<string, { category: Category; why: string }> = {
   },
   SubLink: {
     category: 'closed',
-    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE, with at most one such call among its outputs or aggregating them through aggregates whose state is not internal, sorted by ORDER BY, limited by LIMIT and OFFSET, or such SELECTs joined by UNION ALL — consumed the way the executor scans a subplan; a body that groups, deduplicates or reads a relation, another function, a parameter or another statement's name stays open",
+    why: "EXISTS, scalar, ARRAY, IN/ANY and ALL over rows the text writes out or a set-returning call yields — VALUES, or a SELECT over no relation, one VALUES list or one integer generate_series or unnest, filtered by WHERE, with at most one such call among its outputs or aggregating them through aggregates whose state is not internal, deduplicated by DISTINCT, sorted by ORDER BY, limited by LIMIT and OFFSET, or such SELECTs joined by UNION or UNION ALL — consumed the way the executor scans a subplan; a body that groups or reads a relation, another function, a parameter or another statement's name stays open",
   },
   SelectStmt: {
     category: 'structural',
@@ -678,6 +678,168 @@ describe('evaluation protocol', () => {
     ).toEqual([bool(true)])
     expect(
       await answers('SELECT 5 IN (SELECT x FROM generate_series(1, 8) x ORDER BY x DESC) AS g'),
+    ).toEqual([bool(true)])
+  })
+
+  it('rows DISTINCT or UNION make one decide nothing that reads which one is kept', async () => {
+    // Which of the equal rows the server keeps is its plan's choice, so a value read from the
+    // kept row is open where the rows are distinguishable, and decided where they are the same.
+    expect(
+      await answers('SELECT (SELECT DISTINCT x FROM unnest(ARRAY[1.0, 1.00]) x) AS g'),
+    ).toEqual([])
+    expect(
+      await answers(
+        'SELECT ARRAY(SELECT DISTINCT x FROM unnest(ARRAY[1.0, 2, 1.00]) x ORDER BY x) AS g',
+      ),
+    ).toEqual([])
+    expect(await answers('SELECT 1 IN (SELECT 1 UNION SELECT 1.0) AS g')).toEqual([])
+    expect(await answers('SELECT (SELECT DISTINCT x FROM unnest(ARRAY[5, 5, 5]) x) AS g')).toEqual([
+      { isNull: false, value: 5, type: 'pg_catalog.int4' },
+    ])
+    expect(await answers('SELECT 1 IN (SELECT 1 UNION SELECT 1) AS g')).toEqual([bool(true)])
+    // EXISTS reads no value, and a set operation keeps the body PostgreSQL would run.
+    expect(await answers('SELECT EXISTS (SELECT 1.0 UNION SELECT 1.00) AS g')).toEqual([bool(true)])
+  })
+
+  it('rows DISTINCT or UNION leave unsorted decide nothing that reads their order', async () => {
+    // Without ORDER BY the plan decides their order, and with it only the order among rows
+    // that share the keys written.
+    expect(
+      await answers('SELECT ARRAY(SELECT DISTINCT x % 2 FROM generate_series(1, 4) x) AS g'),
+    ).toEqual([])
+    expect(await answers('SELECT 5 IN (SELECT 5 UNION SELECT 6) AS g')).toEqual([])
+    expect(await answers('SELECT (SELECT 2 UNION SELECT 1 LIMIT 1) AS g')).toEqual([])
+    expect(
+      await answers(
+        'SELECT ARRAY(SELECT DISTINCT x % 2 FROM generate_series(1, 4) x ORDER BY 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: [true, true], type: 'array:pg_catalog.int4' }])
+    expect(await answers('SELECT 2 IN (SELECT 1 UNION SELECT 2 ORDER BY 1) AS g')).toEqual([
+      bool(true),
+    ])
+    // A scalar subquery raises on a second row whatever the order, and one row has no order.
+    expect(
+      await answers('SELECT (SELECT DISTINCT x % 2 FROM generate_series(2, 8, 2) x) AS g'),
+    ).toEqual([{ isNull: false, value: 0, type: 'pg_catalog.int4' }])
+    // EXISTS reads no order, even below an offset, which passes on as many rows either way;
+    // the equal rows count once.
+    expect(
+      await answers(
+        'SELECT EXISTS (SELECT DISTINCT x % 2 FROM generate_series(1, 4) x OFFSET 1) AS g',
+      ),
+    ).toEqual([bool(true)])
+    expect(
+      await answers(
+        'SELECT EXISTS (SELECT DISTINCT x % 2 FROM generate_series(1, 4) x OFFSET 2) AS g',
+      ),
+    ).toEqual([bool(false)])
+  })
+
+  it('a deduplication whose plan cost picks is open only where the plans part', async () => {
+    // Outputs that read no column of the row are one value across the rows, so the planner may
+    // keep the first row by a LIMIT 1 or hash every row; a row after the first that fails is
+    // computed by one plan only.
+    expect(await answers('SELECT (SELECT DISTINCT 1 FROM generate_series(1, 3) x) AS g')).toEqual([
+      { isNull: false, value: 1, type: 'pg_catalog.int4' },
+    ])
+    expect(
+      await answers(
+        'SELECT (SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0) AS g',
+      ),
+    ).toEqual([])
+    // A failure before the first row is kept fails under every plan.
+    expect(
+      await answers(
+        'SELECT (SELECT DISTINCT 1 FROM generate_series(0, 1) x WHERE 10 / x > 0) AS g',
+      ),
+    ).toEqual([])
+    // A UNION arm of such outputs may be merged lazily or hashed whole.
+    expect(
+      await answers(
+        'SELECT EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2) AS g',
+      ),
+    ).toEqual([])
+    expect(
+      await answers(
+        'SELECT EXISTS (SELECT 1 FROM generate_series(1, 3) x WHERE 10 / x > 0 UNION SELECT 2) AS g',
+      ),
+    ).toEqual([bool(true)])
+    // WHERE may equate an output with a constant to the same effect.
+    expect(
+      await answers('SELECT (SELECT DISTINCT x FROM generate_series(1, 3) x WHERE x = 2) AS g'),
+    ).toEqual([{ isNull: false, value: 2, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT (SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1) AS g',
+      ),
+    ).toEqual([])
+  })
+
+  it('a sort key without a column of the row sorts nothing, so a consumer stops early', async () => {
+    // The planner drops such a key, and with none left reads the rows lazily, so the division
+    // by zero in the second row is never reached.
+    expect(
+      await answers(
+        "SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text LIMIT 1) AS g",
+      ),
+    ).toEqual([{ isNull: false, value: 10, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT 10 <= ANY (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 2 + 3) AS g',
+      ),
+    ).toEqual([bool(true)])
+    // A key that reads the row keeps the sort, which reads every row first.
+    expect(
+      await answers(
+        "SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x ORDER BY 'a'::text, x LIMIT 1) AS g",
+      ),
+    ).toEqual([])
+    // A WHERE that equates no key with a constant leaves the sort.
+    expect(
+      await answers(
+        'SELECT (SELECT x FROM generate_series(1, 4) x WHERE x % 2 = 0 ORDER BY x DESC LIMIT 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: 4, type: 'pg_catalog.int4' }])
+  })
+
+  it('a sort WHERE may leave without keys is open only where a later row fails', async () => {
+    // A WHERE equality can make every key a constant to the planner, which then reads lazily;
+    // which equalities do is not modelled, so a failure in a row past the first is not known.
+    for (const where of ['x = 1', 'x IN (1)', 'NOT (x <> 1)'])
+      expect(
+        await answers(
+          `SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE ${where} ORDER BY x LIMIT 1) AS g`,
+        ),
+      ).toEqual([{ isNull: false, value: 10, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1 ORDER BY x LIMIT 1) AS g',
+      ),
+    ).toEqual([])
+    // An uncorrelated subquery is a constant to the planner too.
+    expect(
+      await answers(
+        'SELECT (SELECT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = (SELECT 1) ORDER BY x LIMIT 1) AS g',
+      ),
+    ).toEqual([])
+    // ARRAY reads every row whichever way the server runs it.
+    expect(
+      await answers(
+        'SELECT ARRAY(SELECT x FROM generate_series(1, 3) x WHERE x = 2 ORDER BY x) AS g',
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('a set-returning output no key names is expanded after the sort, row by row', async () => {
+    expect(
+      await answers(
+        'SELECT (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC LIMIT 1) AS g',
+      ),
+    ).toEqual([{ isNull: false, value: 1, type: 'pg_catalog.int4' }])
+    expect(
+      await answers(
+        'SELECT 3 <= ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC) AS g',
+      ),
     ).toEqual([bool(true)])
   })
 

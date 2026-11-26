@@ -986,17 +986,17 @@ describe('closed sublinks', () => {
   })
 })
 
-describe('sublink set-operation bodies are not evaluated', () => {
+describe('sublink set-operation bodies', () => {
   const notNullOf = async (sql: string) => (await contract(sql)).outputs[0]!.notNull
 
-  it('a UNION body claims nothing', async () => {
+  it('a UNION body that deduplicates to one row claims its guard', async () => {
     // Two arms, one row after deduplication — the EXPR multi-row raise is
     // not provoked (measured).
     expect(
       await notNullOf(
         'SELECT CASE WHEN (SELECT 1 UNION SELECT 1) = 1 THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('INTERSECT and EXCEPT bodies claim nothing either', async () => {
@@ -1012,7 +1012,9 @@ describe('sublink set-operation bodies are not evaluated', () => {
     ).toBe(false)
   })
 
-  it('an IN over a set-operation body claims nothing', async () => {
+  it('an IN over an unsorted UNION body claims nothing', async () => {
+    // The plan decides the order of the rows a UNION leaves unsorted, and
+    // IN stops at the first that matches.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 5 IN (SELECT 5 UNION SELECT 6) THEN o.id ELSE NULL END AS c FROM orders o',
@@ -1193,12 +1195,12 @@ describe('sublink free body clauses', () => {
     ).toBe(true)
   })
 
-  it('a DISTINCT body claims nothing; an ORDER BY body without ties is decided', async () => {
+  it('a DISTINCT body of one row and an ORDER BY body without ties are decided', async () => {
     expect(
       await notNullOf(
         'SELECT CASE WHEN 1 IN (SELECT DISTINCT 1) THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
     // The sorted series has no two rows that tie, so its order is the server's too.
     expect(
       await notNullOf(
@@ -1208,13 +1210,14 @@ describe('sublink free body clauses', () => {
     ).toBe(true)
   })
 
-  it('an ORDER BY on the set operation claims nothing', async () => {
+  it('an ORDER BY on the set operation decides the order IN reads', async () => {
+    // The sort names the one column, so no two rows it keeps share its key.
     expect(
       await notNullOf(
         'SELECT CASE WHEN 2 IN (SELECT 1 UNION SELECT 2 ORDER BY 1)' +
           ' THEN o.id ELSE NULL END AS c FROM orders o',
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('GUARD: neither DISTINCT nor ORDER BY may sit beside a limit', async () => {

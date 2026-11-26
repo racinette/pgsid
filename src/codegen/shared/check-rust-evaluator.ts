@@ -1050,9 +1050,10 @@ export type CheckExecutionContext = {
   trigonometry?: 'fdlibm'
   mathLibrary?: 'musl'
   arrayNulls?: boolean
-  // Rows whose order SQL leaves open, such as rows that tie under ORDER BY, follow the order the
-  // evaluator sorts them in. The server's plan may order them otherwise, so where this is not
-  // declared a result that depends on that order is not known.
+  // What the server's plan decides and SQL leaves open takes the evaluator's own choice, one of
+  // the server's: the order of rows that tie under ORDER BY, which of the rows DISTINCT makes
+  // one is kept, and which rows a plan that cost picks computes. Where this is not declared a
+  // result that depends on that choice is not known.
   rowOrder?: 'sorted'
   quoteAllIdentifiers?: boolean
   byteaOutput?: 'hex' | 'escape'
@@ -11473,18 +11474,26 @@ export function emitCheckRustEvaluator(
       const outputWidth = (set: RowSet): number =>
         set.union ? outputWidth(set.union[0]!) : set.targets.length
       // A sorted set holds every row, its targets and then its keys' extra values, until the
-      // scan ends.
+      // scan ends. Where a set-returning output waits for the sort, the row's columns sit
+      // between the two, for the call to read once the row is reached, and the output itself
+      // holds a NULL.
       const order = node.rows.order
       const sorter = order ? fresh('sublink_sort') : null
+      const shift = node.rows.expandAfterSort ? node.rows.columns.length : 0
+      const cellOf = (cell: number): number => (cell < outputWidth(node.rows) ? cell : cell + shift)
       const cellTypes: string[] = []
       if (sorter) {
         const empty = fresh('sublink_sort_empty')
         bindings.let(
           empty,
-          invoke('row_buffer_start', int(outputWidth(node.rows) + order!.extras.length)),
+          invoke('row_buffer_start', int(outputWidth(node.rows) + shift + order!.extras.length)),
         )
         bindings.declare(sorter, 'RowSortPayload', empty)
       }
+      // The sets the server may stop reading after their first row, each with whether a row of
+      // it has passed the filter and been fed on.
+      const pasts = new Map<RowSet, string>()
+      const chosen = executionContext.rowOrder === 'sorted'
       const hold = (lines: Block, values: readonly { name: string; type: string }[]): void => {
         values.forEach((value, index) => {
           if (arrayElementFamily(value.type as ArrayElementType) === null)
@@ -11521,13 +11530,47 @@ export function emitCheckRustEvaluator(
         const steps: Step[] = []
         const targets: { name: string; type: string }[] = []
         const extras = set === node.rows ? (order?.extras ?? []) : []
-        for (const target of [...set.targets, ...extras])
+        const waiting = set.expandAfterSort ? set.expand!.column : null
+        for (const target of set.targets)
+          steps.push((lines) => {
+            if (waiting && target.kind === 'input' && target.name === waiting.name) {
+              const absent = fresh('sublink_unexpanded')
+              lines.let(absent, invoke(`${rustValuePrefix(rustType(waiting.type))}_null`))
+              targets.push({ name: absent, type: waiting.type })
+              return
+            }
+            const value = emitScalar(rowsScope, target, lines, used)
+            targets.push(value)
+            stopOn(value, lines)
+          })
+        if (waiting)
+          for (const column of set.columns)
+            steps.push((lines) =>
+              targets.push(emitScalar(rowsScope, { kind: 'input', ...column }, lines, used)),
+            )
+        for (const target of extras)
           steps.push((lines) => {
             const value = emitScalar(rowsScope, target, lines, used)
             targets.push(value)
             stopOn(value, lines)
           })
-        steps.push((lines) => (sorter ? hold(lines, targets) : deliver(lines, targets)))
+        for (const junk of set.junk ?? [])
+          steps.push((lines) => stopOn(emitScalar(rowsScope, junk, lines, used), lines))
+        steps.push((lines) => {
+          const feed = (target: Block): void =>
+            sorter ? hold(target, targets) : deliver(target, targets)
+          const past = pasts.get(set)
+          if (!past) return feed(lines)
+          // Only the first row is fed on; the plan that stops there is the evaluator's own choice.
+          if (set.firstOnly)
+            return lines.when(invoke('case_guard_takes', past), (first) => {
+              feed(first)
+              first.assign(past, stopped)
+              if (chosen) first.assign(scanning, stopped)
+            })
+          feed(lines)
+          lines.assign(past, stopped)
+        })
         return steps
       }
       const consumeRow = (
@@ -11745,7 +11788,7 @@ export function emitCheckRustEvaluator(
       const passing = (set: RowSet): Step[] =>
         aggregates.length
           ? advance()
-          : set.expand
+          : set.expand && !set.expandAfterSort
             ? [functionRows(set.expand.source, set.expand.column, () => consume(set))]
             : consume(set)
       // An aggregating query's one row: each aggregate's final value, then the outputs over them.
@@ -11797,6 +11840,37 @@ export function emitCheckRustEvaluator(
           for (const arm of set.union) scan(arm)
           return
         }
+        // A late failure parts the plans, but the evaluator's own choice of one plan decides it.
+        const parting = !!set.lazy && (set.lazy === 'unsorted' || !chosen)
+        const past = set.firstOnly || parting ? fresh('sublink_past') : null
+        if (past) {
+          bindings.declare(past, 'CheckOutcome', proceeds)
+          pasts.set(set, past)
+        }
+        scanRows(set)
+        // A row past the first fails only under a plan that reads it: the result is then the
+        // plan's, or, where which plans the server has is not modelled, not computed.
+        if (past && parting) {
+          const nullness = fresh('sublink_late_nullness'),
+            failed = fresh('sublink_late')
+          bindings.when(isFalse(invoke('case_guard_takes', past)), (late) => {
+            late.let(
+              nullness,
+              invoke(`${prefix}_is_null`, ownedOperand({ name: result, type: node.type })),
+            )
+            late.let(failed, invoke('check_from_bool', nullness))
+            late.when(invoke('case_guard_stops', failed), (open) =>
+              open.assign(
+                result,
+                set.lazy === 'plan'
+                  ? invoke(`${prefix}_unknown`)
+                  : invoke(`${prefix}_unresolved`, int(2)),
+              ),
+            )
+          })
+        }
+      }
+      const scanRows = (set: RowSet): void => {
         const source = set.source
         if (source.kind === 'rows')
           for (const row of source.rows) {
@@ -11821,13 +11895,15 @@ export function emitCheckRustEvaluator(
       const sortRows = (): void => {
         const keys = order!.keys
         const width = outputWidth(node.rows)
-        if (cellTypes.length !== width + order!.extras.length)
+        if (cellTypes.length !== width + shift + order!.extras.length)
           throw new UnsupportedCheckRustExpression('Missing sorted row cells')
         const zero = fresh('sublink_sort_zero'),
-          compared = fresh('sublink_sort_compared')
+          compared = fresh('sublink_sort_compared'),
+          level = fresh('sublink_sort_level')
         const chain = (index: number): Block => {
           const key = keys[index]!
-          if (cellTypes[key.cell] !== key.type)
+          const cell = cellOf(key.cell)
+          if (cellTypes[cell] !== key.type)
             throw new UnsupportedCheckRustExpression('Sort key type mismatch')
           const left = fresh('sublink_sort_left'),
             right = fresh('sublink_sort_right'),
@@ -11849,8 +11925,8 @@ export function emitCheckRustEvaluator(
             key.descending ? invoke('row_sort_reverse', value.name) : value.name,
           )
           return blockOf((keyed) => {
-            keyed.let(left, invoke('row_sort_cell', borrow(sorter!), int(key.cell), bool(false)))
-            keyed.let(right, invoke('row_sort_cell', borrow(sorter!), int(key.cell), bool(true)))
+            keyed.let(left, invoke('row_sort_cell', borrow(sorter!), int(cell), bool(false)))
+            keyed.let(right, invoke('row_sort_cell', borrow(sorter!), int(cell), bool(true)))
             keyed.let(
               pair,
               invoke('row_sort_null_pair', cloned(left), cloned(right), bool(key.nullsFirst)),
@@ -11858,8 +11934,12 @@ export function emitCheckRustEvaluator(
             keyed.declare(outcome, 'Int4Value', pair)
             keyed.when(invoke('array_pair_requires_scalar', pair), scalar)
             keyed.assign(compared, outcome)
-            if (index + 1 < keys.length)
-              keyed.when(invoke('row_sort_equal', compared), chain(index + 1))
+            // How many leading keys the pair shares, which tells rows that differ only past the
+            // keys ORDER BY wrote from rows it orders.
+            keyed.when(invoke('row_sort_equal', compared), (equal) => {
+              equal.assign(level, invoke('make_int4_value', int(index + 1)))
+              if (index + 1 < keys.length) equal.append(chain(index + 1))
+            })
           })
         }
         const lines = block()
@@ -11867,39 +11947,83 @@ export function emitCheckRustEvaluator(
         lines.let(zero, invoke('make_int4_value', int(0)))
         lines.loop(invoke('row_sort_continues', borrow(sorter!)), (sorting) => {
           sorting.declare(compared, 'Int4Value', zero)
+          sorting.declare(level, 'Int4Value', zero)
           sorting.when(invoke('row_sort_needs_pair', borrow(sorter!)), chain(0))
-          sorting.assign(sorter!, invoke('row_sort_step', sorter!, compared))
+          sorting.assign(sorter!, invoke('row_sort_step', sorter!, compared, level))
         })
         const status = fresh('sublink_sort_status')
         lines.let(status, invoke('row_sort_status', borrow(sorter!)))
         stopOn({ name: status, type: 'pg_catalog.int4' }, lines)
-        // Rows that tie yet differ reach a consumer that reads their order in the order this
-        // sort leaves them, which the server's need not match.
+        // The server's plan need not leave rows that tie in this sort's order, nor keep the
+        // same one of the rows DISTINCT makes one. A consumer that reads their order, or a value
+        // of the one kept, then reads what the plan chose. EXISTS reads neither, even below a
+        // limit, which passes on as many rows whatever their order.
+        const distinct = order!.distinct
         const orderSensitive =
           node.sublink === 'array' ||
           node.sublink === 'any' ||
           node.sublink === 'all' ||
-          !!node.rows.limit
-        if (executionContext.rowOrder !== 'sorted' && orderSensitive)
-          lines.when(invoke('row_sort_ambiguous', borrow(sorter!), int(width)), (ambiguous) => {
-            ambiguous.assign(result, invoke(`${prefix}_unknown`))
-            stopAll(ambiguous)
+          (!!node.rows.limit && node.sublink !== 'exists')
+        const open: Call[] = []
+        if (executionContext.rowOrder !== 'sorted') {
+          if (distinct ? node.sublink !== 'exists' : orderSensitive)
+            open.push(invoke('row_sort_ambiguous', borrow(sorter!), int(width + shift)))
+          if (distinct && orderSensitive)
+            open.push(invoke('row_sort_order_open', borrow(sorter!), int(distinct.written)))
+        }
+        // Only a sort that ended with every row in place has ties to read; one that failed or
+        // waited keeps the result it stopped with.
+        if (open.length)
+          lines.when(invoke('case_guard_takes', scanning), (sorted) => {
+            for (const condition of open)
+              sorted.when(condition, (unknown) => {
+                unknown.assign(result, invoke(`${prefix}_unknown`))
+                stopAll(unknown)
+              })
           })
         const position = fresh('sublink_sorted_position')
         const body = block()
         // EXISTS reads only that a row arrives.
         const read = node.sublink === 'exists' ? 0 : width
-        const values = cellTypes.slice(0, read).map((type, index) => {
+        const fetch = (index: number, type: string): { name: string; type: string } => {
           const cell = fresh('sublink_sorted_cell'),
             value = fresh('sublink_sorted_value')
           body.let(cell, invoke('row_sorted_cell', borrow(sorter!), position, int(index)))
           body.let(value, invoke(`array_element_to_${rustValuePrefix(rustType(type))}`, cell))
           return { name: value, type }
-        })
-        deliver(body, values)
+        }
+        const waiting = node.rows.expandAfterSort ? node.rows.expand! : null
+        const expanded = (index: number): boolean => {
+          const target = node.rows.targets[index]!
+          return !!waiting && target.kind === 'input' && target.name === waiting.column.name
+        }
+        const values = cellTypes
+          .slice(0, read)
+          .map((type, index) => (expanded(index) ? null : fetch(index, type)))
+        if (!waiting) deliver(body, values as { name: string; type: string }[])
+        else {
+          // The row's columns come back for the set-returning call, made only for the rows the
+          // consumer reaches, each of its values a row of its own.
+          node.rows.columns.forEach((column, index) =>
+            bindLocal(column.name, fetch(width + index, column.type)),
+          )
+          functionRows(waiting.source, waiting.column, () => [
+            (row) =>
+              deliver(
+                row,
+                values.map(
+                  (value, index) =>
+                    value ?? emitScalar(rowsScope, node.rows.targets[index]!, row, used),
+                ),
+              ),
+          ])(body)
+        }
         lines.declare(position, 'Int4Value', zero)
         lines.loop(invoke('row_sorted_more', scanning, position, borrow(sorter!)), (sorted) => {
-          sorted.append(body)
+          // Under DISTINCT a row equal to the one before it is not a row of its own.
+          if (distinct)
+            sorted.when(isFalse(invoke('row_sorted_tie', borrow(sorter!), position)), body)
+          else sorted.append(body)
           sorted.assign(position, invoke('array_text_next_index', position))
         })
         bindings.when(invoke('case_guard_takes', scanning), lines)
