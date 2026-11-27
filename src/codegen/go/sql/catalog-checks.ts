@@ -252,6 +252,7 @@ export function renderGoSchemaCheckArtifacts(
     catalog.enums,
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
+    config.sql.codegen?.checks,
   )
   if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
   const rustGroup = prepareCheckRustGroup(

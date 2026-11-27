@@ -1,0 +1,1090 @@
+import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
+import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
+import { arrayLikeElementType, domainElementDefinition } from '../sql-semantics/expressions.js'
+import {
+  irType,
+  simplifiedNodes,
+  type IrNode,
+  type NotComputedReason,
+  type PlanningError,
+  type Simplification,
+  type Simplified,
+  type SimplifiedConstant,
+} from '../sql-semantics/expression-simplification.js'
+import { builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
+
+// What the server runs for a bound expression once its planner has simplified it, as a bound
+// expression; that planning fails with an error; or what the server runs cannot be told here, for
+// a reason that is the database's or one not supported.
+export type PlannedExpression =
+  | { readonly kind: 'run'; readonly expression: EvalBoolExpression }
+  | {
+      readonly kind: 'raises'
+      readonly error: PlanningError
+      // The closed expression whose computation fails, where it can be built.
+      readonly failing: IrNode | null
+    }
+  | { readonly kind: 'undecided'; readonly reason: NotComputedReason; readonly detail: string }
+
+// The keys only a binding with parse facts records.
+const parseFactKeys: ReadonlySet<string> = new Set([
+  'facts',
+  'parsed',
+  'untyped',
+  'omitted',
+  'nominalType',
+  'parsedCollation',
+  'parsedOperand',
+  'parsedCall',
+])
+
+class Unlowerable extends Error {}
+
+// Each object of a tree bound with parse facts and the object the same binding without them
+// gives in its place: the two differ only by the keys those facts add.
+export function plainCounterparts(withFacts: unknown, plain: unknown): Map<object, object> {
+  const map = new Map<object, object>()
+  const visit = (rich: unknown, bare: unknown): void => {
+    if (bare === null || typeof bare !== 'object') {
+      if (rich !== bare) throw new Unlowerable('the bindings with and without parse facts differ')
+      return
+    }
+    if (rich === null || typeof rich !== 'object' || Array.isArray(rich) !== Array.isArray(bare))
+      throw new Unlowerable('the bindings with and without parse facts differ')
+    const known = map.get(rich)
+    if (known !== undefined) {
+      if (known !== bare) throw new Unlowerable('the bindings with and without parse facts differ')
+      return
+    }
+    map.set(rich, bare)
+    const richFields = rich as Record<string, unknown>
+    const bareFields = bare as Record<string, unknown>
+    for (const key of Object.keys(richFields))
+      if (!(key in bareFields) && !parseFactKeys.has(key) && richFields[key] !== undefined)
+        throw new Unlowerable('the bindings with and without parse facts differ')
+    for (const [key, item] of Object.entries(bareFields)) visit(richFields[key], item)
+  }
+  visit(withFacts, plain)
+  return map
+}
+
+type Family = 'bool' | 'scalar'
+
+const bool = 'pg_catalog.bool'
+
+const booleanKinds: ReadonlySet<string> = new Set([
+  'eval-scalar',
+  'eval-boolean-logic',
+  'eval-case',
+  'eval-test',
+])
+
+// Whether a bound node is a boolean expression or a value; a literal is written alike in both.
+function familyOf(node: IrNode): Family | null {
+  if (booleanKinds.has(node.kind)) return 'bool'
+  if (node.kind === 'certain') return null
+  if (node.kind === 'uncertain') return 'type' in node ? 'scalar' : 'bool'
+  return 'scalar'
+}
+
+// The node in the family its place takes: a wrapper of the other family is taken off, any other
+// node wrapped.
+function fit(node: IrNode, family: Family): IrNode {
+  const own = familyOf(node)
+  if (own === null || own === family) return node
+  if (family === 'scalar' && node.kind === 'eval-scalar') return node.expression
+  if (family === 'bool' && node.kind === 'check') return node.expression
+  return family === 'bool'
+    ? { kind: 'eval-scalar', expression: node as EvalExpression }
+    : { kind: 'check', type: bool, expression: node as EvalBoolExpression }
+}
+
+// A domain's values are its base type's in a bound tree.
+function baseOf(type: string): string {
+  const domain = domainElementDefinition(type)
+  return domain ? baseOf(domain.base) : type
+}
+
+// The node with the bound type given, where the two types store a value alike, as the binder
+// relabels it; a type no relabel reaches is not lowered.
+function relabelled(node: IrNode, type: string | null): IrNode {
+  if (type === null) return node
+  const own = irType(node)
+  if (own === null) throw new Unlowerable('a node of a type not known')
+  const target = baseOf(type)
+  if (own === target || own === type || baseOf(own) === target || own === 'pg_catalog.unknown')
+    return node
+  if (builtinCast(own, target)?.method !== 'b')
+    throw new Unlowerable(`a value of ${own} standing for one of ${target}`)
+  return {
+    kind: 'call',
+    call: { kind: 'cast', signature: null, type: target },
+    operands: [node as EvalExpression],
+  }
+}
+
+// A pg_catalog type's identity as the parser's type name.
+function typeName(type: string): unknown {
+  const array = type.startsWith('array:')
+  const element = array ? type.slice('array:'.length) : type
+  const match = /^pg_catalog\.(?:"([^"]+)"|([a-z_0-9]+))$/u.exec(element)
+  if (match === null) return null
+  return {
+    names: ['pg_catalog', match[1] ?? match[2]!].map((sval) => ({ String: { sval } })),
+    typemod: -1,
+    ...(array ? { arrayBounds: [{ Integer: { ival: -1 } }] } : {}),
+  }
+}
+
+const nulls = new Map<string, EvalExpression | null>()
+
+// The NULL of a type, as the binder binds a NULL cast to it; null for a type no name reaches.
+export function typedNull(type: string): EvalExpression | null {
+  const known = nulls.get(type)
+  if (known !== undefined) return known
+  let result: EvalExpression | null = null
+  const name = typeName(type)
+  if (name !== null) {
+    const bound = bindCatalogValue({
+      TypeCast: { arg: { A_Const: { isnull: true } }, typeName: name },
+    })
+    const expression = bound.expression
+    if (bound.type === type && expression.kind === 'eval-scalar') result = expression.expression
+  }
+  nulls.set(type, result)
+  return result
+}
+
+// The output functions of text and varchar give the string the value stores.
+const storedTextOutputs = new Set(
+  ['pg_catalog.text', 'pg_catalog."varchar"'].map((type) => builtinTypeIO(type)?.output),
+)
+
+type CallNode = Extract<Simplified, { kind: 'call' }>
+
+// Whether a simplified node stands for the bound node: it names it, or it is a RelabelType the
+// parser adds over what does.
+function standsFor(node: Simplified, bound: IrNode): boolean {
+  if (node.origins.includes(bound)) return true
+  return node.origins.length === 0 && node.kind === 'relabel' && standsFor(node.operand, bound)
+}
+
+const kindOf = <K extends IrNode['kind']>(
+  node: IrNode | undefined,
+  kind: K,
+): Extract<IrNode, { kind: K }> | null =>
+  node?.kind === kind ? (node as Extract<IrNode, { kind: K }>) : null
+
+// A simplified tree turned back into the bound tree evaluation reads. A part the pass left as it
+// was is the very node the binding without parse facts made, so nothing keyed on the bound tree
+// sees a difference there; a part the pass changed is built anew, in the shape of the node it
+// replaces where it keeps that node's shape. With `closed`, every operand must be a constant.
+export class Lowering {
+  private readonly stripped = new WeakMap<object, unknown>()
+  // Bound nodes whose image is being built without them as its template.
+  private readonly fresh = new Set<IrNode>()
+  // The test value a CASE placeholder reads, innermost CASE last.
+  private readonly tested: IrNode[] = []
+
+  constructor(
+    private readonly counterparts: ReadonlyMap<object, object> = new Map(),
+    private readonly closed = false,
+  ) {}
+
+  // The node as the binding without parse facts has it.
+  plain<T>(node: T): T {
+    if (node === null || typeof node !== 'object') return node
+    const mapped = this.counterparts.get(node)
+    if (mapped !== undefined) return mapped as T
+    return this.strip(node)
+  }
+
+  private strip<T>(node: T): T {
+    if (node === null || typeof node !== 'object') return node
+    const known = this.stripped.get(node)
+    if (known !== undefined) return known as T
+    const result = Array.isArray(node)
+      ? node.map((item: unknown) => this.strip(item))
+      : Object.fromEntries(
+          Object.entries(node)
+            .filter(([key]) => !parseFactKeys.has(key))
+            .map(([key, item]) => [key, this.strip(item)]),
+        )
+    this.stripped.set(node, result)
+    return result as T
+  }
+
+  // The bound expression for a node the pass executes, over constants alone.
+  closedRoot(node: Simplified): IrNode {
+    const at = node.origins.length === 0 ? undefined : node.origins
+    return at === undefined ? this.build(node, undefined, 'scalar') : this.chain(node, at, 'scalar')
+  }
+
+  // The bound expression for a simplified node, standing where the bound node `slot` stood.
+  lower(node: Simplified, slot: IrNode | undefined, family: Family): IrNode {
+    if (this.closed && node.kind !== 'constant') throw new Unlowerable('an operand not constant')
+    const at = slot === undefined ? -1 : node.origins.indexOf(slot)
+    if (at >= 0) return fit(this.chain(node, node.origins.slice(at), family), family)
+    if (node.origins.length === 0) return fit(this.build(node, slot, family), family)
+    return fit(this.chain(node, node.origins, family), family)
+  }
+
+  // The bound nodes a simplified node stands for, outermost first: wrappers of the binder's are
+  // kept around what the innermost becomes, and a node the pass replaced gives way to it.
+  private chain(node: Simplified, chain: readonly IrNode[], family: Family): IrNode {
+    const outer = chain[0]!
+    if (chain.length === 1) return this.build(node, outer, family)
+    const rest = chain.slice(1)
+    const next = rest[0]!
+    const plain = this.plain(outer)
+    if ((outer.kind === 'eval-scalar' || outer.kind === 'check') && outer.expression === next) {
+      const inner = this.chain(node, rest, outer.kind === 'check' ? 'bool' : 'scalar')
+      return inner === this.plain(next) ? plain : ({ ...plain, expression: inner } as IrNode)
+    }
+    if (node.kind === 'constant' && node.value.kind !== 'literal') return this.constant(node, outer)
+    if (
+      outer.kind === 'call' &&
+      outer.operands.length === 1 &&
+      outer.operands[0] === next &&
+      (outer.call.signature === null || outer.parsed?.form === 'none')
+    ) {
+      const inner = this.chain(node, rest, 'scalar')
+      return inner === this.plain(next)
+        ? plain
+        : ({ ...plain, operands: [inner as EvalExpression] } as IrNode)
+    }
+    const inner = this.chain(node, rest, family)
+    // The call a CASE stands for, recorded among parse facts, is that CASE's other form.
+    if ('parsedCall' in outer && outer.parsedCall === next && inner === this.plain(next))
+      return plain
+    return relabelled(fit(inner, familyOf(plain) ?? family), irType(plain))
+  }
+
+  // The constant standing in place of the bound node.
+  constant(node: SimplifiedConstant, slot: IrNode | undefined): IrNode {
+    const type = slot === undefined ? node.type : irType(this.plain(slot))
+    const value = node.value
+    switch (value.kind) {
+      case 'literal':
+        return relabelled(this.plain(value.literal), type)
+      case 'computed':
+        return relabelled(value.value.expression, type)
+      case 'made': {
+        if (value.isNull) {
+          const none = type === null ? null : typedNull(baseOf(type))
+          if (none === null) throw new Unlowerable(`a NULL of ${type}`)
+          return none
+        }
+        if (value.truth === null) throw new Unlowerable('a made constant that is no boolean')
+        return relabelled(
+          { kind: 'certain', expression: { kind: 'boolean', type: bool, value: value.truth } },
+          type,
+        )
+      }
+      case 'not-computed':
+        if (this.closed || node.from === undefined) throw new Unlowerable('a constant not computed')
+        return relabelled(this.lower(node.from, slot, 'scalar'), type)
+    }
+  }
+
+  private build(node: Simplified, own: IrNode | undefined, family: Family): IrNode {
+    if (own?.kind === 'membership' && !this.fresh.has(own) && node.kind !== 'array')
+      return this.membership(node, own, family)
+    switch (node.kind) {
+      case 'constant':
+        return node.value.kind === 'literal'
+          ? own === undefined || own === node.value.literal
+            ? this.plain(node.value.literal)
+            : relabelled(this.plain(node.value.literal), irType(this.plain(own)))
+          : this.constant(node, own)
+      case 'var':
+      case 'param':
+        if (own?.kind !== 'input') throw new Unlowerable('a column without its bound node')
+        return this.plain(own)
+      case 'sublink':
+        return this.sublink(node, own)
+      case 'call':
+        return this.call(node, own)
+      case 'relabel': {
+        const cast = kindOf(own, 'call')
+        if (
+          cast !== null &&
+          cast.operands.length === 1 &&
+          (cast.call.signature === null || cast.parsed?.form === 'none')
+        ) {
+          const plain = this.plain(cast)
+          const inner = this.lower(node.operand, cast.operands[0], 'scalar')
+          return inner === plain.operands[0]
+            ? plain
+            : { ...plain, operands: [inner as EvalExpression] }
+        }
+        // A node of the parser's the bound tree has none of: its operand stands where it stood.
+        return relabelled(this.lower(node.operand, own, family), node.type)
+      }
+      case 'coerce-io':
+        return this.coerceViaIo(node, own)
+      case 'coerce-domain': {
+        const cast = kindOf(own, 'domain-cast')
+        if (cast === null) throw new Unlowerable('a domain check without its bound node')
+        return this.withOperand(cast, node.operand)
+      }
+      case 'array-coerce': {
+        const cast =
+          kindOf(own, 'array-coerce') ??
+          kindOf(own, 'array-io-coerce') ??
+          kindOf(own, 'array-domain-coerce')
+        if (cast === null) throw new Unlowerable('an array cast without its bound node')
+        return this.withOperand(cast, node.operand)
+      }
+      case 'bool':
+        return this.boolean(node, own, family)
+      case 'case':
+        return this.conditional(node, own)
+      case 'coalesce': {
+        const bound = kindOf(own, 'coalesce')
+        if (bound === null) throw new Unlowerable('a COALESCE without its bound node')
+        return this.subsequence(bound, node.operands)
+      }
+      case 'minmax': {
+        const bound = kindOf(own, 'minmax')
+        if (bound === null || bound.operands.length !== node.operands.length)
+          throw new Unlowerable('GREATEST or LEAST without its bound node')
+        return this.withOperands(bound, node.operands)
+      }
+      case 'array': {
+        const bound = kindOf(own, 'array-constructor')
+        if (bound !== null && bound.operands.length === node.operands.length)
+          return this.withOperands(bound, node.operands)
+        const elementType = arrayLikeElementType(node.type)
+        if (elementType === null) throw new Unlowerable('an array of a type not known')
+        return {
+          kind: 'array-constructor',
+          type: node.type as Extract<EvalExpression, { kind: 'array-constructor' }>['type'],
+          elementType,
+          multidimensional: false,
+          operands: node.operands.map(
+            (operand) => this.lower(operand, undefined, 'scalar') as EvalExpression,
+          ),
+        }
+      }
+      case 'row': {
+        const bound = kindOf(own, 'composite-constructor')
+        if (bound === null || bound.operands.length !== node.operands.length)
+          throw new Unlowerable('a row constructor without its bound node')
+        return this.withOperands(bound, node.operands)
+      }
+      case 'null-test':
+        return this.nullTest(node, own)
+      case 'boolean-test': {
+        const bound = kindOf(own, 'eval-test')
+        if (bound === null) throw new Unlowerable('a boolean test without its bound node')
+        const plain = this.plain(bound)
+        const operand = this.lower(node.operand, bound.operand, 'bool') as EvalBoolExpression
+        return operand === plain.operand &&
+          node.test === plain.test &&
+          node.negated === plain.negated
+          ? plain
+          : { ...plain, test: node.test, negated: node.negated, operand }
+      }
+      case 'distinct': {
+        const bound = kindOf(own, 'distinct')
+        if (bound === null || bound.negated)
+          throw new Unlowerable('a distinct test without its bound node')
+        return this.withOperands(bound, node.operands)
+      }
+      case 'nullif': {
+        const bound = kindOf(own, 'nullif')
+        if (bound === null) throw new Unlowerable('a NULLIF without its bound node')
+        return this.withOperands(bound, node.operands)
+      }
+      case 'scalar-array-op':
+        return this.arrayComparison(node, own)
+      case 'subscript': {
+        const bound = kindOf(own, 'array-subscript')
+        if (
+          bound === null ||
+          bound.upper.length !== node.upper.length ||
+          bound.lower.length !== node.lower.length
+        )
+          throw new Unlowerable('a subscript without its bound node')
+        const plain = this.plain(bound)
+        const index = (items: readonly (Simplified | null)[], slots: readonly (IrNode | null)[]) =>
+          items.map((item, at) =>
+            item === null
+              ? null
+              : (this.lower(item, slots[at] ?? undefined, 'scalar') as EvalExpression),
+          )
+        const operand = this.lower(node.operand, bound.operand, 'scalar') as EvalExpression
+        const upper = index(node.upper, bound.upper)
+        const lower = index(node.lower, bound.lower)
+        return operand === plain.operand &&
+          upper.every((item, at) => item === plain.upper[at]) &&
+          lower.every((item, at) => item === plain.lower[at])
+          ? plain
+          : { ...plain, operand, upper, lower }
+      }
+      case 'field': {
+        const bound = kindOf(own, 'composite-field')
+        if (bound === null) throw new Unlowerable('a field selection without its bound node')
+        return this.withOperand(bound, node.operand)
+      }
+      case 'row-compare': {
+        const bound = kindOf(own, 'row-compare')
+        if (bound === null || bound.pairs.length !== node.left.length)
+          throw new Unlowerable('a row comparison without its bound node')
+        const plain = this.plain(bound)
+        let changed = false
+        const pairs = bound.pairs.map((pair, at) => {
+          const operands = [
+            this.lower(node.left[at]!, pair.operands[0], 'scalar'),
+            this.lower(node.right[at]!, pair.operands[1], 'scalar'),
+          ] as const
+          const kept = plain.pairs[at]!
+          if (operands[0] === kept.operands[0] && operands[1] === kept.operands[1]) return kept
+          changed = true
+          return { ...kept, operands: operands as unknown as typeof kept.operands }
+        })
+        return changed ? { ...plain, pairs } : plain
+      }
+      case 'xml': {
+        const operation = kindOf(own, 'xml-operation')
+        if (operation !== null && node.operands.length === 1)
+          return this.withOperand(operation, node.operands[0]!)
+        const bound = kindOf(own, 'xml-constructor')
+        if (bound === null || bound.operands.length !== node.operands.length)
+          throw new Unlowerable('an XML constructor without its bound node')
+        return this.withOperands(bound, node.operands)
+      }
+      case 'case-test': {
+        const value = this.tested.at(-1)
+        if (value === undefined) throw new Unlowerable('a CASE placeholder outside its CASE')
+        return value
+      }
+      case 'unknown':
+        throw new Unlowerable(`a ${node.kind} node`)
+    }
+  }
+
+  private withOperand<T extends IrNode & { readonly operand: EvalExpression }>(
+    bound: T,
+    operand: Simplified,
+  ): IrNode {
+    const plain = this.plain(bound)
+    const lowered = this.lower(operand, bound.operand, 'scalar')
+    return lowered === plain.operand ? plain : ({ ...plain, operand: lowered } as IrNode)
+  }
+
+  private withOperands<T extends IrNode & { readonly operands: readonly EvalExpression[] }>(
+    bound: T,
+    operands: readonly Simplified[],
+  ): IrNode {
+    const plain = this.plain(bound)
+    const lowered = operands.map((operand, at) => this.lower(operand, bound.operands[at], 'scalar'))
+    return lowered.every((item, at) => item === plain.operands[at])
+      ? plain
+      : ({ ...plain, operands: lowered } as IrNode)
+  }
+
+  // The arguments the pass kept of a bound node's, in their order.
+  private subsequence<T extends IrNode & { readonly operands: readonly EvalExpression[] }>(
+    bound: T,
+    operands: readonly Simplified[],
+  ): IrNode {
+    const plain = this.plain(bound)
+    let next = 0
+    const lowered = operands.map((operand) => {
+      let at = next
+      while (at < bound.operands.length && !standsFor(operand, bound.operands[at]!)) at++
+      if (at === bound.operands.length) throw new Unlowerable('an argument without its bound node')
+      next = at + 1
+      return this.lower(operand, bound.operands[at], 'scalar')
+    })
+    return lowered.length === plain.operands.length &&
+      lowered.every((item, at) => item === plain.operands[at])
+      ? plain
+      : ({ ...plain, operands: lowered } as IrNode)
+  }
+
+  private sublink(node: Extract<Simplified, { kind: 'sublink' }>, own: IrNode | undefined): IrNode {
+    const bound = kindOf(own, 'sublink')
+    if (bound === null) throw new Unlowerable('a subquery without its bound node')
+    const plain = this.plain(bound)
+    if (node.comparison === null) return plain
+    if (bound.combine === undefined || plain.combine === undefined)
+      throw new Unlowerable('a subquery comparison without its bound node')
+    const comparison = this.lower(node.comparison, bound.combine.comparison, 'scalar')
+    return comparison === plain.combine.comparison
+      ? plain
+      : { ...plain, combine: { ...plain.combine, comparison: comparison as EvalExpression } }
+  }
+
+  private call(node: CallNode, own: IrNode | undefined): IrNode {
+    const coercion = this.coercion(node, own)
+    if (coercion !== null) return coercion
+    const bound = kindOf(own, 'call')
+    if (
+      bound !== null &&
+      bound.call.signature === node.call.signature &&
+      bound.operands.length === node.operands.length
+    )
+      return this.withOperands(bound, node.operands)
+    // A call the pass made: each argument stands where its own bound node stood.
+    return {
+      kind: 'call',
+      call: this.plain(node.call),
+      operands: node.operands.map(
+        (operand) => this.lower(operand, undefined, 'scalar') as EvalExpression,
+      ),
+    }
+  }
+
+  // A cast through text arrives as its output function, then its input function over the text.
+  // The output is computed as the bound cast to text computes it; the input as the bound cast
+  // computes it from that text, a cast to text taking the text itself.
+  private coercion(node: CallNode, own: IrNode | undefined): IrNode | null {
+    if (
+      own === undefined ||
+      !(own.kind.endsWith('-to-text') || own.kind.startsWith('text-to-')) ||
+      node.call.kind !== 'function' ||
+      !(node.type === 'pg_catalog.cstring' || node.operands[0]?.type === 'pg_catalog.cstring')
+    )
+      return null
+    const cast = this.plain(own) as IrNode
+    if (!('operand' in cast)) throw new Unlowerable('a cast through text without its operand')
+    // The input function is called with no type modifier, which a bound cast that applies one in
+    // its input does not compute.
+    if ('inputModifier' in cast && cast.inputModifier !== undefined && cast.inputModifier !== -1)
+      throw new Unlowerable('a cast through text applying a type modifier')
+    if (node.type === 'pg_catalog.cstring') {
+      const value = this.lower(node.operands[0]!, undefined, 'scalar') as EvalExpression
+      if (storedTextOutputs.has(node.call.signature))
+        return irType(value) === 'pg_catalog.text'
+          ? value
+          : {
+              kind: 'call',
+              call: { kind: 'cast', signature: null, type: 'pg_catalog.text' },
+              operands: [value],
+            }
+      return cast.kind === 'io-to-text'
+        ? { ...cast, operand: value }
+        : {
+            kind: 'io-to-text',
+            type: 'pg_catalog.text',
+            operand: value,
+            output: node.call.signature,
+          }
+    }
+    // A conversion to text is the text its input function reads.
+    const text = this.text(node.operands[0]!)
+    return irType(cast) === 'pg_catalog.text' ? text : ({ ...cast, operand: text } as IrNode)
+  }
+
+  // The text an output function computed, which stands as text, not as the cstring the pass
+  // types it.
+  private text(output: Simplified): EvalExpression {
+    if (output.kind !== 'constant') throw new Unlowerable('an output function not executed')
+    if (output.value.kind === 'computed') return output.value.value.expression as EvalExpression
+    if (output.value.kind === 'not-computed' && !this.closed && output.from?.kind === 'call')
+      return this.call(output.from, output.from.origins[0]) as EvalExpression
+    throw new Unlowerable('an output function not computed')
+  }
+
+  private coerceViaIo(
+    node: Extract<Simplified, { kind: 'coerce-io' }>,
+    own: IrNode | undefined,
+  ): IrNode {
+    if (own === undefined || !('operand' in own))
+      throw new Unlowerable('a cast through text without its bound node')
+    const bound = own as IrNode & { readonly operand: EvalExpression }
+    if (node.operand.type !== 'pg_catalog.cstring') return this.withOperand(bound, node.operand)
+    // The output function folded; the input function runs over its text.
+    const text = this.text(node.operand)
+    return irType(bound) === 'pg_catalog.text'
+      ? text
+      : ({ ...this.plain(bound), operand: text } as IrNode)
+  }
+
+  private boolean(
+    node: Extract<Simplified, { kind: 'bool' }>,
+    own: IrNode | undefined,
+    family: Family,
+  ): IrNode {
+    const logic = kindOf(own, 'boolean-logic') ?? kindOf(own, 'eval-boolean-logic')
+    if (
+      logic !== null &&
+      logic.operation === node.operation &&
+      logic.operands.length === node.operands.length &&
+      node.operands.every((operand, at) => standsFor(operand, logic.operands[at]!))
+    ) {
+      const inner: Family = logic.kind === 'eval-boolean-logic' ? 'bool' : 'scalar'
+      const plain = this.plain(logic)
+      const operands = node.operands.map((operand, at) =>
+        this.lower(operand, logic.operands[at], inner),
+      )
+      return operands.every((item, at) => item === plain.operands[at])
+        ? plain
+        : ({ ...plain, operands } as IrNode)
+    }
+    // IS NOT DISTINCT FROM is the parser's NOT over IS DISTINCT FROM.
+    const negated = kindOf(own, 'distinct')
+    const operand = node.operands[0]
+    if (
+      node.operation === 'not' &&
+      negated !== null &&
+      negated.negated &&
+      operand?.kind === 'distinct'
+    ) {
+      const plain = this.plain(negated)
+      const operands = operand.operands.map((item, at) =>
+        this.lower(item, negated.operands[at], 'scalar'),
+      )
+      return operands.every((item, at) => item === plain.operands[at])
+        ? plain
+        : { ...plain, operands: operands as unknown as typeof plain.operands }
+    }
+    const inner: Family = own === undefined ? family : (familyOf(own) ?? family)
+    const operands = node.operands.map((item) => this.lower(item, undefined, inner))
+    return inner === 'bool'
+      ? {
+          kind: 'eval-boolean-logic',
+          operation: node.operation,
+          operands: operands as EvalBoolExpression[],
+        }
+      : {
+          kind: 'boolean-logic',
+          type: bool,
+          operation: node.operation,
+          operands: operands as EvalExpression[],
+        }
+  }
+
+  private conditional(
+    node: Extract<Simplified, { kind: 'case' }>,
+    own: IrNode | undefined,
+  ): IrNode {
+    const bound = kindOf(own, 'case') ?? kindOf(own, 'eval-case')
+    if (bound === null) throw new Unlowerable('a CASE without its bound node')
+    const family: Family = bound.kind === 'eval-case' ? 'bool' : 'scalar'
+    const plain = this.plain(bound)
+    const scrutinee = bound.kind === 'case' ? bound.scrutinee : undefined
+    let next = 0
+    const positions = node.branches.map((branch) => {
+      let at = next
+      while (at < bound.branches.length && !standsFor(branch.condition, bound.branches[at]!.when))
+        at++
+      if (at === bound.branches.length) throw new Unlowerable('a WHEN without its bound node')
+      next = at + 1
+      return at
+    })
+    const selected = standsFor(node.otherwise, bound.otherwise)
+      ? bound.otherwise
+      : bound.branches.find((branch) => standsFor(node.otherwise, branch.then))?.then
+    if (selected === undefined) throw new Unlowerable('a CASE result without its bound node')
+    const otherwise = this.lower(node.otherwise, selected, family)
+    const results = node.branches.map((branch, index) =>
+      this.lower(branch.result, bound.branches[positions[index]!]!.then, family),
+    )
+    // Each WHEN of a simple CASE still compares the test value with the WHEN's value.
+    const compared = node.branches.every((branch, index) => {
+      const condition = branch.condition
+      const equality = (
+        bound.branches[positions[index]!] as { equality?: { signature: string | null } }
+      ).equality
+      return (
+        condition.kind === 'call' &&
+        condition.operands.length === 2 &&
+        equality !== undefined &&
+        condition.call.signature === equality.signature
+      )
+    })
+    if (scrutinee !== undefined && plain.kind === 'case' && bound.kind === 'case' && !compared)
+      return this.searched(node, bound, plain, results, otherwise)
+    let changed = false
+    const branches = node.branches.map((branch, index) => {
+      const at = positions[index]!
+      const written = bound.branches[at]!
+      const kept = plain.branches[at]!
+      const when =
+        scrutinee !== undefined
+          ? this.lower(
+              (branch.condition as Extract<Simplified, { kind: 'call' }>).operands[1]!,
+              written.when,
+              'scalar',
+            )
+          : this.lower(branch.condition, written.when, family)
+      const then = results[index]!
+      if (when === kept.when && then === kept.then) return kept
+      changed = true
+      return { ...kept, when, then }
+    })
+    let test = plain.kind === 'case' ? plain.scrutinee : undefined
+    if (scrutinee !== undefined && bound.kind === 'case' && plain.kind === 'case') {
+      const value = this.testValue(node, bound)
+      if (value !== null && value.lowered !== this.plain(value.slot)) {
+        if (value.slot !== scrutinee.expression)
+          throw new Unlowerable('a CASE test value the pass changed')
+        test = { ...plain.scrutinee!, expression: value.lowered as EvalExpression }
+      }
+    }
+    if (
+      !changed &&
+      branches.length === plain.branches.length &&
+      otherwise === plain.otherwise &&
+      test === (plain.kind === 'case' ? plain.scrutinee : undefined)
+    )
+      return plain
+    return {
+      ...plain,
+      ...(test !== undefined ? { scrutinee: test } : {}),
+      branches,
+      otherwise,
+    } as IrNode
+  }
+
+  // The test value of a simple CASE as the pass left it, lowered at the bound node it stands for:
+  // the written one, or the constant every comparison kept reads in its place.
+  private testValue(
+    node: Extract<Simplified, { kind: 'case' }>,
+    bound: Extract<IrNode, { kind: 'case' }>,
+  ): { readonly slot: IrNode; readonly lowered: IrNode } | null {
+    const scrutinee = bound.scrutinee!
+    const coerced = scrutinee.expression
+    if (node.arg !== null) {
+      const legacy =
+        scrutinee.parsedOperand === undefined &&
+        coerced.kind === 'call' &&
+        coerced.call.signature === null &&
+        coerced.parsed === undefined &&
+        (coerced.omitted ?? []).length === 0
+      const argument =
+        scrutinee.parsedOperand ??
+        (legacy
+          ? (coerced as { readonly operands: readonly EvalExpression[] }).operands[0]!
+          : coerced)
+      return { slot: argument, lowered: this.lower(node.arg, argument, 'scalar') }
+    }
+    const first = node.branches[0]?.condition
+    const value = first?.kind === 'call' ? first.operands[0] : undefined
+    if (value === undefined) return null
+    if (value.kind !== 'constant') throw new Unlowerable('a CASE test value not told')
+    return { slot: coerced, lowered: this.lower(value, coerced, 'scalar') }
+  }
+
+  // A simple CASE some of whose comparisons the pass rewrote, as the searched CASE it runs as:
+  // each WHEN reads the test value where the placeholder stood.
+  private searched(
+    node: Extract<Simplified, { kind: 'case' }>,
+    bound: Extract<IrNode, { kind: 'case' }>,
+    plain: Extract<IrNode, { kind: 'case' }>,
+    results: readonly IrNode[],
+    otherwise: IrNode,
+  ): IrNode {
+    const value = this.testValue(node, bound)
+    if (value !== null) this.tested.push(value.lowered)
+    try {
+      return {
+        kind: 'case',
+        type: plain.type,
+        branches: node.branches.map((branch, index) => ({
+          when: this.lower(branch.condition, undefined, 'scalar') as EvalExpression,
+          then: results[index] as EvalExpression,
+        })),
+        otherwise: otherwise as EvalExpression,
+      }
+    } finally {
+      if (value !== null) this.tested.pop()
+    }
+  }
+
+  private nullTest(
+    node: Extract<Simplified, { kind: 'null-test' }>,
+    own: IrNode | undefined,
+  ): IrNode {
+    const column = kindOf(own, 'input-null-test')
+    if (column !== null) {
+      const plain = this.plain(column)
+      return node.negated === plain.negated ? plain : { ...plain, negated: node.negated }
+    }
+    const bound = kindOf(own, 'null-test')
+    if (bound !== null && standsFor(node.operand, bound.operand)) {
+      const plain = this.plain(bound)
+      const operand = this.lower(node.operand, bound.operand, 'scalar') as EvalExpression
+      return operand === plain.operand && node.negated === plain.negated
+        ? plain
+        : { ...plain, negated: node.negated, operand }
+    }
+    // A test of one field of a row constructor, which the pass split the row's test into.
+    return {
+      kind: 'null-test',
+      type: bool,
+      negated: node.negated,
+      operand: this.lower(node.operand, undefined, 'scalar') as EvalExpression,
+    }
+  }
+
+  private arrayComparison(
+    node: Extract<Simplified, { kind: 'scalar-array-op' }>,
+    own: IrNode | undefined,
+  ): IrNode {
+    const bound = kindOf(own, 'array-quantifier')
+    if (bound !== null) {
+      const plain = this.plain(bound)
+      const operands = [
+        this.lower(node.operands[0], bound.operands[0], 'scalar'),
+        this.lower(node.operands[1], bound.operands[1], 'scalar'),
+      ] as [EvalExpression, EvalExpression]
+      const signature = node.comparison.signature
+      if (
+        operands[0] === plain.operands[0] &&
+        operands[1] === plain.operands[1] &&
+        signature === plain.comparison.signature &&
+        node.any === plain.any
+      )
+        return plain
+      return {
+        ...plain,
+        operands,
+        any: node.any,
+        comparison:
+          signature === plain.comparison.signature
+            ? plain.comparison
+            : ({ ...plain.comparison, signature } as typeof plain.comparison),
+      }
+    }
+    const elementType = arrayLikeElementType(node.operands[1].type ?? null)
+    if (elementType === null) throw new Unlowerable('an array comparison over a type not known')
+    return {
+      kind: 'array-quantifier',
+      type: bool,
+      elementType,
+      operands: node.operands.map(
+        (operand) => this.lower(operand, undefined, 'scalar') as EvalExpression,
+      ) as unknown as [EvalExpression, EvalExpression],
+      comparison: this.plain(node.comparison),
+      any: node.any,
+    }
+  }
+
+  // An IN list as the binder binds it, where the pass kept every comparison over its members as
+  // written, an array of written members computed into a constant aside; otherwise the
+  // comparisons the pass made.
+  private membership(
+    node: Simplified,
+    own: Extract<IrNode, { kind: 'membership' }>,
+    family: Family,
+  ): IrNode {
+    const plain = this.plain(own)
+    const parts =
+      node.kind === 'bool' && node.operation === own.operation && node.origins[0] === own
+        ? node.operands
+        : [node]
+    const same = (item: Simplified, slot: IrNode): boolean =>
+      this.attempt(() => this.lower(item, slot, 'scalar')) === this.plain(slot)
+    const members = (array: Simplified, group: readonly EvalExpression[]): boolean => {
+      const source =
+        array.kind === 'constant' && array.value.kind === 'computed' ? array.from : array
+      return (
+        source?.kind === 'array' &&
+        source.operands.length === group.length &&
+        source.operands.every(
+          (member, at) =>
+            (array === source || (member.kind === 'constant' && member.value.kind === 'literal')) &&
+            same(member, group[at]!),
+        )
+      )
+    }
+    const unchanged =
+      parts.length === own.groups.length &&
+      own.groups.every((group, at) => {
+        const part = parts[at]!
+        if (group.length > 1)
+          return (
+            part.kind === 'scalar-array-op' &&
+            part.comparison.signature === own.comparison.signature &&
+            part.any === (own.operation === 'or') &&
+            same(part.operands[0], own.subject) &&
+            members(part.operands[1], group)
+          )
+        return (
+          part.kind === 'call' &&
+          part.call.signature === own.comparison.signature &&
+          part.operands.length === 2 &&
+          same(part.operands[0]!, own.subject) &&
+          same(part.operands[1]!, group[0]!)
+        )
+      })
+    if (unchanged) return plain
+    this.fresh.add(own)
+    try {
+      return this.build(node, own, family)
+    } finally {
+      this.fresh.delete(own)
+    }
+  }
+
+  private attempt(lower: () => IrNode): IrNode | null {
+    try {
+      return lower()
+    } catch (error) {
+      if (error instanceof Unlowerable) return null
+      throw error
+    }
+  }
+}
+
+// The bound expression the evaluator computes for a node the pass executes, every operand a
+// constant; null where it cannot be built.
+export function closedBound(
+  node: Simplified,
+  lowering = new Lowering(new Map(), true),
+): IrNode | null {
+  try {
+    return lowering.closedRoot(node)
+  } catch (error) {
+    if (error instanceof Unlowerable) return null
+    throw error
+  }
+}
+
+// An expression of the given type whose evaluation fails as the given one does, before it reads
+// anything: it computes the failing expression first, and nothing else.
+function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
+  const test: EvalExpression = {
+    kind: 'null-test',
+    type: bool,
+    negated: false,
+    operand: failing as EvalExpression,
+  }
+  if (type === bool) return { kind: 'eval-scalar', expression: test }
+  const none = type === null ? null : typedNull(baseOf(type))
+  if (none === null) return null
+  return {
+    kind: 'eval-scalar',
+    expression: {
+      kind: 'case',
+      type: baseOf(type!) as Extract<EvalExpression, { kind: 'case' }>['type'],
+      branches: [{ when: test, then: none }],
+      otherwise: none,
+    },
+  }
+}
+
+// What the server runs for a bound expression, given what the pass made of the same expression
+// bound with parse facts, which differs from the plain binding only by those facts.
+//
+// The pass changes no value, only which parts are computed and when, so where it runs to the
+// end and every node of its result is told here, its result, turned back into a bound tree, is
+// what the server runs. Two things are not told:
+// - A computation that may fail, reached only after something not told: whether the server
+//   fails while planning turns on that earlier part.
+// - A node not told: what the server makes of it, and so which of its parts it computes while
+//   planning, which failures it raises there and which it avoids, is not known. Computing the
+//   node as bound can fail where the server does not, or answer where it fails.
+// Either leaves the result undecided, for the database's reason where every part not told turns
+// on the database or its session alone, and as not supported otherwise.
+//
+// A constant the engine does not compute stays in the result as the closed expression the server
+// computes for it while planning, computed with the settings the evaluation declares, or not
+// known without them. It equals the server's constant wherever it is computed, and a failure in
+// it is the server's failure while planning. A constant that decides which parts the server
+// computes leaves the node it decides not told.
+export function plannedExpression(
+  simplification: Simplification,
+  bound: { readonly withFacts: EvalBoolExpression; readonly plain: EvalBoolExpression },
+  engineLowering?: Lowering,
+): PlannedExpression {
+  if (simplification.outcome === 'raises') {
+    const failing = simplification.evaluations.at(-1)
+    const expression =
+      failing?.answer.kind === 'raises' ? closedBound(failing.node, engineLowering) : null
+    return {
+      kind: 'raises',
+      error: simplification.error,
+      failing: expression,
+    }
+  }
+  for (const evaluation of simplification.evaluations)
+    if (evaluation.answer.kind === 'raises' && evaluation.reached === 'maybe')
+      return {
+        kind: 'undecided',
+        reason: evaluation.cause ?? 'unsupported',
+        detail: 'a computation that fails while planning, after a part not told',
+      }
+  for (const node of simplifiedNodes(simplification.tree))
+    if (node.kind === 'unknown')
+      return { kind: 'undecided', reason: node.cause, detail: `${node.reason}: ${node.detail}` }
+  let counterparts: Map<object, object>
+  try {
+    counterparts = plainCounterparts(bound.withFacts, bound.plain)
+  } catch (error) {
+    if (!(error instanceof Unlowerable)) throw error
+    return { kind: 'undecided', reason: 'unsupported', detail: error.message }
+  }
+  try {
+    const expression = new Lowering(counterparts).lower(
+      simplification.tree,
+      bound.withFacts,
+      'bool',
+    ) as EvalBoolExpression
+    return { kind: 'run', expression }
+  } catch (error) {
+    if (!(error instanceof Unlowerable)) throw error
+    return { kind: 'undecided', reason: 'unsupported', detail: error.message }
+  }
+}
+
+// The bound expression a generated function evaluates for a planned one of the given type: what
+// the server runs; an expression failing as planning fails; or a value undecided for the reason
+// given, the database's or one not supported.
+export function evaluatedExpression(planned: PlannedExpression, type: string): EvalBoolExpression {
+  if (planned.kind === 'run') return planned.expression
+  const failing =
+    planned.kind === 'raises' && planned.failing !== null ? raising(planned.failing, type) : null
+  if (failing !== null) return failing
+  const context = planned.kind === 'undecided' && planned.reason === 'database'
+  if (type === bool)
+    return context ? { kind: 'uncertain', reason: 'context' } : { kind: 'uncertain' }
+  return {
+    kind: 'eval-scalar',
+    expression: { kind: 'uncertain', type, ...(context ? { reason: 'context' as const } : {}) },
+  }
+}
+
+// What a generated function evaluates for a value it renders, the rendering bound over the value
+// as `rendered`: the server plans the value, and renders what it computes as it sends it, which
+// no plan includes. Null where the bound value is not found inside the rendering.
+export function renderedExpression(
+  planned: PlannedExpression,
+  value: EvalBoolExpression,
+  rendered: EvalBoolExpression,
+  type: string,
+): EvalBoolExpression | null {
+  if (planned.kind !== 'run') return evaluatedExpression(planned, type)
+  if (planned.expression === value) return rendered
+  const keyOf = (node: unknown) =>
+    JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))
+  // The value as the rendering holds it: as bound, or without its wrapper as a value.
+  const wanted = new Set([
+    keyOf(value),
+    ...(value.kind === 'eval-scalar' ? [keyOf(value.expression)] : []),
+  ])
+  let found = false
+  const replace = (node: unknown): unknown => {
+    if (found || node === null || typeof node !== 'object') return node
+    if (wanted.has(keyOf(node))) {
+      found = true
+      return fit(planned.expression, familyOf(node as IrNode) ?? 'scalar')
+    }
+    if (Array.isArray(node)) {
+      const items = node.map(replace)
+      return items.every((item, at) => item === node[at]) ? node : items
+    }
+    const entries = Object.entries(node).map(([key, item]) => [key, replace(item)] as const)
+    return entries.every(([key, item]) => item === (node as Record<string, unknown>)[key])
+      ? node
+      : Object.fromEntries(entries)
+  }
+  const result = replace(rendered) as EvalBoolExpression
+  return found ? result : null
+}

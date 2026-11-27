@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import { irType } from '../../src/sql-semantics/expression-simplification.js'
 import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
 import { enumType } from '../../src/sql-semantics/expressions.js'
 import { builtinCast } from '../../src/postgres/builtins/inventory.js'
@@ -139,16 +140,25 @@ describe('COALESCE CHECK control flow', () => {
   })
 
   it('uses PostgreSQL result types, concrete enums, collation and widening casts', async () => {
+    // The planner computes a COALESCE whose arguments up to a value are constants, and with it
+    // the whole test; any other keeps its COALESCE.
+    const computed = new Set(['nulls', 'null_literals', 'float_root'])
     for (const [name, sql] of Object.entries(scalars)) {
+      if (computed.has(name)) {
+        expect(lower(`(${sql}) IS NULL`), name).toMatchObject({
+          kind: 'eval-scalar',
+          expression: { kind: 'certain' },
+        })
+        continue
+      }
       const expression = operand(sql)
       expect(expression.kind, name).toBe('coalesce')
-      if (expression.kind !== 'coalesce') throw new Error('Expected COALESCE')
       const type = (
         await pg.query<{ type: string }>(
           `WITH candidate AS MATERIALIZED (SELECT ${columns.map(([name, type]) => `NULL::${type} AS "${name}"`).join(',')}) SELECT pg_typeof(${sql})::text type FROM candidate`,
         )
       ).rows[0]!.type
-      expect(expression.type, name).toBe(
+      expect(irType(expression), name).toBe(
         name === 'stage'
           ? enumType(catalog.enums.find((item) => item.name === 'shipment_stage')!)
           : catalogScalarType(type),

@@ -1,5 +1,5 @@
 import type { EvalBoolExpression } from './check-expressions.js'
-import type { CollationFact, EvalExpression, OmittedNode } from './eval-expressions.js'
+import type { CollationFact, EvalExpression, InputForm, OmittedNode } from './eval-expressions.js'
 import {
   domainElementDefinition,
   domainElementType,
@@ -102,6 +102,8 @@ type SimplifiedNode =
       readonly type: string | null
       readonly value: ConstantValue
       readonly origins: Origins
+      // The node the pass executes to get this constant, where it executes one.
+      readonly from?: Simplified
     }
   | {
       readonly kind: 'var'
@@ -272,6 +274,9 @@ type SimplifiedNode =
       readonly type: string | null
       readonly reason: UnknownReason
       readonly detail: string
+      // Whether what is not told turns on the database or its session alone, or on something not
+      // supported here.
+      readonly cause: NotComputedReason
       readonly origins: Origins
     }
 
@@ -297,11 +302,13 @@ export const noEngine: ConstantEngine = () => ({ kind: 'not-computed', reason: '
 
 // One execution the pass performs while planning, in visiting order. `reached` is 'maybe' once
 // an earlier node could have failed planning first: a node not told here, or an execution whose
-// answer is not computed.
+// answer is not computed. `cause` then says whether every such earlier node turns on the
+// database or its session alone.
 export type Evaluation = {
   readonly node: Simplified
   readonly answer: EngineAnswer
   readonly reached: 'certain' | 'maybe'
+  readonly cause?: NotComputedReason
 }
 
 export type SimplificationFacts = {
@@ -560,6 +567,15 @@ function parsedCollation(node: IrNode): CollationFact | null {
   }
 }
 const plainFacts: NodeFacts = { typmod: -1, collation: noCollation }
+
+// The reasons a node is not told that turn on the session or the database alone, and those that
+// carry over what is not told beneath the node.
+const sessionReasons: ReadonlySet<UnknownReason> = new Set([
+  'execute-privilege',
+  'search-path',
+  'planner-setting',
+])
+const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 'undecided-child'])
 const unknownFacts: NodeFacts = { typmod: null, collation: null }
 
 class PlanningFailed extends Error {
@@ -801,6 +817,9 @@ function sameCollation(left: CollationFact, right: CollationFact): boolean | nul
       left.names.every((n, i) => n === right.names[i])
     )
       return true
+    // A collation is one row per schema and name, so two qualified names in different schemas
+    // are two rows; an unqualified name may reach either.
+    if (left.names.length === 2 && right.names.length === 2) return false
     return left.names.at(-1) === right.names.at(-1) ? null : false
   }
   if (left.form === 'oid' && right.form === 'oid') return left.oid === right.oid
@@ -980,6 +999,10 @@ class Simplifier {
   private readonly domainAsIs = new Set<IrNode>()
   private readonly domainAsBase = new Map<IrNode, string>()
   private reached: 'certain' | 'maybe' = 'certain'
+  // Why each node not told and each constant not computed so far is so, in visiting order, and
+  // where those of each node being simplified begin.
+  private readonly causes: NotComputedReason[] = []
+  private readonly frames: number[] = []
   private readonly params = new Set<string>()
   // The SQL functions being expanded, innermost last, and the arguments each one's parameters
   // stand for.
@@ -1003,7 +1026,18 @@ class Simplifier {
     origins: Origins,
   ): Simplified {
     this.reached = 'maybe'
-    return { kind: 'unknown', type, reason, detail, origins, facts: unknownFacts }
+    // A node that waits on a child or a constant turns on the database alone when everything not
+    // told beneath it does.
+    const beneath = this.causes.slice(this.frames.at(-1) ?? 0)
+    const cause: NotComputedReason = sessionReasons.has(reason)
+      ? 'database'
+      : inheritedReasons.has(reason) &&
+          beneath.length > 0 &&
+          beneath.every((item) => item === 'database')
+        ? 'database'
+        : 'unsupported'
+    this.causes.push(cause)
+    return { kind: 'unknown', type, reason, detail, cause, origins, facts: unknownFacts }
   }
 
   private made(
@@ -1021,8 +1055,10 @@ class Simplifier {
     reason: NotComputedReason,
     origins: Origins,
     facts: NodeFacts,
+    from: Simplified,
   ): Simplified {
-    return { kind: 'constant', type, value: { kind: 'not-computed', reason }, origins, facts }
+    this.causes.push(reason)
+    return { kind: 'constant', type, value: { kind: 'not-computed', reason }, origins, facts, from }
   }
 
   // Why a value computed from these operands is not computed: one of them is not computed or not
@@ -1059,10 +1095,19 @@ class Simplifier {
     const answer: EngineAnswer = computable
       ? this.engine(node)
       : { kind: 'not-computed', reason: this.uncomputedReason(operands) }
-    this.evaluations.push({ node, answer, reached: this.reached })
+    this.evaluations.push(
+      this.reached === 'certain'
+        ? { node, answer, reached: 'certain' }
+        : {
+            node,
+            answer,
+            reached: 'maybe',
+            cause: this.causes.includes('unsupported') ? 'unsupported' : 'database',
+          },
+    )
     if (answer.kind === 'raises') {
       if (this.reached === 'certain') throw new PlanningFailed(answer.error)
-      return this.pending(type, 'unsupported', origins, facts)
+      return this.pending(type, 'unsupported', origins, facts, node)
     }
     if (answer.kind === 'value') {
       return {
@@ -1071,10 +1116,11 @@ class Simplifier {
         value: { kind: 'computed', value: answer.value },
         origins,
         facts,
+        from: node,
       }
     }
     this.reached = 'maybe'
-    return this.pending(type, answer.reason, origins, facts)
+    return this.pending(type, answer.reason, origins, facts, node)
   }
 
   // A value the decision reads, computed from constants without being an execution of the pass.
@@ -1266,6 +1312,15 @@ class Simplifier {
   simplify(node: IrNode): Simplified {
     const standIn = this.standIns.get(node)
     if (standIn !== undefined) return standIn
+    this.frames.push(this.causes.length)
+    try {
+      return this.simplifyAbove(node)
+    } finally {
+      this.frames.pop()
+    }
+  }
+
+  private simplifyAbove(node: IrNode): Simplified {
     const all = 'omitted' in node ? (node.omitted ?? []) : []
     const omitted = all.slice(0, all.length - (this.collatesDropped.get(node) ?? 0))
     if (omitted.some((above) => above.form === 'collate') && !this.collateInPlace.has(node))
@@ -1445,15 +1500,29 @@ class Simplifier {
         return this.field(node)
       case 'row-compare':
         return this.rowCompare(node)
+      // An XmlExpr is no case of the pass: its arguments are simplified and the node is kept.
       case 'xml-constructor':
-        if (node.operation !== 'concat')
+        return {
+          kind: 'xml',
+          type: node.type,
+          operands: node.operands.map((operand) =>
+            node.operation === 'concat'
+              ? this.coercedOperand(operand, node.type)
+              : this.written(operand),
+          ),
+          origins: [node],
+          facts: plainFacts,
+        }
+      case 'xml-operation':
+        if (node.operation === 'cast' || node.operation === 'text')
           return this.unknown(node.type, 'unported-node', `xml ${node.operation}`, [node])
         return {
           kind: 'xml',
           type: node.type,
-          operands: node.operands.map((operand) => this.coercedOperand(operand, node.type)),
+          operands: [this.written(node.operand)],
           origins: [node],
-          facts: plainFacts,
+          // XMLSERIALIZE has the collation of its text, every other XML node none.
+          facts: { typmod: -1, collation: typeCollation(node.type) },
         }
       case 'domain-cast':
         return this.domain(node)
@@ -1490,15 +1559,43 @@ class Simplifier {
       case 'text-to-date':
       case 'text-to-timestamp':
       case 'text-to-timestamptz':
-        if (node.parsed === 'constant') return this.literalCoercion(node)
-        if (node.parsed === 'coerce-via-io')
-          return this.coerceViaIo(
-            node,
-            node.operand,
-            builtinTypeIO(parsedType(node.operand) ?? '')?.output ?? null,
-            node.type,
-          )
+      case 'text-to-json':
+      case 'text-to-uuid':
+      case 'text-to-network':
+      case 'text-to-mac':
+      case 'text-to-point':
+      case 'text-to-line':
+      case 'text-to-lseg':
+      case 'text-to-money':
+      case 'text-to-tsvector':
+      case 'text-to-tsquery':
+      case 'text-to-aclitem':
+      case 'text-to-xid':
+      case 'text-to-cid':
+      case 'text-to-pg_lsn':
+      case 'text-to-tid':
+      case 'text-to-xid8':
+      case 'text-to-snapshot':
+      case 'text-to-oid':
+      case 'text-to-polygon':
+      case 'text-to-path':
+      case 'text-to-circle':
+      case 'text-to-box':
+      case 'text-to-clock':
+      case 'text-to-interval': {
+        const parsed = (node as { parsed?: InputForm }).parsed
+        if (parsed === 'constant') return this.literalCoercion(node)
+        if (parsed === 'coerce-via-io') return this.ioCast(node, node.operand, node.type)
         return this.unknown(node.type, 'unported-node', node.kind, [node])
+      }
+      // A conversion of a typed value to text.
+      case 'uuid-to-text':
+      case 'bit-to-text':
+      case 'mac-to-text':
+      case 'clock-to-text':
+      case 'composite-to-text':
+      case 'array-to-text':
+        return this.ioCast(node, node.operand, node.type)
       case 'array-text-literal':
         return {
           kind: 'constant',
@@ -1506,6 +1603,15 @@ class Simplifier {
           value: { kind: 'literal', literal: node, isNull: false },
           origins: [node],
           facts: { typmod: -1, collation: typeCollation(node.type) },
+        }
+      // NULL cast to a row type is the parser's NULL constant of that type.
+      case 'composite-null':
+        return {
+          kind: 'constant',
+          type: node.type,
+          value: { kind: 'literal', literal: node, isNull: true },
+          origins: [node],
+          facts: { typmod: -1, collation: noCollation },
         }
       case 'interval-literal':
         return {
@@ -2332,7 +2438,14 @@ class Simplifier {
       case 'constant': {
         const known = constantKnown(node)
         if (known === null)
-          return this.pending(bool, this.uncomputedReason([node]), all, plainFacts)
+          return this.pending(bool, this.uncomputedReason([node]), all, plainFacts, {
+            kind: 'bool',
+            type: bool,
+            operation: 'not',
+            operands: [node],
+            origins,
+            facts: plainFacts,
+          })
         if (known.isNull) return this.made(bool, true, null, all)
         return this.made(bool, false, !known.truth, all)
       }
@@ -2751,13 +2864,7 @@ class Simplifier {
       return this.unknown(bool, 'undecided-child', 'whether a NULL test operand is a constant', [
         node,
       ])
-    if (row === false && argument.kind === 'constant') {
-      const known = constantKnown(argument)
-      if (known === null)
-        return this.pending(bool, this.uncomputedReason([argument]), [node], plainFacts)
-      return this.made(bool, false, known.isNull !== negated, [node])
-    }
-    return {
+    const test: Simplified = {
       kind: 'null-test',
       type: bool,
       negated,
@@ -2766,6 +2873,13 @@ class Simplifier {
       origins: [node],
       facts: plainFacts,
     }
+    if (row === false && argument.kind === 'constant') {
+      const known = constantKnown(argument)
+      if (known === null)
+        return this.pending(bool, this.uncomputedReason([argument]), [node], plainFacts, test)
+      return this.made(bool, false, known.isNull !== negated, [node])
+    }
+    return test
   }
 
   private booleanTest(
@@ -2779,15 +2893,7 @@ class Simplifier {
       return this.unknown(bool, 'undecided-child', 'whether a boolean test operand is a constant', [
         node,
       ])
-    if (argument.kind === 'constant') {
-      const known = constantKnown(argument)
-      if (known === null)
-        return this.pending(bool, this.uncomputedReason([argument]), [node], plainFacts)
-      const holds =
-        test === 'unknown' ? known.isNull : !known.isNull && known.truth === (test === 'true')
-      return this.made(bool, false, holds !== negated, [node])
-    }
-    return {
+    const built: Simplified = {
       kind: 'boolean-test',
       type: bool,
       test,
@@ -2796,17 +2902,35 @@ class Simplifier {
       origins: [node],
       facts: plainFacts,
     }
+    if (argument.kind === 'constant') {
+      const known = constantKnown(argument)
+      if (known === null)
+        return this.pending(bool, this.uncomputedReason([argument]), [node], plainFacts, built)
+      const holds =
+        test === 'unknown' ? known.isNull : !known.isNull && known.truth === (test === 'true')
+      return this.made(bool, false, holds !== negated, [node])
+    }
+    return built
   }
 
   // The two operands of a comparison, each read as the comparison's parameter type.
+  // An operand of the parameter's own type is read as the parser built it, so that a COLLATE on
+  // it stands where the bound tree has it.
   private compared(
     comparison: SqlCallableExpression,
     operands: readonly [IrNode, IrNode],
   ): readonly [Simplified, Simplified] {
-    return [
-      this.coercedOperand(operands[0], this.parameterType(comparison, 0)),
-      this.coercedOperand(operands[1], this.parameterType(comparison, 1)),
-    ]
+    const read = (index: 0 | 1): Simplified => {
+      const operand = operands[index]
+      const signature = comparison.signature
+      return this.coercedOperand(
+        signature !== null && this.readsAsWritten(signature, index, operand)
+          ? this.inPlace(operand)
+          : operand,
+        this.parameterType(comparison, index),
+      )
+    }
+    return [read(0), read(1)]
   }
 
   // IS DISTINCT FROM over constants: both NULL is false, one NULL is true, otherwise the
@@ -2849,7 +2973,8 @@ class Simplifier {
     const known = operands.map((operand) => constantKnown(operand as SimplifiedConstant))
     const immutable = metadata.volatility === 'i' && !metadata.returnsSet && !metadata.returnsRecord
     if (known.some((value) => value === null)) {
-      if (immutable) return this.pending(bool, this.uncomputedReason(operands), origins, plainFacts)
+      if (immutable)
+        return this.pending(bool, this.uncomputedReason(operands), origins, plainFacts, build)
       return this.unknown(bool, 'constant-value', 'whether a distinct side is NULL', [origin])
     }
     const nulls = known.map((value) => value!.isNull)
@@ -2912,7 +3037,7 @@ class Simplifier {
       origins: [node],
       facts: {
         typmod: operands[0].facts.typmod,
-        collation: bubbledCollation(node.type, operands),
+        collation: node.parsedCollation ?? bubbledCollation(node.type, operands),
       },
     }
     if (!nonConstant && metadata.volatility === 'i')
@@ -3324,6 +3449,20 @@ class Simplifier {
     }
     this.sublinks.push(result)
     return result
+  }
+
+  // A cast the parser builds as a CoerceViaIO, which it does where the cast catalog names no
+  // function between the operand's type and the target.
+  private ioCast(node: IrNode, operand: IrNode, type: string): Simplified {
+    const source = parsedType(operand)
+    if (source === null)
+      return this.unknown(type, 'catalog-fact', 'the type a cast through text reads', [node])
+    const cast = builtinCast(baseType(source), type)
+    if (cast !== null && cast.method !== 'i')
+      return this.unknown(type, 'unported-node', `a cast by ${cast.method} from ${source}`, [node])
+    // A conversion that names the output function it calls, as an array's does, calls that one.
+    const named = 'output' in node && typeof node.output === 'string' ? node.output : null
+    return this.coerceViaIo(node, operand, named ?? builtinTypeIO(source)?.output ?? null, type)
   }
 
   // A cast through text over a bound operand: a COLLATE topmost on it is dropped when the target

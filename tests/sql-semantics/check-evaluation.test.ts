@@ -1509,11 +1509,22 @@ describe('CHECK predicate evaluation', () => {
     const names = cases.map((_, index) => `case_${index}`)
     const group = prepareCheckRustGroup(
       cases.map((fixture, index) => ({
-        expression: lowerTableCheck(table, {
-          name: names[index]!,
-          type: 'check',
-          definition: `CHECK (${render(fixture.expression)})`,
-        })!.expression,
+        // Planned under the context the evaluators run under, as the generator plans them.
+        expression: lowerTableCheck(
+          table,
+          {
+            name: names[index]!,
+            type: 'check',
+            definition: `CHECK (${render(fixture.expression)})`,
+          },
+          [],
+          [],
+          'stored',
+          [],
+          undefined,
+          undefined,
+          context,
+        )!.expression,
         identity: { schema: 'public', kind: 'table', owner: table.name, constraint: names[index]! },
       })),
       context,

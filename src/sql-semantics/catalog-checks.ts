@@ -28,11 +28,60 @@ import {
 import { restoreStoredTsvectorConstants } from './tsvector-constant-sites.js'
 import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-sites.js'
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
+import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
+import { planBound } from '../query/expression-evaluation.js'
+import { evaluatedExpression } from '../query/planned-expression.js'
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 
 export interface CatalogCheckPlan {
   name: string
   expression: EvalBoolExpression
   inputs: readonly string[]
+}
+
+// A CHECK as bound, and bound again with the parse facts the planner's simplification reads.
+type BoundCheck = CatalogCheckPlan & { readonly withFacts?: EvalBoolExpression }
+
+// The engines CHECK constants are computed with, one per declared context: what one learns of a
+// closed expression holds for every later one.
+const checkEngines = new Map<string, EvaluatorEngine>()
+
+// What the server runs for each CHECK. The server plans a CHECK before it reads any value: a
+// table's when it first checks a row, a domain's when it first loads the domain's constraints.
+// So a CHECK whose planning fails fails for every row and every value, NULL included.
+function plannedChecks(
+  checks: readonly BoundCheck[],
+  domains: readonly DomainInfo[],
+  context: CheckExecutionContext,
+): CatalogCheckPlan[] {
+  const key = JSON.stringify(context)
+  let engine = checkEngines.get(key)
+  if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(context)))
+  const planning = checks.flatMap((check, index) =>
+    check.expression.kind === 'uncertain'
+      ? []
+      : [
+          {
+            index,
+            expression: check.expression,
+            // A CHECK the binding with parse facts does not take is left to the simplification
+            // to refuse.
+            withFacts: check.withFacts ?? { kind: 'uncertain' as const },
+          },
+        ],
+  )
+  const planned = planBound(engine, planning, domains, 'qual')
+  const result: CatalogCheckPlan[] = checks.map(({ name, expression, inputs }) => ({
+    name,
+    expression,
+    inputs,
+  }))
+  planning.forEach(({ index }, at) => {
+    const plan = planned[at]!.planned
+    const expression = evaluatedExpression(plan, 'pg_catalog.bool')
+    result[index] = { ...result[index]!, expression }
+  })
+  return result
 }
 
 export interface CatalogCheckGroup {
@@ -342,7 +391,32 @@ export function lowerTableCheck(
   rangeTypes: readonly RangeTypeInfo[] = [],
   compositeGraph?: CompositeTypeGraph,
   sourceDefinition?: string,
+  // The settings the generated evaluator runs under, which planning computes constants under.
+  executionContext: CheckExecutionContext = {},
 ): CatalogCheckPlan | null {
+  const bound = boundTableCheck(
+    table,
+    constraint,
+    enums,
+    domains,
+    literalOrigin,
+    rangeTypes,
+    compositeGraph,
+    sourceDefinition,
+  )
+  return bound === null ? null : plannedChecks([bound], domains, executionContext)[0]!
+}
+
+function boundTableCheck(
+  table: CheckTable,
+  constraint: CheckConstraint,
+  enums: readonly EnumInfo[] = [],
+  domains: readonly DomainInfo[] = [],
+  literalOrigin: 'source' | 'stored' = 'stored',
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+  sourceDefinition?: string,
+): BoundCheck | null {
   if (constraint.type !== 'check') throw new Error('Expected a table CHECK constraint')
   let check: Fields | null
   let rowFieldBindings: Map<unknown, RowFieldBinding> | undefined
@@ -493,6 +567,7 @@ export function lowerTableCheck(
       unknown,
       { expression: EvalBoolExpression; inputs: readonly string[] } | undefined
     >,
+    parseFacts = false,
   ) =>
     bindCatalogCheck(
       table.columns,
@@ -534,6 +609,8 @@ export function lowerTableCheck(
       origin === 'stored' ? storedXmlConstants : xmlConstantBindings,
       constructors,
       captured,
+      'check',
+      { parseFacts },
     )
   if (nativeComparisons.size && storedCheck) {
     const captured = new Map<
@@ -584,7 +661,26 @@ export function lowerTableCheck(
     rowCoercionSites,
     rowConstructorBindings,
   )
-  return { name: constraint.name, ...bound }
+  let withFacts: EvalBoolExpression | undefined
+  try {
+    withFacts = bindPlan(
+      check['raw_expr'],
+      literalOrigin,
+      rowFieldBindings,
+      rowCoercionSites,
+      rowConstructorBindings,
+      undefined,
+      true,
+    ).expression
+  } catch {
+    withFacts = undefined
+  }
+  return {
+    name: constraint.name,
+    expression: bound.expression,
+    inputs: bound.inputs,
+    ...(withFacts === undefined ? {} : { withFacts }),
+  }
 }
 
 export function lowerDomainCheck(
@@ -594,8 +690,21 @@ export function lowerDomainCheck(
   domains: readonly DomainInfo[] = [],
   rangeTypes: readonly RangeTypeInfo[] = [],
   compositeGraph?: CompositeTypeGraph,
+  executionContext: CheckExecutionContext = {},
 ): CatalogCheckPlan | null {
-  return lowerTableCheck(
+  const bound = boundDomainCheck(domain, check, enums, domains, rangeTypes, compositeGraph)
+  return bound === null ? null : plannedChecks([bound], domains, executionContext)[0]!
+}
+
+function boundDomainCheck(
+  domain: DomainInfo,
+  check: DomainInfo['checks'][number],
+  enums: readonly EnumInfo[] = [],
+  domains: readonly DomainInfo[] = [],
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+): BoundCheck | null {
+  return boundTableCheck(
     {
       columns: [
         {
@@ -626,13 +735,14 @@ export function catalogCheckGroups(
   enums: readonly EnumInfo[] = [],
   rangeTypes: readonly RangeTypeInfo[] = [],
   compositeGraph?: CompositeTypeGraph,
+  executionContext: CheckExecutionContext = {},
 ): CatalogCheckGroup[] {
   const groups: CatalogCheckGroup[] = []
   for (const table of tables) {
     const checks = table.constraints
       .filter((constraint) => constraint.type === 'check' && constraint.enforced)
       .flatMap((constraint) => {
-        const plan = lowerTableCheck(
+        const plan = boundTableCheck(
           table,
           constraint,
           enums,
@@ -672,7 +782,7 @@ export function catalogCheckGroups(
     const baseTypeName = chain.at(-1)?.baseTypeName ?? domain.baseTypeName
     const checks = chain.flatMap((layer) =>
       layer.checks.flatMap((check) => {
-        const plan = lowerDomainCheck(
+        const plan = boundDomainCheck(
           {
             ...layer,
             baseTypeName,
@@ -707,5 +817,15 @@ export function catalogCheckGroups(
         checks,
       })
   }
-  return groups
+  // Every CHECK is planned in one batch, whose rounds compute the constants of all of them.
+  const planned = plannedChecks(
+    groups.flatMap((group) => group.checks.map((check) => check.plan)),
+    domains,
+    executionContext,
+  )
+  let next = 0
+  return groups.map((group) => ({
+    ...group,
+    checks: group.checks.map((check) => ({ ...check, plan: planned[next++]! })),
+  }))
 }

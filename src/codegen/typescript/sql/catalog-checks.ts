@@ -300,6 +300,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     options.enums,
     options.rangeTypes,
     options.compositeTypeGraph,
+    options.executionContext,
   )
   if (!groups.length) return { checks: '', rust: null, rustFiles: null }
   const publicText = new Map<(typeof groups)[number], Map<string, 'text' | 'json'>>()

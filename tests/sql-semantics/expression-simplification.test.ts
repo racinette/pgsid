@@ -45,6 +45,7 @@ import {
 } from '../support/planner-oracle/compare.js'
 import { readOracleCorpus, type CorpusEntry } from '../support/planner-oracle/corpus-source.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
+import { plannedExpression } from '../../src/query/planned-expression.js'
 import { evaluateBound, evaluatorError } from '../../src/query/expression-evaluation.js'
 import {
   builtinCallables,
@@ -393,12 +394,36 @@ const handWritten: readonly string[] = [
   // A COLLATE under a cast to a type with collations, which the parser moves above the cast.
   'SELECT (b COLLATE "C")::name FROM t',
   'SELECT (b COLLATE "POSIX")::name FROM t',
+  // Casts to an operand's own type, which the parser builds only to change the modifier.
+  "SELECT (CASE WHEN a > 0 THEN b ELSE 'y' END)::text FROM t",
+  "SELECT coalesce(b, 'y')::text FROM t",
+  "SELECT nullif(b, 'y')::text FROM t",
+  "SELECT greatest(b, 'y')::text FROM t",
+  'SELECT ARRAY[b]::text[] FROM t',
+  'SELECT (SELECT b)::text FROM t',
+  // Casts the parser builds as a CoerceViaIO, from and to text.
+  'SELECT (a::text)::jsonb FROM t',
+  'SELECT (a::text)::json FROM t',
+  "SELECT nullif(b, 'x')::uuid FROM t",
+  "SELECT (nullif(b, 'x')::uuid)::text FROM t",
+  'SELECT d::text FROM t',
+  `SELECT '{"a": 1}'::text::jsonb ->> 'a'`,
+  // A COLLATE on a comparison's operand of the operand's own type.
+  'SELECT nullif(b COLLATE "C", \'y\') FROM t',
+  `SELECT nullif('a'::text COLLATE "C", 'b')`,
+  // NULL cast to a row type and to a domain.
+  'SELECT NULL::pair',
+  'SELECT NULL::pair IS NULL',
+  'SELECT NULL::dpos',
+  // A user collation that shares the C collation's name.
+  `SELECT (b COLLATE public."C") ~ '^a+$' FROM t`,
 ]
 
 // Relations and domains for statements the corpus does not reach.
 const extraSetup = `
 CREATE TABLE tm (v varchar(5), n numeric(10,2), ch char(3), ts timestamp(2), bt bit(4),
   bc text COLLATE "C");
+CREATE COLLATION public."C" (locale = 'C');
 CREATE DOMAIN dfree2 AS dfree;
 CREATE DOMAIN dpos2 AS dpos;
 CREATE DOMAIN dvar AS varchar(5);
@@ -846,16 +871,16 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 476,
-      claimed: 365,
+      statements: 494,
+      claimed: 379,
       valueDatabase: 0,
-      valueUnsupported: 43,
+      valueUnsupported: 45,
       cantTell: 36,
-      notBindable: 39,
+      notBindable: 41,
       planningFailed: 22,
       laterRewritten: 11,
       innerHoles: 36,
-      innerPending: 60,
+      innerPending: 62,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -900,12 +925,12 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 476,
-      claimed: 437,
+      statements: 494,
+      claimed: 453,
       valueDatabase: 1,
       valueUnsupported: 1,
       cantTell: 5,
-      notBindable: 39,
+      notBindable: 41,
       planningFailed: 20,
       laterRewritten: 11,
       planningFailedInSubquery: 2,
@@ -1508,5 +1533,78 @@ describe('provenance', () => {
       'eval-scalar',
       'call',
     ])
+  })
+})
+
+describe('turned back into a bound tree', () => {
+  // What the server runs for `expression` over t, beside the bound tree without parse facts.
+  const planned = (expression: string) => {
+    const target = (
+      (selectOf(`SELECT ${expression} FROM t`)['targetList'] as Raw[])[0]!['ResTarget'] as Raw
+    )['val']
+    const columns = relationColumns.get('t')!
+    const plain = bindCatalogValue(target, columns, { domains }).expression
+    const withFacts = bindCatalogValue(
+      target,
+      columns,
+      { domains },
+      { parseFacts: true },
+    ).expression
+    const result = simplifyExpression(withFacts, facts, evaluator.engine)
+    return { plain, planned: plannedExpression(result, { withFacts, plain }) }
+  }
+
+  it.each([
+    'a + 1',
+    'CASE WHEN a > 0 THEN a ELSE -a END',
+    'CASE a WHEN 1 THEN b ELSE NULL END',
+    'coalesce(a, 0)',
+    'a IN (1, 2, 3)',
+    'a BETWEEN 1 AND 5',
+    "lower(b) = 'x'",
+    'a::int8 > 2',
+    '(a > 1) IS TRUE',
+    'nullif(a, 0)',
+    'greatest(a, 1)',
+    'ARRAY[a, 1]',
+    "b || 'x'",
+    'c AND a > 0',
+    'd[1] = a',
+    'a IS DISTINCT FROM 1',
+  ])('is the bound tree itself where the pass changes nothing: %s', (expression) => {
+    const { plain, planned: result } = planned(expression)
+    expect(result.kind).toBe('run')
+    if (result.kind === 'run') expect(result.expression).toBe(plain)
+  })
+
+  it.each([
+    ['(a / 0 = 1) OR true', { kind: 'certain', expression: { kind: 'boolean', value: true } }],
+    ['a > 1 + 2', { expression: { operands: [{ kind: 'input' }, { kind: 'certain' }] } }],
+    [
+      'CASE WHEN 1 > 2 THEN a / 0 ELSE a END',
+      { kind: 'eval-scalar', expression: { kind: 'input', name: 'a' } },
+    ],
+    [
+      'coalesce(NULL, a, 2)',
+      { expression: { kind: 'coalesce', operands: [{ kind: 'input' }, { kind: 'certain' }] } },
+    ],
+    ['NOT (a > 1)', { expression: { kind: 'call', call: { signature: operator('<=') } } }],
+  ])('is what the server runs where the pass changes it: %s', (expression, shape) => {
+    const { plain, planned: result } = planned(expression)
+    expect(result.kind).toBe('run')
+    if (result.kind !== 'run') return
+    expect(result.expression).not.toBe(plain)
+    expect(result.expression).toMatchObject(shape)
+  })
+
+  it('fails as planning fails, and leaves undecided what turns on the database', () => {
+    expect(planned('CASE WHEN a > 0 THEN 1 ELSE 1 / 0 END').planned).toMatchObject({
+      kind: 'raises',
+      error: { code: '22012' },
+    })
+    expect(planned("CASE WHEN 'a' < 'B' THEN a ELSE 1 / 0 END").planned).toMatchObject({
+      kind: 'undecided',
+      reason: 'database',
+    })
   })
 })

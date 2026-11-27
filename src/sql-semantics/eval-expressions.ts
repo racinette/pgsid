@@ -65,7 +65,8 @@ export type CastForm =
 export type InputForm = 'constant' | 'coerce-via-io'
 
 // The omitted nodes above a bound node, innermost first; and exprCollation of a CASE, COALESCE,
-// GREATEST or LEAST and an array constructor, which parse analysis fixed from their inputs.
+// GREATEST or LEAST, NULLIF and an array constructor, which parse analysis fixed from their
+// inputs.
 export type ParseFacts = {
   readonly omitted?: readonly OmittedNode[]
   readonly parsedCollation?: CollationFact

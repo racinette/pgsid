@@ -20,7 +20,10 @@ expression.
 A searched conditional evaluates its conditions in order. False and SQL null
 skip an arm; a true condition evaluates only its selected result. If a
 condition is locally unknown, the result remains unknown because the selected
-arm cannot be determined. Errors in an unselected result do not occur.
+arm cannot be determined. Errors in an unselected result do not occur, except
+in a part that reads no column: PostgreSQL computes such parts before it reads
+the row, unless a constant decides that they are never reached, so a failure
+there is the constraint's result for every row.
 
 ## Generated evaluators
 

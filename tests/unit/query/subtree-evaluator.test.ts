@@ -587,6 +587,34 @@ describe('evaluation protocol', () => {
     ])
   })
 
+  it('answers what the server computes once its planner has simplified the subtree', async () => {
+    // A failure while planning fails the statement wherever planning reaches the subtree, so the
+    // subtree has no answer; a part the planner drops is never computed.
+    const expressions = [
+      '(1 / 0 = 1) OR true',
+      'true OR (1 / 0 = 1)',
+      '(1 / 0 = 1) AND false',
+      'CASE WHEN 1 > 0 THEN 1 ELSE 1 / 0 END',
+      'CASE WHEN ROW(1, 2) < ROW(1, 3) THEN 1 ELSE 1 / 0 END',
+      'ROW(1, 2) < ROW(1, 3) OR 1 / 0 = 1',
+      '(SELECT 1 / 0) = 1 OR true',
+      'coalesce(1, 1 / 0)',
+      'NULL::int + abs(1 / 0)',
+    ]
+    for (const expression of expressions) {
+      let server: { value: unknown } | { error: string }
+      try {
+        server = {
+          value: (await pg.query<{ g: unknown }>(`SELECT (${expression}) AS g`)).rows[0]!.g,
+        }
+      } catch (error) {
+        server = { error: (error as { code: string }).code }
+      }
+      const found = (await answers(`SELECT (${expression}) AS g`)).map((answer) => answer.value)
+      expect(found, expression).toEqual('error' in server ? [] : [server.value])
+    }
+  })
+
   it('no closed subtrees → no answers', async () => {
     const { map } = await subtreesOf('SELECT o.id FROM orders o WHERE o.qty > o.id')
     expect(map.size).toBe(0)

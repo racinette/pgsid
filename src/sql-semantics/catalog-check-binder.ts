@@ -922,6 +922,9 @@ const identityFact = (identity: string | number): CollationFact | null => {
 // leaves it to run.
 const inputForm = (operand: Bound): InputForm =>
   operand.type === null && operand.literal ? 'constant' : 'coerce-via-io'
+// The input form of a cast through text, where parse facts are asked for.
+const ioFacts = (operand: Bound): { parsed?: InputForm } =>
+  parseFacts ? { parsed: inputForm(operand) } : {}
 
 // A cast through text reads a string operand as it is: the bound tree's conversion of it to text
 // is no node of the parser's.
@@ -1021,10 +1024,66 @@ const nodeTypmod = (value: EvalExpression): number | null => {
         ? null
         : -1
     }
+    // exprTypmod of a CASE, COALESCE, GREATEST or LEAST and an array constructor: the modifier
+    // every alternative has where each is of the node's own type, otherwise none.
+    case 'case':
+      return sharedTypmod(value.type, [
+        value.otherwise,
+        ...value.branches.map((branch) => branch.then),
+      ])
+    case 'coalesce':
+    case 'minmax':
+      return sharedTypmod(value.type, value.operands)
+    case 'array-constructor':
+      return sharedTypmod(value.multidimensional ? value.type : value.elementType, value.operands)
+    // A NULLIF has its first argument's; a subscript its container's.
+    case 'nullif':
+      return parsedTypmod(value.operands[0])
+    case 'array-subscript':
+      return parsedTypmod(value.operand)
+    // A scalar or ARRAY subquery has its output's.
+    case 'sublink':
+      return value.sublink === 'expr' || value.sublink === 'array'
+        ? value.rows.targets.length === 1
+          ? parsedTypmod(value.rows.targets[0]!)
+          : null
+        : -1
+    // Nodes whose modifier is always none.
+    case 'boolean-logic':
+    case 'null-test':
+    case 'input-null-test':
+    case 'distinct':
+    case 'array-quantifier':
+    case 'membership':
+    case 'row-compare':
+    case 'composite-constructor':
+    case 'check':
+    case 'xml-constructor':
+    case 'xml-operation':
+      return -1
     default:
-      return null
+      // A cast through text is a CoerceViaIO, or over an untyped literal the constant the parser
+      // makes; neither has a modifier.
+      return value.kind.startsWith('text-to-') || value.kind.endsWith('-to-text') ? -1 : null
   }
 }
+const sharedTypmod = (type: string, alternatives: readonly EvalExpression[]): number | null => {
+  let typmod: number | null = null
+  for (const [index, alternative] of alternatives.entries()) {
+    const own = alternative.kind === 'certain' ? alternative.expression.type : nodeType(alternative)
+    if (own === null) return null
+    if (own !== type) return -1
+    const known = parsedTypmod(alternative)
+    if (known === null) return null
+    if (index === 0) {
+      if (known < 0) return -1
+      typmod = known
+    } else if (known !== typmod) return -1
+  }
+  return alternatives.length === 0 ? -1 : typmod
+}
+const nodeType = (value: EvalExpression): string | null =>
+  value.kind === 'call' ? value.call.type : 'type' in value ? (value.type as string) : null
 // Only provider-defined behavior needs the database: nondeterministic or foreign collations, and
 // ordering or character classification under a non-C collation. A conflict raises 42P22 and a
 // deterministic comparison is bytewise, so neither depends on the provider.
@@ -2616,7 +2675,78 @@ function bindCatalogValueTree(
   return { ...bound, type: bound.type ?? null }
 }
 
+// An expression as a CHECK binds it over the given columns. With parse facts, the tree also
+// records what PostgreSQL's parser builds that evaluation does not read; without the option, a
+// nested binding keeps the setting of the binding it is part of.
 export function bindCatalogCheck(
+  columns: readonly CheckColumn[],
+  root: unknown,
+  specialForms: readonly ((node: unknown) => {
+    expression: EvalBoolExpression
+    inputs: readonly string[]
+  } | null)[],
+  enums: readonly EnumInfo[] = [],
+  domains: readonly DomainInfo[] = [],
+  moneyLiterals: readonly { text: string; units: string }[] = [],
+  literalOrigin: 'source' | 'stored' = 'source',
+  domainStack: ReadonlySet<string> = new Set(),
+  domainInput?: boolean,
+  coercionContext?: StoredDomainCoercionContext,
+  preparedArrayDomainInput?: string,
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+  rowOwner?: { schema: string; name: string },
+  rowFieldBindings?: ReadonlyMap<unknown, RowFieldBinding>,
+  rowCoercionContext?: StoredRowCoercionContext,
+  rowCoercionSites?: RowCoercionSites,
+  arrayConstructorBindings?: ArrayConstructorBindings,
+  xmlConstantBindings?: ReadonlyMap<unknown, string | null>,
+  rowConstructorBindings?: RowConstructorBindings,
+  capturedExpressions?: Map<
+    unknown,
+    { expression: EvalBoolExpression; inputs: readonly string[] } | undefined
+  >,
+  // A value root keeps the type it binds to; a boolean one keeps the CHECK lowering, whose
+  // three-valued logic covers forms a scalar binding does not.
+  result: 'check' | 'value' = 'check',
+  options: { parseFacts?: boolean } = {},
+): { expression: EvalBoolExpression; inputs: readonly string[]; type?: ScalarType | null } {
+  const bind = () =>
+    bindCatalogCheckTree(
+      columns,
+      root,
+      specialForms,
+      enums,
+      domains,
+      moneyLiterals,
+      literalOrigin,
+      domainStack,
+      domainInput,
+      coercionContext,
+      preparedArrayDomainInput,
+      rangeTypes,
+      compositeGraph,
+      rowOwner,
+      rowFieldBindings,
+      rowCoercionContext,
+      rowCoercionSites,
+      arrayConstructorBindings,
+      xmlConstantBindings,
+      rowConstructorBindings,
+      capturedExpressions,
+      result,
+    )
+  if (options.parseFacts === undefined) return bind()
+  const outer = parseFacts
+  parseFacts = options.parseFacts
+  try {
+    return bind()
+  } finally {
+    parseFacts = outer
+  }
+}
+
+function bindCatalogCheckTree(
   columns: readonly CheckColumn[],
   root: unknown,
   specialForms: readonly ((node: unknown) => {
@@ -4908,7 +5038,7 @@ export function bindCatalogCheck(
       parseFacts &&
       result.value &&
       result.value.parsedCollation === undefined &&
-      ['case', 'coalesce', 'minmax', 'array-constructor'].includes(result.value.kind)
+      ['case', 'coalesce', 'minmax', 'array-constructor', 'nullif'].includes(result.value.kind)
     ) {
       const fact = collationFact(result.type, result.collation)
       if (fact) result = { ...result, value: { ...result.value, parsedCollation: fact } }
@@ -8639,7 +8769,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-point', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-point',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         isCatalogVectorType(type) &&
@@ -8655,7 +8795,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar' || operand.type === 'pg_catalog.name'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-vector', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-vector',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.line' &&
@@ -8663,7 +8813,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-line', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-line',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.lseg' &&
@@ -8671,7 +8831,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-lseg', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-lseg',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.tsvector' &&
@@ -8684,7 +8854,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-tsvector', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-tsvector',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.tsquery' &&
@@ -8697,7 +8877,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-tsquery', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-tsquery',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.aclitem' &&
@@ -8710,7 +8900,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-aclitem', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-aclitem',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.money' &&
@@ -8718,7 +8918,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-money', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-money',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.xid' &&
@@ -8726,7 +8936,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-xid', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-xid',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.cid' &&
@@ -8734,7 +8954,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-cid', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-cid',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.pg_lsn' &&
@@ -8742,7 +8972,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-pg_lsn', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-pg_lsn',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.tid' &&
@@ -8750,7 +8990,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-tid', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-tid',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         (type === 'pg_catalog."json"' ||
@@ -8768,7 +9018,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar' || operand.type === 'pg_catalog.name'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-json', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-json',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         isSnapshotType(type) &&
@@ -8784,7 +9044,17 @@ export function bindCatalogCheck(
           operand.type === 'pg_catalog.bpchar' || operand.type === 'pg_catalog.name'
             ? operand.value
             : materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-snapshot', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-snapshot',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.xid8' &&
@@ -8792,7 +9062,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-xid8', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-xid8',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         isOidType(type) &&
@@ -8801,7 +9081,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-oid', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-oid',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.polygon' &&
@@ -8809,7 +9099,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-polygon', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-polygon',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.path' &&
@@ -8817,7 +9117,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-path', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-path',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.circle' &&
@@ -8825,7 +9135,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-circle', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-circle',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.box' &&
@@ -8833,7 +9153,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-box', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-box',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog.uuid' &&
@@ -8841,7 +9171,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-uuid', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-uuid',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (isMacType(operand.type) && type === 'pg_catalog.text' && operand.value)
         return {
@@ -8868,7 +9208,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-mac', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-mac',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (operand.type === 'pg_catalog.cidr' && type === 'pg_catalog.inet' && operand.value)
         return { type, value: materialize(operand, type) }
@@ -8907,7 +9257,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-network', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-network',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         (type === 'pg_catalog."time"' || type === 'pg_catalog.timetz') &&
@@ -8915,7 +9275,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-clock', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-clock',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (
         type === 'pg_catalog."interval"' &&
@@ -8923,7 +9293,17 @@ export function bindCatalogCheck(
         operand.value
       ) {
         const text = materialize(operand, 'pg_catalog.text')
-        return text ? { type, value: { kind: 'text-to-interval', type, operand: text } } : unbound()
+        return text
+          ? {
+              type,
+              value: {
+                kind: 'text-to-interval',
+                type,
+                operand: ioInput(operand, text),
+                ...ioFacts(operand),
+              },
+            }
+          : unbound()
       }
       if (type === 'pg_catalog.date' && operand.type === 'pg_catalog.text' && operand.value)
         return {
@@ -10549,42 +10929,156 @@ export function bindCatalogCheck(
               : materialize(operand, 'pg_catalog.text')
           if (isSnapshotType(type))
             return text
-              ? { type, value: { kind: 'text-to-snapshot', type, operand: text } }
+              ? {
+                  type,
+                  value: {
+                    kind: 'text-to-snapshot',
+                    type,
+                    operand: ioInput(operand, text),
+                    ...ioFacts(operand),
+                  },
+                }
               : unbound()
           return text
             ? type === 'pg_catalog.bytea'
-              ? { type, value: { kind: 'text-to-bytea', type, operand: text } }
+              ? {
+                  type,
+                  value: {
+                    kind: 'text-to-bytea',
+                    type,
+                    operand: ioInput(operand, text),
+                    ...ioFacts(operand),
+                  },
+                }
               : type === 'pg_catalog."bit"' || type === 'pg_catalog.varbit'
-                ? { type, value: { kind: 'text-to-bit', type, operand: text } }
+                ? {
+                    type,
+                    value: {
+                      kind: 'text-to-bit',
+                      type,
+                      operand: ioInput(operand, text),
+                      ...ioFacts(operand),
+                    },
+                  }
                 : type === 'pg_catalog.tsquery'
-                  ? { type, value: { kind: 'text-to-tsquery', type, operand: text } }
+                  ? {
+                      type,
+                      value: {
+                        kind: 'text-to-tsquery',
+                        type,
+                        operand: ioInput(operand, text),
+                        ...ioFacts(operand),
+                      },
+                    }
                   : type === 'pg_catalog.tsvector'
-                    ? { type, value: { kind: 'text-to-tsvector', type, operand: text } }
+                    ? {
+                        type,
+                        value: {
+                          kind: 'text-to-tsvector',
+                          type,
+                          operand: ioInput(operand, text),
+                          ...ioFacts(operand),
+                        },
+                      }
                     : type === 'pg_catalog.aclitem'
-                      ? { type, value: { kind: 'text-to-aclitem', type, operand: text } }
+                      ? {
+                          type,
+                          value: {
+                            kind: 'text-to-aclitem',
+                            type,
+                            operand: ioInput(operand, text),
+                            ...ioFacts(operand),
+                          },
+                        }
                       : type === 'pg_catalog.money'
-                        ? { type, value: { kind: 'text-to-money', type, operand: text } }
+                        ? {
+                            type,
+                            value: {
+                              kind: 'text-to-money',
+                              type,
+                              operand: ioInput(operand, text),
+                              ...ioFacts(operand),
+                            },
+                          }
                         : type === 'pg_catalog.xid'
-                          ? { type, value: { kind: 'text-to-xid', type, operand: text } }
+                          ? {
+                              type,
+                              value: {
+                                kind: 'text-to-xid',
+                                type,
+                                operand: ioInput(operand, text),
+                                ...ioFacts(operand),
+                              },
+                            }
                           : type === 'pg_catalog.cid'
-                            ? { type, value: { kind: 'text-to-cid', type, operand: text } }
+                            ? {
+                                type,
+                                value: {
+                                  kind: 'text-to-cid',
+                                  type,
+                                  operand: ioInput(operand, text),
+                                  ...ioFacts(operand),
+                                },
+                              }
                             : type === 'pg_catalog.pg_lsn'
-                              ? { type, value: { kind: 'text-to-pg_lsn', type, operand: text } }
+                              ? {
+                                  type,
+                                  value: {
+                                    kind: 'text-to-pg_lsn',
+                                    type,
+                                    operand: ioInput(operand, text),
+                                    ...ioFacts(operand),
+                                  },
+                                }
                               : type === 'pg_catalog.tid'
-                                ? { type, value: { kind: 'text-to-tid', type, operand: text } }
+                                ? {
+                                    type,
+                                    value: {
+                                      kind: 'text-to-tid',
+                                      type,
+                                      operand: ioInput(operand, text),
+                                      ...ioFacts(operand),
+                                    },
+                                  }
                                 : type === 'pg_catalog.xid8'
-                                  ? { type, value: { kind: 'text-to-xid8', type, operand: text } }
+                                  ? {
+                                      type,
+                                      value: {
+                                        kind: 'text-to-xid8',
+                                        type,
+                                        operand: ioInput(operand, text),
+                                        ...ioFacts(operand),
+                                      },
+                                    }
                                   : type === 'pg_catalog.oid'
-                                    ? { type, value: { kind: 'text-to-oid', type, operand: text } }
+                                    ? {
+                                        type,
+                                        value: {
+                                          kind: 'text-to-oid',
+                                          type,
+                                          operand: ioInput(operand, text),
+                                          ...ioFacts(operand),
+                                        },
+                                      }
                                     : type === 'pg_catalog.polygon'
                                       ? {
                                           type,
-                                          value: { kind: 'text-to-polygon', type, operand: text },
+                                          value: {
+                                            kind: 'text-to-polygon',
+                                            type,
+                                            operand: ioInput(operand, text),
+                                            ...ioFacts(operand),
+                                          },
                                         }
                                       : type === 'pg_catalog.path'
                                         ? {
                                             type,
-                                            value: { kind: 'text-to-path', type, operand: text },
+                                            value: {
+                                              kind: 'text-to-path',
+                                              type,
+                                              operand: ioInput(operand, text),
+                                              ...ioFacts(operand),
+                                            },
                                           }
                                         : type === 'pg_catalog.circle'
                                           ? {
@@ -10592,13 +11086,19 @@ export function bindCatalogCheck(
                                               value: {
                                                 kind: 'text-to-circle',
                                                 type,
-                                                operand: text,
+                                                operand: ioInput(operand, text),
+                                                ...ioFacts(operand),
                                               },
                                             }
                                           : type === 'pg_catalog.box'
                                             ? {
                                                 type,
-                                                value: { kind: 'text-to-box', type, operand: text },
+                                                value: {
+                                                  kind: 'text-to-box',
+                                                  type,
+                                                  operand: ioInput(operand, text),
+                                                  ...ioFacts(operand),
+                                                },
                                               }
                                             : type === 'pg_catalog.lseg'
                                               ? {
@@ -10606,7 +11106,8 @@ export function bindCatalogCheck(
                                                   value: {
                                                     kind: 'text-to-lseg',
                                                     type,
-                                                    operand: text,
+                                                    operand: ioInput(operand, text),
+                                                    ...ioFacts(operand),
                                                   },
                                                 }
                                               : type === 'pg_catalog.line'
@@ -10615,7 +11116,8 @@ export function bindCatalogCheck(
                                                     value: {
                                                       kind: 'text-to-line',
                                                       type,
-                                                      operand: text,
+                                                      operand: ioInput(operand, text),
+                                                      ...ioFacts(operand),
                                                     },
                                                   }
                                                 : type === 'pg_catalog.point'
@@ -10624,7 +11126,8 @@ export function bindCatalogCheck(
                                                       value: {
                                                         kind: 'text-to-point',
                                                         type,
-                                                        operand: text,
+                                                        operand: ioInput(operand, text),
+                                                        ...ioFacts(operand),
                                                       },
                                                     }
                                                   : type === 'pg_catalog.uuid'
@@ -10633,7 +11136,8 @@ export function bindCatalogCheck(
                                                         value: {
                                                           kind: 'text-to-uuid',
                                                           type,
-                                                          operand: text,
+                                                          operand: ioInput(operand, text),
+                                                          ...ioFacts(operand),
                                                         },
                                                       }
                                                     : type === 'pg_catalog.macaddr' ||
@@ -10643,7 +11147,8 @@ export function bindCatalogCheck(
                                                           value: {
                                                             kind: 'text-to-mac',
                                                             type,
-                                                            operand: text,
+                                                            operand: ioInput(operand, text),
+                                                            ...ioFacts(operand),
                                                           },
                                                         }
                                                       : {
@@ -10651,7 +11156,8 @@ export function bindCatalogCheck(
                                                           value: {
                                                             kind: 'text-to-network',
                                                             type,
-                                                            operand: text,
+                                                            operand: ioInput(operand, text),
+                                                            ...ioFacts(operand),
                                                           },
                                                         }
             : unbound()

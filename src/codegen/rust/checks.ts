@@ -99,6 +99,7 @@ export function planRustChecks(
     catalog.enums,
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
+    context,
   )
   if (!groups.length) return { groups: [], context, containers, module: () => null }
   const flat = groups.flatMap((group) =>

@@ -6,6 +6,7 @@ import type { Node } from 'libpg-query'
 import { checkRustAsset, checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
 import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../codegen/shared/check-rust-source.js'
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import {
   translateCheckRustTypescriptChecks,
   typescriptRuntimeName,
@@ -14,6 +15,16 @@ import {
 import { builtinMetadata } from '../postgres/builtins/inventory.js'
 import { bindCatalogValue, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { DomainInfo } from '../catalog/types.js'
+import {
+  catalogSimplificationFacts,
+  simplifyExpression,
+  type RootContext,
+  type Simplification,
+  type Simplified,
+} from '../sql-semantics/expression-simplification.js'
+import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
+import { plannedExpression, type PlannedExpression } from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
 
@@ -337,7 +348,13 @@ export function namesReachBuiltins(
   return visit(root)
 }
 
-type Candidate = { node: Node; expression: EvalBoolExpression; type: string }
+type Candidate = {
+  node: Node
+  expression: EvalBoolExpression
+  // The same expression bound with the parse facts the planner's simplification reads.
+  withFacts: EvalBoolExpression
+  type: string
+}
 
 // The error a generated function returns for the runtime's error value: its SQLSTATE, which the
 // runtime packs as one base-36 number, and the message the runtime gives that value. Null for a
@@ -362,6 +379,7 @@ export type EvaluatedResult = { readonly kind: string; readonly value?: unknown 
 // where the module itself cannot be built, which says nothing of any one expression.
 export function evaluateBound(
   expressions: readonly { readonly expression: EvalBoolExpression; readonly type: string }[],
+  context: CheckExecutionContext = {},
 ): (EvaluatedResult | undefined)[] | null {
   const results: (EvaluatedResult | undefined)[] = []
   const group = prepareCheckRustValueGroup(
@@ -370,6 +388,7 @@ export function evaluateBound(
       type: item.type,
       ...checkRustValueEntryNames('fold', String(index)),
     })),
+    context,
   )
   if (!group.source) return results
   let module: Record<string, unknown>
@@ -391,13 +410,19 @@ export function evaluateBound(
   return results
 }
 
-// Binding over the given columns, and the type PostgreSQL selects routines by for an operand.
+// Binding over the given columns, without and with the parse facts the planner's simplification
+// reads, and the type PostgreSQL selects routines by for an operand.
 export function valueBinding(columns: readonly CheckColumn[] = []): {
   bind(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
+  bindWithFacts(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
   typeOf(node: unknown, names: NameResolution): string | null | undefined
 } {
   const bind = (node: unknown, names: NameResolution) =>
     bindCatalogValue(qualifiedTypeNames(node, names), columns, names.valueBindingCatalog())
+  const bindWithFacts = (node: unknown, names: NameResolution) =>
+    bindCatalogValue(qualifiedTypeNames(node, names), columns, names.valueBindingCatalog(), {
+      parseFacts: true,
+    })
   const typeOf = (node: unknown, names: NameResolution): string | null | undefined => {
     // A constant takes the type the parser gives it: a string or NULL stays unknown, an integer
     // is int4, a numeric literal is int8 when it is integral and fits, numeric otherwise.
@@ -422,36 +447,91 @@ export function valueBinding(columns: readonly CheckColumn[] = []): {
       return undefined
     }
   }
-  return { bind, typeOf }
+  return { bind, bindWithFacts, typeOf }
+}
+
+// What the server runs for each bound expression, as its planner simplifies the expression on its
+// own, the evaluator computing the constants the simplification computes; one engine serves every
+// call, so what it learns of a closed expression is learned once.
+export function planBound(
+  engine: EvaluatorEngine,
+  items: readonly {
+    readonly expression: EvalBoolExpression
+    readonly withFacts: EvalBoolExpression
+  }[],
+  domains: readonly DomainInfo[],
+  context: RootContext = 'target',
+): { planned: PlannedExpression; simplification: Simplification | null }[] {
+  const facts = catalogSimplificationFacts(new Map(), { domains })
+  const roots = items.map((item) => item.withFacts)
+  let simplifications: (Simplification | null)[]
+  try {
+    simplifications = engine.simplifyAll(roots, facts, context)
+  } catch {
+    // One expression the simplification cannot take leaves the others to be simplified alone.
+    simplifications = roots.map((root) => {
+      try {
+        return simplifyExpression(root, facts, engine.engine, context)
+      } catch {
+        return null
+      }
+    })
+  }
+  return items.map((item, index) => {
+    const simplification = simplifications[index]!
+    return {
+      simplification,
+      planned:
+        simplification === null
+          ? {
+              kind: 'undecided',
+              reason: 'unsupported',
+              detail: 'the simplification does not take this expression',
+            }
+          : plannedExpression(simplification, {
+              withFacts: item.withFacts,
+              plain: item.expression,
+            }),
+    }
+  })
 }
 
 export function createExpressionEvaluator(): ExpressionEvaluator {
-  const { bind, typeOf } = valueBinding()
+  const { bind, bindWithFacts, typeOf } = valueBinding()
+  const engine = createEvaluatorEngine()
   const bound = (node: Node, names: NameResolution): Candidate | undefined => {
     if (!namesReachBuiltins(node, names, typeOf)) return undefined
     let value: ReturnType<typeof bindCatalogValue>
+    let withFacts: ReturnType<typeof bindCatalogValue>
     try {
       value = bind(node, names)
+      withFacts = bindWithFacts(node, names)
     } catch {
       return undefined
     }
     if (value.expression.kind === 'uncertain' || value.type === null) return undefined
     if (!callsAreImmutable(value.expression)) return undefined
-    return { node, expression: value.expression, type: value.type }
+    return { node, expression: value.expression, withFacts: withFacts.expression, type: value.type }
   }
   // A bound expression's answer is a fact of the expression alone, so one learned for any
   // statement serves every later one; null records an expression with no answer.
   const known = new Map<string, EvalResult | null>()
   const keyOf = (candidate: Candidate): string =>
-    JSON.stringify([candidate.expression, candidate.type], (_, value: unknown) =>
+    JSON.stringify([candidate.withFacts, candidate.type], (_, value: unknown) =>
       typeof value === 'bigint' ? `${value}n` : value,
     )
-  const evaluateCandidates = (candidates: readonly Candidate[]): Map<Node, EvalResult> => {
+  const evaluateCandidates = (
+    candidates: readonly Candidate[],
+    names: NameResolution,
+  ): Map<Node, EvalResult> => {
     const answers = new Map<Node, EvalResult>()
     const keys = candidates.map(keyOf)
     const fresh = [...new Set(keys.filter((key) => !known.has(key)))]
     if (fresh.length) {
-      const computed = computeAnswers(fresh.map((key) => candidates[keys.indexOf(key)]!))
+      const computed = computeAnswers(
+        fresh.map((key) => candidates[keys.indexOf(key)]!),
+        names,
+      )
       fresh.forEach((key, index) => known.set(key, computed[index] ?? null))
     }
     candidates.forEach((candidate, index) => {
@@ -460,10 +540,44 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     })
     return answers
   }
-  const computeAnswers = (candidates: readonly Candidate[]): (EvalResult | undefined)[] =>
-    (evaluateBound(candidates) ?? []).map((result, index) =>
-      result === undefined ? undefined : answer(result, candidates[index]!.type),
-    )
+  // A closed subtree is answered by what the server runs for it. One the planner fails on has no
+  // answer: the statement fails wherever planning reaches it, and never computes it where
+  // planning does not. One not told has none either.
+  const computeAnswers = (
+    candidates: readonly Candidate[],
+    names: NameResolution,
+  ): (EvalResult | undefined)[] => {
+    const plans = planBound(engine, candidates, names.valueBindingCatalog().domains ?? [])
+    const results: (EvalResult | undefined)[] = []
+    const run: { index: number; expression: EvalBoolExpression; type: string }[] = []
+    plans.forEach(({ planned, simplification }, index) => {
+      if (planned.kind !== 'run') return
+      const computed =
+        simplification?.outcome === 'simplified' ? computedRoot(simplification.tree) : undefined
+      if (computed !== undefined) {
+        results[index] = answer(computed, candidates[index]!.type)
+        return
+      }
+      run.push({ index, expression: planned.expression, type: candidates[index]!.type })
+    })
+    ;(evaluateBound(run) ?? []).forEach((result, at) => {
+      if (result !== undefined) results[run[at]!.index] = answer(result, run[at]!.type)
+    })
+    return results
+  }
+  // The value the simplification computed for the whole subtree, as the evaluator returned it.
+  const computedRoot = (tree: Simplified): EvaluatedResult | undefined => {
+    if (tree.kind !== 'constant') return undefined
+    const value = tree.value
+    if (value.kind === 'made')
+      return value.isNull
+        ? { kind: 'Null' }
+        : value.truth === null
+          ? undefined
+          : { kind: 'Value', value: value.truth }
+    if (value.kind === 'computed' && tree.from !== undefined) return engine.result(tree.from)
+    return undefined
+  }
   return {
     evaluateClosed(root, names) {
       const open = new WeakMap<object, boolean>()
@@ -512,7 +626,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
         for (const [key, child] of Object.entries(fields)) if (key !== 'typeName') visit(child)
       }
       visit(root)
-      return evaluateCandidates(candidates)
+      return evaluateCandidates(candidates, names)
     },
   }
 }

@@ -16,6 +16,9 @@ import {
 } from '../../src/codegen/shared/check-rust-names.js'
 import { checkRustValueType } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
+import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
+import { planBound } from '../../src/query/expression-evaluation.js'
+import { evaluatedExpression, renderedExpression } from '../../src/query/planned-expression.js'
 
 // Closed expressions evaluated for their values. Each is checked twice in every target: its
 // text rendering against the one PostgreSQL produces, and its typed value's state (a value,
@@ -51,6 +54,24 @@ const expressions = [
   'greatest(1, 5, 3)',
   "CASE WHEN 1 > 2 THEN 'a' ELSE 'b' END",
   '1 / 0',
+  // The planner computes constants before anything runs: a failure there is the statement's,
+  // even in a branch nothing selects, and a part a constant decides is never computed.
+  '(1 / 0 = 1) OR true',
+  'true OR (1 / 0 = 1)',
+  '(1 / 0 = 1) AND false',
+  'false AND (1 / 0 = 1)',
+  'CASE WHEN 1 > 0 THEN 1 ELSE 1 / 0 END',
+  'CASE WHEN ROW(1, 2) < ROW(1, 3) THEN 1 ELSE 1 / 0 END',
+  'ROW(1, 2) < ROW(1, 3) OR 1 / 0 = 1',
+  'CASE 1 WHEN 2 THEN 1 / 0 ELSE 3 END',
+  'coalesce(1, 1 / 0)',
+  'coalesce(NULL, 1 / 0)',
+  'NULL::int + abs(1 / 0)',
+  'abs(1 / 0) + NULL::int',
+  "lpad('7', 1 / 0, NULL)",
+  '(SELECT 1 / 0) = 1 OR true',
+  '(SELECT 1 / 0) = 1 OR false',
+  'CASE WHEN false THEN (SELECT 1 / 0) ELSE 1 END',
   "'abc'::int",
   'true::int',
   "'t'::bool",
@@ -267,7 +288,13 @@ const expressions = [
 const typeHashed = ['ARRAY[5] = ANY (SELECT ARRAY[10 / x] FROM generate_series(2, 0, -1) x)']
 // Case mapping follows the database's character classification, which no declared setting
 // here names, so these stay unresolved.
-const contextual = ["upper('x')", "lower('Ä')"]
+const contextual = [
+  "upper('x')",
+  "lower('Ä')",
+  // Which branch the planner keeps turns on the database's collation, and with it whether
+  // planning fails.
+  "CASE WHEN 'a' < 'B' THEN 1 ELSE 1 / 0 END",
+]
 
 const context = {
   dateStyle: { format: 'ISO', order: 'MDY' },
@@ -343,20 +370,44 @@ const verify = async (
 
   const values: Parameters<typeof prepareCheckRustValueGroup>[0][number][] = []
   const typeOf: string[] = []
+  // Each value is computed as the server runs it once its planner has simplified it, and its
+  // text is the rendering of what the server computes.
+  const engine = createEvaluatorEngine(context)
+  const plan = (root: unknown, bound: ReturnType<typeof bindCatalogValue>) =>
+    planBound(
+      engine,
+      [
+        {
+          expression: bound.expression,
+          withFacts: bindCatalogValue(root, [], {}, { parseFacts: true }).expression,
+        },
+      ],
+      [],
+    )[0]!.planned
   all.forEach((sql, index) => {
     const typed = bindCatalogValue(expressionOf(sql))
     const text = bindCatalogValue(expressionOf(`(${sql})::text`))
     expect([sql, typed.expression.kind], sql).not.toEqual([sql, 'uncertain'])
     expect(text.type, sql).toBe('pg_catalog.text')
     typeOf.push(typed.type!)
+    const planned = plan(expressionOf(sql), typed)
     values.push(
       {
-        expression: typed.expression as never,
+        expression: evaluatedExpression(planned, typed.type!) as never,
         type: typed.type!,
         ...checkRustValueEntryNames('typed', String(index)),
       },
       {
-        expression: text.expression as never,
+        expression: (renderedExpression(
+          planned,
+          typed.expression,
+          text.expression,
+          'pg_catalog.text',
+        ) ??
+          evaluatedExpression(
+            plan(expressionOf(`(${sql})::text`), text),
+            'pg_catalog.text',
+          )) as never,
         type: 'pg_catalog.text',
         ...checkRustValueEntryNames('text', String(index)),
       },
