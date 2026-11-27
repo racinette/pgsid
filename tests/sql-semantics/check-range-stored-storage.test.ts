@@ -30,6 +30,13 @@ const array = (...values: (string | null)[]) =>
 const literal = (value: string, type: string) => '$stored$' + value + '$stored$::public.' + type
 
 it('preserves stored scalar and array bound facets through ranges, multiranges and recursive containers with native INSERT parity', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const context = {
+    serverEncoding: 'UTF8',
+    clientEncoding: 'UTF8',
+    defaultCollation: 'C',
+    arrayNulls: true,
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-range-stored-storage-'))
   try {
@@ -103,6 +110,8 @@ it('preserves stored scalar and array bound facets through ranges, multiranges a
             origin,
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
+            undefined,
+            context,
           )!.expression,
         ),
       })
@@ -299,12 +308,7 @@ it('preserves stored scalar and array bound facets through ranges, multiranges a
         }
       }
     }
-    const group = prepareCheckRustGroup(plans, {
-      serverEncoding: 'UTF8',
-      clientEncoding: 'UTF8',
-      defaultCollation: 'C',
-      arrayNulls: true,
-    })
+    const group = prepareCheckRustGroup(plans, context)
     group.checks.forEach((c, i) =>
       expect(c.kind, plans[i]!.identity.constraint + ('reason' in c ? ': ' + c.reason : '')).toBe(
         'supported',

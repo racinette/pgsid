@@ -478,7 +478,15 @@ export function constValue(node: PgNode, type: string): string | null {
   // An integer prints its bytes whether it is passed by value or not.
   if (['pg_catalog.int2', 'pg_catalog.int4', 'pg_catalog.int8'].includes(type))
     return signedLittleEndian(datum.bytes, intField(node, 'constlen'))
-  if (['pg_catalog.text', 'pg_catalog."varchar"', 'pg_catalog.bpchar'].includes(type))
+  // A refcursor is stored as text is.
+  if (
+    [
+      'pg_catalog.text',
+      'pg_catalog."varchar"',
+      'pg_catalog.bpchar',
+      'pg_catalog.refcursor',
+    ].includes(type)
+  )
     return varlenaText(datum.bytes)
   return null
 }

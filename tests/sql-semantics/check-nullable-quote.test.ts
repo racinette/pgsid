@@ -295,8 +295,24 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
     const forms = [
       { name: 'plain', type: 'quote_plain', value: "'ready'", custom: false, strict: true },
       { name: 'strict', type: 'quote_strict', value: "'ready'", custom: true, strict: true },
-      { name: 'called', type: 'quote_called', value: "'ready'", custom: true, strict: false },
-      { name: 'domain', type: 'quote_domain', value: "'ready'", custom: true, strict: false },
+      // The cast's function has a body the planner expands, so the server computes it while it
+      // plans, which is computed here too.
+      {
+        name: 'called',
+        type: 'quote_called',
+        value: "'ready'",
+        custom: true,
+        strict: false,
+        expanded: true,
+      },
+      {
+        name: 'domain',
+        type: 'quote_domain',
+        value: "'ready'",
+        custom: true,
+        strict: false,
+        expanded: true,
+      },
       { name: 'record', type: 'quote_record', value: 'ROW(NULL)', custom: true, strict: false },
       {
         name: 'array',
@@ -346,6 +362,7 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
         for (const origin of ['source', 'stored'] as const) {
           const table = catalog.tables.find((t) => t.name === 'custom_' + form.name)!,
             name = version + '_' + form.name + '_' + origin
+          // The deployment's routines, which name the casts and their facts planning reads.
           const lowered = lowerTableCheck(
             table,
             table.constraints[0]!,
@@ -354,6 +371,9 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
             origin,
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
+            undefined,
+            {},
+            catalog.functions,
           )!
           names.push(name)
           plans.push({
@@ -380,7 +400,10 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
             fixtures.push({
               name,
               row: { use_value: known(useValue), expected: known(expected), bypass: known(false) },
-              expected: custom && (!strict || useValue) ? { kind: 'Unknown' } : { kind: 'True' },
+              expected:
+                custom && !('expanded' in form) && (!strict || useValue)
+                  ? { kind: 'Unknown' }
+                  : { kind: 'True' },
             })
             observations.push({
               name,

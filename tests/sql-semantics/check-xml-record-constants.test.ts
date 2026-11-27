@@ -23,6 +23,14 @@ const known = (value: string | number | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 
 it('restores original XML storage through captured record and record-array constants with native source/stored INSERT parity', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const settings = {
+    defaultCollation: 'C',
+    serverEncoding: 'UTF8',
+    clientEncoding: 'UTF8',
+    xmlOption: 'content',
+    arrayNulls: true,
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-xml-record-constants-'))
   try {
@@ -121,6 +129,7 @@ it('restores original XML storage through captured record and record-array const
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
             origin === 'source' ? `CHECK(${c.sql})` : undefined,
+            settings,
           )!.expression,
         })),
       )
@@ -147,6 +156,8 @@ it('restores original XML storage through captured record and record-array const
             'stored',
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
+            undefined,
+            settings,
           )!.expression,
         })
         partials.push({ name: id, selector, known: name === 'json_2' })
@@ -164,13 +175,7 @@ it('restores original XML storage through captured record and record-array const
         2,
       ) + '\n',
     )
-    const group = prepareCheckRustGroup(plans, {
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-      clientEncoding: 'UTF8',
-      xmlOption: 'content',
-      arrayNulls: true,
-    })
+    const group = prepareCheckRustGroup(plans, settings)
     expect(
       group.checks.flatMap((c, i) =>
         c.kind === 'unsupported' ? [{ name: plans[i]!.identity.constraint, reason: c.reason }] : [],

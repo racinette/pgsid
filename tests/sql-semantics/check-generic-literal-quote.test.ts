@@ -319,6 +319,9 @@ it('skips text casts for NULL original datums and preserves missing bodies, erro
           origin === 'source'
             ? `CHECK(CASE WHEN bypass THEN true ELSE quote_literal(${form.arg}) COLLATE "C" IS NOT DISTINCT FROM expected COLLATE "C" END)`
             : undefined,
+          {},
+          // The deployment's routines, which name the casts and their facts planning reads.
+          catalog.functions,
         )!
         names.push(name)
         plans.push({

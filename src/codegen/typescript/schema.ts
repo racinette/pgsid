@@ -193,6 +193,7 @@ export function renderTypescriptSchemaArtifacts(
         enums: catalog.enums,
         rangeTypes: catalog.rangeTypes,
         compositeTypeGraph: catalog.compositeTypeGraph,
+        functions: catalog.functions,
         columnMappings: config.sql.codegen?.typescript?.mappings.column,
       })
       const zodFile = config.sql.codegen?.typescript?.schema?.zod

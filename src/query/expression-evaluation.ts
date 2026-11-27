@@ -19,11 +19,13 @@ import type { DomainInfo } from '../catalog/types.js'
 import {
   catalogSimplificationFacts,
   simplifyExpression,
+  type PlanningCatalog,
   type RootContext,
   type Simplification,
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
+import { snapshotRoutineResolver } from '../sql-semantics/sql-function-bodies.js'
 import { plannedExpression, type PlannedExpression } from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
@@ -463,8 +465,18 @@ export function planBound(
   context: RootContext = 'target',
   // Whether the expressions are parsed from their text, not read as stored trees.
   parsed = true,
+  // The deployment's other types, which a SQL body the planner expands may read.
+  catalog: Omit<PlanningCatalog, 'domains'> = {},
 ): { planned: PlannedExpression; simplification: Simplification | null }[] {
-  const facts = catalogSimplificationFacts(new Map(), { domains })
+  const functions = catalog.functions ?? []
+  const facts = catalogSimplificationFacts(
+    new Map(functions.map((routine) => [routine.identity, routine])),
+    {
+      ...catalog,
+      domains,
+      ...(functions.length > 0 ? { resolve: snapshotRoutineResolver(functions, ['public']) } : {}),
+    },
+  )
   const roots = items.map((item) => item.withFacts)
   let simplifications: (Simplification | null)[]
   try {

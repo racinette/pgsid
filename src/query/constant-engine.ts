@@ -6,6 +6,7 @@ import {
   type ConstantEngine,
   type EngineAnswer,
   type IrNode,
+  type NotComputedReason,
   type RootContext,
   type Simplification,
   type SimplificationFacts,
@@ -13,6 +14,8 @@ import {
 } from '../sql-semantics/expression-simplification.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import { builtinMetadata } from '../postgres/builtins/inventory.js'
+import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
+import { functionNullability, operatorNullability } from '../sql-semantics/nullability.js'
 import { evaluateBound, evaluatorError, type EvaluatedResult } from './expression-evaluation.js'
 import { closedBound, Lowering } from './planned-expression.js'
 
@@ -84,7 +87,61 @@ function literal(type: string, value: unknown): EvalExpression | null {
   return null
 }
 
-function engineAnswer(question: Question, result: EvaluatedResult | undefined): EngineAnswer {
+// A value not told that is computed without failing and is not NULL, for the reason given.
+function present(reason: NotComputedReason): EngineAnswer {
+  return { kind: 'not-computed', reason, present: true }
+}
+
+function holdsError(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if ((value as { kind?: unknown }).kind === 'Error') return true
+  return (Array.isArray(value) ? value : Object.values(value)).some(holdsError)
+}
+
+// Whether the closed expression is computed without failing and is not NULL: no part of it can
+// fail, and it is a constant the evaluator computes as present, or a strict builtin that gives a
+// value for any arguments that are values, called with arguments that are.
+function presentWithout(
+  expression: EvalExpression,
+  present: (constant: EvalExpression) => boolean,
+): boolean {
+  if (expression.kind === 'certain') return present(expression)
+  if (expression.kind !== 'call' || expression.call.signature === null) return false
+  let classification
+  try {
+    classification =
+      expression.call.kind === 'operator'
+        ? operatorNullability(expression.call.signature)
+        : functionNullability(expression.call.signature)
+  } catch {
+    return false
+  }
+  return (
+    classification.strict &&
+    classification.nonNullInputs === 'total' &&
+    expression.operands.every((operand) => presentWithout(operand, present))
+  )
+}
+
+// Whether the runtime's result is a value that is there, computed without failing, though not all
+// of it may be told: one some part of which is not told, text or XML known only to be there, or
+// an ACL item whose roles the catalog names.
+function presentResult(result: EvaluatedResult | undefined): boolean {
+  return (
+    result !== undefined &&
+    (result.kind === 'NonNull' || result.kind === 'Catalog' || result.kind === 'Value') &&
+    !holdsError(result.value)
+  )
+}
+
+function engineAnswer(
+  question: Question,
+  result: EvaluatedResult | undefined,
+  // Whether no part of the expression can fail.
+  cannotFail: () => boolean,
+  // Whether a value not told at all is still known not to be NULL.
+  presentAnyway: () => boolean,
+): EngineAnswer {
   if (result === undefined) return unsupported
   if (result.kind === 'Error') {
     const error = evaluatorError(result.value)
@@ -102,7 +159,22 @@ function engineAnswer(question: Question, result: EvaluatedResult | undefined): 
       kind: 'value',
       value: { isNull: true, truth: null, expression: question.expression },
     }
+  // A value the runtime computed whole, though not all of it is told, was computed without
+  // failing and is not NULL, which is all the pass reads of a constant that is no boolean.
   const missing = result.kind === 'Value' ? shortfall(result.value) : shortfall(result)
+  if (
+    question.type !== 'pg_catalog.bool' &&
+    presentResult(result) &&
+    (result.kind !== 'Value' || missing > 0)
+  )
+    return present(missing === 2 ? 'unsupported' : 'database')
+  if (
+    result.kind === 'Unknown' &&
+    question.type !== 'pg_catalog.bool' &&
+    cannotFail() &&
+    presentAnyway()
+  )
+    return present('database')
   if (result.kind !== 'Value' && missing === 0) return unsupported
   if (missing > 0) return missing === 1 ? databaseDependent : unsupported
   const value: ComputedValue = {
@@ -123,6 +195,10 @@ function builtinCall(signature: string): boolean {
 }
 
 export function createEvaluatorEngine(context: CheckExecutionContext = {}): EvaluatorEngine {
+  const validity = {
+    ...(context.serverEncoding === 'UTF8' ? { serverEncoding: 'UTF8' as const } : {}),
+    ...(context.defaultCollation === 'C' ? { defaultCollation: 'C' as const } : {}),
+  }
   // An answer is a fact of the closed expression alone, so one learned for any statement serves
   // every later one.
   const answers = new Map<string, EngineAnswer>()
@@ -167,12 +243,40 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     return questions.map((item) => run([item])[0])
   }
 
+  // Whether the evaluator computes a constant of a closed expression as a value that is there.
+  const presence = new Map<string, boolean>()
+  const present = (constant: EvalExpression): boolean => {
+    const type = irType(constant)
+    if (type === null) return false
+    const key = keyOf({ expression: constant, type })
+    let known = presence.get(key)
+    if (known === undefined) {
+      known = presentResult(
+        evaluateBound(
+          [{ expression: { kind: 'eval-scalar', expression: constant }, type }],
+          context,
+        )?.[0],
+      )
+      presence.set(key, known)
+    }
+    return known
+  }
+
   const learn = (keyed: ReadonlyMap<string, Question>): void => {
     const questions = [...keyed.values()]
     const computed = run(questions)
     ;[...keyed.keys()].forEach((key, index) => {
       results.set(key, computed[index])
-      answers.set(key, engineAnswer(questions[index]!, computed[index]))
+      const question = questions[index]!
+      answers.set(
+        key,
+        engineAnswer(
+          question,
+          computed[index],
+          () => !rustExpressionCanFail(question.expression, validity),
+          () => presentWithout(question.expression, present),
+        ),
+      )
     })
   }
 

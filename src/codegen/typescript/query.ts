@@ -286,6 +286,7 @@ export function renderTypescriptQueryArtifacts(
       enums: options.catalog?.enums,
       rangeTypes: options.catalog?.rangeTypes,
       compositeTypeGraph: options.catalog?.compositeTypeGraph,
+      functions: options.catalog?.functions,
       columnMappings: config.sql.codegen?.typescript?.mappings.column,
       ...(options.deferCheckRust ? { deferRust: true } : {}),
     },

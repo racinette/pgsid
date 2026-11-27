@@ -128,6 +128,10 @@ const checks: Readonly<Record<string, string>> = {
   text_to_tid: 't::tid IS NOT NULL',
   text_to_pg_lsn: 't::pg_lsn IS NOT NULL',
   text_to_snapshot: 't::pg_snapshot IS NOT NULL',
+  // The pass converts the innermost row to the outermost type directly.
+  nested_conversion: '(g::child::parent) IS NOT NULL',
+  // Expanding the SQL body of quote_literal binds its parameter as an enum of the deployment.
+  body_over_deployment_type: 'quote_literal(m) IS NOT NULL',
 }
 
 // The forms of the CHECKs above whose planning is not told, with the reason the simplification
@@ -135,20 +139,7 @@ const checks: Readonly<Record<string, string>> = {
 const undecided: Readonly<Record<string, string>> = {}
 
 // Forms the binding supports whose planning is not told, each with the reason.
-const untold: Readonly<Record<string, { readonly sql: string; readonly detail: string }>> = {
-  // The pass converts the innermost row to the outermost type directly, which the bound
-  // conversions, each with its own field mapping, are not rewritten into.
-  nested_conversion: {
-    sql: '(g::child::parent) IS NOT NULL',
-    detail: 'unported-node: a row type conversion over another',
-  },
-  // Expanding the SQL body of quote_literal binds its parameter as the argument's type, here an
-  // enum of the deployment, which a body is not bound over.
-  body_over_deployment_type: {
-    sql: 'quote_literal(m) IS NOT NULL',
-    detail: 'catalog-fact: the type of a SQL function parameter',
-  },
-}
+const untold: Readonly<Record<string, { readonly sql: string; readonly detail: string }>> = {}
 
 // The kinds of bound node no CHECK of this table reaches, with why.
 const unreached: Readonly<Partial<Record<EvalExpression['kind'], string>>> = {
@@ -309,6 +300,7 @@ describe('planning a CHECK', () => {
           .filter((kind) => !reached.has(kind) && !(kind in unreached))
           .sort(),
       ).toEqual([])
+      if (Object.keys(untold).length === 0) return
       await pg.exec(
         `CREATE TABLE untold (${columns}, ${Object.entries(untold)
           .map(([name, form]) => `CONSTRAINT "${name}" CHECK (${form.sql})`)

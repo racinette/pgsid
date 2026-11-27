@@ -341,6 +341,12 @@ const handWritten: readonly string[] = [
   'SELECT fi_bigint(a) FROM t',
   'SELECT fi_strict(NULL)',
   'SELECT fi_strict(1)',
+  // A SQL function over constants that the planner runs: through a nested call, failing under
+  // both plans of its body, and failing under the generic plan only.
+  'SELECT fi_outer(3)',
+  'SELECT fi_fail(1)',
+  'SELECT fi_plan(5)',
+  'SELECT fi_case(-2) + 1',
   // Qualifications, which parse analysis coerces to boolean, and counts, coerced to bigint.
   'SELECT a FROM t WHERE a > 1',
   'SELECT a FROM t WHERE c',
@@ -541,6 +547,9 @@ CREATE FUNCTION fi_collate(x text) RETURNS text LANGUAGE sql IMMUTABLE RETURN x 
 CREATE FUNCTION fi_case(x int) RETURNS int LANGUAGE sql IMMUTABLE
   RETURN CASE WHEN x > 0 THEN x ELSE 0 END;
 CREATE FUNCTION fi_bigint(x int) RETURNS bigint LANGUAGE sql IMMUTABLE RETURN x + 1;
+CREATE FUNCTION fi_fail(x int) RETURNS int LANGUAGE sql IMMUTABLE RETURN x / 0;
+CREATE FUNCTION fi_plan(x int) RETURNS int LANGUAGE sql IMMUTABLE
+  RETURN CASE WHEN x > 0 THEN 1 ELSE 1 / 0 END;
 `
 
 // The relations statements may read, with their columns and the domains as the catalog has them.
@@ -1016,16 +1025,16 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 563,
+      statements: 567,
       claimed: 436,
       valueDatabase: 0,
-      valueUnsupported: 48,
+      valueUnsupported: 51,
       cantTell: 43,
       notBindable: 41,
-      planningFailed: 25,
+      planningFailed: 26,
       laterRewritten: 11,
       innerHoles: 43,
-      innerPending: 66,
+      innerPending: 69,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -1070,17 +1079,17 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 563,
-      claimed: 518,
-      valueDatabase: 1,
-      valueUnsupported: 2,
+      statements: 567,
+      claimed: 522,
+      valueDatabase: 2,
+      valueUnsupported: 0,
       cantTell: 6,
       notBindable: 41,
-      planningFailed: 23,
+      planningFailed: 24,
       laterRewritten: 11,
       planningFailedInSubquery: 2,
       innerHoles: 6,
-      innerPending: 4,
+      innerPending: 3,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -1105,8 +1114,7 @@ describe("with the evaluator's constants", () => {
       'search-path: SELECT f_vol_add1(1) | target 1',
       'typmod-or-collation: SELECT ARRAY(SELECT v)::varchar(5)[] FROM tm | target 1',
       "value-database: SELECT 'a' < 'B' | target 1",
-      "value-unsupported: SELECT ('x'::text)::refcursor | target 1",
-      'value-unsupported: SELECT fi_strict(1) | target 1',
+      'value-database: SELECT fi_plan(5) | target 1',
     ])
   })
 })
@@ -1120,6 +1128,7 @@ const parseFactKeys = new Set([
   'parsedCollation',
   'parsedOperand',
   'parsedCall',
+  'parsedOperands',
   'parameter',
   'containerTypmod',
   'parsedInput',
@@ -1337,7 +1346,10 @@ describe("with the evaluator's engine", () => {
       kind: 'constant',
       value: { kind: 'not-computed', reason: 'database' },
     })
-    expect(result.evaluations.at(-1)?.answer).toEqual({ kind: 'not-computed', reason: 'database' })
+    expect(result.evaluations.at(-1)?.answer).toMatchObject({
+      kind: 'not-computed',
+      reason: 'database',
+    })
   })
 
   it('computes a comparison under the C collation', () => {

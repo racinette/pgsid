@@ -30,6 +30,15 @@ in a part the server's planner computes: it computes the parts it can compute
 before it reads any row, unless a constant it computed decides that they are
 never reached, so a failure there is the constraint's result for every row. A
 part it leaves, such as a domain cast of a constant, is computed when reached.
+An immutable SQL function of the deployment called with constants is one of
+those parts: the planner runs its body, which planning computes through the
+body's own expression. Its query is planned with the arguments as constants or
+as parameters, as the session's plan cache chooses; where the two plans would
+disagree, such as one failing while it is planned, the value is unknown. A
+function of another language, or a body other than one expression, is not
+computed. A body written as text resolves its names through the session's
+search path when it is planned, so planning through it is unknown unless it
+names only what that path cannot change.
 A constant the parser makes of a literal, such as a string cast to a number, is
 computed before anything is planned, so its failure is the constraint's result
 for every row even in an arm that is never selected.

@@ -323,6 +323,8 @@ export function planCheckWrites(
     catalog.enums,
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
+    {},
+    catalog.functions,
   )
   const used = new Set(groups.flatMap((group) => group.checks.flatMap(({ plan }) => plan.inputs)))
   if (!used.size) return []

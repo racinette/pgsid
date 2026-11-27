@@ -9,6 +9,14 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 
 it('preserves stored ACL facts through historical containers while deferring role-dependent values', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const context = {
+    defaultCollation: 'C',
+    serverEncoding: 'UTF8',
+    extraFloatDigits: 1,
+    clientEncoding: 'UTF8',
+    nativeByteOrder: 'little',
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-row-aclitem-constants-')),
     artifact = 'artifacts/goal-checks/aclitem-stored-knowledge-active'
@@ -111,16 +119,11 @@ it('preserves stored ACL facts through historical containers while deferring rol
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${f.expression} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        extraFloatDigits: 1,
-        clientEncoding: 'UTF8',
-        nativeByteOrder: 'little',
-      }),
+      group = prepareCheckRustGroup(plans, context),
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       native: unknown[] = [],
       bypassExpected = new Map<string, Outcome>()

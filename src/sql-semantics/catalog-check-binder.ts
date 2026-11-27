@@ -2761,7 +2761,8 @@ export function bindCatalogCheck(
   // A value root keeps the type it binds to; a boolean one keeps the CHECK lowering, whose
   // three-valued logic covers forms a scalar binding does not.
   result: 'check' | 'value' = 'check',
-  options: { parseFacts?: boolean } = {},
+  // `routines` names the deployment's routines a call may resolve to, read only with parse facts.
+  options: { parseFacts?: boolean; routines?: RoutineResolver } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type?: ScalarType | null } {
   const bind = () =>
     bindCatalogCheckTree(
@@ -2790,11 +2791,14 @@ export function bindCatalogCheck(
     )
   if (options.parseFacts === undefined) return bind()
   const outer = parseFacts
+  const outerRoutines = parseRoutines
   parseFacts = options.parseFacts
+  if (options.routines !== undefined) parseRoutines = parseFacts ? options.routines : undefined
   try {
     return bind()
   } finally {
     parseFacts = outer
+    parseRoutines = outerRoutines
   }
 }
 
@@ -6117,6 +6121,7 @@ function bindCatalogCheckTree(
             ...((resolved?.enum ?? carrier?.enum) ? { enum: resolved?.enum ?? carrier?.enum } : {}),
           },
           operands: quoteArgument ? [quoteArgument.value!] : args.map((arg) => arg.value!),
+          ...(parseFacts && quoteArgument ? { parsedOperands: [args[0]!.value!] } : {}),
         },
       }
       if (isJsonPopulateCallable(selected.item)) return jsonPopulateDomainResult(result, args[0])
@@ -10372,7 +10377,10 @@ function bindCatalogCheckTree(
               selected.names,
               (args0 as unknown[]) ?? [],
               call['func_variadic'] === true,
-            ) ?? unbound())
+            ) ??
+              // A stored call of a routine of the deployment's other than a range constructor.
+              (parseRoutines ? bindUserCall(call, selected.names, parseRoutines) : null) ??
+              unbound())
           : unbound()
       // An untyped constant reaches the call without a collation, so the server reports none
       // whatever its value; any other argument resolves through the overloads below.
@@ -11441,6 +11449,7 @@ function bindCatalogCheckTree(
           ...callDefaultCollation(resolved.signature, collation),
         },
         operands: quoteArgument ? [quoteArgument.value!] : resolved.operands,
+        ...(parseFacts && quoteArgument ? { parsedOperands: [resolved.operands[0]!] } : {}),
         ...(parseFacts ? callFacts(type, collation) : {}),
       },
     }
@@ -11787,11 +11796,15 @@ function bindCatalogCheckTree(
     if (result['kind'] === 'call' && !result['inputConversion']) {
       const call = fields(result['call'])
       const operands = result['operands']
-      if (
-        typeof call?.['signature'] === 'string' &&
-        isJsonPopulateCallable(builtinMetadata(call['signature'])) &&
-        Array.isArray(operands)
-      ) {
+      let metadata: ReturnType<typeof builtinMetadata> | null = null
+      if (typeof call?.['signature'] === 'string')
+        try {
+          metadata = builtinMetadata(call['signature'])
+        } catch {
+          // A routine of the deployment's, which no container input reads.
+          metadata = null
+        }
+      if (metadata !== null && isJsonPopulateCallable(metadata) && Array.isArray(operands)) {
         const operand = fields(operands[0])
         const expression =
           operand?.['kind'] === 'certain'

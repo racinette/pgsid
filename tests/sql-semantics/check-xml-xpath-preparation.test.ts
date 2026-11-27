@@ -98,6 +98,16 @@ it('matches INSERT-time XPath constant preparation while preserving constant gua
         `CREATE TABLE xpath_prepare_${name}(gate bool,v xml,p text,CONSTRAINT rule CHECK(${expression}))`,
       )
     const catalog = await snapshotCatalog(pg)
+    // Planning computes constants under the settings the generated evaluator runs under.
+    const context = {
+      defaultCollation: 'C' as const,
+      serverEncoding: 'UTF8' as const,
+      clientEncoding: 'UTF8' as const,
+      xmlOption: 'content' as const,
+      extraFloatDigits: 1,
+      xpathRecursionLimit: 5000,
+      xpathPowerOfTenBits: words,
+    }
     const plans = Object.entries(expressions).flatMap(([name, sql]) => {
       const table = catalog.tables.find((t) => t.name === 'xpath_prepare_' + name)!
       return ['source', 'stored'].map((origin) => ({
@@ -116,18 +126,10 @@ it('matches INSERT-time XPath constant preparation while preserving constant gua
           [],
           undefined,
           origin === 'source' ? `CHECK(${sql})` : undefined,
+          context,
         )!.expression,
       }))
     })
-    const context = {
-      defaultCollation: 'C' as const,
-      serverEncoding: 'UTF8' as const,
-      clientEncoding: 'UTF8' as const,
-      xmlOption: 'content' as const,
-      extraFloatDigits: 1,
-      xpathRecursionLimit: 5000,
-      xpathPowerOfTenBits: words,
-    }
     const group = prepareCheckRustGroup(plans, context)
     expect(group.checks.flatMap((c) => (c.kind === 'unsupported' ? [c.reason] : []))).toEqual([])
     const names = Object.keys(expressions).flatMap((name) =>
@@ -391,6 +393,7 @@ it('matches INSERT-time XPath constant preparation while preserving constant gua
             [],
             undefined,
             origin === 'source' ? `CHECK(${expressions[name]})` : undefined,
+            item.context,
           )!.expression,
         })),
         item.context,

@@ -253,6 +253,7 @@ export function renderGoSchemaCheckArtifacts(
     catalog.rangeTypes,
     catalog.compositeTypeGraph,
     config.sql.codegen?.checks,
+    catalog.functions,
   )
   if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
   const rustGroup = prepareCheckRustGroup(

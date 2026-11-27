@@ -23,7 +23,14 @@ import {
   builtinTypeIO,
   functionMetadata,
 } from '../postgres/builtins/inventory.js'
-import type { DomainInfo, FunctionInfo, RangeCallInfo } from '../catalog/types.js'
+import type {
+  CompositeTypeGraph,
+  DomainInfo,
+  EnumInfo,
+  FunctionInfo,
+  RangeCallInfo,
+  RangeTypeInfo,
+} from '../catalog/types.js'
 import { anonymousRecordProfile, canRelabelAnonymousRecords } from './anonymous-records.js'
 import { compositeProfile } from './composite-profiles.js'
 import { multirangeTypeProfile } from './range-profiles.js'
@@ -38,6 +45,7 @@ import {
   withParameterColumns,
   type RoutineFacts,
   type RoutineResolver,
+  type SqlRoutine,
 } from './sql-function-bodies.js'
 
 // The expression PostgreSQL's planner executes in place of a bound one: its constant-folding pass
@@ -70,8 +78,13 @@ export type ConstantValue =
   | { readonly kind: 'made'; readonly isNull: boolean; readonly truth: boolean | null }
   // A value the engine computed.
   | { readonly kind: 'computed'; readonly value: ComputedValue }
-  // PostgreSQL holds a constant here whose value is not computed.
-  | { readonly kind: 'not-computed'; readonly reason: NotComputedReason }
+  // PostgreSQL holds a constant here whose value is not computed; `present` where it is known to
+  // be computed without failing and not to be NULL.
+  | {
+      readonly kind: 'not-computed'
+      readonly reason: NotComputedReason
+      readonly present?: true
+    }
 
 // A value the engine computed: whether it is NULL, a boolean's truth, and a closed bound
 // expression that computes it, a literal where the engine writes the value as one.
@@ -142,6 +155,8 @@ type SimplifiedNode =
       readonly call: SqlCallableExpression & { readonly signature: string }
       readonly operands: readonly Simplified[]
       readonly origins: Origins
+      // For a routine of the deployment's, whether it is strict.
+      readonly strict?: boolean
     }
   | {
       readonly kind: 'relabel'
@@ -168,6 +183,9 @@ type SimplifiedNode =
       readonly type: string
       readonly operand: Simplified
       readonly origins: Origins
+      // The bound conversions between the operand and this one that the pass converts through
+      // directly, outermost first.
+      readonly through?: Origins
     }
   | {
       readonly kind: 'coerce-domain'
@@ -324,7 +342,12 @@ export type PlanningError = { readonly code: string; readonly message: string }
 export type EngineAnswer =
   | { readonly kind: 'value'; readonly value: ComputedValue }
   | { readonly kind: 'raises'; readonly error: PlanningError }
-  | { readonly kind: 'not-computed'; readonly reason: NotComputedReason }
+  | {
+      readonly kind: 'not-computed'
+      readonly reason: NotComputedReason
+      // The value is computed without failing and is not NULL, though it is not told.
+      readonly present?: true
+    }
 
 // Asked of a node whose operands are all constants, none of them left uncomputed: a node the pass
 // executes, or a call that reads a constant the pass decides by.
@@ -343,6 +366,16 @@ export type Evaluation = {
   readonly cause?: NotComputedReason
 }
 
+// The deployment's types a SQL body binds under.
+export type PlanningCatalog = {
+  readonly domains?: readonly DomainInfo[]
+  readonly enums?: readonly EnumInfo[]
+  readonly rangeTypes?: readonly RangeTypeInfo[]
+  readonly compositeGraph?: CompositeTypeGraph
+  // The deployment's routines, which a call names by identity.
+  readonly functions?: readonly FunctionInfo[]
+}
+
 export type SimplificationFacts = {
   // The planner support function a routine names, null for none, undefined where the fact is
   // not known.
@@ -358,10 +391,10 @@ export type SimplificationFacts = {
 }
 
 // The facts the builtin inventory holds, and a user catalog's routines by identity. A body binds
-// under the catalog's domains, and a call names a user routine where `resolve` finds one.
+// under the catalog's types, and a call names a user routine where `resolve` finds one.
 export function catalogSimplificationFacts(
   routines: ReadonlyMap<string, { readonly support: string | null } | FunctionInfo> = new Map(),
-  catalog: { readonly domains?: readonly DomainInfo[]; readonly resolve?: RoutineResolver } = {},
+  catalog: PlanningCatalog & { readonly resolve?: RoutineResolver } = {},
 ): SimplificationFacts {
   return {
     support(identity) {
@@ -378,12 +411,27 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(target, columns) {
+    bindBody(target, parameters) {
+      // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
+      const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
+      const columns = parameters.map((column) => {
+        const owner =
+          (catalog.domains ?? []).find(
+            (domain) => named(domain.schema, domain.name) === column.typeName,
+          ) ??
+          (catalog.enums ?? []).find((item) => named(item.schema, item.name) === column.typeName)
+        return owner?.oid === undefined ? column : { ...column, typeOid: owner.oid }
+      })
       const bindTarget = (node: unknown) =>
         bindCatalogValue(
           node,
           columns,
-          { domains: catalog.domains ?? [] },
+          {
+            domains: catalog.domains ?? [],
+            enums: catalog.enums ?? [],
+            rangeTypes: catalog.rangeTypes ?? [],
+            ...(catalog.compositeGraph ? { compositeGraph: catalog.compositeGraph } : {}),
+          },
           { parseFacts: true, ...(catalog.resolve ? { routines: catalog.resolve } : {}) },
         )
       let bound = bindTarget(target)
@@ -393,11 +441,111 @@ export function catalogSimplificationFacts(
       const name = literal === null ? null : pgCatalogTypeName(literal)
       if (bound.expression.kind === 'uncertain' && name !== null)
         bound = bindTarget({ TypeCast: { arg: target, typeName: name } })
-      return bound.expression.kind === 'uncertain'
-        ? null
-        : { expression: bound.expression, type: bound.type }
+      if (bound.expression.kind === 'uncertain') return null
+      const expression = withCatalogTextCasts(bound.expression, columns, catalog.compositeGraph)
+      return expression === null ? null : { expression, type: bound.type }
     },
   }
+}
+
+// The collation a parameter of the type has: its type's, through arrays; a domain over a type
+// without collations has none, and one over a type with them may declare its own, not told here.
+function parameterCollation(type: string): CollationFact | null {
+  if (type.startsWith('array:')) return parameterCollation(type.slice('array:'.length))
+  const domain = domainElementDefinition(type)
+  if (domain === null) return typeCollation(type)
+  const base = parameterCollation(domain.base)
+  return base?.form === 'none' ? base : null
+}
+
+// The type a parameter of a deployment's type the catalog names is, told by the argument passed
+// to it: the argument's own type, or the base type of a domain the parser relabels to it.
+function declaredDeploymentType(declared: string, actual: string | null): string | null {
+  for (let type = actual; type !== null;) {
+    if (deploymentTypeName(type)?.name === declared) return type
+    type = domainElementDefinition(type)?.base ?? null
+  }
+  return null
+}
+
+// The catalog's description of the type a cast from the given type starts at: a domain is read
+// as its base type, an array as the array type of its element's; undefined for a builtin type and
+// null for a type the catalog does not describe.
+function castSource(
+  type: string,
+  graph: CompositeTypeGraph | undefined,
+): CompositeTypeGraph['definitions'][number] | null | undefined {
+  const domain = domainElementDefinition(type)
+  if (domain !== null) return castSource(domain.base, graph)
+  if (type.startsWith('array:')) {
+    const element = castSource(type.slice('array:'.length), graph)
+    if (element === undefined || element === null) return element
+    return graph?.definitions.find((item) => item.identity === element.array) ?? null
+  }
+  const named = deploymentTypeName(type)
+  if (named === null) return undefined
+  const match = /^("(?:[^"]|"")*"|[^."]+)\.("(?:[^"]|"")*"|[^."]+)$/u.exec(named.name)
+  if (match === null) return null
+  const unquote = (part: string) =>
+    part.startsWith('"') ? part.slice(1, -1).replaceAll('""', '"') : part
+  const [schema, name] = [unquote(match[1]!), unquote(match[2]!)]
+  return graph?.definitions.find((item) => item.schema === schema && item.name === name) ?? null
+}
+
+// A SQL body as the parser binds it where a parameter of a type of the deployment's is converted
+// to text: pg_cast's row for the type, which the binder does not read, decides the conversion. A
+// conversion through the type's output function stands where there is no row or the row converts
+// through I/O; a row naming a function is a call of it; any other row, or a type the catalog does
+// not describe, leaves the body not bound.
+function withCatalogTextCasts(
+  body: IrNode,
+  columns: readonly CheckColumn[],
+  graph: CompositeTypeGraph | undefined,
+): IrNode | null {
+  const parameters = new Set(columns.map((column) => column.name))
+  let refused = false
+  // A node shared between places in the tree, such as a test value a CASE records as written,
+  // stays one node.
+  const rewritten = new Map<object, unknown>()
+  const rewrite = (value: unknown): unknown => {
+    if (value === null || typeof value !== 'object') return value
+    const known = rewritten.get(value)
+    if (known !== undefined) return known
+    const result = rewriteNode(value)
+    rewritten.set(value, result)
+    return result
+  }
+  const rewriteNode = (value: object): unknown => {
+    if (Array.isArray(value)) {
+      const items = value.map(rewrite)
+      return items.every((item, index) => item === value[index]) ? value : items
+    }
+    const node = value as Record<string, unknown>
+    const operand = node['operand'] as IrNode | undefined
+    if (
+      typeof node['kind'] === 'string' &&
+      textOutputs.has(node['kind']) &&
+      operand?.kind === 'input' &&
+      parameters.has(operand.name)
+    ) {
+      const definition = castSource(operand.nominalType ?? operand.type, graph)
+      if (definition !== undefined) {
+        const cast = definition === null ? undefined : definition.textCast
+        if (cast === undefined) refused = true
+        else if (cast !== null && cast.method === 'f' && cast.function !== null)
+          return {
+            kind: 'call',
+            call: { kind: 'function', signature: cast.function, type: 'pg_catalog.text' },
+            operands: [operand],
+          }
+        else if (cast !== null && cast.method !== 'i') refused = true
+      }
+    }
+    const entries = Object.entries(node).map(([key, item]) => [key, rewrite(item)] as const)
+    return entries.every(([key, item]) => item === node[key]) ? node : Object.fromEntries(entries)
+  }
+  const result = rewrite(body) as IrNode
+  return refused ? null : result
 }
 
 // The type make_const gives a literal that has one: an integer that fits in int4 is one, a wider
@@ -741,8 +889,11 @@ function parsedCollation(node: IrNode): CollationFact | null {
       return 'untyped' in node && node.untyped ? noCollation : typeCollation(node.expression.type)
     case 'input':
       return node.facts?.collation ?? null
-    default:
-      return fixedCollation(irType(node))
+    default: {
+      // The collation parse analysis gave a node that records it, such as a CASE.
+      const recorded = (node as { readonly parsedCollation?: CollationFact }).parsedCollation
+      return recorded ?? fixedCollation(irType(node))
+    }
   }
 }
 const plainFacts: NodeFacts = { typmod: -1, collation: noCollation }
@@ -850,7 +1001,7 @@ export function constantKnown(
       return { isNull: value.isNull, truth }
     }
     case 'not-computed':
-      return null
+      return value.present ? { isNull: false, truth: null } : null
   }
 }
 
@@ -1162,6 +1313,65 @@ function operatorCost(node: Simplified, facts: SimplificationFacts): number | nu
   return own
 }
 
+// An identifier as the catalog writes it in a qualified type name.
+function quotedName(name: string): string {
+  return /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
+}
+
+// The qualified name the catalog gives a type of the deployment's, and whether it is a row type;
+// null for a type not named here.
+function deploymentTypeName(type: string): { readonly name: string; readonly row: boolean } | null {
+  const qualified = (schema: unknown, name: unknown): string | null =>
+    typeof schema === 'string' && typeof name === 'string'
+      ? `${quotedName(schema)}.${quotedName(name)}`
+      : null
+  if (type.startsWith('array:')) {
+    const element = deploymentTypeName(type.slice('array:'.length))
+    return element === null ? null : { name: `${element.name}[]`, row: false }
+  }
+  if (type.startsWith('enum:')) {
+    let parts: unknown
+    try {
+      parts = JSON.parse(type.slice('enum:'.length))
+    } catch {
+      return null
+    }
+    if (!Array.isArray(parts) || parts.length !== 2) return null
+    const name = qualified(parts[0], parts[1])
+    return name === null ? null : { name, row: false }
+  }
+  const domain = domainElementDefinition(type)
+  if (domain !== null) {
+    const name = qualified(domain.schema, domain.name)
+    return name === null ? null : { name, row: isRowType(domain.base) === true }
+  }
+  const composite = compositeProfile(type)
+  if (composite !== null) {
+    const definition = composite.graph.definitions.find(
+      (item) => item.identity === composite.identity,
+    )
+    const name = definition === undefined ? null : qualified(definition.schema, definition.name)
+    return name === null ? null : { name, row: true }
+  }
+  for (const [prefix, schema, name] of [
+    ['range:', 'schema', 'name'],
+    ['multirange:', 'multirangeSchema', 'multirangeName'],
+  ] as const) {
+    if (!type.startsWith(prefix)) continue
+    let profile: unknown
+    try {
+      profile = JSON.parse(type.slice(prefix.length))
+    } catch {
+      return null
+    }
+    if (profile === null || typeof profile !== 'object') return null
+    const fields = profile as Record<string, unknown>
+    const qualifiedName = qualified(fields[schema], fields[name])
+    return qualifiedName === null ? null : { name: qualifiedName, row: false }
+  }
+  return null
+}
+
 class Simplifier {
   private caseValue: Simplified | null = null
   // Bound nodes whose COLLATE stands where the bound tree has it: where the parser coerced the
@@ -1187,6 +1397,8 @@ class Simplifier {
   private readonly active: string[] = []
   // Bound nodes that stand for a placeholder while a coercion of them is replayed over it.
   private readonly standIns = new Map<IrNode, Simplified>()
+  // The names a stored CASE binds its placeholder to, innermost last, while its WHENs simplify.
+  private readonly caseBindings: string[] = []
   private readonly substitutions: ReadonlyMap<string, Simplified>[] = []
   readonly evaluations: Evaluation[] = []
   readonly sublinks: Simplified[] = []
@@ -1237,9 +1449,17 @@ class Simplifier {
     origins: Origins,
     facts: NodeFacts,
     from: Simplified,
+    present = false,
   ): Simplified {
     this.causes.push(reason)
-    return { kind: 'constant', type, value: { kind: 'not-computed', reason }, origins, facts, from }
+    return {
+      kind: 'constant',
+      type,
+      value: { kind: 'not-computed', reason, ...(present ? { present: true as const } : {}) },
+      origins,
+      facts,
+      from,
+    }
   }
 
   // Why a value computed from these operands is not computed: one of them is not computed or not
@@ -1294,6 +1514,8 @@ class Simplifier {
         from: node,
       }
     }
+    // A value computed without failing leaves later executions as certain to be reached.
+    if (answer.present) return this.pending(type, answer.reason, origins, facts, node, true)
     this.reached = 'maybe'
     return this.pending(type, answer.reason, origins, facts, node)
   }
@@ -1419,6 +1641,23 @@ class Simplifier {
   }
 
   // The coercion with the COLLATE nodes moved above it, each simplified as a RelabelType.
+  // The COLLATE coerce_to_target_type puts back above the length coercion it builds: it strips
+  // every COLLATE topmost above its input, which is the operand of the RelabelType coerce_type
+  // built or the length coercion's own operand where coerce_type built nothing, and reinstalls
+  // only the topmost one.
+  private lengthCollates(operand: IrNode, type: string | null): CollationFact[] | null {
+    const input =
+      topCollates(operand) === 0 &&
+      operand.kind === 'call' &&
+      operand.call.kind === 'cast' &&
+      operand.call.signature === null &&
+      operand.parsed?.form === 'relabel'
+        ? operand.operands[0]!
+        : operand
+    const moved = this.moveCollates(input, type)
+    return moved === null ? null : moved.slice(-1)
+  }
+
   private collated(
     node: Simplified,
     collations: readonly CollationFact[],
@@ -1515,7 +1754,8 @@ class Simplifier {
         facts: plainFacts,
       }
       const answer = this.engine(constant)
-      if (answer.kind === 'value') continue
+      // A constant computed without failing, told or not, leaves later failures reached.
+      if (answer.kind === 'value' || (answer.kind === 'not-computed' && answer.present)) continue
       if (answer.kind === 'raises' && this.reached === 'certain') {
         this.evaluations.push({ node: constant, answer, reached: 'certain' })
         throw new PlanningFailed(answer.error)
@@ -1656,13 +1896,20 @@ class Simplifier {
         return this.input(node)
       case 'input-null-test':
         // Bound only for a column known not to be a composite, so the test reads it as a scalar.
-        return this.nullTest(node, node.negated, false, () => ({
-          kind: 'var',
-          type: null,
-          name: node.name,
-          origins: [],
-          facts: unknownFacts,
-        }))
+        // A parameter of an expanded body is its argument.
+        return this.nullTest(
+          node,
+          node.negated,
+          false,
+          () =>
+            this.substitutions.at(-1)?.get(node.name) ?? {
+              kind: 'var',
+              type: null,
+              name: node.name,
+              origins: [],
+              facts: unknownFacts,
+            },
+        )
       case 'call':
         return this.call(node)
       case 'boolean-logic':
@@ -1927,6 +2174,11 @@ class Simplifier {
   // type: read as it is, or as its base type through the RelabelType the parser adds, which has no
   // modifier and the input's collation; anywhere else its node is not told.
   private input(node: Extract<EvalExpression, { kind: 'input' }>): Simplified {
+    // The placeholder of a stored CASE: its constant test value, or the placeholder itself.
+    if (this.caseBindings.at(-1) === node.name) {
+      const value = this.caseValue ?? this.caseTest
+      if (value !== null) return withOrigins(value, [node])
+    }
     // A parameter of an expanded body is its argument, which the pass already simplified and
     // which a second pass leaves as it is. The body's nodes above it took their collations from
     // the parameter when the body was parsed.
@@ -2049,8 +2301,24 @@ class Simplifier {
     } catch {
       parameters = this.facts.routine(signature)?.args ?? []
     }
+    // The arguments the parser passes, where the bound operands are their conversions to text.
+    if (node.parsedOperands !== undefined)
+      return this.routineCall(
+        call,
+        signature,
+        () =>
+          node.parsedOperands!.map((operand) =>
+            this.simplify(this.inPlace(this.asWritten(operand))),
+          ),
+        [node],
+        (operands) => this.callFacts(node, call.type, operands),
+      )
     const cast = call.kind === 'cast' || node.parsed?.form === 'function'
-    const moved = cast ? this.moveCollates(node.operands[0]!, call.type) : []
+    const moved = cast
+      ? this.moveCollates(node.operands[0]!, call.type)
+      : node.parsed?.form === 'length'
+        ? this.lengthCollates(node.operands[0]!, call.type)
+        : []
     if (moved === null)
       return this.unknown(call.type, 'catalog-fact', 'whether a cast target has collations', [node])
     if (moved.length > 0)
@@ -2149,12 +2417,14 @@ class Simplifier {
       return this.unknown(type, 'catalog-fact', `no builtin ${signature}`, origins)
     const args = operands()
     const facts = factsOf(args)
+    const user = builtinRoutineFacts(routine.identity) === null
     const build = (built: readonly Simplified[]): Simplified => ({
       kind: 'call',
       type,
       call: { ...call, signature } as SqlCallableExpression & { readonly signature: string },
       operands: built,
       origins,
+      ...(user ? { strict: routine.metadata.strict } : {}),
       facts: factsOf(built),
     })
     const outcome = this.simplifyFunction(routine, args, type, facts, true, build, origins)
@@ -2180,7 +2450,15 @@ class Simplifier {
     build: (operands: readonly Simplified[]) => Simplified,
     origins: Origins,
   ): CallOutcome {
-    const evaluated = this.evaluateFunction(routine.metadata, operands, type, facts, build, origins)
+    const evaluated = this.evaluateFunction(
+      routine.metadata,
+      operands,
+      type,
+      facts,
+      build,
+      origins,
+      builtinRoutineFacts(routine.identity) === null ? routine.identity : undefined,
+    )
     if (evaluated.kind !== 'kept' || !allowNonConst) return evaluated
     const identity = routine.identity
     const support = this.facts.support(identity)
@@ -2231,28 +2509,9 @@ class Simplifier {
     if (!executableByEveryone(sql.acl))
       return undecided('execute-privilege', `whether the session may execute ${identity}`)
     if (type === null) return undecided('catalog-fact', 'the type of a SQL function call')
-    const query = bodyQuery(sql)
-    if (query.kind === 'kept') return kept
-    if (query.kind === 'undecided') return undecided(query.reason, query.detail)
-    const target = withParameterColumns(query.target, sql)
-    if (target === null) return undecided('unbound', 'a parameter reference in a SQL body')
-    const columns = this.parameterColumns(metadata, args, type, facts, query.text)
-    if (!Array.isArray(columns)) return columns as CallOutcome
-    let body = this.facts.bindBody(target, columns)
-    // check_sql_fn_retval coerces the expression to the declared type where they differ, in
-    // assignment context: an untyped literal becomes a constant of that type, and a type with an
-    // implicit or assignment cast takes the cast an explicit one would pick.
-    const literal = target !== null && typeof target === 'object' && 'A_Const' in target
-    const context =
-      body === null || body.type === null || body.type === type
-        ? null
-        : builtinCast(body.type, type)?.context
-    const typeName = pgCatalogTypeName(type)
-    if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
-      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns)
-    if (body === null) return undecided('unbound', 'a SQL body the binder does not bind')
-    if (body.type !== type)
-      return undecided('unported-node', 'a SQL body of a type its function result coerces')
+    const bound = this.boundBody(metadata, sql, args, type, facts)
+    if (!('body' in bound)) return bound
+    const { body, columns } = bound
     const names = new Set(columns.map((column) => column.name))
     const parsed = bodyParseFacts(body.expression, names)
     const fails: string[] = []
@@ -2382,6 +2641,194 @@ class Simplifier {
     return { kind: 'replaced', node: withOrigins(expanded, origins) }
   }
 
+  // A SQL function's body as the parser analyzes it for the call: one plain SELECT of one
+  // expression, bound over its parameters, its result coerced to the declared type as
+  // check_sql_fn_retval coerces it; kept for a body of any other form.
+  private boundBody(
+    metadata: RoutineFacts,
+    sql: SqlRoutine,
+    args: readonly Simplified[],
+    type: string,
+    facts: NodeFacts,
+  ):
+    | {
+        readonly body: { readonly expression: IrNode; readonly type: string | null }
+        readonly columns: readonly CheckColumn[]
+      }
+    | CallOutcome {
+    const query = bodyQuery(sql)
+    if (query.kind === 'kept') return { kind: 'kept' }
+    if (query.kind === 'undecided')
+      return { kind: 'undecided', reason: query.reason, detail: query.detail }
+    const target = withParameterColumns(query.target, sql)
+    if (target === null)
+      return { kind: 'undecided', reason: 'unbound', detail: 'a parameter reference in a SQL body' }
+    const columns = this.parameterColumns(metadata, args, type, facts, query.text)
+    if (!Array.isArray(columns)) return columns as CallOutcome
+    let body = this.facts.bindBody(target, columns)
+    // check_sql_fn_retval coerces the expression to the declared type where they differ, in
+    // assignment context: an untyped literal becomes a constant of that type, and a type with an
+    // implicit or assignment cast takes the cast an explicit one would pick.
+    const literal = target !== null && typeof target === 'object' && 'A_Const' in target
+    const context =
+      body === null || body.type === null || body.type === type
+        ? null
+        : builtinCast(body.type, type)?.context
+    const typeName = pgCatalogTypeName(type)
+    if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
+      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns)
+    if (body === null)
+      return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body the binder does not bind' }
+    if (body.type !== type)
+      return {
+        kind: 'undecided',
+        reason: 'unported-node',
+        detail: 'a SQL body of a type its function result coerces',
+      }
+    return { body, columns }
+  }
+
+  // The body of a SQL function simplified as the planner of the function's own query simplifies
+  // it, each parameter standing for the given node, with nothing it records kept: the outcome is
+  // its tree, or the error a computation in it fails with.
+  private bodyPlanned(
+    identity: string,
+    body: IrNode,
+    columns: readonly CheckColumn[],
+    stand: (index: number) => Simplified,
+  ):
+    | { readonly kind: 'tree'; readonly tree: Simplified; readonly clean: boolean }
+    | { readonly kind: 'raises'; readonly error: PlanningError; readonly node: Evaluation } {
+    const evaluations = this.evaluations.length
+    const causes = this.causes.length
+    const reached = this.reached
+    this.reached = 'certain'
+    this.active.push(identity)
+    this.substitutions.push(new Map(columns.map((column, index) => [column.name, stand(index)])))
+    try {
+      const tree = this.simplify(this.inPlace(body))
+      const clean =
+        this.reached === 'certain' &&
+        this.evaluations
+          .slice(evaluations)
+          .every((evaluation) => evaluation.answer.kind === 'value') &&
+        ![...simplifiedNodes(tree)].some((node) => node.kind === 'unknown')
+      return { kind: 'tree', tree, clean }
+    } catch (error) {
+      if (!(error instanceof PlanningFailed)) throw error
+      return { kind: 'raises', error: error.failure, node: this.evaluations.at(-1)! }
+    } finally {
+      this.active.pop()
+      this.substitutions.pop()
+      this.evaluations.length = evaluations
+      this.causes.length = causes
+      this.reached = reached
+    }
+  }
+
+  // The error the generic plan of a SQL function's query fails with when it runs over the
+  // arguments, the evaluator computing it as the executor does; null where it gives a value or
+  // its run is not told.
+  private genericRun(
+    tree: Simplified,
+    columns: readonly CheckColumn[],
+    operands: readonly Simplified[],
+  ): PlanningError | null {
+    const names = new Map(columns.map((column, index) => [column.name, operands[index]!]))
+    const bind = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(bind)
+      if (value === null || typeof value !== 'object') return value
+      const node = value as Record<string, unknown>
+      if (node['kind'] === 'param' && typeof node['name'] === 'string' && names.has(node['name']))
+        return names.get(node['name'])
+      return Object.fromEntries(
+        Object.entries(node).map(([key, item]) =>
+          // Origins and computed values are bound nodes, which hold no parameter of the pass.
+          key === 'origins' || key === 'facts' || key === 'value' || key === 'from'
+            ? [key, item]
+            : [key, bind(item)],
+        ),
+      )
+    }
+    const run = bind(tree) as Simplified
+    // The body is the value of its query's target, not the boolean wrapper the binder puts on it.
+    const value = {
+      ...run,
+      origins: run.origins.filter((origin) => origin.kind !== 'eval-scalar'),
+    } as Simplified
+    const answer = this.engine(value)
+    return answer.kind === 'raises' ? answer.error : null
+  }
+
+  // fmgr_sql running a SQL function over constant arguments while the planner simplifies a call:
+  // the function's query is planned with its parameters as the constants when the plan cache
+  // builds a custom plan, and as parameters when it builds the generic one, which the session's
+  // plan_cache_mode and the function's earlier runs choose; the value is known where the two
+  // plans agree. A body other than one SELECT of one expression, or a function of another
+  // language, is not computed.
+  private executeBody(
+    identity: string,
+    metadata: RoutineFacts,
+    operands: readonly Simplified[],
+    type: string | null,
+    facts: NodeFacts,
+    build: (operands: readonly Simplified[]) => Simplified,
+    origins: Origins,
+  ): CallOutcome {
+    const call = build(operands)
+    const notComputed = (reason: NotComputedReason): CallOutcome => {
+      this.evaluations.push(
+        this.reached === 'certain'
+          ? { node: call, answer: { kind: 'not-computed', reason }, reached: 'certain' }
+          : {
+              node: call,
+              answer: { kind: 'not-computed', reason },
+              reached: 'maybe',
+              cause: this.causes.includes('unsupported') ? 'unsupported' : 'database',
+            },
+      )
+      this.reached = 'maybe'
+      return { kind: 'replaced', node: this.pending(type, reason, origins, facts, call) }
+    }
+    const sql = metadata.sql
+    // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
+    if (sql !== undefined && sql !== null && !executableByEveryone(sql.acl))
+      return notComputed('database')
+    if (sql === undefined || sql === null || sql.config !== null || type === null)
+      return notComputed('unsupported')
+    if (operands.some((operand) => operand.kind !== 'constant')) return notComputed('unsupported')
+    const bound = this.boundBody(metadata, sql, operands, type, facts)
+    if (!('body' in bound))
+      return notComputed(
+        bound.kind === 'undecided' && sessionReasons.has(bound.reason) ? 'database' : 'unsupported',
+      )
+    const { body, columns } = bound
+    const custom = this.bodyPlanned(identity, body.expression, columns, (index) => operands[index]!)
+    const generic = this.bodyPlanned(identity, body.expression, columns, (index) => ({
+      kind: 'param',
+      type: operands[index]!.type,
+      name: columns[index]!.name,
+      origins: [],
+      facts: operands[index]!.facts,
+    }))
+    if (generic.kind === 'tree' && !generic.clean) return notComputed('unsupported')
+    if (custom.kind === 'raises') {
+      // The generic plan fails too: while it is planned, or where its run computes what the
+      // custom plan computed while planning.
+      const failure =
+        generic.kind === 'raises' ? generic.error : this.genericRun(generic.tree, columns, operands)
+      if (failure === null || failure.code !== custom.error.code) return notComputed('database')
+      this.evaluations.push(custom.node)
+      if (this.reached === 'certain') throw new PlanningFailed(custom.error)
+      return notComputed('unsupported')
+    }
+    if (generic.kind === 'raises') return notComputed('database')
+    // A body the custom plan leaves something of runs it, which is not computed here.
+    const tree = custom.tree
+    if (!custom.clean || tree.kind !== 'constant') return notComputed('unsupported')
+    return { kind: 'replaced', node: { ...withOrigins(tree, origins), type, facts } as Simplified }
+  }
+
   // The columns a SQL body's parameters bind as: each of its declared type, or of its argument's
   // where the declared type is polymorphic, with no modifier, and with the type's collation or,
   // for a body parsed at the call, the call's input collation.
@@ -2406,13 +2853,24 @@ class Simplifier {
           ? `${actual.slice('array:'.length)}[]`
           : actual
         : declared
-      const scalar = name === null ? null : catalogScalarType(name)
-      if (
-        scalar === null ||
-        !(scalar.startsWith('pg_catalog.') || scalar.startsWith('array:pg_catalog.'))
-      )
+      const builtin = name === null ? null : catalogScalarType(name)
+      const scalar =
+        builtin !== null &&
+        (builtin.startsWith('pg_catalog.') || builtin.startsWith('array:pg_catalog.'))
+          ? builtin
+          : polymorphicTypes.has(declared)
+            ? actual
+            : (builtin ?? declaredDeploymentType(declared, actual))
+      // A type of the deployment's binds by the name the catalog gives it.
+      const named =
+        scalar === null
+          ? null
+          : scalar === builtin
+            ? { name: name!, row: false }
+            : deploymentTypeName(scalar)
+      if (scalar === null || named === null)
         return undecided('catalog-fact', 'the type of a SQL function parameter')
-      let collation = typeCollation(scalar)
+      let collation = parameterCollation(scalar)
       if (collation === null)
         return undecided('catalog-fact', 'the collation of a SQL function parameter type')
       if (collation.form !== 'none' && text) {
@@ -2434,9 +2892,9 @@ class Simplifier {
         return undecided('typmod-or-collation', 'the collation of a SQL function parameter')
       columns.push({
         name: `$${index + 1}`,
-        typeName: name!,
+        typeName: named.name,
         typeMod: -1,
-        isRowType: false,
+        isRowType: named.row,
         collationDeterministic: true,
         ...flags,
       })
@@ -2453,6 +2911,8 @@ class Simplifier {
     facts: NodeFacts,
     build: (operands: readonly Simplified[]) => Simplified,
     origins: Origins,
+    // A routine of the deployment's, which the evaluator runs through its SQL body.
+    user?: string,
   ): CallOutcome {
     if (metadata.returnsSet || metadata.returnsRecord) return { kind: 'kept' }
     const nullArgument = this.anyNullConstant(operands)
@@ -2483,6 +2943,8 @@ class Simplifier {
         reason: 'undecided-child',
         detail: 'whether every argument is a constant',
       }
+    if (executes === 'yes' && user !== undefined)
+      return this.executeBody(user, metadata, operands, type, facts, build, origins)
     if (executes === 'yes')
       return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
     return { kind: 'kept' }
@@ -2914,13 +3376,34 @@ class Simplifier {
   private caseExpression(node: Extract<EvalExpression, { kind: 'case' }>): Simplified {
     if (node.parsedCall) return withOrigins(this.simplify(node.parsedCall), [node])
     const scrutinee = node.scrutinee
-    if (scrutinee?.binding !== undefined)
-      return this.unknown(
+    if (scrutinee?.binding !== undefined) {
+      // A stored CASE: each WHEN is the comparison the parser built, its placeholder bound as a
+      // column of the binding's name, which reads the test value as CaseTestExpr does.
+      const binding = scrutinee.binding
+      const { type, read } = this.common(
+        [...node.branches.map((branch) => branch.then), node.otherwise],
         node.type,
-        'binder-form',
-        'a CASE whose test value is read through a named binding',
-        [node],
       )
+      return this.caseBranches(
+        node,
+        scrutinee.expression,
+        node.branches.map((branch) => ({
+          condition: () => {
+            this.caseBindings.push(binding)
+            try {
+              return this.coercedOperand(branch.when, bool)
+            } finally {
+              this.caseBindings.pop()
+            }
+          },
+          result: branch.then,
+        })),
+        node.otherwise,
+        type,
+        read,
+        node.parsedCollation ?? fixedCollation(type),
+      )
+    }
     if (scrutinee && node.branches.some((branch) => !branch.equality))
       return this.unknown(node.type, 'binder-form', 'a simple CASE without its equality', [node])
     // The results take a common type, and each WHEN of a searched CASE is a boolean.
@@ -3735,19 +4218,21 @@ class Simplifier {
   }
 
   // A ConvertRowtypeExpr, from a table's row type to an ancestor's: a constant row is converted
-  // while planning. One over another such conversion would convert the inner one's row directly,
-  // which is not replayed.
+  // while planning. One over another such conversion converts the inner one's row directly, since
+  // the conversion matches columns by name and a column an intermediate row lacks the outer one
+  // lacks too.
   private convertRowtype(node: Extract<EvalExpression, { kind: 'composite-coerce' }>): Simplified {
-    const operand = this.written(node.operand)
-    if (operand.kind === 'unknown')
+    const written = this.written(node.operand)
+    if (written.kind === 'unknown')
       return this.unknown(node.type, 'undecided-child', 'the row a conversion reads', [node])
-    if (operand.kind === 'convert-row')
-      return this.unknown(node.type, 'unported-node', 'a row type conversion over another', [node])
+    const inner = written.kind === 'convert-row' ? written : null
+    const operand = inner === null ? written : inner.operand
     const build: Simplified = {
       kind: 'convert-row',
       type: node.type,
       operand,
       origins: [node],
+      ...(inner === null ? {} : { through: [...inner.origins, ...(inner.through ?? [])] }),
       facts: plainFacts,
     }
     return operand.kind === 'constant' ? this.evaluate(build, node.type, plainFacts, [node]) : build

@@ -537,6 +537,9 @@ type EvalNode =
       inputConversion?: EvalExpression
       strictNull?: true
       parsed?: CastForm
+      // Among parse facts: the arguments as the parser passes them, where the bound operands
+      // are their conversions to the text the call reads.
+      parsedOperands?: readonly EvalExpression[]
       // A call the parser built as written, as a function or an operator.
       facts?: ModifierFacts
     }

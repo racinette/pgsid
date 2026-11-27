@@ -26,6 +26,13 @@ const known = (value: string | number | boolean | null): Input =>
 const error = (state: string): Outcome => ({ kind: 'Error', value: { state: parseInt(state, 36) } })
 
 it('restores stored tsvector leaf sizes inside arrays, domains, evolved records and nested record arrays with native source/stored INSERT parity', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const context = {
+    serverEncoding: 'UTF8',
+    clientEncoding: 'UTF8',
+    defaultCollation: 'C',
+    arrayNulls: true,
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-tsvector-storage-'))
   try {
@@ -102,6 +109,8 @@ it('restores stored tsvector leaf sizes inside arrays, domains, evolved records 
             origin,
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
+            undefined,
+            context,
           )!.expression,
         ),
       })),
@@ -110,12 +119,7 @@ it('restores stored tsvector leaf sizes inside arrays, domains, evolved records 
       expect(c.tsvectorConstants?.complete, c.name).toBe(true)
       expect(c.tsvectorConstants?.containers?.length, c.name).toBeGreaterThan(0)
     }
-    const group = prepareCheckRustGroup(plans, {
-      serverEncoding: 'UTF8',
-      clientEncoding: 'UTF8',
-      defaultCollation: 'C',
-      arrayNulls: true,
-    })
+    const group = prepareCheckRustGroup(plans, context)
     group.checks.forEach((c, i) =>
       expect(c.kind, plans[i]!.identity.constraint + ('reason' in c ? ': ' + c.reason : '')).toBe(
         'supported',

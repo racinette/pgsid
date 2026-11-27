@@ -28,7 +28,13 @@ import {
   type CheckExecutionContext,
 } from '../../shared/check-rust-evaluator.js'
 import ts from 'typescript'
-import type { DomainInfo, EnumInfo, TableInfo, RangeTypeInfo } from '../../../catalog/types.js'
+import type {
+  DomainInfo,
+  EnumInfo,
+  FunctionInfo,
+  TableInfo,
+  RangeTypeInfo,
+} from '../../../catalog/types.js'
 import {
   domainElementDefinition,
   enumType,
@@ -186,6 +192,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     compositeTypeGraph?: CompositeTypeGraph
     rangeTypes?: readonly RangeTypeInfo[]
     enums?: readonly EnumInfo[]
+    // The deployment's routines, which a CHECK calls and planning reads.
+    functions?: readonly FunctionInfo[]
     // The project's column mappings, which declare array dimensions.
     columnMappings?: Readonly<Record<string, unknown>>
     // The evaluator's source is returned to be translated with others' rather than translated here.
@@ -301,6 +309,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     options.rangeTypes,
     options.compositeTypeGraph,
     options.executionContext,
+    options.functions ?? [],
   )
   if (!groups.length) return { checks: '', rust: null, rustFiles: null }
   const publicText = new Map<(typeof groups)[number], Map<string, 'text' | 'json'>>()

@@ -97,29 +97,31 @@ it('preserves binary-only stored snapshot values without text input in Rust, Go 
           ).rejects.toMatchObject({ code: '22P02' })
         for (const k of t.constraints)
           for (const origin of ['source', 'stored'] as const) {
-            const base = lowerTableCheck(
-              t,
-              k,
-              catalog.enums,
-              catalog.domains,
-              origin,
-              catalog.rangeTypes,
-              catalog.compositeTypeGraph,
-            )!
+            // The stored constant is replaced before planning, which computes what it can of it
+            // as the server does from the constant it holds.
             let replaced = 0
             const replace = (value: unknown): unknown => {
               if (Array.isArray(value)) return value.map(replace)
               if (!value || typeof value !== 'object') return value
               const object = value as Record<string, unknown>
-              if (object['kind'] === 'snapshot-storage') {
+              if (object['PgsidStoredSnapshot'] !== undefined) {
                 replaced++
-                return { ...payload, kind: 'snapshot-storage' }
+                return { PgsidStoredSnapshot: payload }
               }
               return Object.fromEntries(
                 Object.entries(object).map(([key, child]) => [key, replace(child)]),
               )
             }
-            const expression = replace(base.expression) as typeof base.expression,
+            const constraint = replace(k) as typeof k,
+              expression = lowerTableCheck(
+                t,
+                constraint,
+                catalog.enums,
+                catalog.domains,
+                origin,
+                catalog.rangeTypes,
+                catalog.compositeTypeGraph,
+              )!.expression,
               name = type + '_' + sample + '_' + k.name + '_' + origin
             expect(replaced, name).toBeGreaterThan(0)
             plans.push({

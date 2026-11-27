@@ -9,6 +9,12 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 
 it('preserves omitted raw JSON and logical JSONB constants through source/stored row evaluation', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const context = {
+    defaultCollation: 'C',
+    serverEncoding: 'UTF8',
+    clientEncoding: 'UTF8',
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-row-json-constants-')),
     artifact = 'artifacts/goal-checks/row-json-constants-active'
@@ -153,14 +159,11 @@ it('preserves omitted raw JSON and logical JSONB constants through source/stored
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${f.expression} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        clientEncoding: 'UTF8',
-      }),
+      group = prepareCheckRustGroup(plans, context),
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       native: unknown[] = []
     for (const [i, check] of group.checks.entries())

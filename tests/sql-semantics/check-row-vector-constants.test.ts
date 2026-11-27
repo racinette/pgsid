@@ -9,6 +9,13 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 
 it('preserves stored vector shapes, nominal identity and recursive containers through schema changes without input parsing', async () => {
+  // Planning computes constants under the settings the generated evaluator runs under.
+  const context = {
+    defaultCollation: 'C',
+    serverEncoding: 'UTF8',
+    extraFloatDigits: 1,
+    clientEncoding: 'UTF8',
+  } as const
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-row-vector-constants-')),
     artifact = 'artifacts/goal-checks/vector-row-constants-active'
@@ -140,15 +147,11 @@ it('preserves stored vector shapes, nominal identity and recursive containers th
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${f.expression} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        extraFloatDigits: 1,
-        clientEncoding: 'UTF8',
-      }),
+      group = prepareCheckRustGroup(plans, context),
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       native: unknown[] = [],
       bypassExpected = new Map<string, Outcome>()
