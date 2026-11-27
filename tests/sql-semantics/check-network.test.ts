@@ -545,10 +545,12 @@ describe('portable Rust CHECK INET/CIDR', () => {
           { a: input('::'), delta: value, b: input('::') },
           value.kind === 'Null' ? { kind: 'Null' } : (value as Outcome),
         )
+        // The server expands bigint + inet into the SQL body that adds them as inet + bigint,
+        // so the address is computed first whichever side it is written on.
         record(
           name,
           { a: value, delta: otherError, b: input('::') },
-          name === 'add_reverse' || value.kind !== 'Error' ? otherError : error,
+          value.kind !== 'Error' ? otherError : error,
         )
       }
       record(

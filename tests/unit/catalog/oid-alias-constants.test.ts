@@ -66,9 +66,12 @@ it('captures nested zero aliases independently of catalog allocation and later d
         const t = c.tables.find((t) => t.name === name)!,
           k = t.constraints[0]!
         expect(k.rowCoercionContext?.complete, name).toBe(true)
+        // The binding, which planning does not see: a CHECK not enforced is never planned. How
+        // it carries a stored constant is what the evaluator's text shows; planning may compute
+        // the constant away.
         const p = lowerTableCheck(
             t,
-            k,
+            { ...k, enforced: false },
             c.enums,
             c.domains,
             'stored',
@@ -84,6 +87,24 @@ it('captures nested zero aliases independently of catalog allocation and later d
         expect(g.checks[0]!.kind, name).toBe('supported')
         expect(g.evaluatorSource).toContain('make_oid_value(0i64)')
         expect(g.evaluatorSource).not.toContain('oid_alias_from_text(')
+        const planned = lowerTableCheck(
+          t,
+          k,
+          c.enums,
+          c.domains,
+          'stored',
+          c.rangeTypes,
+          c.compositeTypeGraph,
+        )!
+        expect(
+          prepareCheckRustGroup([
+            {
+              identity: { schema: 'public', kind: 'table', owner: name, constraint: 'stored' },
+              expression: planned.expression,
+            },
+          ]).checks[0]!.kind,
+          name,
+        ).toBe('supported')
         out.push(k.rowCoercionContext)
       }
       const t = c.tables.find((t) => t.name === 'symbolic')!,

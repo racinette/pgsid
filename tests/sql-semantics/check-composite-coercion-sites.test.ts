@@ -284,12 +284,11 @@ it('keeps unavailable historical function casts local while evaluating default r
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'gate')!,
       constraint = table.constraints[0]!,
-      plans = (['source', 'stored'] as const).map((origin) => ({
-        name: origin,
-        identity: { schema: 'public', kind: 'table' as const, owner: 'gate', constraint: origin },
-        expression: lowerTableCheck(
+      lowered = (origin: 'source' | 'stored', planned: boolean) =>
+        lowerTableCheck(
           table,
-          constraint,
+          // A CHECK not enforced is bound but never planned.
+          planned ? constraint : { ...constraint, enforced: false },
           catalog.enums,
           catalog.domains,
           origin,
@@ -297,8 +296,17 @@ it('keeps unavailable historical function casts local while evaluating default r
           catalog.compositeTypeGraph,
           origin === 'source' ? `CHECK(${sql})` : undefined,
         )!.expression,
+      // The binding keeps the unavailable cast to its branch.
+      plans = (['source', 'stored'] as const).map((origin) => ({
+        name: origin,
+        identity: { schema: 'public', kind: 'table' as const, owner: 'gate', constraint: origin },
+        expression: lowered(origin, false),
       })),
       group = prepareCheckRustGroup(plans)
+    // What the server's planner makes of the deployment's cast function, which it may expand in
+    // place, is the database's, and with it whether planning reaches every row.
+    for (const origin of ['source', 'stored'] as const)
+      expect(lowered(origin, true)).toEqual({ kind: 'uncertain', reason: 'context' })
     expect(constraint.rowCoercionContext!.casts.map((c) => c.kind)).toEqual(['function', 'row'])
     for (const p of plans) expect(uncertain(p.expression)).toBe(true)
     for (const c of group.checks) expect(c.kind).toBe('supported')

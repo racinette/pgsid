@@ -29,6 +29,7 @@ export type EvaluatorEngine = {
     roots: readonly IrNode[],
     facts: SimplificationFacts,
     context?: RootContext,
+    parsed?: boolean,
   ): Simplification[]
   // How many times the evaluator has been run.
   readonly runs: () => number
@@ -89,6 +90,13 @@ function engineAnswer(question: Question, result: EvaluatedResult | undefined): 
     const error = evaluatorError(result.value)
     return error === null ? unsupported : { kind: 'raises', error }
   }
+  // A NaN whose sign and payload bits the runtime does not keep is a value, which is computed
+  // again from the expression that asked for it.
+  if (result.kind === 'UnspecifiedNan')
+    return {
+      kind: 'value',
+      value: { isNull: false, truth: null, expression: question.expression },
+    }
   if (result.kind === 'Null')
     return {
       kind: 'value',
@@ -128,9 +136,15 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     )
 
   // The closed bound expression the evaluator computes for a node the pass executes. A routine
-  // of the deployment's catalog is not computed here.
+  // of the deployment's catalog is not computed here, but for the constructors a range type's
+  // creation makes, which the evaluator implements.
   const question = (node: Simplified): Question | null => {
-    if (node.kind === 'call' && !builtinCall(node.call.signature)) return null
+    if (
+      node.kind === 'call' &&
+      !builtinCall(node.call.signature) &&
+      node.origins[0]?.kind !== 'captured-range-call'
+    )
+      return null
     const expression = closedBound(node, closed) as EvalExpression | null
     if (expression === null) return null
     const type = irType(expression)
@@ -172,7 +186,7 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
 
   return {
     engine,
-    simplifyAll(roots, facts, context = 'target') {
+    simplifyAll(roots, facts, context = 'target', parsed = true) {
       // Each round answers what is known and records the rest, which one run then answers. A node
       // not answered yet is taken for a value its own question computes, so the nodes above it
       // are asked in the same round; what that guess decides is never kept, since the round with
@@ -192,7 +206,9 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
             value: { isNull: false, truth: null, expression: asked.expression },
           }
         }
-        const simplified = roots.map((root) => simplifyExpression(root, facts, recording, context))
+        const simplified = roots.map((root) =>
+          simplifyExpression(root, facts, recording, context, parsed),
+        )
         if (missing.size === 0) return simplified
         learn(missing)
       }

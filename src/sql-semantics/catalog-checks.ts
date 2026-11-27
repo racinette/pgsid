@@ -30,7 +30,7 @@ import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-s
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
 import { planBound } from '../query/expression-evaluation.js'
-import { evaluatedExpression } from '../query/planned-expression.js'
+import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 
 export interface CatalogCheckPlan {
@@ -42,7 +42,12 @@ export interface CatalogCheckPlan {
 }
 
 // A CHECK as bound, and bound again with the parse facts the planner's simplification reads.
-type BoundCheck = CatalogCheckPlan & { readonly withFacts?: EvalBoolExpression }
+// `parsed`: bound from the definition as written, which the server parses, not from the tree the
+// catalog stores.
+type BoundCheck = CatalogCheckPlan & {
+  readonly withFacts?: EvalBoolExpression
+  readonly parsed?: boolean
+}
 
 // The engines CHECK constants are computed with, one per declared context: what one learns of a
 // closed expression holds for every later one.
@@ -51,14 +56,19 @@ const checkEngines = new Map<string, EvaluatorEngine>()
 // What the server runs for each CHECK. The server plans a CHECK before it reads any value: a
 // table's when it first checks a row, a domain's when it first loads the domain's constraints.
 // So a CHECK whose planning fails fails for every row and every value, NULL included.
+function checkEngine(context: CheckExecutionContext): EvaluatorEngine {
+  const key = JSON.stringify(context)
+  let engine = checkEngines.get(key)
+  if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(context)))
+  return engine
+}
+
 function plannedChecks(
   checks: readonly BoundCheck[],
   domains: readonly DomainInfo[],
   context: CheckExecutionContext,
 ): CatalogCheckPlan[] {
-  const key = JSON.stringify(context)
-  let engine = checkEngines.get(key)
-  if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(context)))
+  const engine = checkEngine(context)
   const planning = checks.flatMap((check, index) =>
     check.expression.kind === 'uncertain'
       ? []
@@ -69,10 +79,18 @@ function plannedChecks(
             // A CHECK the binding with parse facts does not take is left to the simplification
             // to refuse.
             withFacts: check.withFacts ?? { kind: 'uncertain' as const },
+            parsed: check.parsed === true,
           },
         ],
   )
-  const planned = planBound(engine, planning, domains, 'qual')
+  // Planned together where they are parsed alike, so that the evaluator runs once for each.
+  const planned: ReturnType<typeof planBound> = []
+  for (const parsed of [false, true]) {
+    const items = planning.filter((item) => item.parsed === parsed)
+    planBound(engine, items, domains, 'qual', parsed).forEach((result, at) => {
+      planned[planning.indexOf(items[at]!)] = result
+    })
+  }
   const result: CatalogCheckPlan[] = checks.map(({ name, expression, inputs }) => ({
     name,
     expression,
@@ -627,7 +645,12 @@ function boundTableCheck(
       'check',
       { parseFacts },
     )
-  if (nativeComparisons.size && storedCheck) {
+  // The row comparisons the stored form expands, bound from it, with parse facts where the
+  // binding records them.
+  const nativeBindings = (
+    parseFacts: boolean,
+  ): ReadonlyMap<unknown, RowFieldBinding> | undefined => {
+    if (!nativeComparisons.size || !storedCheck) return rowFieldBindings
     const captured = new Map<
       unknown,
       { expression: EvalBoolExpression; inputs: readonly string[] } | undefined
@@ -648,7 +671,9 @@ function boundTableCheck(
         storedSites,
         storedConstructors,
         captured,
+        parseFacts,
       )
+    const bindings = new Map(rowFieldBindings)
     for (const [source, { nodes, operation }] of nativeComparisons) {
       const parts = nodes.map(
           (node) =>
@@ -666,13 +691,14 @@ function boundTableCheck(
           parts[0]!.expression,
         ),
         inputs = [...new Set(parts.flatMap((part) => part.inputs))].sort()
-      rowFieldBindings!.set(source, { kind: 'expression', expression, inputs })
+      bindings.set(source, { kind: 'expression', expression, inputs })
     }
+    return bindings
   }
   const bound = bindPlan(
     check['raw_expr'],
     literalOrigin,
-    rowFieldBindings,
+    nativeBindings(false),
     rowCoercionSites,
     rowConstructorBindings,
   )
@@ -681,7 +707,7 @@ function boundTableCheck(
     withFacts = bindPlan(
       check['raw_expr'],
       literalOrigin,
-      rowFieldBindings,
+      nativeBindings(true),
       rowCoercionSites,
       rowConstructorBindings,
       undefined,
@@ -695,7 +721,46 @@ function boundTableCheck(
     expression: bound.expression,
     inputs: bound.inputs,
     ...(withFacts === undefined ? {} : { withFacts }),
+    parsed: literalOrigin === 'source',
   }
+}
+
+// A table CHECK as bound, and what the server's planner makes of it; null for a constraint that
+// is no CHECK.
+export function tableCheckPlanning(
+  table: CheckTable,
+  constraint: CheckConstraint,
+  enums: readonly EnumInfo[] = [],
+  domains: readonly DomainInfo[] = [],
+  literalOrigin: 'source' | 'stored' = 'stored',
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+  sourceDefinition?: string,
+  executionContext: CheckExecutionContext = {},
+): {
+  readonly bound: EvalBoolExpression
+  readonly withFacts: EvalBoolExpression | undefined
+  readonly planned: PlannedExpression
+} | null {
+  const bound = boundTableCheck(
+    table,
+    constraint,
+    enums,
+    domains,
+    literalOrigin,
+    rangeTypes,
+    compositeGraph,
+    sourceDefinition,
+  )
+  if (bound === null) return null
+  const [planned] = planBound(
+    checkEngine(executionContext),
+    [{ expression: bound.expression, withFacts: bound.withFacts ?? { kind: 'uncertain' } }],
+    domains,
+    'qual',
+    bound.parsed === true,
+  )
+  return { bound: bound.expression, withFacts: bound.withFacts, planned: planned!.planned }
 }
 
 export function lowerDomainCheck(

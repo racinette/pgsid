@@ -2,6 +2,7 @@ import { parseSync } from 'libpg-query'
 import type { FunctionInfo } from '../catalog/types.js'
 import {
   builtinCallables,
+  builtinCast,
   builtinMetadata,
   builtinSqlFunction,
   builtinTypeIO,
@@ -10,6 +11,9 @@ import {
 import type { EvalBoolExpression } from './check-expressions.js'
 import type { EvalExpression } from './eval-expressions.js'
 import { catalogScalarType, type ScalarType } from './expressions.js'
+import { anonymousRecordProfile } from './anonymous-records.js'
+import { compositeProfile } from './composite-profiles.js'
+import { rangeTypeInput, rangeTypeOutput } from './range-profiles.js'
 
 type IrNode = EvalExpression | EvalBoolExpression
 type Raw = Record<string, unknown>
@@ -424,6 +428,9 @@ export function withParameterColumns(target: unknown, sql: SqlRoutine): unknown 
 // told here.
 export type BodyParseFacts = {
   readonly routines: readonly string[]
+  // The functions a CoerceViaIO or an array cast's element conversion calls, which its
+  // volatility counts and its strictness does not: either is strict whatever they are.
+  readonly conversions: readonly string[]
   readonly nonStrict: boolean | null
   readonly uses: ReadonlyMap<string, number>
   readonly untold: string | null
@@ -431,6 +438,7 @@ export type BodyParseFacts = {
 
 export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): BodyParseFacts {
   const routines: string[] = []
+  const conversions: string[] = []
   const uses = new Map<string, number>()
   let nonStrict: boolean | null = false
   let untold: string | null = null
@@ -452,14 +460,16 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
       routines.push(signature)
     }
   }
-  const io = (operand: IrNode, type: string): void => {
+  const io = (
+    operand: IrNode,
+    type: string,
+    input: string | null = typeIo(type).input,
+    named: string | null = null,
+  ): void => {
     const output = operandType(operand)
-    const functions = [
-      output === null ? null : builtinTypeIO(output)?.output,
-      builtinTypeIO(type)?.input,
-    ]
+    const functions = [named ?? (output === null ? null : typeIo(output).output), input]
     if (functions.some((item) => !item)) return fail('the functions of a cast through text')
-    routines.push(...(functions as string[]))
+    conversions.push(...(functions as string[]))
     visit(operand)
   }
   const visit = (node: IrNode | null): void => {
@@ -493,8 +503,11 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
         if (node.call.signature === null) {
           if (parsed?.form === 'coerce-via-io') {
             const inner = node.operands[0]!
-            if (inner.kind !== 'io-to-text') return fail('a cast through text')
-            return io(inner.operand, node.call.type)
+            if (!textOutputs.has(inner.kind) || !('operand' in inner))
+              return fail('a cast through text')
+            const named =
+              'output' in inner && typeof inner.output === 'string' ? inner.output : null
+            return io(inner.operand, node.call.type, undefined, named)
           }
           return visit(node.operands[0]!)
         }
@@ -538,9 +551,11 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
         lenient()
         break
       case 'composite-constructor':
-        if (node.physical || node.wholeRow) return fail('a row over stored fields')
+        if (node.parsedNode === 'const') return
+        if (node.parsedNode === 'var') return fail('a column')
+        if (node.wholeRow) return fail('a whole row')
         lenient()
-        break
+        return (node.physical?.operands ?? node.operands).forEach(visit)
       case 'distinct':
       case 'nullif':
         lenient()
@@ -579,18 +594,28 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
       case 'composite-field':
       case 'domain-cast':
         break
+      // An array cast is strict whatever its element conversion, which calls the functions
+      // named here: the conversion's, and a length coercion of the element type's for a modifier.
       case 'array-coerce':
-        if (node.conversion.signature === null || node.modifier !== -1)
-          return fail('an array cast without a plain element function')
-        callee(node.conversion.signature)
-        return visit(node.operand)
-      case 'array-io-coerce': {
-        if (node.modifier !== -1) return fail('an array cast through text with a modifier')
-        const functions = [node.output, builtinTypeIO(node.elementType)?.input]
-        if (functions.some((item) => !item)) return fail('the functions of a cast through text')
-        routines.push(...(functions as string[]))
+      case 'array-io-coerce':
+      case 'array-typmod': {
+        if (node.kind === 'array-coerce' && node.conversion.signature !== null)
+          conversions.push(node.conversion.signature)
+        if (node.kind === 'array-io-coerce') conversions.push(node.output, node.input)
+        if (node.modifier >= 0) {
+          const length = builtinCast(node.elementType, node.elementType)
+          if (length?.method === 'f' && length.implementation)
+            conversions.push(length.implementation)
+          else if (length !== null) return fail('the length coercion of an array element')
+        }
         return visit(node.operand)
       }
+      case 'composite-coerce':
+        return visit(node.operand)
+      case 'range-constant':
+      case 'multirange-constant':
+      case 'composite-null':
+        return
       case 'array-domain-coerce':
         return visit(node.operand)
       case 'sublink':
@@ -598,7 +623,7 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
       case 'io-to-text': {
         const input = builtinTypeIO('pg_catalog.text')?.input
         if (!input) return fail('the functions of a cast through text')
-        routines.push(node.output, input)
+        conversions.push(node.output, input)
         return visit(node.operand)
       }
       case 'text-to-integer':
@@ -606,22 +631,79 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
       case 'text-to-boolean':
         if (node.literal) return
         return io(node.operand, node.type)
+      case 'text-to-enum':
+        if (node.literal) return
+        return io(node.operand, node.type, node.enum.inputFunction ?? null)
+      case 'refcursor-text-coercion':
+        return io(node.operand, node.type)
+      case 'uuid-to-text':
+      case 'bit-to-text':
+      case 'mac-to-text':
+      case 'clock-to-text':
+      case 'composite-to-text':
+        return io(node.operand, node.type)
+      case 'array-to-text':
+        return io(node.operand, node.type, undefined, node.output)
+      case 'text-to-array':
+      case 'text-to-composite':
+      case 'text-to-range':
+      case 'text-to-multirange':
+      case 'text-to-vector':
       case 'text-to-float':
       case 'text-to-bytea':
       case 'text-to-bit':
       case 'text-to-date':
       case 'text-to-timestamp':
       case 'text-to-timestamptz':
-        if (node.parsed === 'constant') return
-        if (node.parsed === 'coerce-via-io') return io(node.operand, node.type)
-        return fail(node.kind)
-      case 'text-to-composite':
-      case 'text-to-range':
-      case 'text-to-multirange':
-      case 'text-to-vector':
-      case 'text-to-enum':
-        if (node.literal) return
-        return fail(node.kind)
+      case 'text-to-json':
+      case 'text-to-uuid':
+      case 'text-to-network':
+      case 'text-to-mac':
+      case 'text-to-point':
+      case 'text-to-line':
+      case 'text-to-lseg':
+      case 'text-to-money':
+      case 'text-to-tsvector':
+      case 'text-to-tsquery':
+      case 'text-to-aclitem':
+      case 'text-to-xid':
+      case 'text-to-cid':
+      case 'text-to-pg_lsn':
+      case 'text-to-tid':
+      case 'text-to-xid8':
+      case 'text-to-snapshot':
+      case 'text-to-oid':
+      case 'text-to-polygon':
+      case 'text-to-path':
+      case 'text-to-circle':
+      case 'text-to-box':
+      case 'text-to-clock':
+      case 'text-to-interval': {
+        const parsed = 'parsed' in node ? node.parsed : undefined
+        if (parsed === 'constant' || (parsed === undefined && 'literal' in node && node.literal))
+          return
+        if (parsed === 'operand-io' && textOutputs.has(node.operand.kind)) {
+          const inner = node.operand as IrNode & { readonly operand: IrNode }
+          const named = 'output' in inner && typeof inner.output === 'string' ? inner.output : null
+          return io(inner.operand, node.type, typeIo(node.type).input, named)
+        }
+        if (parsed !== 'coerce-via-io') return fail(node.kind)
+        return io(
+          node.operand,
+          node.type,
+          node.kind === 'text-to-array' ? (node.parsedInput ?? null) : typeIo(node.type).input,
+        )
+      }
+      case 'xml-operation':
+        if (node.operation === 'cast') {
+          const source = operandType(node.operand)
+          const cast = source === null ? null : builtinCast(source, node.type)
+          if (cast?.method !== 'f' || !cast.implementation) return fail('a cast to xml')
+          callee(cast.implementation)
+          return visit(node.operand)
+        }
+        if (node.operation !== 'text') lenient()
+        return visit(node.operand)
       default:
         return fail(node.kind)
     }
@@ -629,8 +711,49 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
   }
   visit(root)
   const found = nonStrict as boolean | null
-  return { routines, nonStrict: untold !== null && found !== true ? null : found, uses, untold }
+  return {
+    routines,
+    conversions,
+    nonStrict: untold !== null && found !== true ? null : found,
+    uses,
+    untold,
+  }
 }
+
+// pg_type.typinput and typoutput of a type, which a CoerceViaIO to it and from it calls, as the
+// catalog facts the bound tree names hold them: a composite type's captured row, a range's or a
+// multirange's, the builtin catalog's, and for an anonymous record the row of record; null where
+// none of them gives the function.
+export function typeIo(type: string): {
+  readonly input: string | null
+  readonly output: string | null
+} {
+  const composite = compositeProfile(type)
+  if (composite) {
+    const definition = composite.graph.definitions.find(
+      (item) => item.identity === composite.identity,
+    )
+    return { input: definition?.input ?? null, output: definition?.output ?? null }
+  }
+  const io = builtinTypeIO(anonymousRecordProfile(type) ? 'pg_catalog.record' : type)
+  return {
+    input: rangeTypeInput(type) ?? io?.input ?? null,
+    output: rangeTypeOutput(type) ?? io?.output ?? null,
+  }
+}
+
+// The bound conversions to text that are a CoerceViaIO calling the operand type's output
+// function.
+export const textOutputs: ReadonlySet<string> = new Set([
+  'io-to-text',
+  'uuid-to-text',
+  'bit-to-text',
+  'mac-to-text',
+  'clock-to-text',
+  'composite-to-text',
+  'array-to-text',
+  'refcursor-text-coercion',
+])
 
 // The type a bound operand has as the parser built it: a cast the parser did not build is seen
 // through.

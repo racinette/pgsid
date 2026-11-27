@@ -316,10 +316,13 @@ describe('generated PostgreSQL scalar evaluation', () => {
 
     // Each case becomes a stored CHECK, bound from the definition PostgreSQL keeps as a project's
     // catalog would hold it. A case PostgreSQL rejects while defining the CHECK, such as a literal
-    // out of its type's range, is bound from its source instead.
+    // out of its type's range, is bound from its source instead. `planned` says whether the CHECK
+    // is what the server's planner makes of it, or the binding alone, whose operations the
+    // planner would compute away in a case without columns.
     const bindStored = async (
       fixtures: readonly (typeof cases)[number][],
       names: readonly string[],
+      planned = true,
     ) => {
       await catalogPg.exec(
         'DROP TABLE IF EXISTS operation_cases; CREATE TABLE operation_cases (unused boolean)',
@@ -336,19 +339,25 @@ describe('generated PostgreSQL scalar evaluation', () => {
       const catalog = await snapshotCatalog(catalogPg)
       const table = catalog.tables.find((item) => item.name === 'operation_cases')!
       return names.map((name, index) => {
+        const constraint = rejected.has(name)
+          ? {
+              name,
+              type: 'check' as const,
+              definition: `CHECK (${operationCheck(fixtures[index]!).sql})`,
+            }
+          : table.constraints.find((constraint) => constraint.name === name)!
         const plan = lowerTableCheck(
           table,
-          rejected.has(name)
-            ? {
-                name,
-                type: 'check',
-                definition: `CHECK (${operationCheck(fixtures[index]!).sql})`,
-              }
-            : table.constraints.find((constraint) => constraint.name === name)!,
+          // The server never plans a CHECK that is not enforced.
+          planned ? constraint : { ...constraint, enforced: false },
           catalog.enums,
           catalog.domains,
           rejected.has(name) ? 'source' : 'stored',
           catalog.rangeTypes,
+          undefined,
+          undefined,
+          // Planning computes constants under the settings the evaluator runs with.
+          context,
         )
         return plan && plan.expression.kind !== 'uncertain' ? plan.expression : null
       })
@@ -470,6 +479,7 @@ describe('generated PostgreSQL scalar evaluation', () => {
       const expressions = await bindStored(
         fixtures,
         fixtures.map((_, index) => `isolated_${index}`),
+        false,
       )
       const sources: string[] = []
       for (const [index, name] of isolatedCaseNames.entries()) {

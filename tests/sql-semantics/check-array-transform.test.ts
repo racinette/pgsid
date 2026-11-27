@@ -50,6 +50,8 @@ it('appends, prepends and concatenates raw/stored arrays with compatible types, 
       await pg.exec(`ALTER TABLE transform_values ADD CONSTRAINT ${name} CHECK(${sql})`)
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((item) => item.name === 'transform_values')!
+    // The settings the validators run under, which planning computes constants under too.
+    const context = { arrayNulls: true, defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const plans = Object.entries(sqlForms).flatMap(([name, sql]) =>
       (['source', 'stored'] as const).map((origin) => {
         const constraint = table.constraints.find((item) => item.name === name)!
@@ -67,16 +69,16 @@ it('appends, prepends and concatenates raw/stored arrays with compatible types, 
               catalog.enums,
               [],
               origin,
+              [],
+              undefined,
+              undefined,
+              context,
             )!.expression,
           ),
         }
       }),
     )
-    const group = prepareCheckRustGroup(plans, {
-      arrayNulls: true,
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-    })
+    const group = prepareCheckRustGroup(plans, context)
     for (const [index, check] of group.checks.entries())
       expect(
         check.kind,

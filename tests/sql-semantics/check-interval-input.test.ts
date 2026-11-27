@@ -102,7 +102,15 @@ describe('interval text input and catalog literals', () => {
       })
     const group = prepareCheckRustGroup(
       constraints.map((constraint) => ({
-        expression: lowerTableCheck(table, constraint)!.expression,
+        // An invalid literal is in the source a CHECK is created from, which the server rejects
+        // as it parses it, and so in no stored definition.
+        expression: lowerTableCheck(
+          table,
+          constraint,
+          [],
+          [],
+          constraint.name.startsWith('invalid_') ? 'source' : 'stored',
+        )!.expression,
         identity: {
           schema: 'public',
           kind: 'table' as const,

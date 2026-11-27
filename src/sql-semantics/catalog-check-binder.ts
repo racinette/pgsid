@@ -712,6 +712,16 @@ const callables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
     .filter(([, item]) => !item.returnsSet)
     .map(([signature, item]) => ({ signature, item })),
 )
+// The input function a cast through text to an array type calls, as the cast from one calls
+// array_out: array_in, which reads the element type from the array type it is given.
+const arrayInput = callables.find(
+  ({ item }) =>
+    item.kind === 'function' &&
+    item.schema === 'pg_catalog' &&
+    item.name === 'array_in' &&
+    item.args.join(',') === 'pg_catalog.cstring,pg_catalog.oid,pg_catalog.int4' &&
+    item.result === 'pg_catalog.anyarray',
+)?.signature
 // Set-returning functions, selected among themselves only where a query's rows come from one.
 const setReturningCallables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
   Object.entries(inventory)
@@ -762,6 +772,9 @@ type Bound = {
   enumDomain?: number
   nominalDomain?: string
   unknownField?: true
+  // A row's field of type unknown read by a cast to a string type, which is of that type to the
+  // parser.
+  unknownSource?: true
   // Parse nodes above a literal not yet given a type, which its value carries once it has one.
   pendingOmitted?: readonly OmittedNode[]
 }
@@ -930,6 +943,14 @@ const inputForm = (operand: Bound): InputForm =>
 const ioFacts = (operand: Bound): { parsed?: InputForm } =>
   parseFacts ? { parsed: inputForm(operand) } : {}
 
+// The facts of a cast through text to an array type, where parse facts are asked for.
+const arrayIoFacts = (operand: Bound): { parsed?: InputForm; parsedInput?: string } =>
+  parseFacts
+    ? {
+        parsed: inputForm(operand),
+        ...(arrayInput === undefined ? {} : { parsedInput: arrayInput }),
+      }
+    : {}
 // A cast through text reads a string operand as it is: the bound tree's conversion of it to text
 // is no node of the parser's.
 const ioInput = (operand: Bound, text: EvalExpression): EvalExpression =>
@@ -984,7 +1005,7 @@ const callFacts = (
 
 // exprTypmod of a bound node, where the node and its facts establish it: that of the topmost
 // node the bound tree leaves out above it, if any.
-const parsedTypmod = (value: EvalExpression): number | null =>
+export const parsedTypmod = (value: EvalExpression): number | null =>
   (value.omitted ?? []).reduce<number | null>(
     (typmod, node) =>
       node.form === 'unknown'
@@ -1058,7 +1079,27 @@ const nodeTypmod = (value: EvalExpression): number | null => {
           ? parsedTypmod(value.rows.targets[0]!)
           : null
         : -1
-    // Nodes whose modifier is always none; a CoerceToDomain's is none for every domain.
+    // A field selection has the modifier of the row type's attribute.
+    case 'composite-field': {
+      const profile = compositeProfile(nodeType(value.operand) ?? '')
+      const definition = profile?.graph.definitions.find(
+        (item) => item.identity === profile.identity,
+      )
+      return definition?.fields[value.index]?.typeMod ?? null
+    }
+    // An array cast has the modifier it casts to.
+    case 'array-typmod':
+    case 'array-coerce':
+    case 'array-io-coerce':
+      return value.modifier
+    // Nodes whose modifier is always none; a CoerceToDomain's is none for every domain, and so is
+    // a call of a range constructor's, a stored range's and a row type conversion's.
+    case 'captured-range-call':
+    case 'range-constant':
+    case 'multirange-constant':
+    case 'composite-coerce':
+    case 'refcursor-text-coercion':
+    case 'array-domain-coerce':
     case 'domain-cast':
     case 'boolean-logic':
     case 'null-test':
@@ -3222,6 +3263,9 @@ function bindCatalogCheckTree(
       value.parsed
     )
       return result
+    // The parser has no cast from type unknown: a cast to a string type is one CoerceViaIO.
+    if (operand.unknownSource)
+      return { ...result, value: { ...value, parsed: { form: 'coerce-via-io' } } }
     if (result.type !== operand.type) {
       const collation = collationFact(result.type, result.collation)
       return {
@@ -3253,13 +3297,26 @@ function bindCatalogCheckTree(
   }
   const bindArray = (
     node: unknown,
-    target?: { type: ArrayElementType; name: Fields; modifiers?: readonly number[]; stored?: true },
+    target?: {
+      type: ArrayElementType
+      name: Fields
+      modifiers?: readonly number[]
+      stored?: true
+      // The type the context gives the array, which no cast writes.
+      implied?: true
+    },
   ): Bound => {
     const array = fields(fields(node)?.['A_ArrayExpr'])
     if (!array) return unbound()
     const selected = arrayConstructorBindings?.get(node)
     const genericRecord =
       selected?.type === 'array:anonymous-record:[]' || target?.type === 'anonymous-record:[]'
+    // An array not cast explicitly coerces its elements to their common type without a modifier
+    // step (coerce_to_common_type), where an explicit cast applies the cast's modifier to each.
+    const common =
+      (selected !== undefined && !genericRecord && target === undefined) ||
+      target?.stored === true ||
+      target?.implied === true
     if (selected && !genericRecord) {
       const element = arrayLikeElementType(selected.type)!
       if (target && target.type !== element) return unbound()
@@ -3371,7 +3428,13 @@ function bindCatalogCheckTree(
       }
       if (target)
         arg = bind(
-          { TypeCast: { arg: member, typeName: target.name } },
+          {
+            TypeCast: {
+              arg: member,
+              typeName: target.name,
+              ...(parseFacts && common ? { __pgsid_modifier_step: false } : {}),
+            },
+          },
           undefined,
           undefined,
           member,
@@ -3458,6 +3521,7 @@ function bindCatalogCheckTree(
         wholeRow: true,
         operands,
         projectable: operands.map(() => true),
+        ...(parseFacts ? { parsedNode: 'var' as const } : {}),
       },
     }
   }
@@ -5038,11 +5102,39 @@ function bindCatalogCheckTree(
             : 'type' in operand
               ? String(operand.type)
               : null
+      // The bound tree may relabel the operand to the function's parameter type, which the
+      // parser does not: it passes the operand of the cast's source type as it is.
+      const inner =
+        operand.kind === 'call' &&
+        operand.call.kind === 'cast' &&
+        operand.call.signature === null &&
+        operand.parsed === undefined &&
+        operand.operands.length === 1
+          ? operand.operands[0]!
+          : null
+      const innerType = inner === null ? null : nodeType(inner)
       if (
         source !== null &&
         builtinCast(source, value.call.type)?.implementation === value.call.signature
       )
-        result = { ...result, value: { ...value, parsed: { form: 'function' } } }
+        result = {
+          ...result,
+          value: {
+            ...value,
+            parsed: { form: 'function' },
+            ...(innerType !== null &&
+            builtinCast(innerType, value.call.type)?.implementation === value.call.signature
+              ? {
+                  operands: [
+                    {
+                      ...(operand as Extract<EvalExpression, { kind: 'call' }>),
+                      parsed: { form: 'none' as const },
+                    },
+                  ],
+                }
+              : {}),
+          },
+        }
     }
     // The collation parse analysis fixed for a node that chooses among its inputs.
     if (
@@ -5158,6 +5250,7 @@ function bindCatalogCheckTree(
               operands,
               projectable: operands.map(() => true),
               wholeRow: true,
+              ...(parseFacts ? { parsedNode: 'const' as const } : {}),
             },
           }
         : unbound()
@@ -6558,6 +6651,7 @@ function bindCatalogCheckTree(
           ? {
               type: expectedType.slice(6) as ArrayElementType,
               name: elementTypeName(expectedType.slice(6) as ArrayElementType),
+              implied: true,
             }
           : undefined,
       )
@@ -6858,7 +6952,11 @@ function bindCatalogCheckTree(
             'pg_catalog.bpchar',
             'pg_catalog.name',
           ].includes(target ?? '')
-          ? { ...operand, unknownField: undefined }
+          ? {
+              ...operand,
+              unknownField: undefined,
+              ...(parseFacts ? { unknownSource: true as const } : {}),
+            }
           : unbound()
       }
       if (
@@ -6914,7 +7012,15 @@ function bindCatalogCheckTree(
               value: { kind: 'array-text-literal', ...common, value: operand.literal.value! },
             }
           if (operand.value)
-            return { type, value: { kind: 'text-to-array', ...common, operand: operand.value } }
+            return {
+              type,
+              value: {
+                kind: 'text-to-array',
+                ...common,
+                operand: operand.value,
+                ...arrayIoFacts(operand),
+              },
+            }
         }
         return unbound()
       }
@@ -6951,6 +7057,7 @@ function bindCatalogCheckTree(
                 conversions: [],
                 operand: input,
                 ...(operand.literal ? { literal: true as const } : {}),
+                ...ioFacts(operand),
               },
             }
         }
@@ -7102,7 +7209,12 @@ function bindCatalogCheckTree(
                       : {}),
                   }
                 : operand.value
-                  ? { kind: 'text-to-array', ...common, operand: operand.value }
+                  ? {
+                      kind: 'text-to-array',
+                      ...common,
+                      operand: operand.value,
+                      ...arrayIoFacts(operand),
+                    }
                   : null
             return value ? { type, value } : unbound()
           }
@@ -7290,6 +7402,7 @@ function bindCatalogCheckTree(
                       ...(inputConversion ? { inputConversion } : {}),
                       conversion: mapping.conversion,
                       ...(baseEnum ? { enum: baseEnum } : {}),
+                      ...arrayIoFacts(operand),
                     }
                   : null
             return value
@@ -7414,8 +7527,9 @@ function bindCatalogCheckTree(
                 kind: 'text-to-array',
                 type,
                 elementType: element as ArrayElementType,
-                operand: text,
+                operand: ioInput(operand, text),
                 ...(definition ? { enum: definition } : {}),
+                ...arrayIoFacts(operand),
               }
           }
           bound = value
@@ -7817,14 +7931,24 @@ function bindCatalogCheckTree(
               declared.kind === 'd'
                 ? { names: [declared.schema, declared.name].map((sval) => ({ String: { sval } })) }
                 : elementTypeName(type)
+            const modified =
+              field.typeMod !== -1 && rowFieldBindings?.get(args[index])?.kind !== 'scalar'
+            // The parser coerces a field to its attribute's type and modifier in one step, which
+            // checks the modifier once, against the attribute's.
             const value = bind(
-              { TypeCast: { arg: args[index], typeName: targetName } },
+              {
+                TypeCast: {
+                  arg: args[index],
+                  typeName: targetName,
+                  ...(parseFacts && field.typeMod !== -1 ? { __pgsid_modifier_step: false } : {}),
+                },
+              },
               undefined,
               false,
             )
             if (!value.value || value.type !== type) return unbound()
             let operand = value.value
-            if (field.typeMod !== -1 && rowFieldBindings?.get(args[index])?.kind !== 'scalar') {
+            if (modified) {
               if (type.startsWith('array:'))
                 operand = {
                   kind: 'array-typmod',
@@ -7834,9 +7958,11 @@ function bindCatalogCheckTree(
                   operand,
                 }
               else {
-                const modified = modifyScalar(operand, type, field.typeMod, true)
-                if (!modified) return unbound()
-                operand = modified
+                const coerced = modifyScalar(operand, type, field.typeMod, true)
+                if (!coerced) return unbound()
+                operand = parseFacts
+                  ? ({ ...coerced, parsed: lengthForm(operand, field.typeMod) } as EvalExpression)
+                  : coerced
               }
             }
             operands.push(operand)
@@ -8040,6 +8166,7 @@ function bindCatalogCheckTree(
               conversions,
               ...(operand.literal ? { literal: true as const } : {}),
               ...(stored ? { origin: 'stored' as const } : {}),
+              ...ioFacts(operand),
             },
           }
         }
@@ -8335,6 +8462,7 @@ function bindCatalogCheckTree(
           metadata.volatility !== 'i'
         )
           return unbound()
+        // The cast catalog's conversion between json and jsonb is one CoerceViaIO from the source.
         return {
           type,
           value: {
@@ -8346,6 +8474,7 @@ function bindCatalogCheckTree(
               operand: operand.value,
               output,
             },
+            ...(parseFacts ? { parsed: 'operand-io' as const } : {}),
           },
         }
       }
@@ -8515,10 +8644,13 @@ function bindCatalogCheckTree(
             if (result !== type) {
               if (!isBinaryTextRelabel(result, type) || builtinCast(result, type)?.method !== 'b')
                 return unbound()
+              // The parser's call of the cast's function has the target type itself, with no
+              // node between.
               value = {
                 kind: 'call',
                 call: { kind: 'cast', signature: null, type },
                 operands: [value],
+                ...(parseFacts ? { parsed: { form: 'none' as const } } : {}),
               }
             }
           }
@@ -8536,11 +8668,16 @@ function bindCatalogCheckTree(
           value.operands[0] === operand.value
         ) {
           const writtenType = boundType(written)
+          // A value of another type this binds to text by its output function, as the cast to
+          // text the parser builds through input and output.
+          // A domain's value is converted as its base type's, with no node between.
           const throughIo =
             writtenType !== null &&
-            written.nominalDomain === undefined &&
-            writtenType.startsWith('pg_catalog.') &&
-            (builtinCast(writtenType, type)?.method ?? 'i') === 'i'
+            (writtenType.startsWith('pg_catalog.')
+              ? (builtinCast(writtenType, type)?.method ?? 'i') === 'i'
+              : operand.value?.kind === 'array-to-text' ||
+                operand.value?.kind === 'composite-to-text' ||
+                operand.value?.kind === 'io-to-text')
           value = { ...value, parsed: { form: throughIo ? 'coerce-via-io' : 'unknown' } }
         }
         const collation = operand.collation ?? defaultCollation
@@ -8810,9 +8947,24 @@ function bindCatalogCheckTree(
         return isMultirangeType(type)
           ? {
               type,
-              value: { kind: 'text-to-multirange', type, operand: operand.value, ...provenance },
+              value: {
+                kind: 'text-to-multirange',
+                type,
+                operand: operand.value,
+                ...provenance,
+                ...ioFacts(operand),
+              },
             }
-          : { type, value: { kind: 'text-to-range', type, operand: operand.value, ...provenance } }
+          : {
+              type,
+              value: {
+                kind: 'text-to-range',
+                type,
+                operand: operand.value,
+                ...provenance,
+                ...ioFacts(operand),
+              },
+            }
       }
       if (
         type === 'pg_catalog.point' &&

@@ -449,6 +449,48 @@ const handWritten: readonly string[] = [
   'SELECT (a::oid)::regproc FROM t',
   'SELECT (a::oid)::int4 FROM t',
   'SELECT 1::regclass',
+  // Casts through text to a type whose input function is not immutable, an array and a range:
+  // the output function of a constant folds, a NULL constant makes every step NULL, and a column
+  // is kept.
+  'SELECT b::int[] FROM t',
+  "SELECT ('{1,2}'::text)::int[]",
+  'SELECT (NULL::text)::int[]',
+  "SELECT ('{1,x}'::text)::int[]",
+  'SELECT (b::varchar)::int[] FROM t',
+  'SELECT b::int4range FROM t',
+  "SELECT ('[1,2)'::text)::int4range",
+  'SELECT b::int4multirange FROM t',
+  // refcursor reads and writes text through text's own functions, which fold.
+  'SELECT b::refcursor FROM t',
+  "SELECT ('x'::text)::refcursor",
+  'SELECT b::refcursor::text FROM t',
+  // A cast to xml is a function, one from xml to text a RelabelType.
+  'SELECT b::xml FROM t',
+  "SELECT ('<a/>'::text)::xml",
+  'SELECT b::xml::text FROM t',
+  // Array casts: an element length coercion, one already applied, a conversion with a modifier,
+  // a binary-compatible element, an element domain, and an immutable cast over a constant that
+  // fails while planning.
+  'SELECT y::varchar(2)[] FROM tv',
+  'SELECT y::varchar(3)[] FROM tv',
+  "SELECT (ARRAY['abc']::varchar(2)[])[1]",
+  'SELECT d::numeric(5,2)[] FROM t',
+  "SELECT '{12.5}'::numeric[]::numeric(2,1)[]",
+  "SELECT '{a,b}'::varchar[]::text[]",
+  'SELECT ARRAY[v]::text[] FROM tm',
+  'SELECT b::text[]::dpos[] FROM t',
+  'SELECT d::text[]::dpos[] FROM t',
+  // A field of a row constructor is that field where the selection's type, modifier and
+  // collation are the field's.
+  'SELECT (ROW(a, b)).f1 FROM t',
+  'SELECT (ROW(a, b COLLATE "C")).f2 FROM t',
+  // A COLLATE on a row's field, and on an argument of a polymorphic parameter.
+  'SELECT ROW(a, b COLLATE "C") FROM t',
+  'SELECT width_bucket(b COLLATE "C", ARRAY[b]) FROM t',
+  'SELECT array_position(ARRAY[b] COLLATE "C", b) FROM t',
+  // A simple CASE over an array compares through a polymorphic equality.
+  'SELECT CASE d WHEN ARRAY[1] THEN 1 ELSE 2 END FROM t',
+  "SELECT CASE '{1}'::int[] WHEN ARRAY[1] THEN 1 ELSE a END FROM t",
 ]
 
 // Relations and domains for statements the corpus does not reach.
@@ -974,16 +1016,16 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 533,
-      claimed: 415,
+      statements: 563,
+      claimed: 436,
       valueDatabase: 0,
-      valueUnsupported: 45,
-      cantTell: 38,
+      valueUnsupported: 48,
+      cantTell: 43,
       notBindable: 41,
-      planningFailed: 24,
+      planningFailed: 25,
       laterRewritten: 11,
-      innerHoles: 38,
-      innerPending: 63,
+      innerHoles: 43,
+      innerPending: 66,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -1028,17 +1070,17 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 533,
-      claimed: 490,
+      statements: 563,
+      claimed: 518,
       valueDatabase: 1,
-      valueUnsupported: 1,
+      valueUnsupported: 2,
       cantTell: 6,
       notBindable: 41,
-      planningFailed: 22,
+      planningFailed: 23,
       laterRewritten: 11,
       planningFailedInSubquery: 2,
       innerHoles: 6,
-      innerPending: 3,
+      innerPending: 4,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -1061,8 +1103,9 @@ describe("with the evaluator's constants", () => {
       'planner-setting: SELECT fi_twice(a + a + a + a + a + a + a + a + a + a + a + a) FROM t | target 1',
       'search-path: SELECT f_add1(a) FROM t | target 1',
       'search-path: SELECT f_vol_add1(1) | target 1',
-      'unported-node: SELECT ARRAY(SELECT v)::varchar(5)[] FROM tm | target 1',
+      'typmod-or-collation: SELECT ARRAY(SELECT v)::varchar(5)[] FROM tm | target 1',
       "value-database: SELECT 'a' < 'B' | target 1",
+      "value-unsupported: SELECT ('x'::text)::refcursor | target 1",
       'value-unsupported: SELECT fi_strict(1) | target 1',
     ])
   })
@@ -1079,6 +1122,8 @@ const parseFactKeys = new Set([
   'parsedCall',
   'parameter',
   'containerTypmod',
+  'parsedInput',
+  'parsedNode',
 ])
 
 function withoutParseFacts(value: unknown): unknown {

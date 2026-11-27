@@ -325,6 +325,10 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
     for (const utf8 of [false, true])
       for (const [name, sql] of Object.entries(forms)) {
         const constraint = name + '_' + (utf8 ? 'utf8' : 'missing')
+        // The settings the evaluator runs under, which planning computes constants under too.
+        const context = utf8
+          ? ({ defaultCollation: 'C', serverEncoding: 'UTF8' } as const)
+          : ({ defaultCollation: 'C' } as const)
         const expression = portableCheckAtoms(
           lowerTableCheck(
             table,
@@ -332,13 +336,17 @@ it('preserves reached domain CHECK preparation requirements, earlier errors and 
             catalog.enums,
             catalog.domains,
             'source',
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
         )
         evaluators.push(
           emitCheckRustEvaluator(
             expression,
             { schema: 'public', kind: 'table', owner: table.name, constraint },
-            utf8 ? { defaultCollation: 'C', serverEncoding: 'UTF8' } : { defaultCollation: 'C' },
+            context,
           ),
         )
         names.push(constraint)

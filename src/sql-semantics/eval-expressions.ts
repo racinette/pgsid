@@ -61,14 +61,15 @@ export type CastForm =
   // A FuncExpr in cast form over the operand as it is.
   | { readonly form: 'function' }
   // One CoerceViaIO from the input of the operand's conversion to text, which the parser does not
-  // build.
+  // build, or over an operand of type unknown to the parser.
   | { readonly form: 'coerce-via-io' }
   // One of these, depending on a fact the binder does not have.
   | { readonly form: 'unknown' }
 
 // Whether the parser computed a text input's value itself, which it does for an untyped literal,
-// or left a CoerceViaIO to run.
-export type InputForm = 'constant' | 'coerce-via-io'
+// or left a CoerceViaIO to run; 'operand-io' where that CoerceViaIO reads the operand of the
+// bound conversion to text, which the parser does not build.
+export type InputForm = 'constant' | 'coerce-via-io' | 'operand-io'
 
 // The omitted nodes above a bound node, innermost first; and exprCollation of a CASE, COALESCE,
 // GREATEST or LEAST, NULLIF and an array constructor, which parse analysis fixed from their
@@ -121,6 +122,8 @@ type EvalNode =
       literal?: true
       origin?: 'source' | 'stored'
       anonymous?: true
+      // Among parse facts: whether the parser computed the value or left a CoerceViaIO.
+      parsed?: InputForm
     }
   | { kind: 'composite-to-text'; type: 'pg_catalog.text'; operand: EvalExpression }
   | { kind: 'composite-field'; type: ScalarType; operand: EvalExpression; index: number }
@@ -139,6 +142,9 @@ type EvalNode =
       physical?: { operands: readonly EvalExpression[]; discarded: readonly number[] }
       operands: readonly EvalExpression[]
       projectable: readonly (boolean | null)[]
+      // Among parse facts, for a whole row: the parser's node, a whole-row Var of the table the
+      // expression reads or a Const of the row type the stored expression holds.
+      parsedNode?: 'var' | 'const'
     }
   | {
       kind: 'captured-range-call'
@@ -283,6 +289,10 @@ type EvalNode =
       elementType: ArrayElementType
       operand: EvalExpression
       enum?: EnumDefinition
+      // Among parse facts: whether the parser computed the value or left a CoerceViaIO, and the
+      // input function the array type has.
+      parsed?: InputForm
+      parsedInput?: string
     }
   | {
       kind: 'array-io-coerce'
@@ -419,6 +429,7 @@ type EvalNode =
       type: 'pg_catalog.int2vector' | 'pg_catalog.oidvector'
       operand: EvalExpression
       literal?: true
+      parsed?: InputForm
     }
   | {
       kind: 'text-to-range'
@@ -430,6 +441,7 @@ type EvalNode =
       conversion?: EvalExpression
       literal?: true
       origin?: 'source' | 'stored'
+      parsed?: InputForm
     }
   | {
       kind: 'text-to-multirange'
@@ -441,6 +453,7 @@ type EvalNode =
       conversion?: EvalExpression
       literal?: true
       origin?: 'source' | 'stored'
+      parsed?: InputForm
     }
   | { kind: 'text-to-circle'; type: 'pg_catalog.circle'; operand: EvalExpression }
   | { kind: 'text-to-box'; type: 'pg_catalog.box'; operand: EvalExpression }

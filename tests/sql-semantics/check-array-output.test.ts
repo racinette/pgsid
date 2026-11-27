@@ -71,6 +71,8 @@ it('outputs source and stored array casts with the catalog element representatio
     }
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'output_values')!
+    // The settings the validators run under, which planning computes constants under too.
+    const context = { arrayNulls: true, defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const plans = forms.flatMap((form) =>
       ['source', 'stored'].map((origin) => {
         const constraint = table.constraints.find((item) => item.name === form.name)!
@@ -81,6 +83,10 @@ it('outputs source and stored array casts with the catalog element representatio
           catalog.enums,
           catalog.domains,
           origin as 'source' | 'stored',
+          [],
+          undefined,
+          undefined,
+          context,
         )!
         return {
           identity: {
@@ -93,11 +99,7 @@ it('outputs source and stored array casts with the catalog element representatio
         }
       }),
     )
-    const group = prepareCheckRustGroup(plans, {
-      arrayNulls: true,
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-    })
+    const group = prepareCheckRustGroup(plans, context)
     for (const [index, check] of group.checks.entries())
       expect(
         check.kind,

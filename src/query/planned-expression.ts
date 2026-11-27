@@ -13,6 +13,8 @@ import {
   type SimplifiedConstant,
 } from '../sql-semantics/expression-simplification.js'
 import { builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
+import { canRelabelAnonymousRecords } from '../sql-semantics/anonymous-records.js'
+import { textOutputs } from '../sql-semantics/sql-function-bodies.js'
 
 // What the server runs for a bound expression once its planner has simplified it, as a bound
 // expression; that planning fails with an error; or what the server runs cannot be told here, for
@@ -39,6 +41,8 @@ const parseFactKeys: ReadonlySet<string> = new Set([
   'parsedCall',
   'parameter',
   'containerTypmod',
+  'parsedInput',
+  'parsedNode',
 ])
 
 class Unlowerable extends Error {}
@@ -102,6 +106,23 @@ function fit(node: IrNode, family: Family): IrNode {
     : { kind: 'check', type: bool, expression: node as EvalBoolExpression }
 }
 
+// A cast the parser built as one CoerceViaIO over a value of type unknown, which the bound tree
+// holds as text and the cast leaves as it is: the output function and text's input function
+// stand for no bound node of their own.
+function unknownSourceCast(
+  own: IrNode | undefined,
+): Extract<EvalExpression, { kind: 'call' }> | null {
+  if (
+    own?.kind !== 'call' ||
+    own.call.kind !== 'cast' ||
+    own.parsed?.form !== 'coerce-via-io' ||
+    own.operands[0] === undefined ||
+    textOutputs.has(own.operands[0].kind)
+  )
+    return null
+  return own
+}
+
 // A domain's values are its base type's in a bound tree.
 function baseOf(type: string): string {
   const domain = domainElementDefinition(type)
@@ -117,7 +138,8 @@ function relabelled(node: IrNode, type: string | null): IrNode {
   const target = baseOf(type)
   if (own === target || own === type || baseOf(own) === target || own === 'pg_catalog.unknown')
     return node
-  if (builtinCast(own, target)?.method !== 'b')
+  // Rows of record type, which the bound tree tells apart by their fields, the parser does not.
+  if (builtinCast(own, target)?.method !== 'b' && !canRelabelAnonymousRecords(own, target))
     throw new Unlowerable(`a value of ${own} standing for one of ${target}`)
   return {
     kind: 'call',
@@ -177,6 +199,33 @@ const kindOf = <K extends IrNode['kind']>(
   kind: K,
 ): Extract<IrNode, { kind: K }> | null =>
   node?.kind === kind ? (node as Extract<IrNode, { kind: K }>) : null
+
+// The arguments of a bound AND or OR, through the nested ones of the same kind and the wrappers
+// that are no node of PostgreSQL's, as the pass flattens them, each with the family its place
+// takes.
+function clauseLeaves(
+  node: IrNode,
+  operation: 'and' | 'or',
+  family: Family = familyOf(node) ?? 'bool',
+): { readonly node: IrNode; readonly family: Family }[] {
+  if (node.kind === 'eval-scalar' || node.kind === 'check') {
+    const inner = node.expression
+    if (
+      (inner.kind === 'boolean-logic' || inner.kind === 'eval-boolean-logic') &&
+      inner.operation === operation
+    )
+      return clauseLeaves(inner, operation)
+    return [{ node, family }]
+  }
+  if (
+    (node.kind === 'boolean-logic' || node.kind === 'eval-boolean-logic') &&
+    node.operation === operation
+  ) {
+    const inner: Family = node.kind === 'eval-boolean-logic' ? 'bool' : 'scalar'
+    return node.operands.flatMap((operand) => clauseLeaves(operand, operation, inner))
+  }
+  return [{ node, family }]
+}
 
 // A simplified tree turned back into the bound tree evaluation reads. A part the pass left as it
 // was is the very node the binding without parse facts made, so nothing keyed on the bound tree
@@ -256,6 +305,15 @@ export class Lowering {
         ? plain
         : ({ ...plain, operands: [inner as EvalExpression] } as IrNode)
     }
+    // A length coercion of an array that already has the modifier, and a conversion to text a
+    // CoerceViaIO reads through, are no node of the parser's; the bound one is kept over what its
+    // operand becomes.
+    if ((outer.kind === 'array-typmod' || outer.kind === 'io-to-text') && outer.operand === next) {
+      const inner = this.chain(node, rest, 'scalar')
+      return inner === this.plain(next)
+        ? plain
+        : ({ ...plain, operand: inner as EvalExpression } as IrNode)
+    }
     const inner = this.chain(node, rest, family)
     // The call a CASE stands for, recorded among parse facts, is that CASE's other form.
     if ('parsedCall' in outer && outer.parsedCall === next && inner === this.plain(next))
@@ -285,12 +343,18 @@ export class Lowering {
         )
       }
       case 'not-computed':
-        if (this.closed || node.from === undefined) throw new Unlowerable('a constant not computed')
-        return relabelled(this.lower(node.from, slot, 'scalar'), type)
+        if (node.from === undefined) throw new Unlowerable('a constant not computed')
+        // Over constants alone, the execution the constant stands for.
+        return relabelled(
+          this.closed ? this.closedRoot(node.from) : this.lower(node.from, slot, 'scalar'),
+          type,
+        )
     }
   }
 
-  private build(node: Simplified, own: IrNode | undefined, family: Family): IrNode {
+  private build(node: Simplified, slot: IrNode | undefined, family: Family): IrNode {
+    // The array an IN list compares its members as stands for no bound node of its own.
+    const own = slot?.kind === 'membership' && node.type !== bool ? undefined : slot
     if (own?.kind === 'membership' && !this.fresh.has(own) && node.kind !== 'array')
       return this.membership(node, own, family)
     switch (node.kind) {
@@ -302,6 +366,8 @@ export class Lowering {
           : this.constant(node, own)
       case 'var':
       case 'param':
+        // A whole row the table's Var stands for is bound as a row of its columns.
+        if (own?.kind === 'composite-constructor' && own.wholeRow) return this.plain(own)
         if (own?.kind !== 'input') throw new Unlowerable('a column without its bound node')
         return this.plain(own)
       case 'sublink':
@@ -321,6 +387,14 @@ export class Lowering {
             ? plain
             : { ...plain, operands: [inner as EvalExpression] }
         }
+        // A bound conversion the parser builds as a RelabelType over its operand.
+        const conversion = kindOf(own, 'xml-operation') ?? kindOf(own, 'array-typmod')
+        if (
+          conversion !== null &&
+          node.origins.includes(conversion) &&
+          !standsFor(node.operand, conversion)
+        )
+          return this.withOperand(conversion, node.operand)
         // A node of the parser's the bound tree has none of: its operand stands where it stood.
         return relabelled(this.lower(node.operand, own, family), node.type)
       }
@@ -331,11 +405,18 @@ export class Lowering {
         if (cast === null) throw new Unlowerable('a domain check without its bound node')
         return this.withOperand(cast, node.operand)
       }
+      case 'convert-row': {
+        const conversion = kindOf(own, 'composite-coerce')
+        if (conversion === null)
+          throw new Unlowerable('a row type conversion without its bound node')
+        return this.withOperand(conversion, node.operand)
+      }
       case 'array-coerce': {
         const cast =
           kindOf(own, 'array-coerce') ??
           kindOf(own, 'array-io-coerce') ??
-          kindOf(own, 'array-domain-coerce')
+          kindOf(own, 'array-domain-coerce') ??
+          kindOf(own, 'array-typmod')
         if (cast === null) throw new Unlowerable('an array cast without its bound node')
         return this.withOperand(cast, node.operand)
       }
@@ -372,9 +453,12 @@ export class Lowering {
       }
       case 'row': {
         const bound = kindOf(own, 'composite-constructor')
-        if (bound === null || bound.operands.length !== node.operands.length)
+        if (bound?.physical !== undefined) return this.storedRow(bound, node.operands)
+        // The NULLs of dropped attributes stand for no bound field.
+        const fields = node.columns?.map((position) => node.operands[position]!) ?? node.operands
+        if (bound === null || bound.operands.length !== fields.length)
           throw new Unlowerable('a row constructor without its bound node')
-        return this.withOperands(bound, node.operands)
+        return this.withOperands(bound, fields)
       }
       case 'null-test':
         return this.nullTest(node, own)
@@ -468,6 +552,30 @@ export class Lowering {
     }
   }
 
+  // A stored row constructor whose fields, a dropped column's included, the pass simplified: each
+  // field of a column stands where the same physical field stood.
+  private storedRow(
+    bound: Extract<IrNode, { kind: 'composite-constructor' }>,
+    fields: readonly Simplified[],
+  ): IrNode {
+    const physical = bound.physical!
+    if (physical.operands.length !== fields.length)
+      throw new Unlowerable('a stored row constructor without its bound node')
+    const plain = this.plain(bound)
+    const lowered = fields.map(
+      (field, at) => this.lower(field, physical.operands[at], 'scalar') as EvalExpression,
+    )
+    if (lowered.every((item, at) => item === plain.physical!.operands[at])) return plain
+    return {
+      ...plain,
+      operands: bound.operands.map((operand, at) => {
+        const position = physical.operands.indexOf(operand)
+        return position < 0 ? plain.operands[at]! : lowered[position]!
+      }),
+      physical: { ...plain.physical!, operands: lowered },
+    }
+  }
+
   private withOperand<T extends IrNode & { readonly operand: EvalExpression }>(
     bound: T,
     operand: Simplified,
@@ -531,6 +639,31 @@ export class Lowering {
       bound.operands.length === node.operands.length
     )
       return this.withOperands(bound, node.operands)
+    // A bound node of its own kind that the parser builds as this call: its arguments stand where
+    // the bound node's operands stood.
+    const xml = kindOf(own, 'xml-operation')
+    if (xml !== null && node.origins.includes(xml) && node.operands.length === 1)
+      return this.withOperand(xml, node.operands[0]!)
+    const range = kindOf(own, 'captured-range-call')
+    if (range !== null && node.origins.includes(range)) {
+      if (range.expanded) {
+        if (node.operands.length !== 1)
+          throw new Unlowerable('a variadic range call without its ranges')
+        const array = node.operands[0]!
+        const members =
+          array.kind === 'array'
+            ? array.operands
+            : array.kind === 'constant' && array.from?.kind === 'array'
+              ? array.from.operands
+              : null
+        if (members === null || members.length !== range.operands.length)
+          throw new Unlowerable('a variadic range call without its ranges')
+        return this.withOperands(range, members)
+      }
+      if (range.operands.length !== node.operands.length)
+        throw new Unlowerable('a range call without its arguments')
+      return this.withOperands(range, node.operands)
+    }
     // A call the pass made: each argument stands where its own bound node stood.
     return {
       kind: 'call',
@@ -545,6 +678,15 @@ export class Lowering {
   // The output is computed as the bound cast to text computes it; the input as the bound cast
   // computes it from that text, a cast to text taking the text itself.
   private coercion(node: CallNode, own: IrNode | undefined): IrNode | null {
+    const unknownSource = unknownSourceCast(own)
+    if (
+      unknownSource !== null &&
+      node.call.kind === 'function' &&
+      (node.type === 'pg_catalog.cstring' || node.operands[0]?.type === 'pg_catalog.cstring')
+    )
+      return node.type === 'pg_catalog.cstring'
+        ? this.lower(node.operands[0]!, unknownSource.operands[0], 'scalar')
+        : this.text(node.operands[0]!)
     if (
       own === undefined ||
       !(own.kind.endsWith('-to-text') || own.kind.startsWith('text-to-')) ||
@@ -568,14 +710,20 @@ export class Lowering {
               call: { kind: 'cast', signature: null, type: 'pg_catalog.text' },
               operands: [value],
             }
-      return cast.kind === 'io-to-text'
-        ? { ...cast, operand: value }
-        : {
-            kind: 'io-to-text',
-            type: 'pg_catalog.text',
-            operand: value,
-            output: node.call.signature,
-          }
+      // The operand may stand for the bound conversion to text as well, which then is the text.
+      if (textOutputs.has(value.kind)) return value
+      // The bound conversion to text that calls this output function, its own or the one its
+      // input conversion reads, is computed as it is over the lowered operand.
+      if (textOutputs.has(cast.kind)) return { ...cast, operand: value } as IrNode
+      const read = (cast as { readonly operand: EvalExpression }).operand
+      if (textOutputs.has(read.kind) && 'operand' in read)
+        return { ...this.plain(read), operand: value } as IrNode
+      return {
+        kind: 'io-to-text',
+        type: 'pg_catalog.text',
+        operand: value,
+        output: node.call.signature,
+      }
     }
     // A conversion to text is the text its input function reads.
     const text = this.text(node.operands[0]!)
@@ -587,7 +735,7 @@ export class Lowering {
   private text(output: Simplified): EvalExpression {
     if (output.kind !== 'constant') throw new Unlowerable('an output function not executed')
     if (output.value.kind === 'computed') return output.value.value.expression as EvalExpression
-    if (output.value.kind === 'not-computed' && !this.closed && output.from?.kind === 'call')
+    if (output.value.kind === 'not-computed' && output.from?.kind === 'call')
       return this.call(output.from, output.from.origins[0]) as EvalExpression
     throw new Unlowerable('an output function not computed')
   }
@@ -596,6 +744,11 @@ export class Lowering {
     node: Extract<Simplified, { kind: 'coerce-io' }>,
     own: IrNode | undefined,
   ): IrNode {
+    const unknownSource = unknownSourceCast(own)
+    if (unknownSource !== null)
+      return node.operand.type === 'pg_catalog.cstring'
+        ? this.text(node.operand)
+        : this.withOperands(unknownSource, [node.operand])
     if (own === undefined || !('operand' in own))
       throw new Unlowerable('a cast through text without its bound node')
     const bound = own as IrNode & { readonly operand: EvalExpression }
@@ -645,20 +798,78 @@ export class Lowering {
         ? plain
         : { ...plain, operands: operands as unknown as typeof plain.operands }
     }
+    // An AND or OR the pass flattened from nested ones of the bound tree: each argument stands
+    // where its bound argument stood, inside the nesting the bound tree has.
+    if (logic !== null && logic.operation === node.operation && node.operation !== 'not') {
+      const leaves = clauseLeaves(logic, node.operation)
+      if (
+        leaves.length === node.operands.length &&
+        node.operands.every((operand, at) => standsFor(operand, leaves[at]!.node))
+      ) {
+        const lowered = new Map(
+          leaves.map((leaf, at) => [
+            leaf.node,
+            this.lower(node.operands[at]!, leaf.node, leaf.family),
+          ]),
+        )
+        return this.nested(logic, node.operation, lowered)
+      }
+    }
     const inner: Family = own === undefined ? family : (familyOf(own) ?? family)
     const operands = node.operands.map((item) => this.lower(item, undefined, inner))
-    return inner === 'bool'
-      ? {
-          kind: 'eval-boolean-logic',
-          operation: node.operation,
-          operands: operands as EvalBoolExpression[],
-        }
-      : {
-          kind: 'boolean-logic',
-          type: bool,
-          operation: node.operation,
-          operands: operands as EvalExpression[],
-        }
+    if (node.operation === 'not')
+      return inner === 'bool'
+        ? {
+            kind: 'eval-boolean-logic',
+            operation: 'not',
+            operands: operands as EvalBoolExpression[],
+          }
+        : {
+            kind: 'boolean-logic',
+            type: bool,
+            operation: 'not',
+            operands: operands as EvalExpression[],
+          }
+    // The bound tree joins its arguments two at a time.
+    return operands.slice(1).reduce(
+      (left, right): IrNode =>
+        inner === 'bool'
+          ? {
+              kind: 'eval-boolean-logic',
+              operation: node.operation,
+              operands: [left as EvalBoolExpression, right as EvalBoolExpression],
+            }
+          : {
+              kind: 'boolean-logic',
+              type: bool,
+              operation: node.operation,
+              operands: [left as EvalExpression, right as EvalExpression],
+            },
+      operands[0]!,
+    )
+  }
+
+  // A bound AND or OR chain with its arguments replaced by their images, the very chain where none
+  // changed.
+  private nested(
+    node: IrNode,
+    operation: 'and' | 'or',
+    lowered: ReadonlyMap<IrNode, IrNode>,
+  ): IrNode {
+    const leaf = lowered.get(node)
+    if (leaf !== undefined) return leaf
+    const plain = this.plain(node)
+    if (node.kind === 'eval-scalar' || node.kind === 'check') {
+      const inner = this.nested(node.expression, operation, lowered)
+      return inner === this.plain(node.expression)
+        ? plain
+        : ({ ...plain, expression: inner } as IrNode)
+    }
+    const logic = node as Extract<IrNode, { kind: 'boolean-logic' | 'eval-boolean-logic' }>
+    const operands = logic.operands.map((operand) => this.nested(operand, operation, lowered))
+    return operands.every((item, at) => item === this.plain(logic.operands[at]!))
+      ? plain
+      : ({ ...plain, operands } as IrNode)
   }
 
   private conditional(
@@ -1016,8 +1227,11 @@ export function plannedExpression(
         detail: 'a computation that fails while planning, after a part not told',
       }
   for (const node of simplifiedNodes(simplification.tree))
-    if (node.kind === 'unknown')
-      return { kind: 'undecided', reason: node.cause, detail: `${node.reason}: ${node.detail}` }
+    if (node.kind === 'unknown') {
+      // The first node not told for a reason of its own is why.
+      const first = simplification.untold[0] ?? node
+      return { kind: 'undecided', reason: node.cause, detail: `${first.reason}: ${first.detail}` }
+    }
   let counterparts: Map<object, object>
   try {
     counterparts = plainCounterparts(bound.withFacts, bound.plain)
@@ -1034,8 +1248,21 @@ export function plannedExpression(
     ) as EvalBoolExpression
     // The constants not computed here are computed by the server while it plans, in this order,
     // whether or not what it keeps of the expression reads them.
+    // One the engine computed as part of a later execution failed there if it fails at all.
+    const subsumed = new Set<Simplified>()
+    const absorb = (node: Simplified): void => {
+      for (const item of simplifiedNodes(node))
+        if (item.kind === 'constant' && item.from !== undefined && !subsumed.has(item.from)) {
+          subsumed.add(item.from)
+          absorb(item.from)
+        }
+    }
+    for (const evaluation of simplification.evaluations)
+      if (evaluation.answer.kind !== 'not-computed') absorb(evaluation.node)
     const planTime = simplification.evaluations
-      .filter((evaluation) => evaluation.answer.kind === 'not-computed')
+      .filter(
+        (evaluation) => evaluation.answer.kind === 'not-computed' && !subsumed.has(evaluation.node),
+      )
       .map((evaluation) => lowering.closedRoot(evaluation.node))
     const first = computedFirst(planTime, expression)
     if (first === null) return { kind: 'undecided', reason: 'unsupported', detail: 'a typed NULL' }

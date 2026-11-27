@@ -294,6 +294,8 @@ it('matches instant range and duration-overlap functions and syntax with ordered
               catalog.rangeTypes,
               catalog.compositeTypeGraph,
               origin === 'source' ? `CHECK(${check(form.sql)})` : undefined,
+              // The settings the validators run under, which planning computes constants under.
+              { timeZone },
             )!.expression
             expect(hasUncertain(expression), name).toBe(false)
             return {
@@ -426,8 +428,14 @@ it('matches instant range and duration-overlap functions and syntax with ordered
                       span = end === 0 ? input.s1 : input.s2
                     return start !== null && span !== null && !infinity(start) && calendar(span)
                   }),
+                  // The server expands the function into its body and computes the endpoints in
+                  // order, so an endpoint the missing time zone leaves unknown hides a later
+                  // endpoint's error.
                   knownError = dependencies.some(
-                    (end, i) => !unknown[i] && endpointErrors[end] !== undefined,
+                    (end, i) =>
+                      !unknown[i] &&
+                      endpointErrors[end] !== undefined &&
+                      !unknown.slice(0, i).some(Boolean),
                   )
                 defer = !knownError && unknown.some(Boolean)
               }

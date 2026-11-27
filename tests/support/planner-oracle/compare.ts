@@ -84,9 +84,11 @@ type ShapeNode =
     }
   | { readonly k: 'boolean-test'; readonly test: number; readonly arg: Shape }
   | {
-      readonly k: 'relabel' | 'coerce-io' | 'coerce-domain'
+      readonly k: 'relabel' | 'coerce-io' | 'coerce-domain' | 'convert-row'
       readonly type: string | null
       readonly arg: Shape
+      // A RelabelType the simplifier says PostgreSQL may not have built.
+      readonly unsure?: true
     }
   | { readonly k: 'array-coerce'; readonly arg: Shape; readonly element: Shape }
   | { readonly k: 'row-compare'; readonly left: readonly Shape[]; readonly right: readonly Shape[] }
@@ -204,8 +206,15 @@ function shapeNode(node: Simplified, collations: CollationOids): ShapeNode {
         arg: shape(node.operand),
       }
     case 'relabel':
+      return {
+        k: node.kind,
+        type: node.type,
+        arg: shape(node.operand),
+        ...(node.unsure ? { unsure: true as const } : {}),
+      }
     case 'coerce-io':
     case 'coerce-domain':
+    case 'convert-row':
       return { k: node.kind, type: node.type, arg: shape(node.operand) }
     case 'array-coerce':
       return {
@@ -1030,6 +1039,8 @@ function pgShapeNode(
       return { k: 'coerce-io', type: type('resulttype'), arg: child('arg') }
     case 'COERCETODOMAIN':
       return { k: 'coerce-domain', type: type('resulttype'), arg: child('arg') }
+    case 'CONVERTROWTYPEEXPR':
+      return { k: 'convert-row', type: type('resulttype'), arg: child('arg') }
     case 'ARRAYCOERCEEXPR':
       return { k: 'array-coerce', arg: child('arg'), element: child('elemexpr') }
     case 'ROWCOMPAREEXPR':
@@ -1136,6 +1147,11 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
     ours.forEach((item, index) => walk(`${path}.${index}`, item, theirs[index]!))
   }
   const walk = (path: string, ours: Shape, theirs: Shape): void => {
+    if (ours.k === 'relabel' && ours.unsure && theirs.k !== 'relabel') {
+      facts(path, ours, theirs)
+      walk(path, ours.arg, theirs)
+      return
+    }
     if (ours.k === 'hole') {
       holes.push(ours.reason)
       return
@@ -1257,7 +1273,8 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
       }
       case 'relabel':
       case 'coerce-io':
-      case 'coerce-domain': {
+      case 'coerce-domain':
+      case 'convert-row': {
         const other = theirs as typeof ours
         types(path, ours.type, other.type)
         walk(`${path}.arg`, ours.arg, other.arg)

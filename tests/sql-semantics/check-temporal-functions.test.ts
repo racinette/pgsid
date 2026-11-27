@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
+import { builtinCallables, builtinSqlFunction } from '../../src/postgres/builtins/inventory.js'
+import { parseSync } from 'libpg-query'
 import {
   callableIdentity,
   type FunctionMetadata,
@@ -35,6 +36,21 @@ const callables = builtinCallables().filter(
   (callable): callable is FunctionMetadata =>
     callable.kind === 'function' && sourceNames.has(callable.rustName),
 )
+// The parameter a builtin SQL function's body reads first, which the server, expanding the body in
+// place of the call, computes first; null for a function without a SQL body.
+const firstRead = (fn: FunctionMetadata): number | null => {
+  const body = builtinSqlFunction(callableIdentity(fn))
+  if (body === null) return null
+  const read: number[] = []
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    const reference = (node as { ParamRef?: { number?: number } }).ParamRef
+    if (reference?.number !== undefined) read.push(reference.number)
+    for (const item of Object.values(node)) walk(item)
+  }
+  walk(parseSync(body.definition))
+  return read[0] ?? null
+}
 const shortType = (type: string) => type.slice('pg_catalog.'.length).replaceAll('"', '')
 const argument = (index: number, type: string) => `arg${index}_${shortType(type)}`
 const recorded = (type: string) => `recorded_${shortType(type)}`
@@ -270,7 +286,9 @@ describe('Rust CHECK temporal functions', () => {
           row[args[0]!] = { kind: 'Unknown' }
           for (const name of caseNames) record(name, row, { kind: 'Error', value: errorOne.value })
           row[args[0]!] = errorTwo
-          for (const name of caseNames) record(name, row, { kind: 'Error', value: errorTwo.value })
+          // Both arguments fail: the one computed first is reported.
+          const first = firstRead(fn) === 2 ? errorOne : errorTwo
+          for (const name of caseNames) record(name, row, { kind: 'Error', value: first.value })
           row[args[0]!] = defaults()[args[0]!]!
         }
         row[name] = known

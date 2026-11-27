@@ -230,6 +230,11 @@ it('retains reached output requirements while quoting NULL and skipping errors w
       for (const origin of ['source', 'stored']) {
         const add = (row: Row, expected: Outcome) =>
           fixtures.push({ name: form.name + '_' + origin, row, expected })
+        // The server computes a literal in the source as it parses it, for every row; money input
+        // reads lc_monetary, which no setting here declares, so whether it fails is not known.
+        const parsedUnknown = origin === 'source' && form.type === 'money'
+        const reached = (expected: Outcome): Outcome =>
+          parsedUnknown ? { kind: 'Unknown' } : expected
         const base: Row = {
           use_value: known(false),
           expected: known('NULL'),
@@ -237,7 +242,7 @@ it('retains reached output requirements while quoting NULL and skipping errors w
           denominator: known(1),
         }
         if (form.context) {
-          add(base, { kind: 'True' })
+          add(base, reached({ kind: 'True' }))
           add({ ...base, use_value: known(true), expected: known('anything') }, { kind: 'Unknown' })
           add({ ...base, use_value: { kind: 'Unknown' } }, { kind: 'Unknown' })
         } else {
@@ -255,7 +260,7 @@ it('retains reached output requirements while quoting NULL and skipping errors w
             expected: { kind: 'Unknown' },
             bypass: known(true),
           },
-          { kind: 'True' },
+          reached({ kind: 'True' }),
         )
       }
     await runCheckParity(root, 'nullable_quote_context', group, names, fixtures)

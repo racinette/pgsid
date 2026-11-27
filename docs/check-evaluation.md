@@ -30,6 +30,9 @@ in a part the server's planner computes: it computes the parts it can compute
 before it reads any row, unless a constant it computed decides that they are
 never reached, so a failure there is the constraint's result for every row. A
 part it leaves, such as a domain cast of a constant, is computed when reached.
+A constant the parser makes of a literal, such as a string cast to a number, is
+computed before anything is planned, so its failure is the constraint's result
+for every row even in an arm that is never selected.
 
 ## Generated evaluators
 

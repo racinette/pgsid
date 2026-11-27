@@ -88,7 +88,17 @@ it('matches JSON input grammar, lossless I/O casts, eager literals and lazy runt
     ).toBe(false)
     const group = prepareCheckRustGroup(
       constraints.map((c) => ({
-        expression: portableCheckAtoms(lowerTableCheck(table, c, [], catalog.domains)!.expression),
+        // An invalid literal is in the source a CHECK is created from, which the server rejects
+        // as it parses it, and so in no stored definition.
+        expression: portableCheckAtoms(
+          lowerTableCheck(
+            table,
+            c,
+            [],
+            catalog.domains,
+            Object.hasOwn(invalidLiterals, c.name) ? 'source' : 'stored',
+          )!.expression,
+        ),
         identity: {
           schema: 'public',
           kind: 'table' as const,

@@ -461,17 +461,19 @@ export function planBound(
   }[],
   domains: readonly DomainInfo[],
   context: RootContext = 'target',
+  // Whether the expressions are parsed from their text, not read as stored trees.
+  parsed = true,
 ): { planned: PlannedExpression; simplification: Simplification | null }[] {
   const facts = catalogSimplificationFacts(new Map(), { domains })
   const roots = items.map((item) => item.withFacts)
   let simplifications: (Simplification | null)[]
   try {
-    simplifications = engine.simplifyAll(roots, facts, context)
+    simplifications = engine.simplifyAll(roots, facts, context, parsed)
   } catch {
     // One expression the simplification cannot take leaves the others to be simplified alone.
     simplifications = roots.map((root) => {
       try {
-        return simplifyExpression(root, facts, engine.engine, context)
+        return simplifyExpression(root, facts, engine.engine, context, parsed)
       } catch {
         return null
       }
