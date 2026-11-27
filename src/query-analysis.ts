@@ -248,7 +248,7 @@ const analyzeQuery = async (
   if (query.definition.command === 'value' && description) {
     const names = options.catalog as QueryAnalysisCatalog & SubtreeEvaluationCatalog
     expressionBindings = {
-      text: await bindExpressionFunction(query.definition.stmt, parameterTypes, names),
+      text: await bindExpressionFunction(query.definition.stmt, parameterTypes, description, names),
       binary: await bindBinaryExpressionFunction(query.definition.stmt, description, names),
     }
   }

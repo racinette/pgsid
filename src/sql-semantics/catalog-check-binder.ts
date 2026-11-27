@@ -172,7 +172,11 @@ export type CheckColumn = Pick<ColumnInfo, 'name' | 'typeName' | 'collationIsC' 
       ColumnInfo,
       'typeOid' | 'typeMod' | 'collationDeterministic' | 'collationIsDefault' | 'collationOid'
     >
-  >
+  > & {
+    // A parameter of the statement, whose type the server resolved and which it binds before it
+    // plans or runs anything.
+    readonly parameter?: true
+  }
 
 export type RowFieldBinding =
   | { kind: 'field'; name: string }
@@ -946,20 +950,23 @@ const withOmitted = (bound: Bound, node: OmittedNode): Bound =>
 
 // A column's type modifier and collation, recorded on its input where the catalog gives the
 // modifier. A column of a domain type also records the domain: its Var has the domain's type, and
-// the input has the base type.
+// the input has the base type. A parameter records that it is one, since the parser's node for it
+// is a Param.
 const columnFacts = (
   column: CheckColumn,
   type: ScalarType,
   domain: DomainInfo | undefined,
   collation: BoundCollation | undefined,
-): { facts?: ModifierFacts; nominalType?: string } => {
+): { facts?: ModifierFacts; nominalType?: string; parameter?: true } => {
   if (!parseFacts) return {}
-  const nominal =
-    domain && !type.startsWith('domain:')
+  const nominal = {
+    ...(domain && !type.startsWith('domain:')
       ? {
           nominalType: domainElementType(domain, type as Exclude<ScalarType, `domain:${string}`>),
         }
-      : {}
+      : {}),
+    ...(column.parameter ? { parameter: true as const } : {}),
+  }
   if (column.typeMod === undefined) return nominal
   const fact = collationFact(type, collation)
   return fact ? { facts: { typmod: column.typeMod ?? -1, collation: fact }, ...nominal } : nominal
@@ -993,7 +1000,10 @@ const nodeTypmod = (value: EvalExpression): number | null => {
   switch (value.kind) {
     case 'input':
       return value.facts?.typmod ?? null
+    // A literal the parser converts is a Const with no modifier, but for an interval.
     case 'certain':
+    case 'array-text-literal':
+    case 'composite-null':
       return -1
     case 'interval-literal':
       return value.modifier
@@ -1036,11 +1046,11 @@ const nodeTypmod = (value: EvalExpression): number | null => {
       return sharedTypmod(value.type, value.operands)
     case 'array-constructor':
       return sharedTypmod(value.multidimensional ? value.type : value.elementType, value.operands)
-    // A NULLIF has its first argument's; a subscript its container's.
+    // A NULLIF has its first argument's; a subscript the one the parser stores, its container's.
     case 'nullif':
       return parsedTypmod(value.operands[0])
     case 'array-subscript':
-      return parsedTypmod(value.operand)
+      return value.containerTypmod ?? null
     // A scalar or ARRAY subquery has its output's.
     case 'sublink':
       return value.sublink === 'expr' || value.sublink === 'array'
@@ -1048,7 +1058,8 @@ const nodeTypmod = (value: EvalExpression): number | null => {
           ? parsedTypmod(value.rows.targets[0]!)
           : null
         : -1
-    // Nodes whose modifier is always none.
+    // Nodes whose modifier is always none; a CoerceToDomain's is none for every domain.
+    case 'domain-cast':
     case 'boolean-logic':
     case 'null-test':
     case 'input-null-test':
@@ -6486,6 +6497,23 @@ function bindCatalogCheckTree(
         }
       }
       const elementType = arrayLikeElementType(operand.type)!
+      // transformContainerSubscripts stores the container's modifier, a domain's being the one
+      // getBaseTypeAndTypmod reads: that of the innermost domain over the base type.
+      let containerTypmod: number | null = null
+      if (parseFacts) {
+        let container = operand.nominalDomain
+          ? domains.find(
+              (item) => JSON.stringify([item.schema, item.name]) === operand.nominalDomain,
+            )
+          : undefined
+        if (operand.nominalDomain === undefined) containerTypmod = parsedTypmod(operand.value)
+        const seen = new Set<number>()
+        while (container && !seen.has(container.oid)) {
+          seen.add(container.oid)
+          containerTypmod = container.baseTypeMod ?? null
+          container = domains.find((item) => item.oid === container!.baseTypeOid)
+        }
+      }
       const definition = arrayElementBaseType(elementType).startsWith('enum:')
         ? enums.find((item) => enumType(item) === arrayElementBaseType(elementType))
         : undefined
@@ -6515,6 +6543,11 @@ function bindCatalogCheckTree(
           slice,
           upper,
           lower,
+          ...(containerTypmod !== null ? { containerTypmod } : {}),
+          // The parser gives a subscript its container's collation, the subscripts having none.
+          ...(parseFacts && collationFact(type, operand.collation)
+            ? { parsedCollation: collationFact(type, operand.collation)! }
+            : {}),
         },
       }
     }
@@ -7554,6 +7587,13 @@ function bindCatalogCheckTree(
                             arrayBounds: [{ Integer: { ival: -1 } }],
                           }
                         : elementTypeName(scalarType as ArrayElementType),
+                      // coerce_to_domain applies the base type's modifier in one step, which a
+                      // modifier the domain gives its base type takes.
+                      ...(parseFacts &&
+                      memberModifiers.length > 0 &&
+                      !scalarType.startsWith('array:')
+                        ? { __pgsid_modifier_step: false }
+                        : {}),
                     },
                   },
                   undefined,
@@ -7583,7 +7623,10 @@ function bindCatalogCheckTree(
             }
             const modified = modifyScalar(value, scalarType, modifier, !(castInput ?? false))
             if (!modified) return unbound()
-            value = modified
+            // coerce_to_domain applies the base type's modifier as coerce_type_typmod does.
+            value = parseFacts
+              ? ({ ...modified, parsed: lengthForm(value, modifier) } as EvalExpression)
+              : modified
           }
           const checks: { name: string; expression: EvalBoolExpression }[] = []
           for (const item of [...chain].reverse())
@@ -7685,6 +7728,14 @@ function bindCatalogCheckTree(
                       target,
                       scalarType as Exclude<ScalarType, `domain:${string}`>,
                     ),
+                    ...(target.collationIsDefault === true
+                      ? { collation: null }
+                      : target.collationIsDefault === false && target.collationIsC === true
+                        ? { collation: { form: 'named', names: ['pg_catalog', 'C'] } as const }
+                        : target.collationIsDefault === false &&
+                            typeof target.collationOid === 'number'
+                          ? { collation: { form: 'oid', oid: target.collationOid } as const }
+                          : {}),
                   },
                 ).value!
               : value

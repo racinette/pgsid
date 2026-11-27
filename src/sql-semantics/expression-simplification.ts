@@ -111,7 +111,9 @@ type SimplifiedNode =
       readonly name: string
       readonly origins: Origins
     }
-  // A value the subquery of an ANY or ALL sublink supplies to its comparison.
+  // A Param: a parameter of the statement, which a generic plan keeps as it is since it holds no
+  // value to put in its place, or a value the subquery of an ANY or ALL sublink supplies to its
+  // comparison.
   | {
       readonly kind: 'param'
       readonly type: string | null
@@ -549,7 +551,7 @@ function parsedCollation(node: IrNode): CollationFact | null {
       case 'relabel':
         return above.collation
       case 'domain':
-        return fixedCollation(above.domain)
+        return above.collation ?? fixedCollation(above.domain)
       case 'unknown':
         return null
     }
@@ -1345,8 +1347,17 @@ class Simplifier {
         // The bound node has the type the RelabelType keeps, a domain value's base type.
         return this.applyRelabel(operand, irType(node), above.typmod, above.collation, [node])
       case 'domain':
-        // A CoerceToDomain has modifier -1, and the collation parse analysis gives it.
-        return this.applyRelabel(operand, above.domain, -1, fixedCollation(above.domain), [node])
+        // A CoerceToDomain has modifier -1, and the collation parse analysis gives it: the one
+        // the domain declares, or its input's.
+        return this.applyRelabel(
+          operand,
+          above.domain,
+          -1,
+          above.collation === null
+            ? bubbledCollation(domainElementDefinition(above.domain)?.base ?? null, [operand])
+            : (above.collation ?? fixedCollation(above.domain)),
+          [node],
+        )
       case 'unknown':
         return this.unknown(
           operand.type,
@@ -1626,9 +1637,9 @@ class Simplifier {
     }
   }
 
-  // A column's Var. A column of a domain type has the domain's type: read as it is, or as its
-  // base type through the RelabelType the parser adds, which has no modifier and the column's
-  // collation; anywhere else its node is not told.
+  // A column's Var, or a statement parameter's Param. Either of a domain type has the domain's
+  // type: read as it is, or as its base type through the RelabelType the parser adds, which has no
+  // modifier and the input's collation; anywhere else its node is not told.
   private input(node: Extract<EvalExpression, { kind: 'input' }>): Simplified {
     // A parameter of an expanded body is its argument, which the pass already simplified and
     // which a second pass leaves as it is. The body's nodes above it took their collations from
@@ -1649,7 +1660,13 @@ class Simplifier {
       }
     const type = node.nominalType ?? node.type
     const facts: NodeFacts = node.facts ?? { typmod: null, collation: fixedCollation(type) }
-    const variable: Simplified = { kind: 'var', type, name: node.name, origins: [node], facts }
+    const variable: Simplified = {
+      kind: node.parameter ? 'param' : 'var',
+      type,
+      name: node.name,
+      origins: [node],
+      facts,
+    }
     if (node.nominalType === undefined || this.domainAsIs.has(node)) return variable
     const base = this.domainAsBase.get(node)
     if (base === undefined)
@@ -3179,8 +3196,11 @@ class Simplifier {
         upper,
         lower,
         origins: [node],
-        // A subscript has the container's modifier.
-        facts: { typmod: value!.facts.typmod, collation: fixedCollation(node.type) },
+        // A subscript keeps the modifier and collation the parser stored, its container's then.
+        facts: {
+          typmod: node.containerTypmod ?? null,
+          collation: node.parsedCollation ?? fixedCollation(node.type),
+        },
       }),
       node.type,
       [node],

@@ -502,15 +502,19 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
   const bound = (node: Node, names: NameResolution): Candidate | undefined => {
     if (!namesReachBuiltins(node, names, typeOf)) return undefined
     let value: ReturnType<typeof bindCatalogValue>
-    let withFacts: ReturnType<typeof bindCatalogValue>
     try {
       value = bind(node, names)
-      withFacts = bindWithFacts(node, names)
     } catch {
       return undefined
     }
     if (value.expression.kind === 'uncertain' || value.type === null) return undefined
     if (!callsAreImmutable(value.expression)) return undefined
+    let withFacts: ReturnType<typeof bindCatalogValue>
+    try {
+      withFacts = bindWithFacts(node, names)
+    } catch {
+      return undefined
+    }
     return { node, expression: value.expression, withFacts: withFacts.expression, type: value.type }
   }
   // A bound expression's answer is a fact of the expression alone, so one learned for any
@@ -552,8 +556,25 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     const run: { index: number; expression: EvalBoolExpression; type: string }[] = []
     plans.forEach(({ planned, simplification }, index) => {
       if (planned.kind !== 'run') return
+      // A constant the server computes while planning is evaluated before the value is read;
+      // where the subtree is the only such constant, that evaluation is the evaluator's answer
+      // for it, which the engine has.
+      const tree = simplification?.outcome === 'simplified' ? simplification.tree : null
+      const pending = (simplification?.evaluations ?? []).filter(
+        (evaluation) => evaluation.answer.kind === 'not-computed',
+      )
       const computed =
-        simplification?.outcome === 'simplified' ? computedRoot(simplification.tree) : undefined
+        tree === null
+          ? undefined
+          : pending.length === 0
+            ? computedRoot(tree)
+            : pending.length === 1 &&
+                tree.kind === 'constant' &&
+                tree.value.kind === 'not-computed' &&
+                tree.from !== undefined &&
+                pending[0]!.node === tree.from
+              ? engine.result(tree.from)
+              : undefined
       if (computed !== undefined) {
         results[index] = answer(computed, candidates[index]!.type)
         return

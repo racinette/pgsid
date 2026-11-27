@@ -37,6 +37,8 @@ const parseFactKeys: ReadonlySet<string> = new Set([
   'parsedCollation',
   'parsedOperand',
   'parsedCall',
+  'parameter',
+  'containerTypmod',
 ])
 
 class Unlowerable extends Error {}
@@ -987,8 +989,10 @@ function raising(failing: IrNode, type: string | null): EvalBoolExpression | nul
 // A constant the engine does not compute stays in the result as the closed expression the server
 // computes for it while planning, computed with the settings the evaluation declares, or not
 // known without them. It equals the server's constant wherever it is computed, and a failure in
-// it is the server's failure while planning. A constant that decides which parts the server
-// computes leaves the node it decides not told.
+// it is the server's failure while planning. So each is computed before the rest is evaluated, in
+// the order the server computes them, even where the rest never reads it, as when a closed part
+// the server does not fold decides the branch it stands in. A constant that decides which parts
+// the server computes leaves the node it decides not told.
 export function plannedExpression(
   simplification: Simplification,
   bound: { readonly withFacts: EvalBoolExpression; readonly plain: EvalBoolExpression },
@@ -1022,16 +1026,60 @@ export function plannedExpression(
     return { kind: 'undecided', reason: 'unsupported', detail: error.message }
   }
   try {
-    const expression = new Lowering(counterparts).lower(
+    const lowering = new Lowering(counterparts)
+    const expression = lowering.lower(
       simplification.tree,
       bound.withFacts,
       'bool',
     ) as EvalBoolExpression
-    return { kind: 'run', expression }
+    // The constants not computed here are computed by the server while it plans, in this order,
+    // whether or not what it keeps of the expression reads them.
+    const planTime = simplification.evaluations
+      .filter((evaluation) => evaluation.answer.kind === 'not-computed')
+      .map((evaluation) => lowering.closedRoot(evaluation.node))
+    const first = computedFirst(planTime, expression)
+    if (first === null) return { kind: 'undecided', reason: 'unsupported', detail: 'a typed NULL' }
+    return { kind: 'run', expression: first }
   } catch (error) {
     if (!(error instanceof Unlowerable)) throw error
     return { kind: 'undecided', reason: 'unsupported', detail: error.message }
   }
+}
+
+// The expression evaluated after each of the given ones, in order, for its failure alone: a
+// failure in one is the result, and a value the evaluator does not tell leaves the result untold.
+// Null where the expression's type has no typed NULL to stand in the branches never taken.
+export function computedFirst(
+  first: readonly IrNode[],
+  expression: EvalBoolExpression,
+): EvalBoolExpression | null {
+  if (first.length === 0) return expression
+  const value = fit(expression, 'scalar') as EvalExpression
+  const type = irType(value)
+  const none = type === null ? null : typedNull(baseOf(type))
+  if (none === null) return null
+  const guarded: EvalExpression = {
+    kind: 'case',
+    type: baseOf(type!) as Extract<EvalExpression, { kind: 'case' }>['type'],
+    // Whether a value is NULL is never NULL.
+    branches: first.map((part) => ({
+      when: {
+        kind: 'null-test',
+        type: bool,
+        negated: false,
+        operand: {
+          kind: 'null-test',
+          type: bool,
+          negated: false,
+          datum: true,
+          operand: part as EvalExpression,
+        },
+      },
+      then: none,
+    })),
+    otherwise: value,
+  }
+  return fit(guarded, familyOf(expression) ?? 'bool') as EvalBoolExpression
 }
 
 // The bound expression a generated function evaluates for a planned one of the given type: what

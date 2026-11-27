@@ -56,17 +56,23 @@ export class OracleRefusal extends Error {}
 // is printed first, since it is rewritten before anything runs. Its plan is the one printed whose
 // top node has its target list's names and whose command is its own; where another printed plan
 // has those too, which plan is the statement's is not told, and the statement is refused.
+// With `generic`, the statement's parameters are bound to `params` only after it is planned
+// without them, as its generic plan; otherwise their values are constants to the planner.
 export async function runOracle(
   pg: PGlite,
   sql: string,
-  options: { readonly setup?: string; readonly params?: readonly unknown[] } = {},
+  options: {
+    readonly setup?: string
+    readonly params?: readonly unknown[]
+    readonly generic?: boolean
+  } = {},
 ): Promise<OracleRun> {
   if (options.setup !== undefined) await pg.exec(options.setup)
   const dumps: { message: string; detail: string | undefined }[] = []
   let rows: unknown[][] | undefined
   let error: OracleError | undefined
   await pg.exec(
-    'SET client_min_messages = log; SET debug_print_rewritten = on; SET debug_print_plan = on; SET debug_pretty_print = off',
+    `SET client_min_messages = log; SET debug_print_rewritten = on; SET debug_print_plan = on; SET debug_pretty_print = off; SET plan_cache_mode = ${options.generic ? 'force_generic_plan' : 'force_custom_plan'}`,
   )
   try {
     const result = await pg.query<unknown[]>(sql, [...(options.params ?? [])], {
@@ -84,7 +90,7 @@ export async function runOracle(
     error = { code, message: (thrown as Error).message }
   } finally {
     await pg.exec(
-      'RESET client_min_messages; RESET debug_print_rewritten; RESET debug_print_plan; RESET debug_pretty_print',
+      'RESET client_min_messages; RESET debug_print_rewritten; RESET debug_print_plan; RESET debug_pretty_print; RESET plan_cache_mode',
     )
   }
   const rewrittenDumps = dumps.filter((dump) => dump.message === rewrittenMessage)

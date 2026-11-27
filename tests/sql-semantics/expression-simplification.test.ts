@@ -417,6 +417,38 @@ const handWritten: readonly string[] = [
   'SELECT NULL::dpos',
   // A user collation that shares the C collation's name.
   `SELECT (b COLLATE public."C") ~ '^a+$' FROM t`,
+  // The modifier exprTypmod reports for each node kind, read where a cast to a modifier keeps or
+  // drops its length coercion by it.
+  'SELECT (CASE WHEN v IS NULL THEN v ELSE v END)::varchar(5) FROM tm',
+  "SELECT (CASE WHEN v IS NULL THEN v ELSE 'x' END)::varchar(5) FROM tm",
+  'SELECT coalesce(v, v)::varchar(5) FROM tm',
+  "SELECT coalesce(v, 'x')::varchar(5) FROM tm",
+  'SELECT greatest(v, v)::varchar(5) FROM tm',
+  "SELECT nullif(v, 'x')::varchar(5) FROM tm",
+  'SELECT (SELECT v)::varchar(5) FROM tm',
+  'SELECT ARRAY(SELECT v)::varchar(5)[] FROM tm',
+  'SELECT ARRAY[v, v]::varchar(5)[] FROM tm',
+  'SELECT (v::dvar)::varchar(5) FROM tm',
+  'SELECT (v::varchar(3))::dvar FROM tm',
+  'SELECT (b::varchar(9))::dvar FROM t',
+  'SELECT (n::text)::varchar(5) FROM tm',
+  // A subscript keeps the modifier stored when it was parsed: its container's, a domain's base
+  // type's for a container of a domain type.
+  'SELECT x[1] FROM tv',
+  'SELECT w[1] FROM tv',
+  'SELECT y[1] FROM tv',
+  'SELECT y[1:2] FROM tv',
+  'SELECT (CASE WHEN y IS NULL THEN z ELSE y END)[1] FROM tv',
+  'SELECT (CASE WHEN true THEN y ELSE z END)[1] FROM tv',
+  'SELECT x[1]::varchar(3) FROM tv',
+  'SELECT y[1]::varchar(3) FROM tv',
+  'SELECT z[1]::varchar(3) FROM tv',
+  // Binary-compatible casts between integers and the object identifier types.
+  'SELECT a::oid FROM t',
+  'SELECT a::regclass FROM t',
+  'SELECT (a::oid)::regproc FROM t',
+  'SELECT (a::oid)::int4 FROM t',
+  'SELECT 1::regclass',
 ]
 
 // Relations and domains for statements the corpus does not reach.
@@ -434,6 +466,9 @@ CREATE TABLE tl (vb varbit(4), tt time(2), tz timetz(3), tsz timestamptz(1),
   iv interval day to second(2), iy interval year);
 CREATE DOMAIN dbool AS bool;
 CREATE TABLE tf (dt date, tt time, ts timestamp, iv interval, tz timestamptz, db dbool);
+CREATE DOMAIN dva AS varchar(3)[];
+CREATE DOMAIN dva2 AS dva;
+CREATE TABLE tv (x dva, y varchar(3)[], z varchar(4)[], w dva2);
 CREATE FUNCTION fi_strict(x int) RETURNS int LANGUAGE sql IMMUTABLE STRICT RETURN x + 1;
 CREATE FUNCTION fi_strict_coalesce(x int) RETURNS int LANGUAGE sql IMMUTABLE STRICT
   RETURN COALESCE(x, 0);
@@ -467,7 +502,7 @@ CREATE FUNCTION fi_bigint(x int) RETURNS bigint LANGUAGE sql IMMUTABLE RETURN x 
 `
 
 // The relations statements may read, with their columns and the domains as the catalog has them.
-const boundRelations = ['t', 'tm', 'td', 'tl', 'tf']
+const boundRelations = ['t', 'tm', 'td', 'tl', 'tf', 'tv']
 let relationColumns: ReadonlyMap<string, readonly CheckColumn[]>
 let domains: readonly DomainInfo[]
 // The deployment's routines a call resolves to, under the default search path.
@@ -526,6 +561,9 @@ beforeAll(async () => {
     new Map(catalog.functions.map((routine) => [routine.identity, routine])),
     { domains, resolve },
   )
+  for (const statement of statements)
+    if (statement.generic)
+      parameterColumns.set(statement.sql, await readParameterColumns(statement.sql))
 })
 
 afterAll(async () => {
@@ -571,6 +609,68 @@ function selectOf(sql: string): Raw {
   return (parseSync(sql) as { stmts: { stmt: Raw }[] }).stmts[0]!.stmt['SelectStmt'] as Raw
 }
 
+// The columns each statement planned generically reads its parameters as: of the type the server
+// resolved for each, with its type's collation, as a Param is.
+const parameterColumns = new Map<string, readonly CheckColumn[]>()
+
+async function readParameterColumns(sql: string): Promise<readonly CheckColumn[]> {
+  const described = await pg.describeQuery(sql)
+  const columns: CheckColumn[] = []
+  for (const [index, parameter] of described.queryParams.entries()) {
+    const type = (
+      await pg.query<{
+        name: string
+        collation: number
+        collname: string | null
+        deterministic: boolean | null
+        row: boolean
+      }>(
+        `SELECT format_type(t.oid, NULL) AS name, t.typcollation::int AS collation,
+                c.collname, c.collisdeterministic AS deterministic, t.typtype = 'c' AS row
+           FROM pg_type t LEFT JOIN pg_collation c ON c.oid = t.typcollation
+          WHERE t.oid = $1`,
+        [parameter.dataTypeID],
+      )
+    ).rows[0]!
+    columns.push({
+      name: `$${index + 1}`,
+      typeName: type.name,
+      typeOid: parameter.dataTypeID,
+      typeMod: -1,
+      collationIsC: type.collname === 'C',
+      collationIsDefault: type.collation === 100,
+      collationDeterministic: type.deterministic ?? true,
+      ...(type.collation !== 0 ? { collationOid: type.collation } : {}),
+      isRowType: type.row,
+      parameter: true,
+    })
+  }
+  return columns
+}
+
+// Each parameter written as the column that stands for it.
+function withParameterColumns(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withParameterColumns)
+  if (node === null || typeof node !== 'object') return node
+  const parameter = (node as { ParamRef?: { number?: number } }).ParamRef
+  if (parameter?.number !== undefined)
+    return { ColumnRef: { fields: [{ String: { sval: `$${parameter.number}` } }] } }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, item]) => [key, withParameterColumns(item)]),
+  )
+}
+
+// A statement as bound here, and the columns it reads; null for a statement not bound, among
+// them one whose parameters' values are constants to the planner, which this pass does not model.
+function prepared(statement: Statement): { select: Raw; columns: readonly CheckColumn[] | null } {
+  const select = selectOf(statement.sql)
+  if (statement.params === undefined) return { select, columns: boundColumns(select) }
+  const parameters = parameterColumns.get(statement.sql)
+  const columns = statement.generic ? boundColumns(select) : null
+  if (columns === null || parameters === undefined) return { select, columns: null }
+  return { select: withParameterColumns(select) as Raw, columns: [...columns, ...parameters] }
+}
+
 // The clauses after the target list, in the order PostgreSQL simplifies them.
 const laterClauses = ['whereClause', 'limitOffset', 'limitCount']
 
@@ -606,16 +706,12 @@ function planningError(
   return null
 }
 
-async function examine(
-  sql: string,
-  params: readonly unknown[] | undefined,
-  engine: ConstantEngine,
-): Promise<UnitResult[]> {
-  const select = selectOf(sql)
+async function examine(statement: Statement, engine: ConstantEngine): Promise<UnitResult[]> {
+  const { sql, params, generic } = statement
+  const { select, columns } = prepared(statement)
   const targets = ((select['targetList'] as Raw[] | undefined) ?? []).map(
     (target) => (target['ResTarget'] as Raw)['val'],
   )
-  const columns = params === undefined ? boundColumns(select) : null
   const unit = (label: string, category: Category): UnitResult => ({
     sql,
     unit: label,
@@ -630,7 +726,7 @@ async function examine(
   })
   if (columns === null)
     return targets.map((_, index) => unit(`target ${index + 1}`, 'not-bindable'))
-  const run = await runOracle(pg, sql)
+  const run = await runOracle(pg, sql, params ? { params, generic: generic === true } : {})
   if (run.outcome === 'analysis-error') throw new Error(`${sql}: ${run.error.message}`)
   const query = queryExpressions(run.query)
   const units: { label: string; resno: number; raw: unknown }[] = targets.map((raw, index) => ({
@@ -828,10 +924,17 @@ function qualConjuncts(tree: Simplified): readonly Simplified[] | null {
   return conjuncts
 }
 
-const statements: readonly { readonly sql: string; readonly params?: readonly unknown[] }[] = [
+type Statement = {
+  readonly sql: string
+  readonly params?: readonly unknown[]
+  readonly generic?: boolean
+}
+
+const statements: readonly Statement[] = [
   ...corpus.entries.map((entry: CorpusEntry) => ({
     sql: entry.sql,
     ...(entry.params ? { params: entry.params } : {}),
+    ...(entry.generic ? { generic: true } : {}),
   })),
   ...handWritten.map((sql) => ({ sql })),
 ]
@@ -861,8 +964,8 @@ function tally(units: readonly UnitResult[]): Counts {
 }
 
 describe('against the planner', () => {
-  it.each(statements)('$sql', async ({ sql, params }) => {
-    const outcomes = await examine(sql, params, noEngine)
+  it.each(statements)('$sql', async (statement) => {
+    const outcomes = await examine(statement, noEngine)
     results.push(...outcomes)
     for (const outcome of outcomes) expect(outcome.mismatches, outcome.unit).toEqual([])
   })
@@ -871,16 +974,16 @@ describe('against the planner', () => {
     const counts = tally(results)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 494,
-      claimed: 379,
+      statements: 533,
+      claimed: 415,
       valueDatabase: 0,
       valueUnsupported: 45,
-      cantTell: 36,
+      cantTell: 38,
       notBindable: 41,
-      planningFailed: 22,
+      planningFailed: 24,
       laterRewritten: 11,
-      innerHoles: 36,
-      innerPending: 62,
+      innerHoles: 38,
+      innerPending: 63,
       unstatedTypmods: 0,
       unstatedCollations: 0,
     })
@@ -912,8 +1015,8 @@ function valueDifference(pair: ComputedPair): string | null {
 }
 
 describe("with the evaluator's constants", () => {
-  it.each(statements)('$sql', async ({ sql, params }) => {
-    const outcomes = await examine(sql, params, evaluator.engine)
+  it.each(statements)('$sql', async (statement) => {
+    const outcomes = await examine(statement, evaluator.engine)
     engineResults.push(...outcomes)
     for (const outcome of outcomes) {
       expect(outcome.mismatches, outcome.unit).toEqual([])
@@ -925,16 +1028,16 @@ describe("with the evaluator's constants", () => {
     const counts = tally(engineResults)
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
-      statements: 494,
-      claimed: 453,
+      statements: 533,
+      claimed: 490,
       valueDatabase: 1,
       valueUnsupported: 1,
-      cantTell: 5,
+      cantTell: 6,
       notBindable: 41,
-      planningFailed: 20,
+      planningFailed: 22,
       laterRewritten: 11,
       planningFailedInSubquery: 2,
-      innerHoles: 5,
+      innerHoles: 6,
       innerPending: 3,
       unstatedTypmods: 0,
       unstatedCollations: 0,
@@ -958,6 +1061,7 @@ describe("with the evaluator's constants", () => {
       'planner-setting: SELECT fi_twice(a + a + a + a + a + a + a + a + a + a + a + a) FROM t | target 1',
       'search-path: SELECT f_add1(a) FROM t | target 1',
       'search-path: SELECT f_vol_add1(1) | target 1',
+      'unported-node: SELECT ARRAY(SELECT v)::varchar(5)[] FROM tm | target 1',
       "value-database: SELECT 'a' < 'B' | target 1",
       'value-unsupported: SELECT fi_strict(1) | target 1',
     ])
@@ -973,6 +1077,8 @@ const parseFactKeys = new Set([
   'parsedCollation',
   'parsedOperand',
   'parsedCall',
+  'parameter',
+  'containerTypmod',
 ])
 
 function withoutParseFacts(value: unknown): unknown {
@@ -992,11 +1098,8 @@ describe('parse facts', () => {
     expect(result.tree).toMatchObject({ kind: 'unknown', reason: 'typmod-or-collation' })
   })
 
-  it.each(statements)('only add to the tree bound without them: $sql', ({ sql, params }) => {
-    const select = (parseSync(sql) as { stmts: { stmt: Raw }[] }).stmts[0]!.stmt[
-      'SelectStmt'
-    ] as Raw
-    const columns = params === undefined ? boundColumns(select) : null
+  it.each(statements)('only add to the tree bound without them: $sql', (statement) => {
+    const { select, columns } = prepared(statement)
     if (columns === null) return
     const roots = [
       ...((select['targetList'] as Raw[] | undefined) ?? []).map(
@@ -1148,9 +1251,8 @@ describe('with an engine', () => {
 
 // The roots each bindable statement gives: its target list, ORDER BY, WHERE, OFFSET and LIMIT.
 function statementRoots(): IrNode[][] {
-  return statements.flatMap(({ sql, params }) => {
-    const select = selectOf(sql)
-    const columns = params === undefined ? boundColumns(select) : null
+  return statements.flatMap((statement) => {
+    const { select, columns } = prepared(statement)
     if (columns === null) return []
     const raws = [
       ...((select['targetList'] as Raw[] | undefined) ?? []).map(

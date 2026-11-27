@@ -53,7 +53,8 @@ type ShapeNode =
   // A node the simplifier cannot tell: any subtree matches it.
   | { readonly k: 'hole'; readonly reason: string }
   | { readonly k: 'var'; readonly name: string }
-  | { readonly k: 'param' }
+  // A statement's parameter by its number; null for a value a subquery supplies.
+  | { readonly k: 'param'; readonly number: number | null }
   | { readonly k: 'case-test' }
   | {
       readonly k: 'op' | 'func' | 'distinct' | 'nullif'
@@ -154,8 +155,10 @@ function shapeNode(node: Simplified, collations: CollationOids): ShapeNode {
       return { k: 'hole', reason: `${node.reason}: ${node.detail}` }
     case 'var':
       return { k: 'var', name: node.name }
-    case 'param':
-      return { k: 'param' }
+    case 'param': {
+      const number = /^\$([1-9][0-9]*)$/u.exec(node.name)
+      return { k: 'param', number: number === null ? null : Number(number[1]) }
+    }
     case 'case-test':
       return { k: 'case-test' }
     case 'call':
@@ -946,7 +949,11 @@ function pgShapeNode(
     case 'VAR':
       return { k: 'var', name: columnName(node) }
     case 'PARAM':
-      return { k: 'param' }
+      // PARAM_EXTERN, a statement's parameter.
+      return {
+        k: 'param',
+        number: intField(node, 'paramkind') === 0 ? intField(node, 'paramid') : null,
+      }
     case 'CASETESTEXPR':
       return { k: 'case-test' }
     case 'OPEXPR':
@@ -1174,6 +1181,9 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
           mismatches.push(`${path}: column ${ours.name} vs ${(theirs as typeof ours).name}`)
         return
       case 'param':
+        if (ours.number !== (theirs as typeof ours).number)
+          mismatches.push(`${path}: parameter ${ours.number} vs ${(theirs as typeof ours).number}`)
+        return
       case 'case-test':
       case 'sublink':
         return

@@ -99,6 +99,16 @@ const expressions: Record<string, string> = {
   Unequal: '@n::integer <> ALL (SELECT 10 / x FROM unnest(@items::integer[]) x)',
   Spanned: 'array_length(@days::date[], 1)',
   Built: 'ROW(@n::integer, @name::text)::pair',
+  // A parameter is no constant to the planner, so it computes the parts an argument would have
+  // decided are never reached, and fails there whatever the arguments.
+  Guarded: 'CASE WHEN @n::integer > 0 THEN 1 ELSE 1 / 0 END',
+  Fallback: 'coalesce(@a::integer, 1 / 0)',
+  // The server reads every parameter when it binds the statement, before it plans or runs it.
+  Unread: 'CASE WHEN true THEN 1 ELSE @n::positive END',
+  Unplanned: 'CASE WHEN @n::positive > 0 THEN 1 ELSE 1 / 0 END',
+  // The planner computes a constant the database's collation decides, though a closed guard it
+  // does not fold leaves the constant unread.
+  Collated: "CASE WHEN ROW(1, 2) < ROW(1, 3) THEN @n::integer ELSE 1 / ('a' < 'B')::int END",
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -229,6 +239,12 @@ const cases: [string, Parameter[]][] = [
   ['Spanned', ['{2024-01-01,infinity}']],
   ['Built', ['1', 'one']],
   ['Built', [null, 'one']],
+  ['Guarded', ['1']],
+  ['Fallback', ['5']],
+  ['Unread', ['5']],
+  ['Unread', [{ rust: 'Some(db::public::Positive(-5))' }]],
+  ['Unplanned', ['5']],
+  ['Unplanned', [{ rust: 'Some(db::public::Positive(-5))' }]],
 ]
 // Values that depend on the database: the default collation's order and case mapping, and the
 // bits of a NaN the server's floating-point hardware computes, which its binary form carries.
@@ -236,6 +252,7 @@ const undecided: [string, Parameter[]][] = [
   ['Ordered', ['a', 'b']],
   ['Upper', ['straße']],
   ['Ratio', ['NaN', '1']],
+  ['Collated', ['1']],
 ]
 // What turns on a WHERE equality the evaluator does not model: the server reads no row past the
 // first only when the WHERE leaves the sort no key, and the second row fails.
@@ -404,6 +421,9 @@ async fn main() {
     let url = std::env::var("PGSID_RUST_TEST_DATABASE_URL").unwrap();
     let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(connection);
+    // A generated function holds for every argument, so it takes the plan made without the
+    // arguments' values: the server's generic plan, where a parameter is never a constant.
+    client.batch_execute("SET plan_cache_mode = force_generic_plan").await.unwrap();
     let mut failures = Vec::new();
     let mut outcomes = [0u32; 3];
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
@@ -433,7 +453,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 93 18 1')
+    expect(result.stdout).toContain('outcomes 94 23 1')
   },
   1_000_000,
 )

@@ -4,7 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { lowerDomainCheck, lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import {
+  catalogCheckGroups,
+  lowerDomainCheck,
+  lowerTableCheck,
+} from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
 
@@ -29,10 +33,18 @@ const constraints: Record<string, string> = {
   support_length: "(t::varchar(10))::varchar(20) = 'x'",
   domain_column: '(p / 0 = 1) OR true',
   domain_constant: 'p > 0 OR 1 / 0 = 1',
+  // A constant whose value the database's collation decides, computed while planning whatever
+  // reads it: under a closed guard the planner does not fold, under a guard that reads the row,
+  // and beside a constant that decides the AND.
+  database_guarded: "CASE WHEN ROW(1, 2) < ROW(1, 3) THEN a > 0 ELSE 1 / ('a' < 'B')::int = 1 END",
+  database_else: "CASE WHEN a > 0 THEN true ELSE 1 / ('a' < 'B')::int = 1 END",
+  database_dropped: "(1 / ('a' < 'B')::int = 1) AND false",
+  // A domain cast of a constant is checked when the executor reaches it, never while planning.
+  domain_unreached: 'CASE WHEN a > 0 THEN true ELSE (-5)::positive > 0 END',
 }
-// Which branch the planner keeps turns on the database's collation, and with it whether planning
-// fails; the server here plans the failing one.
-const databaseDependent = ['database_arm']
+// Which branch the planner keeps, or whether a constant it computes fails, turns on the
+// database's collation, and with it whether planning fails; the server here plans the failing one.
+const databaseDependent = ['database_arm', 'database_guarded', 'database_else', 'database_dropped']
 
 const samples: { sql: string; row: Row }[] = [
   {
@@ -70,7 +82,9 @@ async function serverOutcome(pg: PGlite, table: string, sql: string, row: string
   } catch (error) {
     const code = (error as { code?: string }).code
     if (!code) throw error
-    return code === '23514' ? ({ kind: 'False' } as const) : errorOutcome(code)
+    // A domain's CHECK fails with the SQLSTATE a table's rejection has.
+    const rejected = code === '23514' && (error as Error).message.startsWith('new row for relation')
+    return rejected ? ({ kind: 'False' } as const) : errorOutcome(code)
   }
   const { rows } = await pg.query<{ value: boolean | null }>(
     `SELECT (${sql}) AS value FROM ${table}`,
@@ -125,7 +139,8 @@ describe('CHECK constraints as the server plans them', () => {
       // What the server did, as the expectations above read it.
       expect(verdicts['forced_or']).toEqual([{ kind: 'True' }, { kind: 'True' }, { kind: 'True' }])
       expect(verdicts['constant_else']).toEqual(Array(3).fill(errorOutcome('22012')))
-      expect(verdicts['database_arm']).toEqual(Array(3).fill(errorOutcome('22012')))
+      for (const name of databaseDependent)
+        expect(verdicts[name], name).toEqual(Array(3).fill(errorOutcome('22012')))
       const group = prepareCheckRustGroup(checks)
       for (const [index, check] of group.checks.entries())
         expect(check.kind, checks[index]!.identity.constraint).toBe('supported')
@@ -133,6 +148,88 @@ describe('CHECK constraints as the server plans them', () => {
         directory,
         'pgsid_check_planning',
         group,
+        checks.map((check) => check.identity.constraint),
+        fixtures,
+      )
+    } finally {
+      await pg.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }, 600_000)
+
+  it('give a CHECK that fails while planning before any verdict, as an INSERT does', async () => {
+    const pg = await PGlite.create()
+    const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-planning-order-'))
+    try {
+      // The server prepares every CHECK, in the order of their names, before it evaluates any.
+      const constraints: Record<string, string> = {
+        a_rejects: 'a > 0',
+        b_raises: 'CASE WHEN a > 0 THEN true ELSE 1 / 0 = 1 END',
+        c_rejects: 'a < 10',
+      }
+      await pg.exec(
+        `CREATE TABLE planned_order (a integer, ${Object.entries(constraints)
+          .map(([name, sql]) => `CONSTRAINT ${name} CHECK (${sql})`)
+          .join(
+            ', ',
+          )}); CREATE TABLE unplanned (a integer, CONSTRAINT never CHECK (1 / 0 = 1) NOT ENFORCED)`,
+      )
+      const catalog = await snapshotCatalog(pg)
+      const groups = catalogCheckGroups(catalog.tables, catalog.domains)
+      const group = groups.find((item) => item.source.name === 'planned_order')!
+      expect(group.checks.map((check) => check.plan.name)).toEqual([
+        'b_raises',
+        'a_rejects',
+        'c_rejects',
+      ])
+      // A CHECK that is not enforced is never evaluated, so it is not planned.
+      expect(groups.find((item) => item.source.name === 'unplanned')).toBeUndefined()
+      const unplanned = catalog.tables.find((item) => item.name === 'unplanned')!
+      const never = unplanned.constraints.find((item) => item.name === 'never')!
+      expect(lowerTableCheck(unplanned, never)?.failsPlanning).toBeUndefined()
+      expect(lowerTableCheck(unplanned, { ...never, enforced: true })?.failsPlanning).toBe(true)
+      const values = [-5, 5, 20]
+      const checks: Parameters<typeof prepareCheckRustGroup>[0][number][] = group.checks.map(
+        (check) => ({
+          expression: check.plan.expression,
+          identity: {
+            schema: 'public',
+            kind: 'table',
+            owner: 'planned_order',
+            constraint: check.plan.name,
+          },
+        }),
+      )
+      const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+      for (const value of values) {
+        // The row's verdict, through INSERT: the first failure in the order the server reaches.
+        const verdict = await serverOutcome(pg, 'planned_order', 'true', String(value))
+        expect(verdict).toEqual(errorOutcome('22012'))
+        for (const check of group.checks)
+          fixtures.push({
+            name: check.plan.name,
+            row: { a: { kind: 'Value', value } },
+            expected:
+              check.plan.name === 'b_raises'
+                ? errorOutcome('22012')
+                : {
+                    kind: (
+                      await pg.query<{ v: boolean }>(
+                        `SELECT (${constraints[check.plan.name]!}) AS v FROM (SELECT ${value} AS a) r`,
+                      )
+                    ).rows[0]!.v
+                      ? 'True'
+                      : 'False',
+                  },
+          })
+      }
+      const prepared = prepareCheckRustGroup(checks)
+      for (const [index, check] of prepared.checks.entries())
+        expect(check.kind, checks[index]!.identity.constraint).toBe('supported')
+      await runCheckParity(
+        directory,
+        'pgsid_check_planning_order',
+        prepared,
         checks.map((check) => check.identity.constraint),
         fixtures,
       )

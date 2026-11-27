@@ -3,7 +3,10 @@ import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import { builtinMetadata } from '../../postgres/builtins/inventory.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import type { BinaryExpressionFunction } from '../../query/expression-functions.js'
+import {
+  plannedExpressionFunction,
+  type BinaryExpressionFunction,
+} from '../../query/expression-functions.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import {
   checkRustJsonpathTextInput,
@@ -112,6 +115,10 @@ fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, 
     };
     V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
 }
+
+fn expression_read(value: evaluator::checkruntime::ByteaValue) -> Result<(), ExpressionError> {
+    expression_value::<Option<Vec<u8>>>(&postgres_types::Type::BYTEA, value).map(|_| ())
+}
 `
 
 // The evaluator items the support source calls, besides the entries and receive functions.
@@ -183,21 +190,37 @@ export function renderRustExpressionModule(
     // evaluator's.
     rowOrder: 'sorted',
   }
+  const planned = bound.map((item) => plannedExpressionFunction(item.planning, executionContext))
+  // Each entry's value, then the parameter reads of those that have parameters, each recording
+  // which entry it reads for.
+  const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))
   const group = prepareCheckRustValueGroup(
-    ordered.map((analysis, index) => ({
-      expression: bound[index]!.expression,
-      type: 'pg_catalog.bytea',
-      ...checkRustValueEntryNames('expression', analysis.query.name),
-    })),
+    [
+      ...ordered.map((analysis, index) => ({
+        expression: planned[index]!.value,
+        type: 'pg_catalog.bytea',
+        ...checkRustValueEntryNames('expression', analysis.query.name),
+      })),
+      ...reads.map(({ index, bind }) => ({
+        expression: bind,
+        type: 'pg_catalog.bytea',
+        ...checkRustValueEntryNames('bind', ordered[index]!.query.name),
+      })),
+    ],
     executionContext,
   )
-  for (const [index, entry] of group.values.entries())
+  const bindEntries = new Map(
+    reads.map(({ index }, at) => [index, group.values[ordered.length + at]!] as const),
+  )
+  for (const [position, entry] of group.values.entries()) {
+    const index = position < ordered.length ? position : reads[position - ordered.length]!.index
     if (entry.kind === 'unsupported')
       return failure(
         'expression-unsupported',
         `Expression ${JSON.stringify(ordered[index]!.query.name)} cannot be evaluated outside the database: ${entry.reason}`,
         ordered[index]!.query.id,
       )
+  }
   if (!group.parts) return { content: null, files: [], diagnostics: [] }
 
   const context: RustTypeContext = {
@@ -303,8 +326,14 @@ export function renderRustExpressionModule(
     }
 
     const statements: RustStatement[] = []
-    const inputs: RustExpression[] = []
-    for (const [position, input] of entry.inputs.entries()) {
+    const bindEntry = bindEntries.get(index)
+    const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+    // Every parameter an entry reads, each received once for both entries.
+    const inputs = new Map<string, RustExpression>()
+    const read = [...(reading?.inputs ?? []), ...entry.inputs].filter(
+      (input, at, all) => all.findIndex((other) => other.name === input.name) === at,
+    )
+    for (const [position, input] of read.entries()) {
       const number = Number(input.name.slice(1))
       const parameter = parameters[number - 1]
       const received = expression.parameters.find((item) => item.number === number)
@@ -338,7 +367,7 @@ export function renderRustExpressionModule(
             rust.try(rust.call(rust.ident('expression_bytes'), sent, ty)),
           ),
         )
-        inputs.push(rust.ident(variable))
+        inputs.set(input.name, rust.ident(variable))
         continue
       }
       if (received.type.kind === 'array') {
@@ -362,7 +391,7 @@ export function renderRustExpressionModule(
             received.type.element,
           ),
         )
-        inputs.push(rust.ident(variable))
+        inputs.set(input.name, rust.ident(variable))
         continue
       }
       const reading = receiving(received.type, parameter.type, executionContext)
@@ -384,15 +413,33 @@ export function renderRustExpressionModule(
           ),
         ),
       )
-      inputs.push(rust.ident(variable))
+      inputs.set(input.name, rust.ident(variable))
     }
-    roots.add(`checks::${entry.entryName}`)
+    // An entry takes its inputs by value, so the reads take copies the value's entry still has.
+    const called = (
+      item: { entryName: string; inputs: readonly { name: string }[] },
+      copied = false,
+    ) => {
+      roots.add(`checks::${item.entryName}`)
+      return rust.call(
+        rust.expressionPath('evaluator', 'checks', item.entryName),
+        ...item.inputs.map((input) => {
+          const value = inputs.get(input.name)!
+          return copied ? rust.method(value, 'clone') : value
+        }),
+      )
+    }
+    // The server reads every parameter before it plans the statement.
+    if (reading)
+      statements.push(
+        rust.expression(rust.try(rust.call(rust.ident('expression_read'), called(reading, true)))),
+      )
     statements.push(
       rust.return(
         rust.call(
           { kind: 'path', path: ['expression_value'], generics: [value] },
           rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
-          rust.call(rust.expressionPath('evaluator', 'checks', entry.entryName), ...inputs),
+          called(entry),
         ),
       ),
     )

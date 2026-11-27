@@ -97,12 +97,17 @@ through the Go type's own text reading and writing. A value its Go type cannot
 hold, such as an array with a NULL element read into a slice of values, fails
 with the driver's error, as reading the query's column would.
 
-The expression is computed as written, the way the executor runs it: a CASE
-branch, a COALESCE argument or a subquery row that is never reached raises
-nothing. Before running a statement the server's planner may compute the parts
-it can already compute, and an error there is raised even from a branch the
-executor would never reach. That depends on the plan the server chooses, not on
-the expression, and the evaluator does not reproduce it.
+The expression is computed as the server computes it under its generic plan,
+the plan made without the parameters' values: the function holds for every
+argument, so no parameter is a constant to the planner. The server reads every
+parameter when it binds the statement, in order, so a parameter it cannot read,
+such as a domain value its CHECK rejects, fails the function whatever the
+expression reaches. Its planner then computes the parts it can already compute,
+and an error there is the function's result, even from a branch the executor
+would never reach; a part that such a computed constant drops is never
+computed. What is left is computed the way the executor runs it: a CASE branch,
+a COALESCE argument or a subquery row that is never reached raises nothing. A
+subquery's own constant parts are computed as its rows are read.
 
 The server settings the project declares for CHECK evaluation apply here too.
 A value that depends on a setting the project does not declare, such as the

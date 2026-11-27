@@ -37,6 +37,8 @@ export interface CatalogCheckPlan {
   name: string
   expression: EvalBoolExpression
   inputs: readonly string[]
+  // The server fails while it plans this CHECK, before it reaches any CHECK's verdict.
+  failsPlanning?: true
 }
 
 // A CHECK as bound, and bound again with the parse facts the planner's simplification reads.
@@ -79,10 +81,18 @@ function plannedChecks(
   planning.forEach(({ index }, at) => {
     const plan = planned[at]!.planned
     const expression = evaluatedExpression(plan, 'pg_catalog.bool')
-    result[index] = { ...result[index]!, expression }
+    result[index] = {
+      ...result[index]!,
+      expression,
+      ...(plan.kind === 'raises' ? { failsPlanning: true as const } : {}),
+    }
   })
   return result
 }
+
+// PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
+const byName = (left: { name: string }, right: { name: string }): number =>
+  Buffer.compare(Buffer.from(left.name), Buffer.from(right.name))
 
 export interface CatalogCheckGroup {
   name: string
@@ -118,7 +128,8 @@ type CheckConstraint = Pick<
   | 'tsvectorConstants'
   | 'tsqueryConstants'
   | 'xmlConstants'
->
+> &
+  Partial<Pick<ConstraintInfo, 'enforced'>>
 
 const names = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) return null
@@ -404,7 +415,11 @@ export function lowerTableCheck(
     compositeGraph,
     sourceDefinition,
   )
-  return bound === null ? null : plannedChecks([bound], domains, executionContext)[0]!
+  if (bound === null) return null
+  // The server never evaluates a CHECK that is not enforced, so it never plans it either.
+  if (constraint.enforced === false)
+    return { name: bound.name, expression: bound.expression, inputs: bound.inputs }
+  return plannedChecks([bound], domains, executionContext)[0]!
 }
 
 function boundTableCheck(
@@ -824,8 +839,21 @@ export function catalogCheckGroups(
     executionContext,
   )
   let next = 0
-  return groups.map((group) => ({
-    ...group,
-    checks: group.checks.map((check) => ({ ...check, plan: planned[next++]! })),
-  }))
+  return groups.map((group) => {
+    const checks = group.checks.map((check) => ({ ...check, plan: planned[next++]! }))
+    // The server prepares every CHECK before it evaluates any: a table's in the order of their
+    // names, a domain's the domain's own first, then each base domain's. A CHECK that fails
+    // there is the result before any verdict. The verdicts then come a table's in the order of
+    // their names, a domain's base domains first, each domain's in the order of their names.
+    const layer = (check: (typeof checks)[number]): number =>
+      checks.findIndex((item) => item.owner === check.owner)
+    const failing = checks.filter((check) => check.plan.failsPlanning)
+    const verdicts = checks.filter((check) => !check.plan.failsPlanning)
+    if (group.kind === 'table') {
+      failing.sort((left, right) => byName(left.plan, right.plan))
+      verdicts.sort((left, right) => byName(left.plan, right.plan))
+    } else
+      verdicts.sort((left, right) => layer(right) - layer(left) || byName(left.plan, right.plan))
+    return { ...group, checks: [...failing, ...verdicts] }
+  })
 }

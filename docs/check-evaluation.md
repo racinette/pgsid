@@ -1,8 +1,13 @@
 # CHECK evaluation
 
 Generated row validators evaluate a CHECK against the values available before a
-write. They return one result per constraint, in catalog order. The public
-validator uses the owner and constraint name to report a failed CHECK.
+write. They return one result per constraint, in the order PostgreSQL reaches
+their verdicts, and the public validator reports the first that fails by its
+owner and constraint name. PostgreSQL plans every CHECK of a table, in the order
+of their names, before it evaluates any, so a constraint that fails while it is
+planned comes first; the rest follow in the order of their names. A domain's
+come with its base domains' first. NOT NULL, which PostgreSQL checks before any
+CHECK, is not validated.
 
 An evaluated predicate has three SQL answers: true, false, and null. False
 rejects the row. True and null pass, as they do in PostgreSQL. A fourth result,
@@ -21,9 +26,10 @@ A searched conditional evaluates its conditions in order. False and SQL null
 skip an arm; a true condition evaluates only its selected result. If a
 condition is locally unknown, the result remains unknown because the selected
 arm cannot be determined. Errors in an unselected result do not occur, except
-in a part that reads no column: PostgreSQL computes such parts before it reads
-the row, unless a constant decides that they are never reached, so a failure
-there is the constraint's result for every row.
+in a part the server's planner computes: it computes the parts it can compute
+before it reads any row, unless a constant it computed decides that they are
+never reached, so a failure there is the constraint's result for every row. A
+part it leaves, such as a domain cast of a constant, is computed when reached.
 
 ## Generated evaluators
 

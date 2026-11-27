@@ -489,9 +489,11 @@ func TestMixedChecks(t *testing.T) {
     })
     const nested = catalog.domains.find((item) => item.name === 'short_handle')!
     const group = catalogCheckGroups([], catalog.domains, [nested])[0]!
+    // The server checks a base domain's constraints first: 'b'::short_handle fails handle_format.
+    await expect(pg.query(`SELECT 'b'::short_handle`)).rejects.toThrow('"handle_format"')
     expect(group.checks.map((item) => [item.owner, item.plan.name])).toEqual([
-      ['public.short_handle', 'short_handle_format'],
       ['public.handle', 'handle_format'],
+      ['public.short_handle', 'short_handle_format'],
     ])
   })
 

@@ -1,26 +1,57 @@
 import type { Node } from 'libpg-query'
 import { parseSql } from '../ast.js'
+import type { DomainInfo } from '../catalog/types.js'
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import type { DescribedShape, DescribedType } from '../contract-gate.js'
 import { builtinCast } from '../postgres/builtins/inventory.js'
+import { typeCollation, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
-import type { BinaryTypes } from '../sql-semantics/expressions.js'
+import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
+import { catalogScalarType, type BinaryTypes } from '../sql-semantics/expressions.js'
+import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
 import {
   callsAreImmutable,
   namesReachBuiltins,
+  planBound,
   valueBinding,
   type NameResolution,
 } from './expression-evaluation.js'
+import {
+  computedFirst,
+  evaluatedExpression,
+  renderedExpression,
+  typedNull,
+} from './planned-expression.js'
 
 // An expression function as the generated code evaluates it: the value's text as the server would
 // send it, computed from the parameters' texts as the server would receive them. Each input is a
 // parameter's text, named `$<number>`, so every target reaches the evaluator through the same
 // codecs its queries use.
 export interface ExpressionFunction {
-  expression: EvalBoolExpression
+  planning: ExpressionPlanning
   inputs: readonly string[]
   // The type the expression binds to, before it is rendered as text.
   type: string
 }
+
+// What the server computes for an entry, prepared once and planned the way a generic plan plans
+// it: each parameter is a Param, never a constant, since a generated function holds for every
+// argument. The value is bound over the parameters as the server's Params, with and without the
+// parse facts the planner's simplification reads; the rendering, the text or bytes the server
+// sends, over the same parameters. Each parameter is read from the input the generated code
+// passes as the server reads it when it binds the statement, in parameter order. `unplanned`
+// says why the value could not be bound over Params.
+export type ExpressionPlanning =
+  | {
+      readonly kind: 'planned'
+      readonly value: EvalBoolExpression
+      readonly withFacts: EvalBoolExpression
+      readonly rendered: EvalBoolExpression
+      readonly renderedType: string
+      readonly parameters: readonly { readonly name: string; readonly read: EvalExpression }[]
+      readonly domains: readonly DomainInfo[]
+    }
+  | { readonly kind: 'unplanned'; readonly renderedType: string; readonly reason: string }
 
 export type ExpressionFunctionBinding =
   { kind: 'bound'; function: ExpressionFunction } | { kind: 'refused'; reason: string }
@@ -31,7 +62,7 @@ export type ExpressionFunctionBinding =
 // domain's receive function reads its base type's form, so the input is of the base type and
 // the expression casts it to the domain, which checks it as the server does.
 export interface BinaryExpressionFunction {
-  expression: EvalBoolExpression
+  planning: ExpressionPlanning
   inputs: readonly string[]
   // The type the expression binds to, before its send function writes it.
   type: string
@@ -66,6 +97,7 @@ const castThroughFunction = (type: string): string | null => {
 export async function bindExpressionFunction(
   stmt: Node,
   parameterTypes: readonly string[] | undefined,
+  description: DescribedShape,
   names: NameResolution,
 ): Promise<ExpressionFunctionBinding> {
   const root = (stmt as { SelectStmt?: { targetList?: { ResTarget?: { val?: unknown } }[] } })
@@ -125,10 +157,217 @@ export async function bindExpressionFunction(
   }
   if (text.expression.kind === 'uncertain' || text.type !== 'pg_catalog.text')
     return { kind: 'refused', reason: `its ${value.type} value cannot be rendered as text` }
+  // The server reads a parameter sent as text through its type's input function.
+  const reads = new Map<number, unknown>()
+  for (const number of numbers)
+    reads.set(number, {
+      TypeCast: {
+        arg: { ColumnRef: { fields: [{ String: { sval: `$${number}` } }] } },
+        typeName: typeNames.get(number),
+      },
+    })
+  const planning = await parameterPlanning(
+    root,
+    numbers,
+    { columns, reads },
+    description,
+    names,
+    { type: value.type, renderedType: 'pg_catalog.text' },
+    (tree) => renderedAsText(tree, value.type === 'pg_catalog.bool'),
+  )
   return {
     kind: 'bound',
-    function: { expression: text.expression, inputs: text.inputs, type: value.type },
+    function: { planning, inputs: text.inputs, type: value.type },
   }
+}
+
+// A parameter as a column holding the server's Param: of the type the server resolved for it,
+// with no type modifier and its type's collation, as parse analysis gives a Param.
+function parameterColumn(
+  number: number,
+  type: DescribedType,
+  types: ReadonlyMap<number, DescribedType>,
+  domains: readonly DomainInfo[],
+): CheckColumn {
+  const domain = type.kind === 'domain' ? domains.find((item) => item.oid === type.oid) : undefined
+  let collated: DescribedType | undefined = type
+  while (collated?.kind === 'array') collated = types.get(collated.element)
+  const fact = collated === undefined ? null : typeCollation(catalogScalarType(collated.name))
+  const named = fact?.form === 'named' ? fact.names : null
+  const own =
+    domain !== undefined
+      ? {
+          collationIsC: domain.collationIsC === true,
+          collationIsDefault: domain.collationIsDefault !== false,
+          collationDeterministic: domain.collationDeterministic !== false,
+          ...(typeof domain.collationOid === 'number' ? { collationOid: domain.collationOid } : {}),
+        }
+      : {
+          collationIsC: named?.[0] === 'pg_catalog' && named[1] === 'C',
+          collationIsDefault: named === null || named[1] === 'default',
+          collationDeterministic: true,
+        }
+  return {
+    name: `$${number}`,
+    typeName: type.name,
+    typeOid: type.oid,
+    typeMod: -1,
+    isRowType: type.kind === 'composite' || domain?.isRowType === true,
+    parameter: true,
+    ...own,
+  }
+}
+
+// The planning of an entry over its parameters as Params, given how each parameter is read from
+// the generated code's input over `reading.columns`, and how the value is rendered.
+async function parameterPlanning(
+  root: unknown,
+  numbers: ReadonlySet<number>,
+  reading: {
+    readonly columns: readonly CheckColumn[]
+    readonly reads: ReadonlyMap<number, unknown>
+  },
+  description: DescribedShape,
+  names: NameResolution,
+  value: { readonly type: string; readonly renderedType: string },
+  render: (tree: unknown) => unknown,
+  rendering: (rendered: EvalBoolExpression) => EvalBoolExpression = (rendered) => rendered,
+): Promise<ExpressionPlanning> {
+  const unplanned = (reason: string): ExpressionPlanning => ({
+    kind: 'unplanned',
+    renderedType: value.renderedType,
+    reason,
+  })
+  const types = new Map((description.types ?? []).map((type) => [type.oid, type]))
+  const domains = names.valueBindingCatalog().domains ?? []
+  const ordered = [...numbers].sort((left, right) => left - right)
+  const columns: CheckColumn[] = []
+  for (const number of ordered) {
+    const type = types.get(description.parameterTypeOids?.[number - 1] ?? -1)
+    if (type === undefined) return unplanned(`the type of parameter $${number} is not described`)
+    columns.push(parameterColumn(number, type, types, domains))
+  }
+  const asParams = valueBinding(columns)
+  const fromInputs = valueBinding(reading.columns)
+  const tree = withParameterColumns(root, new Map())
+  try {
+    const plain = asParams.bind(tree, names)
+    const withFacts = asParams.bindWithFacts(tree, names)
+    if (plain.type !== value.type || withFacts.type !== value.type)
+      return unplanned('its value bound over its parameters has another type')
+    const rendered = asParams.bind(await render(tree), names)
+    if (rendered.type !== value.renderedType || rendered.expression.kind === 'uncertain')
+      return unplanned('its value bound over its parameters cannot be rendered')
+    const parameters: { name: string; read: EvalExpression }[] = []
+    for (const number of ordered) {
+      const name = `$${number}`
+      const param = asParams.bind({ ColumnRef: { fields: [{ String: { sval: name } }] } }, names)
+      const read = fromInputs.bind(reading.reads.get(number), names)
+      if (param.type === null || read.type !== param.type || read.expression.kind !== 'eval-scalar')
+        return unplanned(`parameter ${name} is not read as the type it binds to`)
+      parameters.push({ name, read: read.expression.expression })
+    }
+    return {
+      kind: 'planned',
+      value: plain.expression,
+      withFacts: withFacts.expression,
+      rendered: rendering(rendered.expression),
+      renderedType: value.renderedType,
+      parameters,
+      domains,
+    }
+  } catch (error) {
+    return unplanned(error instanceof Error ? error.message : String(error))
+  }
+}
+
+// The engines expression functions are planned with, one per declared context: what one learns
+// of a closed expression holds for every later one.
+const planningEngines = new Map<string, EvaluatorEngine>()
+
+// What a generated function evaluates for an entry under the context it declares: `bind`, what
+// the server reads of each parameter when it binds the statement, before it plans or runs
+// anything, so that a parameter it cannot read fails the call first, in parameter order; then
+// `value`, a failure while planning or the planned value, rendered as the server sends it. The
+// reads are an entry of their own because an entry computes its parts that read no parameter
+// before the rest, which would put a failure while planning ahead of them. `bind` is null where
+// there is no parameter.
+export type PlannedExpressionFunction = {
+  readonly bind: EvalBoolExpression | null
+  readonly value: EvalBoolExpression
+}
+
+export function plannedExpressionFunction(
+  planning: ExpressionPlanning,
+  context: CheckExecutionContext,
+): PlannedExpressionFunction {
+  const undecided = (detail: string): EvalBoolExpression =>
+    evaluatedExpression({ kind: 'undecided', reason: 'unsupported', detail }, planning.renderedType)
+  if (planning.kind === 'unplanned') return { bind: null, value: undecided(planning.reason) }
+  const key = JSON.stringify(context)
+  let engine = planningEngines.get(key)
+  if (engine === undefined) planningEngines.set(key, (engine = createEvaluatorEngine(context)))
+  const planned = planBound(
+    engine,
+    [{ expression: planning.value, withFacts: planning.withFacts }],
+    planning.domains,
+  )[0]!.planned
+  const body =
+    renderedExpression(planned, planning.value, planning.rendered, planning.renderedType) ??
+    undecided('the value is not found inside its rendering')
+  const reads = new Map(planning.parameters.map((item) => [item.name, item.read]))
+  const value = readParameters(body, reads) as EvalBoolExpression
+  if (planning.parameters.length === 0) return { bind: null, value }
+  const none = typedNull(planning.renderedType)
+  const bind =
+    none === null
+      ? null
+      : computedFirst(
+          // An input tested for NULL alone is read as whether it was passed, so a parameter read
+          // as it is is read through a COALESCE of itself, which is its value.
+          planning.parameters.map((item) =>
+            item.read.kind === 'input'
+              ? { kind: 'coalesce', type: item.read.type, operands: [item.read] }
+              : item.read,
+          ),
+          { kind: 'eval-scalar', expression: none },
+        )
+  return bind === null ? { bind: null, value: undecided('a typed NULL') } : { bind, value }
+}
+
+// The tree with each parameter's input replaced by the parameter as read from the generated
+// code's input.
+function readParameters(node: unknown, reads: ReadonlyMap<string, EvalExpression>): unknown {
+  const done = new Map<object, unknown>()
+  const visit = (value: unknown): unknown => {
+    if (value === null || typeof value !== 'object') return value
+    const known = done.get(value)
+    if (known !== undefined) return known
+    const fields = value as Record<string, unknown>
+    const name = typeof fields['name'] === 'string' ? fields['name'] : undefined
+    const read = name === undefined ? undefined : reads.get(name)
+    let result: unknown
+    if (read !== undefined && fields['kind'] === 'input') result = read
+    else if (read !== undefined && fields['kind'] === 'input-null-test')
+      result = {
+        kind: 'null-test',
+        type: 'pg_catalog.bool',
+        negated: fields['negated'],
+        operand: read,
+      }
+    else if (Array.isArray(value)) {
+      const items = value.map(visit)
+      result = items.every((item, at) => item === value[at]) ? value : items
+    } else {
+      const entries = Object.entries(fields).map(([key, item]) => [key, visit(item)] as const)
+      result = entries.every(([key, item]) => item === fields[key])
+        ? value
+        : Object.fromEntries(entries)
+    }
+    done.set(value, result)
+    return result
+  }
+  return visit(node)
 }
 
 export async function bindBinaryExpressionFunction(
@@ -218,18 +457,41 @@ export async function bindBinaryExpressionFunction(
   }
   if (bytes.expression.kind === 'uncertain' || bytes.type !== 'pg_catalog.bytea')
     return { kind: 'refused', reason: `the evaluator cannot write a ${value.type} value's bytes` }
-  const written = bytes.expression.kind === 'eval-scalar' ? bytes.expression.expression : null
   const named = binaryTypes(described.oid, types)
-  const expression: EvalBoolExpression =
-    written?.kind === 'call' && written.call.kind !== 'cast' && named
+  // The send function's call names the types the bytes carry.
+  const naming = (expression: EvalBoolExpression): EvalBoolExpression => {
+    const written = expression.kind === 'eval-scalar' ? expression.expression : null
+    return written?.kind === 'call' && written.call.kind !== 'cast' && named
       ? {
           kind: 'eval-scalar',
           expression: { ...written, call: { ...written.call, binaryTypes: named } },
         }
-      : bytes.expression
+      : expression
+  }
+  // The receive function has read each parameter's bytes, a domain's as its base type, and the
+  // domain is then checked.
+  const reads = new Map<number, unknown>()
+  for (const { number } of parameters) {
+    const column = { ColumnRef: { fields: [{ String: { sval: `$${number}` } }] } }
+    const domain = domains.get(number)
+    reads.set(
+      number,
+      domain === undefined ? column : { TypeCast: { arg: column, typeName: domain } },
+    )
+  }
+  const planning = await parameterPlanning(
+    root,
+    numbers,
+    { columns, reads },
+    description,
+    names,
+    { type: value.type, renderedType: 'pg_catalog.bytea' },
+    (tree) => ({ FuncCall: { ...sent.FuncCall, args: [tree] } }),
+    naming,
+  )
   return {
     kind: 'bound',
-    function: { expression, inputs: bytes.inputs, type: value.type, parameters },
+    function: { planning, inputs: bytes.inputs, type: value.type, parameters },
   }
 }
 

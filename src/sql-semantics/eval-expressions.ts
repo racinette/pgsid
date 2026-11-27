@@ -40,8 +40,14 @@ export type OmittedNode =
   | { readonly form: 'collate'; readonly collation: CollationFact }
   // A RelabelType to the node's own type that changes only the type modifier.
   | { readonly form: 'relabel'; readonly typmod: number; readonly collation: CollationFact }
-  // A CoerceToDomain to a domain that has no constraints, named as a domain element type.
-  | { readonly form: 'domain'; readonly domain: string }
+  // A CoerceToDomain to a domain that has no constraints, named as a domain element type, with
+  // the collation the domain declares where it is not the default, which then replaces the
+  // input's, and null where the domain's is the default, which lets the input's through.
+  | {
+      readonly form: 'domain'
+      readonly domain: string
+      readonly collation?: CollationFact | null
+    }
   // Whatever the parser builds here, or the error it raises, which the binder does not tell.
   | { readonly form: 'unknown' }
 
@@ -152,6 +158,8 @@ type EvalNode =
       // The domain a column is declared with, which its Var has as its type where the bound tree
       // reads the base type.
       nominalType?: string
+      // The input is a parameter of the statement, which the parser builds as a Param, not a Var.
+      parameter?: true
     }
   | {
       kind: 'certain'
@@ -238,6 +246,9 @@ type EvalNode =
       slice: boolean
       upper: readonly (EvalExpression | null)[]
       lower: readonly (EvalExpression | null)[]
+      // Among parse facts: the modifier the parser stores on the SubscriptingRef, where the bound
+      // tree establishes it.
+      containerTypmod?: number
     }
   | {
       kind: 'array-text-literal'

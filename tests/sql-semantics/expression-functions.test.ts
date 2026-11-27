@@ -86,6 +86,16 @@ const expressions: Record<string, string> = {
   Hashed: '@n::integer = ANY (SELECT 10 / x FROM unnest(@items::integer[]) x)',
   Excluded: '@n::integer NOT IN (SELECT 10 / x FROM unnest(@items::integer[]) x)',
   Unequal: '@n::integer <> ALL (SELECT 10 / x FROM unnest(@items::integer[]) x)',
+  // A parameter is no constant to the planner, so it computes the parts an argument would have
+  // decided are never reached, and fails there whatever the arguments.
+  Guarded: 'CASE WHEN @n::integer > 0 THEN 1 ELSE 1 / 0 END',
+  Fallback: 'coalesce(@a::integer, 1 / 0)',
+  // The server reads every parameter when it binds the statement, before it plans or runs it.
+  Unread: 'CASE WHEN true THEN 1 ELSE @n::positive END',
+  Unplanned: 'CASE WHEN @n::positive > 0 THEN 1 ELSE 1 / 0 END',
+  // The planner computes a constant the database's collation decides, though a closed guard it
+  // does not fold leaves the constant unread.
+  Collated: "CASE WHEN ROW(1, 2) < ROW(1, 3) THEN @n::integer ELSE 1 / ('a' < 'B')::int END",
 }
 // The array dimensions an entry declares beside its name, for its parameters and its value.
 const declarations: Record<string, readonly string[]> = {
@@ -194,6 +204,9 @@ sql:
   }
   db = new PGlite()
   await db.exec(schema)
+  // A generated function holds for every argument, so it takes the plan made without the
+  // arguments' values: the server's generic plan, where a parameter is never a constant.
+  await db.exec('SET plan_cache_mode = force_generic_plan')
   const { fromPglite } = (await import(
     join(root, 'generated/queries/runtime/values/pgsid/queryable.ts')
   )) as { fromPglite(db: PGlite): unknown }
@@ -361,6 +374,12 @@ describe('expression functions in TypeScript', () => {
     ['Excluded', [{ n: 5, items: [2, 0] }]],
     ['Excluded', [{ n: 3, items: [2, null] }]],
     ['Unequal', [{ n: 5, items: [2, 0] }]],
+    ['Guarded', [{ n: 1 }]],
+    ['Fallback', [{ a: 5 }]],
+    ['Unread', [{ n: 5 }]],
+    ['Unread', [{ n: -5 }]],
+    ['Unplanned', [{ n: 5 }]],
+    ['Unplanned', [{ n: -5 }]],
   ]
   it('computes what PostgreSQL computes, or the error it raises', async () => {
     const outcomes = { values: 0, errors: 0 }
@@ -374,7 +393,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 75, errors: 15 })
+    expect(outcomes).toEqual({ values: 76, errors: 20 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -490,11 +509,16 @@ void numeric
     ])
   })
 
-  it('leaves a value that depends on the database undecided', () => {
+  it('leaves a value that depends on the database undecided', async () => {
+    // Under this database's collation planning fails; under another the value is computed.
+    expect(await expected('Collated', [{ n: 1 }])).toEqual(
+      shown({ ok: false, error: { kind: 'sql', code: '22012' } }),
+    )
     // The database's collation orders texts and its character type maps their case.
     for (const [name, args] of [
       ['Ordered', [{ a: 'a', b: 'b' }]],
       ['Upper', [{ name: 'straße' }]],
+      ['Collated', [{ n: 1 }]],
     ] as const)
       expect({ name, result: actual(name, [...args]) }).toEqual({
         name,
@@ -614,12 +638,19 @@ const goCases: [string, (string | null)[]][] = [
   ['Hashed', ['10', '{2,1}']],
   ['Excluded', ['5', '{2,0}']],
   ['Unequal', ['5', '{2,0}']],
+  ['Guarded', ['1']],
+  ['Fallback', ['5']],
+  ['Unread', ['5']],
+  ['Unread', ['-5']],
+  ['Unplanned', ['5']],
+  ['Unplanned', ['-5']],
 ]
 // A NULL element has no place in a slice of values, as reading the query's column would fail.
 const goUnrepresentable: [string, (string | null)[]][] = [['Listed', ['1', null]]]
 const goUndecided: [string, (string | null)[]][] = [
   ['Ordered', ['a', 'b']],
   ['Upper', ['straße']],
+  ['Collated', ['1']],
 ]
 // What turns on a WHERE equality the evaluator does not model, which it does not compute.
 const goUnsupported: [string, (string | null)[]][] = [['Pinned', ['{1,0}']]]
@@ -671,7 +702,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 71, errors: 13 })
+    expect(outcomes).toEqual({ values: 72, errors: 18 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

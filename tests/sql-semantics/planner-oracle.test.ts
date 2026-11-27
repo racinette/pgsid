@@ -30,6 +30,9 @@ import { OracleRefusal, runOracle, type OracleRun } from '../support/planner-ora
 type Entry = {
   readonly sql: string
   readonly params?: readonly unknown[]
+  // The parameters are bound after the statement is planned without their values, as a generic
+  // plan binds them, so each stays a Param.
+  readonly generic?: true
   readonly before: string
   readonly after?: string
   readonly raises?: { readonly while: 'planning' | 'executing'; readonly code: string }
@@ -83,6 +86,100 @@ const corpus: Readonly<Record<string, readonly Entry[]>> = {
       params: [true],
       before: 'targets: VAR[t.a]; sort: CASEEXPR(when: PARAM[$1] then CONST[1], else: VAR[t.a])',
       after: 'SEQSCAN{targets: VAR[t.a], junk CONST[1]}',
+    },
+    {
+      sql: 'SELECT $1::int + (1 + 1)',
+      params: [41],
+      generic: true,
+      before:
+        'targets: OPEXPR[+(integer,integer)](PARAM[$1], OPEXPR[+(integer,integer)](CONST[1], CONST[1]))',
+      after: 'RESULT{targets: OPEXPR[+(integer,integer)](PARAM[$1], CONST[2])}',
+    },
+    {
+      sql: 'SELECT a + $1 FROM t',
+      params: [1],
+      generic: true,
+      before: 'targets: OPEXPR[+(integer,integer)](VAR[t.a], PARAM[$1])',
+      after: 'SEQSCAN{targets: OPEXPR[+(integer,integer)](VAR[t.a], PARAM[$1])}',
+    },
+    {
+      sql: 'SELECT CASE WHEN $1::int > 0 THEN 1 ELSE 1 / 0 END',
+      params: [1],
+      generic: true,
+      before:
+        'targets: CASEEXPR(when: OPEXPR[>(integer,integer)](PARAM[$1], CONST[0]) then CONST[1], else: OPEXPR[/(integer,integer)](CONST[1], CONST[0]))',
+      raises: { while: 'planning', code: '22012' },
+    },
+    {
+      sql: 'SELECT coalesce($1::int, 1 / 0)',
+      params: [5],
+      generic: true,
+      before: 'targets: COALESCEEXPR(PARAM[$1], OPEXPR[/(integer,integer)](CONST[1], CONST[0]))',
+      raises: { while: 'planning', code: '22012' },
+    },
+    {
+      sql: 'SELECT $1::varchar(3)',
+      params: ['abcdef'],
+      generic: true,
+      before:
+        'targets: FUNCEXPR["varchar"(character varying,integer,boolean)](PARAM[$1], CONST[7], CONST[true])',
+      after:
+        'RESULT{targets: FUNCEXPR["varchar"(character varying,integer,boolean)](PARAM[$1], CONST[7], CONST[true])}',
+      rows: [['abc']],
+    },
+    {
+      sql: "SELECT $1::text || 'x'",
+      params: ['a'],
+      generic: true,
+      before: "targets: OPEXPR[||(text,text)](PARAM[$1], CONST['x'::text])",
+      after: "RESULT{targets: OPEXPR[||(text,text)](PARAM[$1], CONST['x'::text])}",
+    },
+    {
+      sql: 'SELECT $1::dpos + 1',
+      params: [5],
+      generic: true,
+      before: 'targets: OPEXPR[+(integer,integer)](RELABELTYPE[integer](PARAM[$1]), CONST[1])',
+      after:
+        'RESULT{targets: OPEXPR[+(integer,integer)](RELABELTYPE[integer](PARAM[$1]), CONST[1])}',
+    },
+    {
+      sql: "SELECT CASE WHEN $1::text = 'a' THEN 1 + 1 ELSE 2 END",
+      params: ['a'],
+      generic: true,
+      before:
+        "targets: CASEEXPR(when: OPEXPR[=(text,text)](PARAM[$1], CONST['a'::text]) then OPEXPR[+(integer,integer)](CONST[1], CONST[1]), else: CONST[2])",
+      after:
+        "RESULT{targets: CASEEXPR(when: OPEXPR[=(text,text)](PARAM[$1], CONST['a'::text]) then CONST[2], else: CONST[2])}",
+    },
+    {
+      sql: 'SELECT $1::int IS NULL',
+      params: [null],
+      generic: true,
+      before: 'targets: NULLTEST[IS NULL](PARAM[$1])',
+      after: 'RESULT{targets: NULLTEST[IS NULL](PARAM[$1])}',
+    },
+    {
+      sql: 'SELECT a FROM t WHERE a > $1 + 1',
+      params: [1],
+      generic: true,
+      before:
+        'targets: VAR[t.a]; where: OPEXPR[>(integer,integer)](VAR[t.a], OPEXPR[+(integer,integer)](PARAM[$1], CONST[1]))',
+      after:
+        'SEQSCAN{targets: VAR[t.a]; filter: OPEXPR[>(integer,integer)](VAR[t.a], OPEXPR[+(integer,integer)](PARAM[$1], CONST[1]))}',
+    },
+    {
+      sql: 'SELECT $1::name',
+      params: ['x'],
+      generic: true,
+      before: 'targets: PARAM[$1]',
+      after: 'RESULT{targets: PARAM[$1]}',
+    },
+    {
+      sql: 'SELECT $1::int[] || 1',
+      params: ['{1}'],
+      generic: true,
+      before: 'targets: OPEXPR[||(anycompatiblearray,anycompatible)](PARAM[$1], CONST[1])',
+      after: 'RESULT{targets: OPEXPR[||(anycompatiblearray,anycompatible)](PARAM[$1], CONST[1])}',
     },
   ],
   WindowFunc: [
@@ -1207,7 +1304,11 @@ function outcomeOf(entry: Entry): OracleRun['outcome'] {
 
 describe.each(Object.entries(corpus))('%s', (_, entries) => {
   it.each(entries)('$sql', async (entry) => {
-    const run = await runOracle(pg, entry.sql, entry.params ? { params: entry.params } : {})
+    const run = await runOracle(
+      pg,
+      entry.sql,
+      entry.params ? { params: entry.params, generic: entry.generic === true } : {},
+    )
     expect(run.outcome).toBe(outcomeOf(entry))
     if (run.outcome === 'analysis-error') return
     expect(writeNodeString(run.rewritten.tree)).toBe(run.rewritten.text)

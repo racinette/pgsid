@@ -7,6 +7,8 @@ import {
   declaredDimensions,
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
+import { plannedExpressionFunction } from '../../query/expression-functions.js'
+import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
@@ -84,23 +86,41 @@ export function renderTypescriptExpressionArtifacts(
   const bound = binding.function
   const name = pascalCase(analysis.query.name)
   const functionName = camelCase(analysis.query.name)
+  // An expression function returns one answer, so rows whose order SQL leaves open take the
+  // evaluator's.
+  const executionContext: CheckExecutionContext = {
+    ...config.sql.codegen?.checks,
+    rowOrder: 'sorted',
+  }
+  const planned = plannedExpressionFunction(bound.planning, executionContext)
   const group = prepareCheckRustValueGroup(
     [
       {
-        expression: bound.expression,
+        expression: planned.value,
         type: 'pg_catalog.text',
         ...checkRustValueEntryNames('expression', analysis.query.name),
       },
+      ...(planned.bind
+        ? [
+            {
+              expression: planned.bind,
+              type: 'pg_catalog.text',
+              ...checkRustValueEntryNames('bind', analysis.query.name),
+            },
+          ]
+        : []),
     ],
-    // An expression function returns one answer, so rows whose order SQL leaves open take the
-    // evaluator's.
-    { ...config.sql.codegen?.checks, rowOrder: 'sorted' },
+    executionContext,
   )
-  const entry = group.values[0]
-  if (!entry || entry.kind !== 'supported' || !group.parts)
+  const [entry, bindEntry] = group.values
+  const refused = [entry, ...(planned.bind ? [bindEntry] : [])].find(
+    (item) => item?.kind !== 'supported',
+  )
+  if (refused !== undefined || entry?.kind !== 'supported' || !group.parts)
     return failed(
-      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${entry?.kind === 'unsupported' ? entry.reason : 'the evaluator does not support it'}`,
+      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${refused?.kind === 'unsupported' ? refused.reason : 'the evaluator does not support it'}`,
     )
+  const reading = bindEntry?.kind === 'supported' ? bindEntry : null
 
   const context: TypescriptTypeContext = {
     inlineNative: !options.nativeModuleSpecifier,
@@ -197,12 +217,43 @@ export function renderTypescriptExpressionArtifacts(
     ])
   }
   let args: ts.Expression[]
+  let bindArgs: ts.Expression[]
   try {
     args = entry.inputs.map((input) => argument(input.name))
+    bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
   } catch (error) {
     return failed(error instanceof Error ? error.message : String(error))
   }
   const text = factory.createIdentifier('text')
+  const read = factory.createIdentifier('read')
+  // The call of an entry, its text read as the server would send it.
+  const textOf = (entryName: string, inputs: ts.Expression[]): ts.Expression =>
+    factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
+      factory.createCallExpression(
+        factory.createPropertyAccessExpression(
+          factory.createIdentifier('_checkRust'),
+          typescriptRuntimeName(entryName),
+        ),
+        undefined,
+        inputs,
+      ),
+    ])
+  const constant = (identifier: ts.Identifier, value: ts.Expression): ts.Statement =>
+    factory.createVariableStatement(
+      undefined,
+      factory.createVariableDeclarationList(
+        [factory.createVariableDeclaration(identifier, undefined, undefined, value)],
+        ts.NodeFlags.Const,
+      ),
+    )
+  const failedWith = (identifier: ts.Identifier): ts.Statement =>
+    factory.createIfStatement(
+      factory.createPrefixUnaryExpression(
+        ts.SyntaxKind.ExclamationToken,
+        factory.createPropertyAccessExpression(identifier, 'ok'),
+      ),
+      factory.createReturnStatement(identifier),
+    )
   const resultType = factory.createTypeReferenceNode(
     factory.createQualifiedName(factory.createIdentifier('pgsid'), 'Result'),
     [
@@ -233,40 +284,9 @@ export function renderTypescriptExpressionArtifacts(
     resultType,
     factory.createBlock(
       [
-        factory.createVariableStatement(
-          undefined,
-          factory.createVariableDeclarationList(
-            [
-              factory.createVariableDeclaration(
-                text,
-                undefined,
-                undefined,
-                factory.createCallExpression(
-                  factory.createIdentifier('expressionText'),
-                  undefined,
-                  [
-                    factory.createCallExpression(
-                      factory.createPropertyAccessExpression(
-                        factory.createIdentifier('_checkRust'),
-                        typescriptRuntimeName(entry.entryName),
-                      ),
-                      undefined,
-                      args,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            ts.NodeFlags.Const,
-          ),
-        ),
-        factory.createIfStatement(
-          factory.createPrefixUnaryExpression(
-            ts.SyntaxKind.ExclamationToken,
-            factory.createPropertyAccessExpression(text, 'ok'),
-          ),
-          factory.createReturnStatement(text),
-        ),
+        ...(reading ? [constant(read, textOf(reading.entryName, bindArgs)), failedWith(read)] : []),
+        constant(text, textOf(entry.entryName, args)),
+        failedWith(text),
         factory.createReturnStatement(
           factory.createObjectLiteralExpression([
             factory.createPropertyAssignment('ok', factory.createTrue()),

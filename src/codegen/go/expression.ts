@@ -8,8 +8,12 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import type { ExpressionFunction } from '../../query/expression-functions.js'
+import {
+  plannedExpressionFunction,
+  type ExpressionFunction,
+} from '../../query/expression-functions.js'
 import { normalizeQueryName } from '../../query-file.js'
+import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { transpileCheckRustGoFiles } from '../shared/check-rust-transpile.js'
@@ -215,23 +219,43 @@ export function renderGoExpressionPackage(
       types.set(type.oid, type)
     }
   }
+  // An expression function returns one answer, so rows whose order SQL leaves open take the
+  // evaluator's.
+  const executionContext: CheckExecutionContext = {
+    ...config.sql.codegen?.checks,
+    rowOrder: 'sorted',
+  }
+  const planned = bound.map((item) => plannedExpressionFunction(item.planning, executionContext))
+  // Each entry's value, then the parameter reads of those that have parameters, each recording
+  // which entry it reads for.
+  const reads = planned.flatMap((item, index) => (item.bind ? [{ index, bind: item.bind }] : []))
   const group = prepareCheckRustValueGroup(
-    ordered.map((analysis, index) => ({
-      expression: bound[index]!.expression,
-      type: 'pg_catalog.text',
-      ...checkRustValueEntryNames('expression', analysis.query.name),
-    })),
-    // An expression function returns one answer, so rows whose order SQL leaves open take the
-    // evaluator's.
-    { ...config.sql.codegen?.checks, rowOrder: 'sorted' },
+    [
+      ...ordered.map((analysis, index) => ({
+        expression: planned[index]!.value,
+        type: 'pg_catalog.text',
+        ...checkRustValueEntryNames('expression', analysis.query.name),
+      })),
+      ...reads.map(({ index, bind }) => ({
+        expression: bind,
+        type: 'pg_catalog.text',
+        ...checkRustValueEntryNames('bind', ordered[index]!.query.name),
+      })),
+    ],
+    executionContext,
   )
-  for (const [index, entry] of group.values.entries())
+  const bindEntries = new Map(
+    reads.map(({ index }, at) => [index, group.values[ordered.length + at]!] as const),
+  )
+  for (const [position, entry] of group.values.entries()) {
+    const index = position < ordered.length ? position : reads[position - ordered.length]!.index
     if (entry.kind === 'unsupported')
       return failure(
         'expression-unsupported',
         `Expression ${JSON.stringify(ordered[index]!.query.name)} cannot be evaluated outside the database: ${entry.reason}`,
         ordered[index]!.query.id,
       )
+  }
   if (!group.parts) return { files: [], values: new Set(), diagnostics: [] }
 
   const structs = config.sql.codegen?.go?.nulls === 'structs'
@@ -311,11 +335,28 @@ export function renderGoExpressionPackage(
     const notNull = analysis.contract.outputs[0]?.notNull ?? false
     const result = nullableGoType(valueType.type, notNull, config)
     addGoNullImport(imports, config, options.context, result)
-    const inputs = entry.inputs.map((input, position) => {
-      const field = fields[Number(input.name.slice(1)) - 1]
-      if (!field) throw new Error(`Expression input ${input.name} names no parameter`)
+    const bindEntry = bindEntries.get(index)
+    const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+    // Every parameter an entry reads, each converted once for both entries.
+    const inputNames = [
+      ...new Set([...(reading?.inputs ?? []), ...entry.inputs].map((input) => input.name)),
+    ]
+    const inputs = inputNames.map((input, position) => {
+      const field = fields[Number(input.slice(1)) - 1]
+      if (!field) throw new Error(`Expression input ${input} names no parameter`)
       return { field, variable: `input${position + 1}` }
     })
+    const variables = new Map(inputNames.map((input, position) => [input, `input${position + 1}`]))
+    const entryCall = (called: { entryName: string; inputs: readonly { name: string }[] }) =>
+      go.call(
+        go.selector(
+          id('checkrust'),
+          called.entryName.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
+            part.toUpperCase(),
+          ),
+        ),
+        called.inputs.map((input) => id(variables.get(input.name)!)),
+      )
     const text = id('text')
     const scan = (target: GoExpression): GoStatement =>
       go.assign(
@@ -361,22 +402,18 @@ export function renderGoExpressionPackage(
           go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
         ]
       }),
-      go.assign(
-        [text, id('err')],
-        [
-          go.call(id('expressionText'), [
-            go.call(
-              go.selector(
-                id('checkrust'),
-                entry.entryName.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
-                  part.toUpperCase(),
-                ),
-              ),
-              inputs.map(({ variable }) => id(variable)),
+      // The server reads every parameter before it plans the statement.
+      ...(reading
+        ? [
+            go.assign(
+              [id('_'), id('err')],
+              [go.call(id('expressionText'), [entryCall(reading)])],
+              '=',
             ),
-          ]),
-        ],
-      ),
+            go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
+          ]
+        : []),
+      go.assign([text, id('err')], [go.call(id('expressionText'), [entryCall(entry)])]),
       go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
       go.if(go.equal(text, id('nil')), [go.return()]),
       // A value the analysis proves present, or one whose type is nil when NULL, is read in place;

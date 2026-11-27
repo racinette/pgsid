@@ -615,6 +615,28 @@ describe('evaluation protocol', () => {
     }
   })
 
+  it('answers nothing that turns on a constant the database decides while planning', async () => {
+    // The server computes the constant while it plans, even where a closed guard it does not fold
+    // or a constant beside it leaves the constant unread; under this database's collation it
+    // fails, under another it does not. A guard the planner folds drops it unplanned.
+    const cases: [string, unknown[]][] = [
+      ["CASE WHEN ROW(1, 2) < ROW(1, 3) THEN 1 ELSE 1 / ('a' < 'B')::int END", []],
+      ["(1 / ('a' < 'B')::int = 1) AND false", []],
+      ["CASE WHEN 1 > 0 THEN 1 ELSE 1 / ('a' < 'B')::int END", [1]],
+    ]
+    for (const [expression, expected] of cases) {
+      let server: unknown
+      try {
+        server = (await pg.query<{ g: unknown }>(`SELECT (${expression}) AS g`)).rows[0]!.g
+      } catch (error) {
+        server = (error as { code: string }).code
+      }
+      expect(server, expression).toEqual(expected.length ? expected[0] : '22012')
+      const found = (await answers(`SELECT (${expression}) AS g`)).map((answer) => answer.value)
+      expect(found, expression).toEqual(expected)
+    }
+  })
+
   it('no closed subtrees → no answers', async () => {
     const { map } = await subtreesOf('SELECT o.id FROM orders o WHERE o.qty > o.id')
     expect(map.size).toBe(0)

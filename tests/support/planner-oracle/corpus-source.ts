@@ -5,6 +5,7 @@ export type CorpusEntry = {
   readonly group: string
   readonly sql: string
   readonly params?: readonly unknown[]
+  readonly generic?: boolean
   readonly raises?: { readonly while: 'planning' | 'executing'; readonly code: string }
 }
 
@@ -49,6 +50,7 @@ function literal(node: ts.Expression): unknown {
   if (ts.isNumericLiteral(node)) return Number(node.text)
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false
+  if (node.kind === ts.SyntaxKind.NullKeyword) return null
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken)
     return -(literal(node.operand) as number)
   if (ts.isArrayLiteralExpression(node)) return node.elements.map(literal)
