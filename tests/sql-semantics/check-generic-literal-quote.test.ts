@@ -135,11 +135,13 @@ it('retains output context only after a non-NULL datum and evaluates a failing a
       .filter((profile) => profile.context)
       .map((profile, index) => ({
         name: 'context_' + index,
+        type: profile.type,
         expression: `CASE WHEN bypass THEN true ELSE quote_literal(CASE WHEN use_value THEN (${profile.value})::${profile.type} ELSE NULL::${profile.type} END) COLLATE "C" IS NOT DISTINCT FROM expected COLLATE "C" END`,
         context: true,
       }))
     forms.push({
       name: 'direct',
+      type: 'int4',
       expression:
         'quote_literal(number/denominator) COLLATE "C" IS NOT DISTINCT FROM expected COLLATE "C"',
       context: false,
@@ -190,7 +192,11 @@ it('retains output context only after a non-NULL datum and evaluates a failing a
         }
         const add = (row: Row, expected: Outcome) =>
           fixtures.push({ name: form.name + '_' + origin, row, expected })
-        add(base, { kind: 'True' })
+        // The parser reads a money literal under lc_monetary, whose separators and symbols
+        // decide whether '12.34' is read at all, so with the setting not declared no row of the
+        // constraint as written is told; the stored constraint holds the value already read.
+        const parsedUnder = form.type === 'money' && origin === 'source'
+        add(base, parsedUnder ? { kind: 'Unknown' } : { kind: 'True' })
         if (form.context) {
           add(
             { ...base, use_value: known(true), expected: known('unknown output') },
@@ -199,7 +205,7 @@ it('retains output context only after a non-NULL datum and evaluates a failing a
           add({ ...base, use_value: { kind: 'Unknown' } }, { kind: 'Unknown' })
           add(
             { ...base, use_value: known(true), bypass: known(true), expected: { kind: 'Unknown' } },
-            { kind: 'True' },
+            parsedUnder ? { kind: 'Unknown' } : { kind: 'True' },
           )
         } else {
           add(
@@ -228,6 +234,96 @@ it('retains output context only after a non-NULL datum and evaluates a failing a
         }
       }
     await runCheckParity(root, 'generic_literal_quote_context', group, names, fixtures)
+    // With lc_monetary declared, the money literal is read while planning and the server's answer
+    // is told for each row.
+    const money = forms.find((form) => form.type === 'money')!,
+      moneyTable = catalog.tables.find((t) => t.name === 'literal_' + money.name)!,
+      declared = { moneyLocale: 'C' } as const,
+      moneyNames: string[] = [],
+      moneyPlans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
+      moneyFixtures: { name: string; row: Row; expected: Outcome }[] = []
+    for (const origin of ['source', 'stored'] as const) {
+      const lowered = lowerTableCheck(
+        moneyTable,
+        moneyTable.constraints[0]!,
+        catalog.enums,
+        catalog.domains,
+        origin,
+        catalog.rangeTypes,
+        catalog.compositeTypeGraph,
+        origin === 'source' ? `CHECK(${money.expression})` : undefined,
+        declared,
+      )!
+      moneyNames.push(money.name + '_declared_' + origin)
+      moneyPlans.push({
+        identity: {
+          schema: 'public',
+          kind: 'table',
+          owner: moneyTable.name,
+          constraint: money.name + '_declared_' + origin,
+        },
+        expression: portableCheckAtoms(lowered.expression),
+      })
+    }
+    const moneyGroup = prepareCheckRustGroup(moneyPlans, declared)
+    for (const [index, check] of moneyGroup.checks.entries())
+      expect(check.kind, moneyNames[index]).toBe('supported')
+    await pg.exec("SET lc_monetary='C'")
+    const rendered = (
+      await pg.query<{ value: string }>(`SELECT quote_literal('12.34'::money) value`)
+    ).rows[0]!.value
+    for (const [useValue, expected, bypass] of [
+      [false, null, false],
+      [true, rendered, false],
+      [true, 'unknown output', false],
+      [true, null, true],
+    ] as const) {
+      let outcome: Outcome
+      try {
+        await pg.query(`INSERT INTO ${moneyTable.name} VALUES($1,NULL,0,$2,$3)`, [
+          useValue,
+          expected,
+          bypass,
+        ])
+        outcome = { kind: 'True' }
+      } catch (error) {
+        const code = (error as { code: string }).code
+        outcome =
+          code === '23514'
+            ? { kind: 'False' }
+            : { kind: 'Error', value: { state: parseInt(code, 36) } }
+      }
+      for (const name of moneyNames)
+        moneyFixtures.push({
+          name,
+          row: {
+            use_value: known(useValue),
+            number: { kind: 'Null' },
+            denominator: { kind: 'Value', value: 0 },
+            expected: known(expected),
+            bypass: known(bypass),
+          },
+          expected: outcome,
+        })
+    }
+    expect(moneyFixtures.map((fixture) => fixture.expected.kind)).toEqual([
+      'True',
+      'True',
+      'True',
+      'True',
+      'False',
+      'False',
+      'True',
+      'True',
+    ])
+    await mkdir(join(root, 'declared'))
+    await runCheckParity(
+      join(root, 'declared'),
+      'generic_literal_quote_declared',
+      moneyGroup,
+      moneyNames,
+      moneyFixtures,
+    )
     await mkdir(packet, { recursive: true })
     await writeFile(
       packet + '/context-summary.json',

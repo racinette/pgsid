@@ -1549,7 +1549,11 @@ class Simplifier {
       (operand) => operand?.kind === 'constant' && operand.value.kind === 'not-computed',
     )
     return answer.kind === 'not-computed' && pending
-      ? { kind: 'not-computed', reason: this.uncomputedReason(operands) }
+      ? {
+          kind: 'not-computed',
+          reason: this.uncomputedReason(operands),
+          ...(answer.present ? { present: true as const } : {}),
+        }
       : answer
   }
 
@@ -2512,6 +2516,8 @@ class Simplifier {
     const bound = this.boundBody(metadata, sql, args, type, facts)
     if (!('body' in bound)) return bound
     const { body, columns } = bound
+    // A body kept as text is parsed here, before any check on it, and its literals with it.
+    if (bound.text) this.parse(body.expression)
     const names = new Set(columns.map((column) => column.name))
     const parsed = bodyParseFacts(body.expression, names)
     const fails: string[] = []
@@ -2654,6 +2660,8 @@ class Simplifier {
     | {
         readonly body: { readonly expression: IrNode; readonly type: string | null }
         readonly columns: readonly CheckColumn[]
+        // Whether the body is text, parsed where the call is planned.
+        readonly text: boolean
       }
     | CallOutcome {
     const query = bodyQuery(sql)
@@ -2685,7 +2693,7 @@ class Simplifier {
         reason: 'unported-node',
         detail: 'a SQL body of a type its function result coerces',
       }
-    return { body, columns }
+    return { body, columns, text: query.text }
   }
 
   // The body of a SQL function simplified as the planner of the function's own query simplifies
@@ -2803,6 +2811,8 @@ class Simplifier {
         bound.kind === 'undecided' && sessionReasons.has(bound.reason) ? 'database' : 'unsupported',
       )
     const { body, columns } = bound
+    // Running a body kept as text parses it first, and its literals with it, whichever plan runs.
+    if (bound.text) this.parse(body.expression)
     const custom = this.bodyPlanned(identity, body.expression, columns, (index) => operands[index]!)
     const generic = this.bodyPlanned(identity, body.expression, columns, (index) => ({
       kind: 'param',
@@ -3227,14 +3237,22 @@ class Simplifier {
       case 'constant': {
         const known = this.known(node)
         if (known === null)
-          return this.pending(bool, this.uncomputedReason([node]), all, plainFacts, {
-            kind: 'bool',
-            type: bool,
-            operation: 'not',
-            operands: [node],
-            origins,
-            facts: plainFacts,
-          })
+          return this.pending(
+            bool,
+            this.uncomputedReason([node]),
+            all,
+            plainFacts,
+            {
+              kind: 'bool',
+              type: bool,
+              operation: 'not',
+              operands: [node],
+              origins,
+              facts: plainFacts,
+            },
+            // NOT of a boolean computed without failing and not NULL is one too.
+            node.value.kind === 'not-computed' && node.value.present === true,
+          )
         if (known.isNull) return this.made(bool, true, null, all)
         return this.made(bool, false, !known.truth, all)
       }
@@ -3807,8 +3825,9 @@ class Simplifier {
     const result = this.evaluate(equality, bool, plainFacts, origins)
     if (result.kind !== 'constant') return result
     const value = constantKnown(result)
-    if (value === null || value.isNull) return result
-    return this.made(bool, false, !value.truth, origins)
+    if (value !== null && value.isNull) return result
+    // An equality whose truth is not told here is negated where it is computed.
+    return this.negate(result, origins)
   }
 
   // NULLIF: a NULL constant argument makes the result the first argument; over constants alone

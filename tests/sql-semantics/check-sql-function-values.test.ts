@@ -120,3 +120,88 @@ it('computes SQL function calls the planner runs and matches PostgreSQL row by r
     await rm(root, { recursive: true, force: true })
   }
 }, 480_000)
+
+// A body kept as text is parsed while the call is planned, and its literals are read then, for
+// every row: a literal that fails fails each INSERT, and one DateStyle reads leaves each row
+// untold while DateStyle is not declared. A constant built over such a literal is no witness that
+// the literal was read.
+it('reads the literals of a text body while the call is planned', async () => {
+  const pg = await PGlite.create(),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-text-literals-'))
+  try {
+    await pg.exec(`SET check_function_bodies=false;
+      CREATE FUNCTION invalid_day() RETURNS pg_catalog.date LANGUAGE sql IMMUTABLE
+        AS 'SELECT ''2000-13-01''::pg_catalog.date';
+      CREATE FUNCTION invalid_days(extra pg_catalog.date[]) RETURNS pg_catalog.date[]
+        LANGUAGE sql IMMUTABLE
+        AS 'SELECT pg_catalog.array_cat(ARRAY[''2000-13-01''::pg_catalog.date], extra)';
+      CREATE FUNCTION ordered_days(extra pg_catalog.date[]) RETURNS pg_catalog.date[]
+        LANGUAGE sql IMMUTABLE
+        AS 'SELECT pg_catalog.array_cat(ARRAY[''13/01/2000''::pg_catalog.date], extra)';`)
+    const checks: Readonly<Record<string, string>> = {
+      invalid_day: 'invalid_day() IS NOT NULL',
+      invalid_days: 'invalid_days(days) IS NOT NULL',
+      ordered_days: 'ordered_days(days) IS NOT NULL',
+    }
+    const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
+      names: string[] = []
+    for (const [name, sql] of Object.entries(checks)) {
+      const expression = `CASE WHEN bypass THEN true ELSE ${sql} END`
+      await pg.exec(`CREATE TABLE ${name}(bypass bool, days date[], CHECK(${expression}))`)
+      const catalog = await snapshotCatalog(pg),
+        table = catalog.tables.find((t) => t.name === name)!
+      for (const origin of ['source', 'stored'] as const) {
+        names.push(`${name}_${origin}`)
+        plans.push({
+          identity: { schema: 'public', kind: 'table', owner: name, constraint: origin },
+          expression: lowerTableCheck(
+            table,
+            table.constraints[0]!,
+            catalog.enums,
+            catalog.domains,
+            origin,
+            catalog.rangeTypes,
+            catalog.compositeTypeGraph,
+            origin === 'source' ? `CHECK(${expression})` : undefined,
+            {},
+            catalog.functions,
+          )!.expression,
+        })
+      }
+    }
+    const group = prepareCheckRustGroup(plans)
+    for (const [index, check] of group.checks.entries())
+      expect(check.kind, names[index]).toBe('supported')
+    const observed = async (name: string, bypass: boolean): Promise<string> =>
+      pg.query(`INSERT INTO ${name} VALUES($1,NULL)`, [bypass]).then(
+        () => 'accepted',
+        (error: { code: string }) => error.code,
+      )
+    // DateStyle decides whether the literal is read: day first reads it, month first fails.
+    await pg.exec("SET DateStyle='ISO, DMY'")
+    expect([await observed('ordered_days', true), await observed('ordered_days', false)]).toEqual([
+      'accepted',
+      'accepted',
+    ])
+    await pg.exec("SET DateStyle='ISO, MDY'")
+    const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    for (const name of Object.keys(checks))
+      for (const bypass of [true, false]) {
+        const code = await observed(name, bypass)
+        expect(code, `${name} ${bypass}`).toBe('22008')
+        for (const origin of ['source', 'stored'])
+          fixtures.push({
+            name: `${name}_${origin}`,
+            row: { bypass: { kind: 'Value', value: bypass }, days: { kind: 'Null' } },
+            expected:
+              name === 'ordered_days'
+                ? { kind: 'Unknown' }
+                : { kind: 'Error', value: { state: parseInt(code, 36) } },
+          })
+      }
+    await runCheckParity(root, 'sql_function_text_literals', group, names, fixtures)
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 480_000)

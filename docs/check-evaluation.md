@@ -41,7 +41,9 @@ search path when it is planned, so planning through it is unknown unless it
 names only what that path cannot change.
 A constant the parser makes of a literal, such as a string cast to a number, is
 computed before anything is planned, so its failure is the constraint's result
-for every row even in an arm that is never selected.
+for every row even in an arm that is never selected. A body written as text has
+its literals made the same way when the call is planned, before the planner
+decides whether to expand it.
 
 ## Generated evaluators
 

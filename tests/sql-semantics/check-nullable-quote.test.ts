@@ -386,7 +386,10 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
             expression: portableCheckAtoms(lowered.expression),
           })
           const custom = form.custom || (version === 'after' && form.name === 'plain')
-          const strict = form.strict && !(version === 'after' && form.name === 'plain')
+          // A cast function whose text body spells the type text is parsed while the INSERT is
+          // planned, for every row, and the session's search path and temporary schema decide
+          // what that name reaches, so no row is told without them.
+          const searched = custom && !('expanded' in form)
           for (const useValue of [true, false]) {
             const expected =
               version === 'after'
@@ -400,10 +403,7 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
             fixtures.push({
               name,
               row: { use_value: known(useValue), expected: known(expected), bypass: known(false) },
-              expected:
-                custom && !('expanded' in form) && (!strict || useValue)
-                  ? { kind: 'Unknown' }
-                  : { kind: 'True' },
+              expected: searched ? { kind: 'Unknown' } : { kind: 'True' },
             })
             observations.push({
               name,
@@ -419,9 +419,18 @@ it('captures custom text-cast choices and preserves strict NULLs, unavailable bo
               expected: { kind: 'Unknown' },
               bypass: known(true),
             },
-            expected: { kind: 'True' },
+            expected: searched ? { kind: 'Unknown' } : { kind: 'True' },
           })
         }
+    // PostgreSQL itself: a schema earlier on the path, or a temporary type, named text turns
+    // every INSERT, the bypassing ones included, into the failure of parsing the cast's body.
+    await pg.exec('CREATE SCHEMA quote_shadow;CREATE DOMAIN quote_shadow.text AS int')
+    const bypassing = 'INSERT INTO custom_strict VALUES(NULL,NULL,true)'
+    await pg.query(bypassing)
+    await pg.exec('SET search_path=quote_shadow,pg_catalog,public')
+    await expect(pg.query(bypassing)).rejects.toMatchObject({ code: '22P02' })
+    await pg.exec('RESET search_path;CREATE DOMAIN pg_temp.text AS int')
+    await expect(pg.query(bypassing)).rejects.toMatchObject({ code: '22P02' })
     const group = prepareCheckRustGroup(plans)
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index]).toBe('supported')

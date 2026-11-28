@@ -1464,10 +1464,11 @@ describe('why a value is not computed', () => {
   })
 
   it("answers with the evaluator's reason", () => {
+    // The collation decides the comparison, which cannot fail over two strings and is not NULL.
     const database = simplifyExpression(bound("'a' < 'B'"), facts, evaluator.engine)
     if (database.outcome !== 'simplified') throw new Error(database.outcome)
     expect(database.evaluations.map((evaluation) => evaluation.answer)).toEqual([
-      { kind: 'not-computed', reason: 'database' },
+      { kind: 'not-computed', reason: 'database', present: true },
     ])
     // An element of a constant array whose value the database decides leaves the array so.
     const array = simplifyExpression(bound("ARRAY[lower('A')]"), facts, evaluator.engine)

@@ -42,6 +42,10 @@ export type EvaluatorEngine = {
 
 type Question = { readonly expression: EvalExpression; readonly type: string }
 
+// What the engine has answered for a closed part: computed without failing, and then whether it
+// is known not to be NULL; or nothing known of it.
+type Settled = 'present' | 'computed' | null
+
 const unsupported: EngineAnswer = { kind: 'not-computed', reason: 'unsupported' }
 const databaseDependent: EngineAnswer = { kind: 'not-computed', reason: 'database' }
 
@@ -98,29 +102,34 @@ function holdsError(value: unknown): boolean {
   return (Array.isArray(value) ? value : Object.values(value)).some(holdsError)
 }
 
-// Whether the closed expression is computed without failing and is not NULL: no part of it can
-// fail, and it is a constant the evaluator computes as present, or a strict builtin that gives a
-// value for any arguments that are values, called with arguments that are.
+// Whether the closed expression, where it is computed without failing, is not NULL: it is a part
+// already known to be present, a strict builtin that gives a value for any arguments that are
+// values called with arguments that are, or one the evaluator computes as present.
 function presentWithout(
   expression: EvalExpression,
-  present: (constant: EvalExpression) => boolean,
+  present: (part: EvalExpression) => boolean,
+  settled: (part: EvalExpression) => Settled,
 ): boolean {
-  if (expression.kind === 'certain') return present(expression)
-  if (expression.kind !== 'call' || expression.call.signature === null) return false
-  let classification
-  try {
-    classification =
-      expression.call.kind === 'operator'
-        ? operatorNullability(expression.call.signature)
-        : functionNullability(expression.call.signature)
-  } catch {
-    return false
+  if (settled(expression) === 'present') return true
+  if (expression.kind === 'call' && expression.call.signature !== null) {
+    let classification
+    try {
+      classification =
+        expression.call.kind === 'operator'
+          ? operatorNullability(expression.call.signature)
+          : functionNullability(expression.call.signature)
+    } catch {
+      classification = null
+    }
+    if (
+      classification !== null &&
+      classification.strict &&
+      classification.nonNullInputs === 'total' &&
+      expression.operands.every((operand) => presentWithout(operand, present, settled))
+    )
+      return true
   }
-  return (
-    classification.strict &&
-    classification.nonNullInputs === 'total' &&
-    expression.operands.every((operand) => presentWithout(operand, present))
-  )
+  return present(expression)
 }
 
 // Whether the runtime's result is a value that is there, computed without failing, though not all
@@ -168,13 +177,10 @@ function engineAnswer(
     (result.kind !== 'Value' || missing > 0)
   )
     return present(missing === 2 ? 'unsupported' : 'database')
-  if (
-    result.kind === 'Unknown' &&
-    question.type !== 'pg_catalog.bool' &&
-    cannotFail() &&
-    presentAnyway()
-  )
-    return present('database')
+  // The server computes each part it simplifies to a constant before the node over it, so a node
+  // whose own computation cannot fail over parts already computed without failing does not fail;
+  // a boolean's truth is then not told, which the pass reads as no decision.
+  if (result.kind === 'Unknown' && cannotFail() && presentAnyway()) return present('database')
   if (result.kind !== 'Value' && missing === 0) return unsupported
   if (missing > 0) return missing === 1 ? databaseDependent : unsupported
   const value: ComputedValue = {
@@ -243,17 +249,17 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     return questions.map((item) => run([item])[0])
   }
 
-  // Whether the evaluator computes a constant of a closed expression as a value that is there.
+  // Whether the evaluator computes a closed expression as a value that is there.
   const presence = new Map<string, boolean>()
-  const present = (constant: EvalExpression): boolean => {
-    const type = irType(constant)
+  const present = (part: EvalExpression): boolean => {
+    const type = irType(part)
     if (type === null) return false
-    const key = keyOf({ expression: constant, type })
+    const key = keyOf({ expression: part, type })
     let known = presence.get(key)
     if (known === undefined) {
       known = presentResult(
         evaluateBound(
-          [{ expression: { kind: 'eval-scalar', expression: constant }, type }],
+          [{ expression: { kind: 'eval-scalar', expression: part }, type }],
           context,
         )?.[0],
       )
@@ -262,22 +268,41 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     return known
   }
 
+  // Questions computed in the current run and not answered yet, which a part's answer may need.
+  const unanswered = new Map<string, Question>()
+  const answerOf = (key: string): EngineAnswer | undefined => {
+    const known = answers.get(key)
+    if (known !== undefined) return known
+    const question = unanswered.get(key)
+    if (question === undefined) return undefined
+    unanswered.delete(key)
+    const answer = engineAnswer(
+      question,
+      results.get(key),
+      () => !rustExpressionCanFail(question.expression, validity, (part) => settled(part) !== null),
+      () => presentWithout(question.expression, present, settled),
+    )
+    answers.set(key, answer)
+    return answer
+  }
+  // A part the engine was asked about stands for the constant the server computed for it first.
+  const settled = (part: EvalExpression): Settled => {
+    const type = irType(part)
+    if (type === null) return null
+    const answer = answerOf(keyOf({ expression: part, type }))
+    if (answer === undefined) return null
+    if (answer.kind === 'value') return answer.value.isNull ? 'computed' : 'present'
+    return answer.kind === 'not-computed' && answer.present ? 'present' : null
+  }
+
   const learn = (keyed: ReadonlyMap<string, Question>): void => {
     const questions = [...keyed.values()]
     const computed = run(questions)
     ;[...keyed.keys()].forEach((key, index) => {
       results.set(key, computed[index])
-      const question = questions[index]!
-      answers.set(
-        key,
-        engineAnswer(
-          question,
-          computed[index],
-          () => !rustExpressionCanFail(question.expression, validity),
-          () => presentWithout(question.expression, present),
-        ),
-      )
+      unanswered.set(key, questions[index]!)
     })
+    for (const key of keyed.keys()) answerOf(key)
   }
 
   const engine: ConstantEngine = (node) => {

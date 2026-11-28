@@ -14,10 +14,13 @@ import {
   checkRustValueEntryName,
   checkRustValueEntryNames,
 } from '../../src/codegen/shared/check-rust-names.js'
-import { checkRustValueType } from '../../src/codegen/shared/check-rust-evaluator.js'
+import {
+  checkRustValueType,
+  type CheckExecutionContext,
+} from '../../src/codegen/shared/check-rust-evaluator.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
-import { planBound } from '../../src/query/expression-evaluation.js'
+import { evaluateBound, planBound } from '../../src/query/expression-evaluation.js'
 import { evaluatedExpression, renderedExpression } from '../../src/query/planned-expression.js'
 
 // Closed expressions evaluated for their values. Each is checked twice in every target: its
@@ -516,3 +519,57 @@ it('leaves open what the plan cost picks decides, unless the context takes its o
   const { rowOrder: _rowOrder, ...undeclared } = context
   await verify(planned, parted, undeclared, [...equated, ...typeHashed])
 }, 900_000)
+
+// A value the evaluator computes whole may hold a part it does not tell; a planned constant over
+// such a value counts as computed without failing. That holds because a part stays untold inside
+// a value only where computing it cannot fail: a part whose failure is not told, and a
+// constructor whose own failure turns on an untold part, leave the whole value untold.
+it('keeps a part of a value untold only where computing it cannot fail', async () => {
+  const encoded = { serverEncoding: 'UTF8' } as const
+  const evaluated = (sql: string, settings: CheckExecutionContext) => {
+    const bound = bindCatalogValue(expressionOf(sql))
+    return evaluateBound([{ expression: bound.expression, type: bound.type! }], settings)![0]
+  }
+  // Without the collation declared, upper's value is not told, though upper cannot fail.
+  const partial = evaluated("ARRAY[upper('abc'), 'x']", encoded)
+  expect(partial?.kind).toBe('Value')
+  expect(
+    (partial?.value as { elements: { kind: string }[] }).elements.map((element) => element.kind),
+  ).toEqual(['Unknown', 'Text'])
+  expect(evaluated("ROW(ascii(upper('a')), 'x')", encoded)?.kind).toBe('Value')
+  // chr fails in some server encodings, here not declared.
+  expect(evaluated('ARRAY[chr(300)]', {})?.kind).toBe('Unknown')
+  // The range constructor fails when its lower bound exceeds the upper one, and an array of
+  // arrays when they differ in length.
+  expect(evaluated("int4range(ascii(upper('a')), 0)", encoded)?.kind).toBe('Unknown')
+  expect(evaluated("ARRAY[string_to_array(upper('a,b'), ','), ARRAY['x']]", encoded)?.kind).toBe(
+    'Unknown',
+  )
+  const engine = createEvaluatorEngine(encoded)
+  const planned = (sql: string) =>
+    planBound(
+      engine,
+      [
+        {
+          expression: bindCatalogValue(expressionOf(sql)).expression,
+          withFacts: bindCatalogValue(expressionOf(sql), [], {}, { parseFacts: true }).expression,
+        },
+      ],
+      [],
+    )[0]!.planned
+  // The constant over a part that cannot fail is present, so the test over it is decided.
+  expect(planned("ARRAY[upper('abc'), 'x'] IS NOT NULL")).toEqual({
+    kind: 'run',
+    expression: {
+      kind: 'eval-scalar',
+      expression: {
+        kind: 'certain',
+        expression: { kind: 'boolean', type: 'pg_catalog.bool', value: true },
+      },
+    },
+  })
+  // One over a part that may fail is computed first, whatever reads it.
+  expect(JSON.stringify(planned("int4range(ascii(upper('a')), 0) IS NOT NULL"))).toContain(
+    '"datum":true',
+  )
+}, 120_000)
