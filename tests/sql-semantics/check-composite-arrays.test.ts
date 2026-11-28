@@ -541,9 +541,14 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
       { n: 2.5, phase: 'z', label: 'hi' },
       { n: 2, phase: 0, label: 'hi' },
       { n: 2, phase: 'z', label: '\ud800' },
-      { n: 2, phase: 'z', label: 'bad\0label' },
     ])
       expect(() => evaluate({ a: [leaf], bypass: false }), JSON.stringify(leaf)).toThrow(TypeError)
+    // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused,
+    // and the server reads the array before any check runs.
+    for (const [name, result] of Object.entries(
+      evaluate({ a: [{ n: 2, phase: 'z', label: 'bad\0label' }], bypass: false }),
+    ))
+      expect(result, name).toMatchObject({ certain: false })
     // A label outside the captured ones may have been added since, or the server may reject it;
     // it reads the array before any check runs, so every check reading it decides nothing, also
     // where the row bypasses the comparison.
