@@ -32,7 +32,14 @@ export type PlannedExpression =
       // The closed expression whose computation fails, where it can be built.
       readonly failing: IrNode | null
     }
-  | { readonly kind: 'undecided'; readonly reason: NotComputedReason; readonly detail: string }
+  | {
+      readonly kind: 'undecided'
+      readonly reason: NotComputedReason
+      readonly detail: string
+      // For the database's reason: the closed expressions the server computes while it plans,
+      // not computed here, that leave it undecided, where nothing else does.
+      readonly waits?: readonly IrNode[]
+    }
 
 // The keys only a binding with parse facts records.
 const parseFactKeys: ReadonlySet<string> = new Set([
@@ -1368,17 +1375,22 @@ export function plannedExpression(
   }
   for (const evaluation of simplification.evaluations)
     if (evaluation.answer.kind === 'raises' && evaluation.reached === 'maybe')
-      return {
-        kind: 'undecided',
-        reason: evaluation.cause ?? 'unsupported',
-        detail: 'a computation that fails while planning, after a part not told',
-      }
-  for (const node of simplifiedNodes(simplification.tree))
-    if (node.kind === 'unknown') {
-      // The first node not told for a reason of its own is why.
-      const first = simplification.untold[0] ?? node
-      return { kind: 'undecided', reason: node.cause, detail: `${first.reason}: ${first.detail}` }
-    }
+      return undecided(
+        evaluation.cause ?? 'unsupported',
+        'a computation that fails while planning, after a part not told',
+        evaluation.after,
+        engineLowering,
+      )
+  const untold = [...simplifiedNodes(simplification.tree)].filter((node) => node.kind === 'unknown')
+  if (untold[0] !== undefined) {
+    // The first node not told for a reason of its own is why.
+    const first = simplification.untold[0] ?? untold[0]
+    // Every node not told leaves the result so, the first or not.
+    const waits = untold.every((node) => node.waits !== undefined)
+      ? untold.flatMap((node) => node.waits!)
+      : undefined
+    return undecided(untold[0].cause, `${first.reason}: ${first.detail}`, waits, engineLowering)
+  }
   let counterparts: Map<object, object>
   try {
     counterparts = plainCounterparts(bound.withFacts, bound.plain)
@@ -1424,6 +1436,36 @@ export function plannedExpression(
   }
 }
 
+// A result undecided for the reason given, with the closed expressions of the executions that leave
+// it so for the database's reason, where each can be built. An execution computed as part of
+// another is left out: computing the other computes it.
+function undecided(
+  reason: NotComputedReason,
+  detail: string,
+  executions: readonly Simplified[] | undefined,
+  engineLowering?: Lowering,
+): PlannedExpression {
+  if (reason !== 'database' || executions === undefined)
+    return { kind: 'undecided', reason, detail }
+  const inner = new Set<Simplified>()
+  const absorb = (node: Simplified): void => {
+    for (const item of simplifiedNodes(node))
+      if (item.kind === 'constant' && item.from !== undefined && !inner.has(item.from)) {
+        inner.add(item.from)
+        absorb(item.from)
+      }
+  }
+  executions.forEach(absorb)
+  const waits: IrNode[] = []
+  for (const execution of new Set(executions)) {
+    if (inner.has(execution)) continue
+    const closed = closedBound(execution, engineLowering)
+    if (closed === null) return { kind: 'undecided', reason, detail }
+    waits.push(closed)
+  }
+  return { kind: 'undecided', reason, detail, waits }
+}
+
 // The expression evaluated after each of the given ones, in order, for its failure alone: a
 // failure in one is the result, and a value the evaluator does not tell leaves the result untold.
 // Null where the expression's type has no typed NULL to stand in the branches never taken.
@@ -1462,15 +1504,28 @@ export function computedFirst(
 
 // The bound expression a generated function evaluates for a planned one of the given type: what
 // the server runs; an expression failing as planning fails; or a value undecided for the reason
-// given, the database's or one not supported.
-export function evaluatedExpression(planned: PlannedExpression, type: string): EvalBoolExpression {
+// given, the database's or one not supported. `requirement` names the execution settings whose
+// declaration tells the closed expressions an undecided CHECK waits on, as the evaluator's
+// diagnostics code them, or -1.
+export function evaluatedExpression(
+  planned: PlannedExpression,
+  type: string,
+  requirement?: (waits: readonly IrNode[]) => number,
+): EvalBoolExpression {
   if (planned.kind === 'run') return planned.expression
   const failing =
     planned.kind === 'raises' && planned.failing !== null ? raising(planned.failing, type) : null
   if (failing !== null) return failing
   const context = planned.kind === 'undecided' && planned.reason === 'database'
-  if (type === bool)
-    return context ? { kind: 'uncertain', reason: 'context' } : { kind: 'uncertain' }
+  if (type === bool) {
+    if (!context) return { kind: 'uncertain' }
+    const waits = planned.kind === 'undecided' ? planned.waits : undefined
+    const code = waits !== undefined && requirement !== undefined ? requirement(waits) : -1
+    // A code naming no requirement explains no unknown, so it is not kept.
+    return code > 0
+      ? { kind: 'uncertain', reason: 'context', requirement: code }
+      : { kind: 'uncertain', reason: 'context' }
+  }
   return {
     kind: 'eval-scalar',
     expression: { kind: 'uncertain', type, ...(context ? { reason: 'context' as const } : {}) },

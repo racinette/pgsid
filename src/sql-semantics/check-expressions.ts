@@ -4,7 +4,10 @@ import type { EvalExpression } from './eval-expressions.js'
 export type EvalBoolExpression =
   | { kind: 'eval-scalar'; expression: EvalExpression }
   | { kind: 'certain'; expression: SqlExpression }
-  | { kind: 'uncertain'; preparation?: 'runtime'; reason?: 'context' }
+  | { kind: 'uncertain'; preparation?: 'runtime'; reason?: undefined }
+  // Left to the database, with the requirement code of the execution settings whose declaration
+  // would tell it, where one is named.
+  | { kind: 'uncertain'; preparation?: 'runtime'; reason: 'context'; requirement?: number }
   | {
       kind: 'eval-boolean-logic'
       operation: 'and' | 'or' | 'not'

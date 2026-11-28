@@ -111,7 +111,7 @@ function plannedChecks(
     const resolved = check.expression.kind === 'uncertain'
     // What planning does not tell of a CHECK the binding leaves to the database stays so.
     if (resolved && plan.kind === 'undecided') return
-    const expression = evaluatedExpression(plan, 'pg_catalog.bool')
+    const expression = evaluatedExpression(plan, 'pg_catalog.bool', engine.requirement)
     result[index] = {
       ...result[index]!,
       expression,

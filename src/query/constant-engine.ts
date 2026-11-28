@@ -1,3 +1,4 @@
+import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import {
   irType,
@@ -16,7 +17,13 @@ import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluat
 import { builtinMetadata } from '../postgres/builtins/inventory.js'
 import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
 import { functionNullability, operatorNullability } from '../sql-semantics/nullability.js'
-import { evaluateBound, evaluatorError, type EvaluatedResult } from './expression-evaluation.js'
+import {
+  evaluateBound,
+  evaluateRequirements,
+  evaluatorError,
+  mergedRequirement,
+  type EvaluatedResult,
+} from './expression-evaluation.js'
 import { closedBound, Lowering } from './planned-expression.js'
 
 // Constants the planner's simplification computes, computed by the CHECK evaluator: each node the
@@ -38,6 +45,9 @@ export type EvaluatorEngine = {
   readonly runs: () => number
   // What the evaluator returned for a node it was asked about, in the runtime's own form.
   result(node: Simplified): EvaluatedResult | undefined
+  // The requirement code of the closed expressions together, as the evaluator's diagnostics code
+  // what each leaves unknown: what a boolean's value turns on, and whether another is NULL.
+  requirement(parts: readonly IrNode[]): number
 }
 
 type Question = { readonly expression: EvalExpression; readonly type: string }
@@ -200,6 +210,13 @@ function builtinCall(signature: string): boolean {
   }
 }
 
+function callsOtherThanBuiltins(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const signature = (value as { signature?: unknown }).signature
+  if (typeof signature === 'string' && !builtinCall(signature)) return true
+  return Object.values(value).some(callsOtherThanBuiltins)
+}
+
 export function createEvaluatorEngine(context: CheckExecutionContext = {}): EvaluatorEngine {
   const validity = {
     ...(context.serverEncoding === 'UTF8' ? { serverEncoding: 'UTF8' as const } : {}),
@@ -313,8 +330,44 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     return answers.get(key)!
   }
 
+  // The CHECK each part's requirement is that of: a boolean as it is, any other value as the test
+  // whether it is NULL. A part calling a routine of the deployment's has none the evaluator names.
+  const requirementCheck = (part: IrNode): EvalBoolExpression | null => {
+    const type = irType(part)
+    if (type === null || callsOtherThanBuiltins(part)) return null
+    const expression = part as EvalExpression
+    return {
+      kind: 'eval-scalar',
+      expression:
+        type === 'pg_catalog.bool'
+          ? expression
+          : { kind: 'null-test', type: 'pg_catalog.bool', negated: false, operand: expression },
+    }
+  }
+  const requirements = new Map<string, number>()
+  const requirement = (parts: readonly IrNode[]): number => {
+    const checks = parts.map(requirementCheck)
+    if (checks.some((check) => check === null)) return -1
+    const keys = checks.map((check) =>
+      JSON.stringify(check, (_, value: unknown) =>
+        typeof value === 'bigint' ? `${value}n` : value,
+      ),
+    )
+    const fresh = [...new Set(keys.filter((key) => !requirements.has(key)))]
+    if (fresh.length > 0) {
+      const asked = fresh.map((key) => checks[keys.indexOf(key)]!)
+      // A module that cannot be built for several says nothing of each, which is then run alone.
+      const computed =
+        evaluateRequirements(asked, context) ??
+        asked.map((check) => evaluateRequirements([check], context)?.[0])
+      fresh.forEach((key, index) => requirements.set(key, computed[index] ?? -1))
+    }
+    return mergedRequirement(keys.map((key) => requirements.get(key)!))
+  }
+
   return {
     engine,
+    requirement,
     simplifyAll(roots, facts, context = 'target', parsed = true) {
       // Each round answers what is known and records the rest, which one run then answers. A node
       // not answered yet is taken for a value its own question computes, so the nodes above it

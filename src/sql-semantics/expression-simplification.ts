@@ -327,6 +327,9 @@ type SimplifiedNode =
       // Whether what is not told turns on the database or its session alone, or on something not
       // supported here.
       readonly cause: NotComputedReason
+      // Where what is not told comes down to executions whose values are not computed for the
+      // database's reason, and to nothing else: those executions.
+      readonly waits?: readonly Simplified[]
       readonly origins: Origins
     }
 
@@ -364,6 +367,9 @@ export type Evaluation = {
   readonly answer: EngineAnswer
   readonly reached: 'certain' | 'maybe'
   readonly cause?: NotComputedReason
+  // Where the cause is the database's and each earlier node that leaves the node maybe reached is
+  // an execution whose value is not computed for that reason: those executions.
+  readonly after?: readonly Simplified[]
 }
 
 // The deployment's types a SQL body binds under.
@@ -907,6 +913,26 @@ const sessionReasons: ReadonlySet<UnknownReason> = new Set([
   'planner-setting',
 ])
 const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 'undecided-child'])
+
+// Why a node is not told or a constant not computed; the executions whose values, not computed
+// for the database's reason, it comes down to, null where it comes down to anything else; and
+// whether it leaves a later execution maybe reached, which a value computed without failing does
+// not.
+type Cause = {
+  readonly reason: NotComputedReason
+  readonly waits: readonly Simplified[] | null
+  readonly leavesMaybe: boolean
+}
+
+// The executions the causes come down to, null where one comes down to something else.
+function causeWaits(causes: readonly Cause[]): Simplified[] | null {
+  const waits: Simplified[] = []
+  for (const cause of causes) {
+    if (cause.waits === null) return null
+    waits.push(...cause.waits)
+  }
+  return waits
+}
 const unknownFacts: NodeFacts = { typmod: null, collation: null }
 
 class PlanningFailed extends Error {
@@ -1389,7 +1415,7 @@ class Simplifier {
   private readonly loadedDomains = new Set<string>()
   // Why each node not told and each constant not computed so far is so, in visiting order, and
   // where those of each node being simplified begin.
-  private readonly causes: NotComputedReason[] = []
+  private readonly causes: Cause[] = []
   private readonly frames: number[] = []
   private readonly params = new Set<string>()
   // The SQL functions being expanded, innermost last, and the arguments each one's parameters
@@ -1422,15 +1448,34 @@ class Simplifier {
     // A node that waits on a child or a constant turns on the database alone when everything not
     // told beneath it does.
     const beneath = this.causes.slice(this.frames.at(-1) ?? 0)
-    const cause: NotComputedReason = sessionReasons.has(reason)
-      ? 'database'
-      : inheritedReasons.has(reason) &&
-          beneath.length > 0 &&
-          beneath.every((item) => item === 'database')
-        ? 'database'
-        : 'unsupported'
-    this.causes.push(cause)
-    return { kind: 'unknown', type, reason, detail, cause, origins, facts: unknownFacts }
+    const inherited =
+      inheritedReasons.has(reason) &&
+      beneath.length > 0 &&
+      beneath.every((item) => item.reason === 'database')
+    const cause: NotComputedReason =
+      sessionReasons.has(reason) || inherited ? 'database' : 'unsupported'
+    // A reason of the node's own comes down to no execution.
+    const waits = inherited ? causeWaits(beneath) : null
+    this.causes.push({ reason: cause, waits, leavesMaybe: true })
+    return {
+      kind: 'unknown',
+      type,
+      reason,
+      detail,
+      cause,
+      ...(waits !== null ? { waits } : {}),
+      origins,
+      facts: unknownFacts,
+    }
+  }
+
+  // One execution as reached after the nodes before it.
+  private reachedEvaluation(node: Simplified, answer: EngineAnswer): Evaluation {
+    if (this.reached === 'certain') return { node, answer, reached: 'certain' }
+    if (this.causes.some((item) => item.reason === 'unsupported'))
+      return { node, answer, reached: 'maybe', cause: 'unsupported' }
+    const after = causeWaits(this.causes.filter((item) => item.leavesMaybe))
+    return { node, answer, reached: 'maybe', cause: 'database', ...(after ? { after } : {}) }
   }
 
   private made(
@@ -1451,7 +1496,11 @@ class Simplifier {
     from: Simplified,
     present = false,
   ): Simplified {
-    this.causes.push(reason)
+    this.causes.push({
+      reason,
+      waits: reason === 'database' ? [from] : null,
+      leavesMaybe: !present,
+    })
     return {
       kind: 'constant',
       type,
@@ -1490,16 +1539,7 @@ class Simplifier {
   ): Simplified {
     const operands = this.operandsOf(node)
     const answer = this.ask(node, operands)
-    this.evaluations.push(
-      this.reached === 'certain'
-        ? { node, answer, reached: 'certain' }
-        : {
-            node,
-            answer,
-            reached: 'maybe',
-            cause: this.causes.includes('unsupported') ? 'unsupported' : 'database',
-          },
-    )
+    this.evaluations.push(this.reachedEvaluation(node, answer))
     if (answer.kind === 'raises') {
       if (this.reached === 'certain') throw new PlanningFailed(answer.error)
       return this.pending(type, 'unsupported', origins, facts, node)
@@ -1773,7 +1813,15 @@ class Simplifier {
             : { node: constant, answer, reached: 'maybe', cause: answer.reason },
         )
       this.reached = 'maybe'
-      this.causes.push(answer.kind === 'raises' ? 'unsupported' : answer.reason)
+      this.causes.push(
+        answer.kind === 'not-computed'
+          ? {
+              reason: answer.reason,
+              waits: answer.reason === 'database' ? [constant] : null,
+              leavesMaybe: true,
+            }
+          : { reason: 'unsupported', waits: null, leavesMaybe: true },
+      )
     }
   }
 
@@ -2785,16 +2833,7 @@ class Simplifier {
   ): CallOutcome {
     const call = build(operands)
     const notComputed = (reason: NotComputedReason): CallOutcome => {
-      this.evaluations.push(
-        this.reached === 'certain'
-          ? { node: call, answer: { kind: 'not-computed', reason }, reached: 'certain' }
-          : {
-              node: call,
-              answer: { kind: 'not-computed', reason },
-              reached: 'maybe',
-              cause: this.causes.includes('unsupported') ? 'unsupported' : 'database',
-            },
-      )
+      this.evaluations.push(this.reachedEvaluation(call, { kind: 'not-computed', reason }))
       this.reached = 'maybe'
       return { kind: 'replaced', node: this.pending(type, reason, origins, facts, call) }
     }
@@ -4365,7 +4404,7 @@ class Simplifier {
           this.evaluations.push(...planned.evaluations)
           throw new PlanningFailed(planned.error)
         }
-        this.causes.push('unsupported')
+        this.causes.push({ reason: 'unsupported', waits: null, leavesMaybe: true })
         continue
       }
       const untold = [...simplifiedNodes(planned.tree)].find((item) => item.kind === 'unknown')
@@ -4374,7 +4413,12 @@ class Simplifier {
         planned.evaluations.some((item) => item.answer.kind !== 'value')
       ) {
         this.reached = 'maybe'
-        this.causes.push(untold?.kind === 'unknown' ? untold.cause : 'database')
+        // What the domain's CHECK waits on is not named here.
+        this.causes.push({
+          reason: untold?.kind === 'unknown' ? untold.cause : 'database',
+          waits: null,
+          leavesMaybe: true,
+        })
       }
     }
   }

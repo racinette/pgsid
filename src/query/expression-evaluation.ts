@@ -5,7 +5,10 @@ import ts from 'typescript'
 import type { Node } from 'libpg-query'
 import { checkRustAsset, checkRustAssetUrl } from '../codegen/shared/check-rust-assets.js'
 import { checkRustValueEntryNames } from '../codegen/shared/check-rust-names.js'
-import { prepareCheckRustValueGroup } from '../codegen/shared/check-rust-source.js'
+import {
+  prepareCheckRustGroup,
+  prepareCheckRustValueGroup,
+} from '../codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import {
   translateCheckRustTypescriptChecks,
@@ -410,6 +413,74 @@ export function evaluateBound(
     }
   })
   return results
+}
+
+type RequirementRuntime = {
+  checkRequirementCode(code: number): number
+  checkRequirementMerge(left: number, right: number): number
+  checkRequirementForOutcome(outcome: unknown, reason: number): number
+}
+
+const requirementRuntime = (): RequirementRuntime =>
+  loadRuntimeModule(
+    fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')),
+  ) as RequirementRuntime
+
+// The requirement code each closed CHECK's outcome carries: the execution settings whose
+// declaration would tell what it leaves unknown, as its diagnostic entry codes them, -1 for an
+// unknown a CHECK without diagnostics leaves, and 0 for a CHECK it decides; none where its entry
+// is not built or fails. Null where the module itself cannot be built.
+export function evaluateRequirements(
+  checks: readonly EvalBoolExpression[],
+  context: CheckExecutionContext = {},
+): (number | undefined)[] | null {
+  const results: (number | undefined)[] = []
+  const group = prepareCheckRustGroup(
+    checks.map((expression, index) => ({
+      expression,
+      identity: {
+        schema: 'pg_catalog',
+        kind: 'table' as const,
+        owner: 'requirement',
+        constraint: `${index}`,
+      },
+    })),
+    context,
+  )
+  if (!group.source) return results
+  let module: Record<string, unknown>
+  try {
+    module = evaluatorModule(translateCheckRustTypescriptChecks(group.source, runtimeState()))
+  } catch {
+    return null
+  }
+  const runtime = requirementRuntime()
+  group.checks.forEach((check, index) => {
+    if (check.kind !== 'supported' || check.inputs.length > 0) return
+    const entry = module[typescriptRuntimeName(check.diagnosticEntryName ?? check.entryName)]
+    if (typeof entry !== 'function') return
+    try {
+      const result: unknown = (entry as () => unknown)()
+      if (check.diagnosticEntryName === undefined)
+        results[index] = runtime.checkRequirementForOutcome(result, -1)
+      else {
+        const reason = (result as { reason?: unknown }).reason
+        if (typeof reason === 'number') results[index] = reason
+      }
+    } catch {
+      return
+    }
+  })
+  return results
+}
+
+// The requirement code naming every requirement of the given ones, as the runtime merges them.
+export function mergedRequirement(codes: readonly number[]): number {
+  const runtime = requirementRuntime()
+  return codes.reduce(
+    (merged, code) => runtime.checkRequirementMerge(merged, code),
+    runtime.checkRequirementCode(0),
+  )
 }
 
 // Binding over the given columns, without and with the parse facts the planner's simplification

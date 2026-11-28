@@ -1348,8 +1348,13 @@ export function emitCheckRustEvaluator(
     return Object.values(value).some(containsPreparedXml)
   }
   const hasPreparedXml = containsPreparedXml(expression)
+  const namesRequirement = (value: unknown): boolean =>
+    value !== null &&
+    typeof value === 'object' &&
+    (('kind' in value && value.kind === 'uncertain' && 'requirement' in value) ||
+      Object.values(value).some(namesRequirement))
   const diagnostics = new CheckRustDiagnostics(
-    !preparationOnly && !value && hasPreparedXml,
+    !preparationOnly && !value && (hasPreparedXml || namesRequirement(expression)),
     fresh,
     rustType,
     ownedOperand,
@@ -12454,6 +12459,8 @@ export function emitCheckRustEvaluator(
       // An unbound expression is unimplemented unless its binder found it needs database context.
       const lines = block()
       lines.let(name, invoke('check_unresolved', int(node.reason === 'context' ? 1 : 2)))
+      if (node.reason === 'context' && node.requirement !== undefined)
+        diagnostics.set(name, codeReason(node.requirement))
       return { block: lines, name, inputs: new Set() }
     }
     throw new UnsupportedCheckRustExpression(

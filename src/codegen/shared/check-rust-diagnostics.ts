@@ -4,9 +4,9 @@ type Binding = { name: string; type: string }
 
 // Why a value may be unknown, as the evaluator tracks it: a fixed requirement code, or the i32
 // binding that holds the code computed so far.
-export type Reason = { kind: 'code'; code: -1 | 0 } | { kind: 'binding'; name: string }
+export type Reason = { kind: 'code'; code: number } | { kind: 'binding'; name: string }
 
-export const codeReason = (code: -1 | 0): Reason => ({ kind: 'code', code })
+export const codeReason = (code: number): Reason => ({ kind: 'code', code })
 export const bindingReason = (name: string): Reason => ({ kind: 'binding', name })
 
 export const reasonOperand = (reason: Reason): OperandLike =>
