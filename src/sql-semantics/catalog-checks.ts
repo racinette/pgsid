@@ -899,14 +899,14 @@ export function catalogCheckGroups(
       chain.push(current)
       current = byOid.get(current.baseTypeOid)
     }
-    const baseTypeName = chain.at(-1)?.baseTypeName ?? domain.baseTypeName
     const checks = chain.flatMap((layer) =>
       layer.checks.flatMap((check) => {
+        // VALUE has the layer's own base type, a domain where the layer is over one: the stored
+        // CHECK relabels it to that domain's base type, and binding VALUE at the base type
+        // instead leaves that RelabelType a cast of the value to its own type.
         const plan = boundDomainCheck(
           {
             ...layer,
-            baseTypeName,
-            baseTypeOid: chain.at(-1)?.baseTypeOid ?? layer.baseTypeOid,
             collationIsC: domain.collationIsC,
             collationDeterministic: domain.collationDeterministic,
             collationIsDefault: domain.collationIsDefault,

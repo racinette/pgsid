@@ -389,7 +389,7 @@ func TestMixedChecks(t *testing.T) {
   knownId := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1))}); if e != nil {panic(e)}; return r}()
   for _, check := range knownId { if check.Constraint == "id_positive" && (!check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value) { t.Fatalf("fallback CHECK: %+v", check.Result) } }
   if !func() (rejected bool) { defer func() { _, rejected = recover().(checkInputFault) }(); checkRustInt4(KnownCheckValue(int64(2147483648))); return }() { t.Fatal("int4 range accepted") }
-  if value := checkRustText(NullCheckValue[*string]()); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  if value := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error})
@@ -495,6 +495,8 @@ func TestMixedChecks(t *testing.T) {
       ['public.handle', 'handle_format'],
       ['public.short_handle', 'short_handle_format'],
     ])
+    // The outer CHECK's VALUE is of the base domain, which its stored form relabels to text.
+    expect(group.checks.filter((item) => hasUncertain(item.plan.expression))).toEqual([])
   })
 
   it('preserves CASE behavior and a single scrutinee read in generated validators', async () => {
