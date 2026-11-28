@@ -376,10 +376,14 @@ export function rustArrayCastAlwaysValid(
   if (!rustCallCanFail(node.conversion, [node.sourceElementType], context)) return true
   const from = node.sourceElementType,
     to = node.elementType
+  // Integer-to-bit casts size their result to any modifier, while the bit length coercions reject a
+  // mismatched length unless the cast is explicit or the modifier sets no length.
   if (
     node.modifier >= -1 &&
     ['pg_catalog."bit"', 'pg_catalog.varbit'].includes(to) &&
-    ['pg_catalog.int4', 'pg_catalog.int8', 'pg_catalog."bit"', 'pg_catalog.varbit'].includes(from)
+    (['pg_catalog.int4', 'pg_catalog.int8'].includes(from) ||
+      (['pg_catalog."bit"', 'pg_catalog.varbit'].includes(from) &&
+        (node.explicit || node.modifier <= 0)))
   )
     return true
   return (
