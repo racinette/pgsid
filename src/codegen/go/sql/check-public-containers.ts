@@ -30,7 +30,7 @@ import {
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
-import { goCallable } from './check-public-inputs.js'
+import { goCallable, textEncoding } from './check-public-inputs.js'
 
 const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
 const operations = (name: string) => go.selector(go.ident('pg_catalog'), name)
@@ -274,7 +274,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
               ? 'checkRustRefcursor'
               : 'checkRustText'
         adapters.add(textAdapter)
-        return wrap(go.call(go.ident(textAdapter), [known]))
+        return wrap(go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)]))
       }
       case 'EnumValue': {
         const [schema, enumName] = JSON.parse(type.slice('enum:'.length)) as [string, string]

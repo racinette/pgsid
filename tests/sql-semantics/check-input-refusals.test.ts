@@ -1,0 +1,205 @@
+import { PGlite } from '@electric-sql/pglite'
+import { expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { snapshotCatalog } from '../../src/catalog/snapshot.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import { parseConfigString } from '../../src/config/loader.js'
+import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+
+type Evaluation = {
+  constraint: string
+  message?: string
+  result: { certain: boolean; value?: boolean | null; error?: string }
+}
+
+const schema = `CREATE TABLE nul_text(t text,n name,ts text[],
+  CONSTRAINT t_check CHECK(length(t)>0),
+  CONSTRAINT n_check CHECK(length(n)>0),
+  CONSTRAINT ts_check CHECK(cardinality(ts)>0));`
+
+// Each declared session: what the client and server encodings are known to be.
+const contexts: Record<string, CheckExecutionContext> = {
+  utf8: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+  client: { defaultCollation: 'C', clientEncoding: 'UTF8' },
+  undeclared: { defaultCollation: 'C' },
+}
+const nul = String.fromCharCode(0)
+const texts = { ascii: 'a' + nul + 'b', wide: 'é' + nul, plain: 'é' } as const
+const refused = { certain: true, error: '22021' }
+const unknown = { certain: false }
+const passed = { certain: true, value: true }
+// The text a NUL byte makes the server refuse, by what is declared of the session.
+const expected: Record<string, Record<keyof typeof texts, object>> = {
+  utf8: { ascii: refused, wide: refused, plain: passed },
+  client: { ascii: refused, wide: unknown, plain: passed },
+  undeclared: { ascii: unknown, wide: unknown, plain: passed },
+}
+
+it('refuses text holding a NUL byte as the server does in every target, where the session decides it', async () => {
+  const pg = await PGlite.create(),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-check-input-refusals-')),
+    run = promisify(execFile)
+  try {
+    await pg.exec(schema)
+    const catalog = await snapshotCatalog(pg)
+    const nulTable = catalog.tables.filter((table) => table.name === 'nul_text')
+    // The server, a UTF8 one in a UTF8 session, refuses every NUL with one message.
+    const serverMessages: Record<string, string> = {}
+    for (const [name, value] of Object.entries(texts))
+      for (const [column, sent] of [
+        ['t', value],
+        ['n', value],
+        ['ts', '{ok,"' + value + '"}'],
+      ] as const)
+        serverMessages[name + ' ' + column] = await pg
+          .query(`INSERT INTO nul_text(${column}) VALUES ($1)`, [sent])
+          .then(
+            () => 'stored',
+            (error: { code: string; message: string }) => error.code + ' ' + error.message,
+          )
+    const refusal = '22021 invalid byte sequence for encoding "UTF8": 0x00'
+    expect(serverMessages).toEqual({
+      'ascii t': refusal,
+      'ascii n': refusal,
+      'ascii ts': refusal,
+      'wide t': refusal,
+      'wide n': refusal,
+      'wide ts': refusal,
+      'plain t': 'stored',
+      'plain n': 'stored',
+      'plain ts': 'stored',
+    })
+    await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+    await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
+    const goPackages: string[] = []
+    for (const [label, context] of Object.entries(contexts)) {
+      const ts = renderTypescriptSchemaCheckArtifacts(nulTable, [], [], {
+        executionContext: context,
+      })
+      const directory = join(root, 'ts', label)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, 'checks.ts'), ts.checks)
+      for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {
+        const path = join(directory, 'checks-rust', artifact.path)
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, artifact.content)
+      }
+      const entries = Object.entries(context)
+        .map(([key, value]) => `${key}: ${value}`)
+        .join(', ')
+      const go = renderGoSchemaArtifacts(
+        { ...catalog, tables: nulTable },
+        parseConfigString(
+          `schema: schema.sql\nsql:\n  codegen:\n    checks: { ${entries} }\n    go:\n      schema: { outDir: ${label} }\n`,
+        ),
+        {},
+        join(root, 'go', label),
+        `inputrefusals/${label}`,
+      )
+      expect(go.diagnostics).toEqual([])
+      for (const artifact of go.artifacts) {
+        await mkdir(dirname(artifact.path), { recursive: true })
+        await writeFile(artifact.path, artifact.content)
+      }
+      goPackages.push(label)
+    }
+    await run('node_modules/.bin/tsc', [
+      '--strict',
+      '--skipLibCheck',
+      '--target',
+      'es2022',
+      '--module',
+      'nodenext',
+      '--moduleResolution',
+      'nodenext',
+      '--rootDir',
+      join(root, 'ts'),
+      '--outDir',
+      join(root, 'js'),
+      ...Object.keys(contexts).map((label) => join(root, 'ts', label, 'checks.ts')),
+    ]).catch((e: { stdout: string; stderr: string }) => {
+      throw Error(e.stdout + e.stderr)
+    })
+    const typescript: Record<string, unknown> = {}
+    for (const label of Object.keys(contexts)) {
+      const generated = await import(pathToFileURL(join(root, 'js', label, 'checks.js')).href)
+      for (const [name, value] of Object.entries(texts)) {
+        const results = generated.evaluatePublicNulTextChecks({
+          t: value,
+          n: value,
+          ts: ['ok', value],
+        }) as Evaluation[]
+        for (const check of results) {
+          typescript[`${label} ${name} ${check.constraint}`] = check.result
+          // A refused text carries the server's own message.
+          if (check.result.error) expect(check.message, label + ' ' + name).toBe(refusal.slice(6))
+        }
+      }
+    }
+    const want = (label: string): Record<string, unknown> =>
+      Object.fromEntries(
+        Object.entries(texts).flatMap(([name]) =>
+          ['n_check', 't_check', 'ts_check'].map((constraint) => [
+            `${label} ${name} ${constraint}`,
+            expected[label]![name as keyof typeof texts],
+          ]),
+        ),
+      )
+    const all = Object.fromEntries(
+      Object.keys(contexts).flatMap((label) => Object.entries(want(label))),
+    )
+    expect(typescript).toEqual(all)
+    for (const file of ['go.mod', 'go.sum'])
+      await writeFile(
+        join(root, 'go', file),
+        (await readFile('tests/fixtures/codegen/project/' + file, 'utf8')).replace(
+          /^module .+$/mu,
+          'module inputrefusals',
+        ),
+      )
+    const out = join(root, 'go-results')
+    await mkdir(out, { recursive: true })
+    for (const label of goPackages)
+      await writeFile(
+        join(root, 'go', label, 'public', 'refusals_test.go'),
+        `package public
+import ("encoding/json";"os";"path/filepath";"testing")
+func TestRefusals(t *testing.T) {
+  results := map[string]map[string]any{}
+  for name, value := range map[string]string{"ascii": "a\\x00b", "wide": "\\u00e9\\x00", "plain": "\\u00e9"} {
+    text, other := value, "ok"
+    checks, err := EvaluatePublicNulTextChecks(PublicNulTextCheckInput{T: KnownCheckValue(&text), N: KnownCheckValue(&text), Ts: KnownCheckValue([]string{other, text})})
+    if err != nil { t.Fatal(name, err) }
+    for _, check := range checks {
+      result := map[string]any{"certain": check.Result.Certain}
+      if check.Result.Certain && check.Result.Value.Error != "" { result["error"] = check.Result.Value.Error } else if check.Result.Certain { result["value"] = check.Result.Value.Value }
+      results["${label} "+name+" "+check.Constraint] = result
+    }
+  }
+  encoded, _ := json.Marshal(results)
+  if err := os.WriteFile(filepath.Join(os.Getenv("REFUSALS_OUT"), "${label}.json"), encoded, 0o644); err != nil { t.Fatal(err) }
+}
+`,
+      )
+    await run('go', ['test', '-count=1', '-p', '1', '-mod=readonly', './...'], {
+      cwd: join(root, 'go'),
+      env: { ...process.env, GOTOOLCHAIN: 'local', REFUSALS_OUT: out },
+    }).catch((e: { stdout: string; stderr: string }) => {
+      throw Error(e.stdout + e.stderr)
+    })
+    const goResults: Record<string, unknown> = {}
+    for (const label of goPackages)
+      Object.assign(goResults, JSON.parse(await readFile(join(out, label + '.json'), 'utf8')))
+    expect(goResults).toEqual(all)
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 600_000)

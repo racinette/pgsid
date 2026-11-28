@@ -1125,8 +1125,10 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     expect(evaluateText('{}', '[]')).toEqual({ certain: true, value: false })
     expect(evaluateText(null)).toEqual({ certain: true, value: null })
     expect(evaluateText(undefined)).toEqual({ certain: false })
-    for (const input of ['"a\0b"', '"\ud800"', 123, {}])
+    for (const input of ['"\ud800"', 123, {}])
       expect(() => evaluateText(input), String(input)).toThrow(TypeError)
+    // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
+    expect(evaluateText('"a\0b"')).toEqual({ certain: false })
     const evaluate = (
       document: unknown,
       expected_kind = 'object',

@@ -85,6 +85,7 @@ import {
   goCheckPublicConversion,
   goCallable,
   goCheckPublicSource,
+  textEncoding,
   type GoCheckPublicConversion,
 } from './check-public-inputs.js'
 import { createGoCheckPublicContainers } from './check-public-containers.js'
@@ -875,6 +876,9 @@ export function renderGoSchemaCheckArtifacts(
               go.string(item.name),
               go.selector(row, goName(item.name)),
             ]),
+            ...(['checkRustName', 'checkRustRefcursor', 'checkRustText'].includes(helper)
+              ? textEncoding(config.sql.codegen?.checks)
+              : []),
             ...(item.rustType === 'CompositeValue' || compositeArray
               ? [compositeContext(compositeArray ? arrayLikeElementType(item.type)! : item.type)]
               : []),
@@ -1147,6 +1151,12 @@ export function renderGoSchemaCheckArtifacts(
   if (conversions.some((field) => containerTypes.has(field.portable!)))
     publicConverters.add('checkPublicNilable')
   for (const helper of containers?.helpers ?? []) publicConverters.add(helper)
+  if (
+    ['checkRustName', 'checkRustRefcursor', 'checkRustText'].some((adapter) =>
+      rustInputAdapters.has(adapter),
+    )
+  )
+    publicConverters.add('checkPublicTextValue')
   const publicSource = goCheckPublicSource(publicConverters)
   const publicPackages = new Set([
     ...conversions.flatMap((field) => field.conversion!.packages),
@@ -1330,7 +1340,7 @@ export function renderGoSchemaCheckArtifacts(
         ...(publicPackages.has('operations')
           ? [{ path: `${rustImportPath}/checkrust/pg_catalog`, as: 'pg_catalog' }]
           : []),
-        ...(['checkPublicText', 'checkPublicInternalChar'].some((name) =>
+        ...(['checkPublicText', 'checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
           publicConverters.has(name),
         )
           ? [{ path: 'unicode/utf8' }]
@@ -2311,7 +2321,7 @@ func checkRustInt8[T any](field CheckOptional[T]) checkruntime.Int8Value {
   if !value.Value.Valid { return checkruntime.Int8Null() }
   return checkruntime.MakeInt8Value(value.Value.Value)
 }
-func checkRustName[T any](field CheckOptional[T]) checkruntime.TextValue {
+func checkRustName[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
   if !field.Set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
@@ -2320,11 +2330,10 @@ func checkRustName[T any](field CheckOptional[T]) checkruntime.TextValue {
     return checkRustInvalid[checkruntime.TextValue]()
   }
   if !value.Value.Valid { return checkruntime.TextNull() }
-  // Raw bytes reach the server as sent, and its encoding decides whether they form text.
-  if !utf8.ValidString(value.Value.Value) || strings.IndexByte(value.Value.Value,0) >= 0 { return checkruntime.TextUnknown() }
+  if text := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text }
   return checkruntime.MakeNameTextValue(value.Value.Value)
 }
-func checkRustRefcursor[T any](field CheckOptional[T]) checkruntime.TextValue {
+func checkRustRefcursor[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
   if !field.Set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
@@ -2333,11 +2342,10 @@ func checkRustRefcursor[T any](field CheckOptional[T]) checkruntime.TextValue {
     return checkRustInvalid[checkruntime.TextValue]()
   }
   if !value.Value.Valid { return checkruntime.TextNull() }
-  // Raw bytes reach the server as sent, and its encoding decides whether they form text.
-  if !utf8.ValidString(value.Value.Value) || strings.IndexByte(value.Value.Value,0) >= 0 { return checkruntime.TextUnknown() }
+  if text := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text }
   return checkruntime.MakeRefcursorTextValue(value.Value.Value)
 }
-func checkRustText[T any](field CheckOptional[T]) checkruntime.TextValue {
+func checkRustText[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
   if !field.Set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
@@ -2348,9 +2356,7 @@ func checkRustText[T any](field CheckOptional[T]) checkruntime.TextValue {
     return checkRustInvalid[checkruntime.TextValue]()
   }
   if !value.Value.Valid { return checkruntime.TextNull() }
-  // Raw bytes reach the server as sent, and its encoding decides whether they form text.
-  if !utf8.ValidString(value.Value.Value) || strings.IndexByte(value.Value.Value,0) >= 0 { return checkruntime.TextUnknown() }
-  return checkruntime.MakeTextValue(value.Value.Value)
+  return checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8)
 }
 func checkRustBool[T any](field CheckOptional[T]) checkruntime.BoolValue {
   if !field.Set { return checkruntime.BoolUnknown() }

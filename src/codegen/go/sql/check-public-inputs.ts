@@ -6,6 +6,12 @@ import {
 } from '../../shared/check-rust-evaluator.js'
 import { go, type GoExpression } from '../ast.js'
 
+// Text converters read whether the session's client and server encodings are declared UTF8.
+export const textEncoding = (context: CheckExecutionContext | undefined): GoExpression[] =>
+  [context?.clientEncoding, context?.serverEncoding].map((encoding) =>
+    go.ident(encoding === 'UTF8' ? 'true' : 'false'),
+  )
+
 // The generated Go CHECK API takes public values: the types rows and parameters hold. Each
 // converter turns one into the runtime value the evaluator reads, as the server would read the
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
@@ -70,6 +76,25 @@ func checkPublicAt[R any](at *string, name string, convert func() R) R { *at = n
 func checkPublicText(value string) checkruntime.TextValue {
   if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 { return checkruntime.TextUnknown() }
   return checkruntime.MakeTextValue(value)
+}`,
+  },
+  checkPublicTextValue: {
+    dependencies: [],
+    packages: ['strings'],
+    source: `// Raw bytes reach the server as sent. It validates them in the session's client encoding before
+// any input function reads them, and refuses a NUL byte there. Under a UTF8 client, characters
+// beyond ASCII ahead of the NUL convert to the server encoding first, which may refuse one of them
+// instead unless it is UTF8 too; bytes that are no UTF-8 leave the encoding to decide.
+func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) checkruntime.TextValue {
+  nul := strings.IndexByte(value, 0)
+  head := value
+  if nul >= 0 { head = value[:nul] }
+  if !utf8.ValidString(head) || nul >= 0 && !clientUtf8 { return checkruntime.TextUnknown() }
+  if nul < 0 { return checkruntime.MakeTextValue(value) }
+  for index := 0; index < nul && !serverUtf8; index++ {
+    if head[index] >= 0x80 { return checkruntime.TextUnknown() }
+  }
+  return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}
 }`,
   },
   checkPublicCivilDays: {

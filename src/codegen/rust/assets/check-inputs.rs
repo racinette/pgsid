@@ -95,15 +95,31 @@ pub fn evaluation(
     super::super::CheckEvaluation { owner, constraint, result }
 }
 
-/// Text holding a NUL byte reaches the server as sent, where the encoding decides what it reads.
+const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
+
+/// The server validates text in the session's UTF8 client encoding before any input function
+/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the
+/// server encoding first, which may refuse one of them instead unless the server is UTF8 too.
+fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
+    let nul = value.find('\0')?;
+    if server_utf8 || value[..nul].is_ascii() {
+        Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
+    } else {
+        Some(TextValue::Unknown)
+    }
+}
+/// Text another type's input reads: one holding a NUL byte stays undecided.
 pub fn text(value: &str) -> TextValue {
     if value.contains('\0') { TextValue::Unknown } else { make_text_value(value) }
 }
-pub fn name_text(value: &str) -> TextValue {
-    if value.contains('\0') { TextValue::Unknown } else { make_name_text_value(value) }
+pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
 }
-pub fn refcursor_text(value: &str) -> TextValue {
-    if value.contains('\0') { TextValue::Unknown } else { make_refcursor_text_value(value) }
+pub fn name_text(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_name_text_value(value))
+}
+pub fn refcursor_text(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_refcursor_text_value(value))
 }
 
 pub fn int2(value: &i16) -> Int2Value {

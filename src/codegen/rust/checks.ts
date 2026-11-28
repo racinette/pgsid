@@ -191,6 +191,7 @@ export function payload(
   const checks = (name: string, ...args: RustExpression[]) =>
     rust.call(evaluator('checks', name), ...args)
   const reference = rust.ref_(base)
+  const serverUtf8 = rust.bool(context.serverEncoding === 'UTF8')
   const text = (value: RustExpression) => checks('text', rust.ref_(value))
   const shown = rust.method(base, 'to_string')
   const textInput = (
@@ -218,10 +219,10 @@ export function payload(
     case 'Float8Value':
       return checks('float8', reference)
     case 'TextValue':
-      if (input.type === 'pg_catalog.name') return checks('name_text', reference)
+      if (input.type === 'pg_catalog.name') return checks('name_text', reference, serverUtf8)
       if (input.type === 'pg_catalog.refcursor')
-        return checks('refcursor_text', rust.ref_(rust.field(base, '0')))
-      return checks('text', reference)
+        return checks('refcursor_text', rust.ref_(rust.field(base, '0')), serverUtf8)
+      return checks('text_value', reference, serverUtf8)
     case 'NumericValue':
       return checks('numeric', reference)
     case 'DateValue':

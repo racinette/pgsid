@@ -249,8 +249,10 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     expect(evaluateText('{}', '[]')).toEqual({ certain: true, value: false })
     expect(evaluateText(null)).toEqual({ certain: true, value: null })
     expect(evaluateText(undefined)).toEqual({ certain: false })
-    for (const source of ['"a\0b"', '"\ud800"', 123, {}])
+    for (const source of ['"\ud800"', 123, {}])
       expect(() => evaluateText(source)).toThrow(TypeError)
+    // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
+    expect(evaluateText('"a\0b"')).toEqual({ certain: false })
     // The generated API given the document as is, and given its JSON value as a container.
     const evaluateAsIs = (
       document: unknown,

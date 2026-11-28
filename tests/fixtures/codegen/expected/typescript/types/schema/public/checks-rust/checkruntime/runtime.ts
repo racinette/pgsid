@@ -116,10 +116,6 @@ export interface SqlError {
 export function equalSqlError(left: SqlError, right: SqlError): boolean {
     return left.state === right.state;
 }
-export function makeSqlError(state: number): SqlError {
-    state = langruntime.checkedIndex(state);
-    return { state: state };
-}
 export interface SqlErrorDescription {
     message: string;
 }

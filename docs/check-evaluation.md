@@ -65,10 +65,19 @@ on an undeclared database setting, such as JSONB ordering without the declared
 collation, is unknown by itself, so the rest of its constraint can still
 decide.
 
-Target adapters distinguish a missing input from explicit null. Integer inputs
-must fit their PostgreSQL width before entering the Rust representation;
-values outside that width remain unknown locally. The target representation
-of a SQL error carries its SQLSTATE back through the existing validation API.
+Target adapters distinguish a missing input from explicit null. An input is
+read as the server reads the value its driver sends. A driver that sends an
+integer as decimal text sends one outside its PostgreSQL width as well, and
+the server's integer input rejects it with SQLSTATE 22003; a driver that
+refuses to encode such an integer sends nothing, so the input is malformed.
+The server validates text in the session's client encoding before any input
+function reads it and rejects a NUL byte with SQLSTATE 22021. Where the client
+encoding is UTF8, characters beyond ASCII ahead of the NUL first convert to
+the server encoding, which may reject one of them instead, so text holding a
+NUL is unknown unless the client encoding is UTF8 and either the server
+encoding is declared UTF8 or only ASCII precedes the NUL. The target
+representation of a SQL error carries its SQLSTATE back through the existing
+validation API.
 
 Collation-dependent text operations require a matching declared execution
 contract. Localized calendar template names also require the declared time

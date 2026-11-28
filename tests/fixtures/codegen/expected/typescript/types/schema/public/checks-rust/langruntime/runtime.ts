@@ -1,9 +1,4 @@
 export const MAX_SHARED_INDEX = 2147483647;
-export function checkedIndex(value: number): number {
-    if (!Number.isInteger(value) || value < 0 || value > MAX_SHARED_INDEX)
-        throw new RangeError('index outside shared numeric range');
-    return value;
-}
 export function checkedI32(value: number): number {
     if (!Number.isInteger(value) || value < -2147483648 || value > MAX_SHARED_INDEX)
         throw new RangeError('signed integer outside shared numeric range');

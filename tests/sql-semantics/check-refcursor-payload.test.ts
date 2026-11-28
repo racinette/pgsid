@@ -66,8 +66,12 @@ it('validates SQL-coerced cursor names and defers invalid encodings without requ
     expect(Object.values(evaluate(undefined, 'valid', 'valid'))).toEqual(
       Array.from({ length: 5 }, () => ({ certain: false })),
     )
-    for (const value of [123, {}, 'a\0b', '\ud800', '\udc00'])
+    for (const value of [123, {}, '\ud800', '\udc00'])
       expect(() => evaluate(value, 'valid', 'valid')).toThrow(TypeError)
+    // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
+    expect(Object.values(evaluate('a\0b', 'valid', 'valid'))).toEqual(
+      Array.from({ length: 5 }, () => ({ certain: false })),
+    )
     expect(evaluate(null)).toEqual({
       wire: { certain: true, value: null },
       same: { certain: true, value: null },

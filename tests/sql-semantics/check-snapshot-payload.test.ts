@@ -62,8 +62,9 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       expect(evaluateText('1:9:')).toEqual({ certain: true, value: true })
       expect(evaluateText('1:9:', 'wrong')).toEqual({ certain: true, value: false })
       expect(evaluateText('invalid')).toEqual({ certain: true, error: '22P02' })
-      for (const value of [String.fromCharCode(0), '\ud800', '\udc00'])
-        expect(() => evaluateText(value)).toThrow(TypeError)
+      for (const value of ['\ud800', '\udc00']) expect(() => evaluateText(value)).toThrow(TypeError)
+      // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
+      expect(evaluateText(String.fromCharCode(0))).toEqual({ certain: false })
       await expect(
         pg.query('INSERT INTO snapshot_text_inputs(source_text,expected_text) VALUES($1,$2)', [
           String.fromCharCode(0),

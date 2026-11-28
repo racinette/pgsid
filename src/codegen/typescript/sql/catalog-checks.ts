@@ -441,6 +441,12 @@ export function renderTypescriptSchemaCheckArtifacts(
           factory.createNumericLiteral(-value),
         )
       : factory.createNumericLiteral(value)
+  // Text adapters read whether the session's client and server encodings are declared UTF8.
+  const textEncoding = (): ts.Expression[] =>
+    [options.executionContext?.clientEncoding, options.executionContext?.serverEncoding].map(
+      (encoding) => (encoding === 'UTF8' ? factory.createTrue() : factory.createFalse()),
+    )
+  const textAdapters = new Set(['checkRustText', 'checkRustName', 'checkRustRefcursor'])
   // A scalar adapter reads a row; a converter hands it a one-field row named after the value.
   const oneFieldRow = () =>
     factory.createObjectLiteralExpression([
@@ -515,12 +521,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       runtimeCall(
         typescriptRuntimeName(text.callable),
         [
-          helperCall(
-            type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
-              ? 'checkRustJsonText'
-              : 'checkRustText',
-            [oneFieldRow(), identifier('name')],
-          ),
+          type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
+            ? helperCall('checkRustJsonText', [oneFieldRow(), identifier('name')])
+            : helperCall('checkRustTypeText', [oneFieldRow(), identifier('name')]),
           ...text.args.map((arg) =>
             typeof arg === 'boolean'
               ? arg
@@ -539,7 +542,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       runtimeCall(
         typescriptRuntimeName('jsonpath_from_text'),
         [
-          helperCall('checkRustText', [oneFieldRow(), identifier('name')]),
+          helperCall('checkRustTypeText', [oneFieldRow(), identifier('name')]),
           options.executionContext?.defaultCollation === 'C'
             ? factory.createTrue()
             : factory.createFalse(),
@@ -623,6 +626,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           : type === 'pg_catalog.refcursor'
             ? 'checkRustRefcursor'
             : 'checkRustText',
+        textEncoding(),
       )
     if (valueType === 'OidValue' && type === 'pg_catalog.oid') return element('Oid', 'checkRustOid')
     if (valueType === 'InternalCharValue')
@@ -948,7 +952,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           const helper = textRead
             ? textRead === 'json'
               ? 'checkRustJsonText'
-              : 'checkRustText'
+              : 'checkRustTypeText'
             : compositeArray
               ? item.nullness
                 ? 'checkRustCompositeArrayNullness'
@@ -1192,6 +1196,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                     : factory.createFalse(),
                 ]
               : []),
+            ...(textAdapters.has(helper) ? textEncoding() : []),
             ...(item.rustType === 'CompositeValue' || compositeArray
               ? [compositeContext(compositeArray ? arrayLikeElementType(item.type)! : item.type)]
               : []),
@@ -2529,44 +2534,66 @@ function checkRustDate(row: object, name: string): _checkRust.DateValue {
   if (typeof value === 'string') return checkRustPublicDate(value, name)
   return checkRustInvalid(name)
 }
-// Integer input rejects a value outside its type's range with 22003, as the server does.
-const checkRustOutOfRange = { kind: 'Error', value: _checkRust.makeSqlError(3452547) } as const
+// The driver sends an integer as its decimal text, which the type's input rejects outside its range.
+function checkRustOutOfRange(value: bigint, type: string): never {
+  throw Object.assign(new Error('value "' + value + '" is out of range for type ' + type), { code: '22003' })
+}
 function checkRustInt2(row: object, name: string): _checkRust.Int2Value {
   const input = checkInputInteger(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int2Unknown()
   if (input.value === null) return _checkRust.int2Null()
-  if (input.value < -32768n || input.value > 32767n) return checkRustOutOfRange
+  if (input.value < -32768n || input.value > 32767n) return checkRustOutOfRange(input.value, 'smallint')
   return _checkRust.makeInt2Value(Number(input.value))
 }
 function checkRustInt4(row: object, name: string): _checkRust.Int4Value {
   const input = checkInputInteger(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int4Unknown()
   if (input.value === null) return _checkRust.int4Null()
-  if (input.value < -2147483648n || input.value > 2147483647n) return checkRustOutOfRange
+  if (input.value < -2147483648n || input.value > 2147483647n) return checkRustOutOfRange(input.value, 'integer')
   return _checkRust.makeInt4Value(Number(input.value))
 }
 function checkRustInt8(row: object, name: string): _checkRust.Int8Value {
   const input = checkInputInt8(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int8Unknown()
   if (input.value === null) return _checkRust.int8Null()
-  if (input.value < -9223372036854775808n || input.value > 9223372036854775807n) return checkRustOutOfRange
+  if (input.value < -9223372036854775808n || input.value > 9223372036854775807n) return checkRustOutOfRange(input.value, 'bigint')
   return _checkRust.makeInt8Value(input.value)
 }
-function checkRustName(row: object, name: string): _checkRust.TextValue {
+// The server validates text in the session's client encoding before any input function reads it,
+// and refuses a NUL byte there. Under a UTF8 client, characters beyond ASCII ahead of the NUL
+// convert to the server encoding first, which may refuse one of them instead unless it is UTF8 too.
+function checkRustNulRefusal(value: string, clientUtf8: boolean, serverUtf8: boolean): boolean {
+  const nul = value.indexOf(String.fromCharCode(0))
+  if (nul < 0) return false
+  if (clientUtf8 && (serverUtf8 || !/[^\u0000-\u007f]/u.test(value.slice(0, nul)))) throw Object.assign(new Error('invalid byte sequence for encoding "UTF8": 0x00'), { code: '22021' })
+  return true
+}
+function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
-  if (typeof raw !== 'string' || raw.includes(String.fromCharCode(0)) || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (checkRustNulRefusal(raw, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
   return _checkRust.makeNameTextValue(raw)
 }
-function checkRustRefcursor(row: object, name: string): _checkRust.TextValue {
+function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
-  if (typeof raw !== 'string' || raw.includes(String.fromCharCode(0)) || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (checkRustNulRefusal(raw, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
   return _checkRust.makeRefcursorTextValue(raw)
 }
-function checkRustText(row: object, name: string): _checkRust.TextValue {
+function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
+  const input = checkInputText(row, name)
+  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
+  if (input.value === null) return _checkRust.textNull()
+  if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
+  if (checkRustNulRefusal(input.value, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
+  return _checkRust.makeTextValue(input.value)
+}
+// Text another type's input reads, which holds no NUL byte or lone surrogate.
+function checkRustTypeText(row: object, name: string): _checkRust.TextValue {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()

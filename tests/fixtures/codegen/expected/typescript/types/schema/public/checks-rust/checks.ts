@@ -1,7 +1,7 @@
 import * as pg_catalog from "./pg_catalog/operations.js";
 import * as checkruntime from "./checkruntime/runtime.js";
 export type { Int8Value, CheckOutcome, SqlError } from "./checkruntime/runtime.js";
-export { int8Unknown, int8Null, makeInt8Value, makeSqlError, sqlErrorMessage } from "./checkruntime/runtime.js";
+export { int8Unknown, int8Null, makeInt8Value, sqlErrorMessage } from "./checkruntime/runtime.js";
 export function evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(inputValue: checkruntime.Int8Value): checkruntime.CheckOutcome {
     const expressionValidityStart0: checkruntime.BoolValue = checkruntime.makeBoolValue(true);
     let expressionValidity1: checkruntime.CheckOutcome = checkruntime.checkFromBool(expressionValidityStart0);
