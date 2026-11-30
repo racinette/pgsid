@@ -311,6 +311,12 @@ describe('Rust CHECK enum catalog functions', () => {
                 )
               }
             }
+        // The server computes the literal's hash while planning, from an OID only the database
+        // knows; the hash cannot fail, so the rows the CASE answers first stay decided.
+        const unhashed = base()
+        for (const field of Object.keys(unhashed)) unhashed[field] = error('22003')
+        unhashed.skip = input(true)
+        add('literal_hash', unhashed, { kind: 'True' })
         const strict = base()
         strict.peer = error('22003')
         add('strict_null', strict, { kind: 'True' })

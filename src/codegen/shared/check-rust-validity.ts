@@ -137,6 +137,10 @@ export function rustCallCanFail(
   if (call.kind === 'cast' && call.signature === null) return false
   if (!call.signature) return true
   if (nativeHashContext(builtinMetadata(call.signature))) return false
+  // The enum hashes hash the label's OID, seeded or not, which no OID or seed makes fail.
+  const enumHashes = builtinTypeComparison('pg_catalog.anyenum')
+  if (call.signature === enumHashes?.hash || call.signature === enumHashes?.hashExtended)
+    return false
   const hash = builtinMetadata(call.signature)
   const boundary = hash.kind === 'operator' ? builtinMetadata(hash.implementation) : hash
   if (isNullCountCallable(boundary)) return false
