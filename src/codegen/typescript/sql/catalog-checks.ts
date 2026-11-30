@@ -187,6 +187,20 @@ const checkRustReadTypes: ReadonlySet<string> = new Set([
   'BoolValue',
 ])
 
+// Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
+export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {
+  const seen = new Set<number>()
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !seen.has(layer.oid);
+    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+  ) {
+    seen.add(layer.oid)
+    if (layer.checks.length) return true
+  }
+  return false
+}
+
 export function renderTypescriptSchemaCheckArtifacts(
   tables: readonly TableInfo[],
   domains: readonly DomainInfo[] = [],
@@ -204,6 +218,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     columnMappings?: Readonly<Record<string, unknown>>
     // The evaluator's source is returned to be translated with others' rather than translated here.
     deferRust?: boolean
+    // The schema whose types module sits beside typed inputs, and the module of another schema's
+    // domain types, which a domain reached from that schema reads its input as.
+    moduleSchema?: string
+    domainTypesModule?: (schema: string) => string
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -401,6 +419,32 @@ export function renderTypescriptSchemaCheckArtifacts(
   // (canonical bounds, empty and reversed ranges) apply as they do on input.
   const converters = new Map<string, { name: string; statement?: ts.FunctionDeclaration }>()
   const reachedDomains = new Set<DomainInfo>()
+  // A table's columns of a domain with CHECKs, in column order, each with the domain's evaluated
+  // group; a domain without a group here gets one on a second pass. The server checks such a value
+  // against its domain as it reads or computes it, before the row reaches the table's CHECKs.
+  const domainColumns = new Map(
+    groups.flatMap((group) => {
+      if (group.kind !== 'table') return []
+      const table = tables.find(
+        (item) => item.schema === group.source.schema && item.name === group.source.name,
+      )
+      const columns = (table?.columns ?? []).flatMap((column) => {
+        const domain = domains.find((item) => item.oid === column.typeOid)
+        if (!domain) return []
+        const checked = groups.find(
+          (item) =>
+            item.kind === 'domain' &&
+            item.source.schema === domain.schema &&
+            item.source.name === domain.name,
+        )
+        if (checked) return [{ column: column.name, group: checked }]
+        if (domainChecked(domain, domains) && !selectedDomains.includes(domain))
+          reachedDomains.add(domain)
+        return []
+      })
+      return [[group.name, columns] as const]
+    }),
+  )
   const scalarAdapters: Readonly<Record<string, string>> = {
     Int2Value: 'checkRustInt2',
     Int4Value: 'checkRustInt4',
@@ -1369,6 +1413,109 @@ export function renderTypescriptSchemaCheckArtifacts(
       }
     }),
   }))
+  // A domain of another schema than the typed inputs' own, whose type that schema's module holds.
+  const foreignDomain = (schema: string): boolean =>
+    options.moduleSchema !== undefined &&
+    options.domainTypesModule !== undefined &&
+    schema !== options.moduleSchema
+  const domainTypeName = (group: (typeof groups)[number]): string =>
+    typeName(foreignDomain(group.source.schema) ? group.name : group.source.name)
+  // A group's validators: the first check that rejects the input, in the order the server checks
+  // them, and for a table the same over a complete row. A table's checks follow those of its
+  // domain columns, which the server checks first.
+  const validators = (name: string, kind: 'table' | 'domain'): ts.Statement[] => {
+    const suffix = kind === 'domain' ? 'DomainChecks' : 'Checks'
+    const own = factory.createCallExpression(
+      identifier(`evaluate${typeName(name)}${suffix}`),
+      undefined,
+      [row],
+    )
+    const columns = kind === 'table' ? (domainColumns.get(name) ?? []) : []
+    const evaluations = columns.length
+      ? factory.createArrayLiteralExpression(
+          [
+            ...columns.map(({ column, group }) =>
+              factory.createSpreadElement(
+                factory.createCallExpression(
+                  identifier(`evaluate${typeName(group.name)}DomainChecks`),
+                  undefined,
+                  [
+                    factory.createCallExpression(identifier('checkColumnValue'), undefined, [
+                      row,
+                      factory.createStringLiteral(column),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+            factory.createSpreadElement(own),
+          ],
+          true,
+        )
+      : own
+    const input = factory.createTypeReferenceNode(`${typeName(name)}CheckInput`)
+    const parameter = (type: ts.TypeNode) =>
+      factory.createParameterDeclaration(
+        undefined,
+        undefined,
+        row,
+        undefined,
+        typedInputs ? type : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
+      )
+    const result = factory.createTypeReferenceNode('CheckValidationResult')
+    const returning = (expression: ts.Expression) =>
+      factory.createBlock([factory.createReturnStatement(expression)], true)
+    const validate = `validate${typeName(name)}${suffix}`
+    const statements: ts.Statement[] = [
+      factory.createFunctionDeclaration(
+        [exportModifier],
+        undefined,
+        validate,
+        undefined,
+        [parameter(input)],
+        result,
+        returning(
+          factory.createCallExpression(identifier('checkFirstFailure'), undefined, [evaluations]),
+        ),
+      ),
+    ]
+    if (kind !== 'table' || !typedInputs) return statements
+    // Every column given, each a value or NULL.
+    const complete = `${typeName(name)}CheckRow`
+    const key = factory.createTypeReferenceNode('K')
+    return [
+      ...statements,
+      factory.createTypeAliasDeclaration(
+        [exportModifier],
+        complete,
+        undefined,
+        factory.createMappedTypeNode(
+          undefined,
+          factory.createTypeParameterDeclaration(
+            undefined,
+            'K',
+            factory.createTypeOperatorNode(ts.SyntaxKind.KeyOfKeyword, input),
+          ),
+          undefined,
+          factory.createToken(ts.SyntaxKind.MinusToken),
+          factory.createTypeReferenceNode('Exclude', [
+            factory.createIndexedAccessTypeNode(input, key),
+            factory.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
+          ]),
+          undefined,
+        ),
+      ),
+      factory.createFunctionDeclaration(
+        [exportModifier],
+        undefined,
+        `validate${typeName(name)}Row`,
+        undefined,
+        [parameter(factory.createTypeReferenceNode(complete))],
+        result,
+        returning(factory.createCallExpression(identifier(validate), undefined, [row])),
+      ),
+    ]
+  }
   const namedImport = (names: readonly string[], module: string): ts.ImportDeclaration =>
     factory.createImportDeclaration(
       undefined,
@@ -1470,7 +1617,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           factory.createUnionTypeNode([
             portableInputs.has('value')
               ? portableInputType(portableInputs.get('value')!)
-              : factory.createTypeReferenceNode(typeName(group.source.name)),
+              : factory.createTypeReferenceNode(domainTypeName(group)),
             factory.createLiteralTypeNode(factory.createNull()),
           ]),
         ),
@@ -1616,19 +1763,49 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           ]
         : []),
-      ...(typedInputs && groups.some((group) => group.kind === 'domain')
+      ...(typedInputs
         ? [
-            namedImport(
-              groups
-                .filter((group) => group.kind === 'domain')
-                .map((group) => typeName(group.source.name)),
-              './domains.js',
+            ...new Set(
+              groups.filter((group) => group.kind === 'domain').map((group) => group.source.schema),
             ),
-          ]
+          ].map((schema) =>
+            foreignDomain(schema)
+              ? factory.createImportDeclaration(
+                  undefined,
+                  factory.createImportClause(
+                    true,
+                    undefined,
+                    factory.createNamedImports(
+                      groups
+                        .filter(
+                          (group) => group.kind === 'domain' && group.source.schema === schema,
+                        )
+                        .map((group) =>
+                          factory.createImportSpecifier(
+                            false,
+                            identifier(typeName(group.source.name)),
+                            identifier(domainTypeName(group)),
+                          ),
+                        ),
+                    ),
+                  ),
+                  factory.createStringLiteral(options.domainTypesModule!(schema)),
+                  undefined,
+                )
+              : namedImport(
+                  groups
+                    .filter((group) => group.kind === 'domain' && group.source.schema === schema)
+                    .map((group) => typeName(group.source.name)),
+                  './domains.js',
+                ),
+          )
         : []),
       ...typescriptSqlRuntime(['EvalValue']),
       ...checkInputStatements(inputHelpers),
       ...synthesizedStatements(typescriptCheckEvaluationSource),
+      ...([...domainColumns.values()].some((columns) => columns.length)
+        ? synthesizedStatements(typescriptCheckColumnValueSource)
+        : []),
       ...rustStatements,
       ...(typedInputs
         ? groups.map((group) =>
@@ -1640,7 +1817,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           )
         : []),
-      ...emitted.map(({ name, kind, checks, results }) =>
+      ...emitted.flatMap(({ name, kind, checks, results }) => [
         factory.createFunctionDeclaration(
           [exportModifier],
           undefined,
@@ -1697,7 +1874,8 @@ export function renderTypescriptSchemaCheckArtifacts(
             true,
           ),
         ),
-      ),
+        ...validators(name, kind),
+      ]),
     ]),
     rust: rustFiles?.checks ?? null,
     evaluated: emitted.map((group) => ({
@@ -2720,6 +2898,26 @@ function checkDecided(owner: string, constraint: string, evaluate: () => CheckRe
 // A check the evaluator does not support, saying why.
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
   return { owner, constraint, result: { ok: false, error: { kind: 'unsupported', message: reason } } }
+}
+// Why the server rejects a row: a check that is false, or one whose evaluation raises an error.
+export type CheckValidationFailure =
+  | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string }
+  | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }> }
+export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
+// The first check that rejects, in the order the server checks them, as the server stops there. A
+// check undecided here passes: the server decides it.
+function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValidationResult {
+  for (const { owner, constraint, result } of evaluations) {
+    if (result.ok) {
+      if (result.value === false) return { ok: false, error: { kind: 'violation', owner, constraint } }
+    } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error } }
+  }
+  return { ok: true, value: undefined }
+}`
+
+// A table's domain column as its domain's checks read it: omitted where the row omits it.
+const typescriptCheckColumnValueSource = `function checkColumnValue(row: object, name: string): never {
+  return (Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

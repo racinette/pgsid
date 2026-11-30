@@ -60,6 +60,36 @@ function checkDecided(owner: string, constraint: string, evaluate: () => CheckRe
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
     return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
 }
+export type CheckValidationFailure = {
+    readonly kind: "violation";
+    readonly owner: string;
+    readonly constraint: string;
+} | {
+    readonly kind: "evaluation";
+    readonly owner: string;
+    readonly constraint: string;
+    readonly error: Extract<CheckFailure, {
+        readonly kind: "sql";
+    }>;
+};
+export type CheckValidationResult = {
+    readonly ok: true;
+    readonly value: void;
+} | {
+    readonly ok: false;
+    readonly error: CheckValidationFailure;
+};
+function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValidationResult {
+    for (const { owner, constraint, result } of evaluations) {
+        if (result.ok) {
+            if (result.value === false)
+                return { ok: false, error: { kind: "violation", owner, constraint } };
+        }
+        else if (result.error.kind === "sql")
+            return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error } };
+    }
+    return { ok: true, value: undefined };
+}
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 function checkRustRead<T extends {
     kind: string;
@@ -124,8 +154,14 @@ export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEvent
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustRead(row, "value", checkRustInt8(row, "value"))))
     ];
 }
+export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
+    return checkFirstFailure(evaluatePublicDefaultEventIdDomainChecks(row));
+}
 export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): readonly CheckEvaluation[] {
     return [
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustRead(row, "value", checkRustInt8(row, "value"))))
     ];
+}
+export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
+    return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));
 }

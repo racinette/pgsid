@@ -205,6 +205,12 @@ describe('zod v4 table schemas', () => {
         new RegExp(String((issue.params as { constraint: string }).constraint), 'u'),
       )
     }
+    // Every broken check is an issue, not only the first the server reports.
+    const both = checked.safeParse({ ...paid, paid_at: null, amount: numeric('-1') })
+    expect(both.success).toBe(false)
+    expect(
+      both.error!.issues.map((issue) => (issue.params as { constraint: string }).constraint).sort(),
+    ).toEqual(['payments_amount_check', 'payments_check'])
     // A value of the right shape the server's input rejects fails the checks that read it.
     const month = checked.safeParse({ ...paid, paid_at: '2024-13-01' })
     expect(month.success).toBe(false)

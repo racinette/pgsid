@@ -195,6 +195,8 @@ export function renderTypescriptSchemaArtifacts(
         compositeTypeGraph: catalog.compositeTypeGraph,
         functions: catalog.functions,
         columnMappings: config.sql.codegen?.typescript?.mappings.column,
+        moduleSchema: schema,
+        domainTypesModule: (sourceSchema) => `../${schemaDirectory(sourceSchema)}/domains.js`,
       })
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
         ? renderTypescriptZodSchemas({

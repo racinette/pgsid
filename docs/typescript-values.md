@@ -108,6 +108,23 @@ the value's type, such as a NULL where the value cannot be NULL. A thrown
 exception is a defect: an argument of the wrong shape, or server output a
 query's decoder cannot read.
 
+## CHECK validation
+
+Each table's and domain's checks evaluate to one result per check, and
+validating the same input gives what the server would answer: success, or the
+first check that rejects it, as a violation naming the check's owner and
+constraint when the check is false, or as the server's SQL error when evaluating
+it raises one. True and NULL pass, and so does a check only the database
+decides or the evaluator does not support, since the server decides it. The
+validation result has the runtime's result shape, so it goes wherever the
+runtime takes a result. A table's validation meets the checks of each column of
+a domain first, in column order, and the domain's base domains before the
+domain itself, since the server checks a value against its domain as it reads
+or computes it, before the row meets the table's own checks. A table's validation takes the columns given, leaving an omitted one to
+the database, or a complete row, whose type requires every column as a value or
+NULL, so a row missing one does not compile. Query prevalidation is that
+validation over the row a statement writes, a violation failing with SQLSTATE 23514.
+
 ## CHECK inputs
 
 Generated CHECK validators and query prevalidation take the same shapes and
