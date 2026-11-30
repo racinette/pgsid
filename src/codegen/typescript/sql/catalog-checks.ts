@@ -76,7 +76,7 @@ import {
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
-import { checkUnknownMessage } from '../../shared/check-diagnostics.js'
+import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
 import {
   checkTypeModifierCoercion,
@@ -1340,38 +1340,32 @@ export function renderTypescriptSchemaCheckArtifacts(
               args,
             )
           : undefined
-        if (diagnosticEvaluation) rustInputAdapters.add('checkRustEvaluation')
+        const adapter = diagnosticEvaluation ? 'checkRustEvaluation' : 'checkRustEvaluate'
+        rustInputAdapters.add(adapter)
         return {
-          ...(diagnosticEvaluation ? { diagnosticEvaluation } : {}),
-          value: {
-            expression: factory.createCallExpression(identifier('checkRustOutcome'), undefined, [
-              factory.createCallExpression(
-                factory.createPropertyAccessExpression(
-                  identifier('_checkRust'),
-                  prepared.entryName.replace(/_([a-z0-9])/gu, (_, part: string) =>
-                    part.toUpperCase(),
-                  ),
+          kind: 'supported' as const,
+          adapter,
+          hint: checkDatabaseHints(plan.expression, options.executionContext),
+          // The inputs the check reads, which name the omitted ones that leave it undecided.
+          inputs: prepared.inputs.map((item) => item.name),
+          evaluation:
+            diagnosticEvaluation ??
+            factory.createCallExpression(
+              factory.createPropertyAccessExpression(
+                identifier('_checkRust'),
+                prepared.entryName.replace(/_([a-z0-9])/gu, (_, part: string) =>
+                  part.toUpperCase(),
                 ),
-                undefined,
-                args,
               ),
-            ]),
-          },
-          helpers: ['evalBoolCertain', 'evalBoolUncertain', 'evalBoolUnimplemented'],
-          unknownMessage,
+              undefined,
+              args,
+            ),
         }
       }
-      // A CHECK the evaluator declines stays undecided, with the reason in its message.
+      // A CHECK the evaluator declines is unsupported, saying why.
       return {
-        value: {
-          expression: factory.createCallExpression(
-            identifier('evalBoolUnimplemented'),
-            undefined,
-            [],
-          ),
-        },
-        helpers: ['evalBoolUnimplemented'],
-        unknownMessage,
+        kind: 'unsupported' as const,
+        reason: prepared?.kind === 'unsupported' ? prepared.reason : unknownMessage,
       }
     }),
   }))
@@ -1557,13 +1551,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   // A check's own reads call the runtime too, e.g. to apply a column's type modifier.
   for (const group of emitted)
     for (const result of group.results)
-      if (
-        'value' in result &&
-        result.value &&
-        typeof result.value === 'object' &&
-        'expression' in result.value
-      )
-        collectModules(result.value.expression as ts.Node)
+      if (result.kind === 'supported') collectModules(result.evaluation)
   if (reachedDomains.size || (jsonpathReached && !regexInputs))
     return renderTypescriptSchemaCheckArtifacts(
       tables,
@@ -1638,10 +1626,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           ]
         : []),
-      ...typescriptSqlRuntime([
-        'EvalBool',
-        ...emitted.flatMap((group) => group.results.flatMap((result) => result.helpers)),
-      ]),
+      ...typescriptSqlRuntime(['EvalValue']),
       ...checkInputStatements(inputHelpers),
       ...synthesizedStatements(typescriptCheckEvaluationSource),
       ...rustStatements,
@@ -1672,38 +1657,37 @@ export function renderTypescriptSchemaCheckArtifacts(
                 : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
             ),
           ],
-          undefined,
+          factory.createTypeOperatorNode(
+            ts.SyntaxKind.ReadonlyKeyword,
+            factory.createArrayTypeNode(factory.createTypeReferenceNode('CheckEvaluation')),
+          ),
           factory.createBlock(
             [
               factory.createReturnStatement(
                 factory.createArrayLiteralExpression(
                   results.map((result, index) =>
-                    'diagnosticEvaluation' in result && result.diagnosticEvaluation
-                      ? factory.createCallExpression(identifier('checkRustEvaluation'), undefined, [
+                    result.kind === 'supported'
+                      ? factory.createCallExpression(identifier(result.adapter), undefined, [
                           factory.createStringLiteral(checks[index]!.owner),
                           factory.createStringLiteral(checks[index]!.plan.name),
+                          row,
+                          factory.createArrayLiteralExpression(
+                            result.inputs.map((name) => factory.createStringLiteral(name)),
+                          ),
                           factory.createArrowFunction(
                             undefined,
                             undefined,
                             [],
                             undefined,
                             factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-                            result.diagnosticEvaluation,
+                            result.evaluation,
                           ),
-                          factory.createStringLiteral(result.unknownMessage),
+                          ...(result.hint ? [factory.createStringLiteral(result.hint)] : []),
                         ])
-                      : factory.createCallExpression(identifier('checkEvaluation'), undefined, [
+                      : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
                           factory.createStringLiteral(checks[index]!.owner),
                           factory.createStringLiteral(checks[index]!.plan.name),
-                          factory.createArrowFunction(
-                            undefined,
-                            undefined,
-                            [],
-                            undefined,
-                            factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-                            result.value.expression,
-                          ),
-                          factory.createStringLiteral(result.unknownMessage),
+                          factory.createStringLiteral(result.reason),
                         ]),
                   ),
                   true,
@@ -2097,7 +2081,7 @@ function checkRustPublicRange(value: unknown, name: string, typeName: string, el
   }
   const lowerSide = side(value.lower)
   const upperSide = side(value.upper)
-  const parts = checkRustParts()
+  const parts = checkRustParts(name)
   const cell = (item: { value: unknown } | null): _checkRust.ArrayElement => (item === null ? { kind: 'Null' } : parts.read(() => bound(item.value, name)))
   const lower = cell(lowerSide)
   const upper = cell(upperSide)
@@ -2116,7 +2100,7 @@ function checkRustMultirangeColumn(row: object, name: string, convert: (value: u
 function checkRustPublicMultirange(value: unknown, name: string, typeName: string, rangeType: string, elementType: string, kind: number, support: _checkRust.RangeSupport, range: (value: unknown, name: string) => _checkRust.RangeValue): _checkRust.MultirangeValue {
   if (!Array.isArray(value)) return checkRustInvalid(name)
   let members = _checkRust.makeArrayArguments(rangeType, 42)
-  const parts = checkRustParts()
+  const parts = checkRustParts(name)
   for (const item of value) {
     if (item === null || item === undefined) return checkRustInvalid(name)
     members = _checkRust.appendArrayArgument(members, parts.read(() => _checkRust.arrayElementFromRange(range(item, name))))
@@ -2128,14 +2112,14 @@ function checkRustPublicMultirange(value: unknown, name: string, typeName: strin
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
 function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T): T {
   if (value.kind === 'Error') throw checkRustSqlError((value as unknown as { value: _checkRust.SqlError }).value)
-  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) throw value.kind === 'Unknown' ? checkUndecidedInput : checkUnsupportedInput
+  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) throw new CheckUndecidedRead(name, value.kind === 'Unknown' ? 'database' : 'unsupported')
   return value
 }
 // A part of the wrong shape is a type error before anything is sent, so every part's shape is
 // checked first. The server then reads the parts in order: the first part its input rejects fails
 // the whole value, and an undecided part leaves it undecided, since that part may be the one
-// rejected.
-function checkRustParts() {
+// rejected; it names the input the value is read for.
+function checkRustParts(name: string) {
   let failed = false
   let failure: unknown
   const fail = (error: unknown) => {
@@ -2156,8 +2140,8 @@ function checkRustParts() {
         return { kind: 'Unknown' }
       }
       if (part.kind === 'Error') fail(checkRustSqlError(part.value))
-      else if (part.kind === 'Unknown') fail(checkUndecidedInput)
-      else if (part.kind === 'Unimplemented') fail(checkUnsupportedInput)
+      else if (part.kind === 'Unknown') fail(new CheckUndecidedRead(name, 'database'))
+      else if (part.kind === 'Unimplemented') fail(new CheckUndecidedRead(name, 'unsupported'))
       return part
     },
     done(): void {
@@ -2173,9 +2157,11 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
   if (value === null && notNull) throw Object.assign(new Error('domain ' + domain + ' does not allow null values'), { code: '23502' })
   const results = evaluate?.() ?? []
   for (const index of order) {
-    const { constraint, result, message } = results[index]!
-    if (!result.certain) throw result.unimplemented ? checkUnsupportedInput : checkUndecidedInput
-    if ('error' in result) throw Object.assign(new Error(message ?? 'SQL evaluation failed'), { code: result.error })
+    const { constraint, result } = results[index]!
+    if (!result.ok) {
+      if (result.error.kind === 'sql') throw Object.assign(new Error(result.error.message), { code: result.error.code })
+      throw new CheckUndecidedRead(name, result.error.kind)
+    }
     if (result.value === false) throw Object.assign(new Error('value for domain ' + domain + ' violates check constraint "' + constraint + '"'), { code: '23514' })
   }
   return element
@@ -2207,7 +2193,7 @@ function checkRustCompositeColumn(row: object, name: string, convert: (value: un
 function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement)[]): _checkRust.CompositeValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return checkRustInvalid(name)
   let composite = _checkRust.makeCompositeFields(typeName)
-  const parts = checkRustParts()
+  const parts = checkRustParts(name)
   fields.forEach((field, index) => {
     const item = Reflect.get(value, field)
     composite = _checkRust.appendCompositeField(composite, parts.read(() => convert[index]!(item === undefined ? null : item, name)))
@@ -2233,7 +2219,7 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   }
   const lengths: number[] = []
   const cells: unknown[] = []
-  const parts = checkRustParts()
+  const parts = checkRustParts(name)
   const walk = (items: unknown, level: number): void => {
     if (!Array.isArray(items)) return checkRustInvalid(name)
     if (lengths.length === level) lengths.push(items.length)
@@ -2658,60 +2644,82 @@ function checkRustEnum(row: object, name: string, labels: readonly string[]): _c
   if (order < 0) return _checkRust.enumUnknown()
   return _checkRust.makeEnumValue(order)
 }
-function checkRustEvaluation(owner:string,constraint:string,evaluate:()=>_checkRust.CheckEvaluationResult,fallback:string):CheckEvaluation {
-  let value:_checkRust.CheckEvaluationResult
-  try {value=evaluate()}catch(error){return checkEvaluation(owner,constraint,()=>{throw error},fallback)}
-  const description=_checkRust.checkRequirementMessage(value.reason)
-  return checkEvaluation(owner,constraint,()=>checkRustOutcome(value.outcome),description.kind==='Value'?description.value:fallback)
+const checkUnsupportedReason = 'An evaluated expression is not supported by the evaluator.'
+const checkDatabaseReason = 'The check depends on the database or the session.'
+// Why a check only the database decides is undecided, where its evaluation does not say: the
+// inputs it reads that were omitted, if any, else what its expression reaches that the database
+// may decide.
+function checkDatabaseReasonFor(row: object, inputs: readonly string[], hint: string): string {
+  const omitted = [...new Set(inputs)].filter((name) => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined)
+  if (omitted.length === 0) return hint || checkDatabaseReason
+  return 'The check reads the omitted ' + (omitted.length === 1 ? 'input ' : 'inputs ') + omitted.join(', ') + '.'
 }
-function checkRustOutcome(value: _checkRust.CheckOutcome): CheckResult {
+// A check's result from its evaluation, where an undecided one says why: as the evaluation's
+// diagnosis has it, else by the omitted inputs it reads.
+function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, reason?: string, waits: readonly string[] = []): CheckResult {
   switch (value.kind) {
-    case 'True': return evalBoolCertain(true)
-    case 'False': return evalBoolCertain(false)
-    case 'Null': return evalBoolCertain(null)
-    case 'Unknown': return evalBoolUncertain()
-    case 'Unimplemented': return evalBoolUnimplemented()
+    case 'True': return { ok: true, value: true }
+    case 'False': return { ok: true, value: false }
+    case 'Null': return { ok: true, value: null }
+    case 'Unknown': return { ok: false, error: { kind: 'database', waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } }
+    case 'Unimplemented': return { ok: false, error: { kind: 'unsupported', message: reason ?? checkUnsupportedReason } }
     case 'Error': return {
-      certain: true,
-      error: value.value.state.toString(36).toUpperCase().padStart(5, '0'),
-      message: _checkRust.sqlErrorMessage(value.value).message,
+      ok: false,
+      error: { kind: 'sql', code: value.value.state.toString(36).toUpperCase().padStart(5, '0'), message: _checkRust.sqlErrorMessage(value.value).message },
     }
   }
   throw new Error('invalid Rust CHECK outcome')
+}
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome, hint = ''): CheckEvaluation {
+  return checkDecided(owner, constraint, () => checkRustOutcome(evaluate(), row, inputs, hint))
+}
+// A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
+function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult, hint = ''): CheckEvaluation {
+  return checkDecided(owner, constraint, () => {
+    const value = evaluate()
+    const description = _checkRust.checkRequirementMessage(value.reason)
+    const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
+    return checkRustOutcome(value.outcome, row, inputs, hint, description.kind === 'Value' ? description.value.trimEnd() : undefined, waits)
+  })
 }`
 
-const typescriptCheckEvaluationSource = `type CheckResult = EvalBool | {
-  readonly certain: true
-  readonly error: string
-  readonly message?: string
-  readonly value?: never
-}
-type CheckEvaluation = {
+const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only
+// the database decides it, saying why and naming the declarable settings it waits on; or undecided
+// because the evaluator does not support what the check reaches, saying what.
+export type CheckFailure =
+  | { readonly kind: 'sql'; readonly code: string; readonly message: string }
+  | { readonly kind: 'database'; readonly waits: readonly string[]; readonly message: string }
+  | { readonly kind: 'unsupported'; readonly message: string }
+type CheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: CheckFailure }
+// One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL as
+// the server evaluates it, or why it has no value here.
+export type CheckEvaluation = {
   readonly owner: string
   readonly constraint: string
   readonly result: CheckResult
-  readonly message?: string
 }
-// A supplied input whose reading is undecided may be one the server rejects: for the database's
-// reason, or because the evaluator does not read it.
-const checkUndecidedInput = new Error('undecided CHECK input')
-const checkUnsupportedInput = new Error('unsupported CHECK input')
-function checkEvaluation(owner: string, constraint: string, evaluate: () => CheckResult, unknownMessage: string): CheckEvaluation {
+// A supplied input whose reading leaves a check undecided, since it may be one the server
+// rejects: because only the database decides the reading, or because the evaluator does not
+// read it.
+class CheckUndecidedRead {
+  constructor(readonly input: string, readonly kind: 'database' | 'unsupported') {}
+}
+// A check's result, or how reading its inputs failed it before it ran.
+function checkDecided(owner: string, constraint: string, evaluate: () => CheckResult): CheckEvaluation {
   let result: CheckResult
   try { result = evaluate() }
   catch (error) {
-    if (error === checkUndecidedInput) result = { certain: false }
-    else if (error === checkUnsupportedInput) result = { certain: false, unimplemented: true }
+    if (error instanceof CheckUndecidedRead) result = { ok: false, error: error.kind === 'database'
+      ? { kind: 'database', waits: [], message: 'How the server reads the value given for ' + error.input + ' depends on the database or the session.' }
+      : { kind: 'unsupported', message: 'The evaluator does not read the value given for ' + error.input + '.' } }
     else if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string' || !/^[A-Z0-9]{5}$/.test(error.code)) throw error
-    else result = { certain: true, error: error.code, message: error.message }
-  }
-  if (!result.certain) return { owner, constraint, result, message: unknownMessage }
-  if ('error' in result) return {
-    owner, constraint,
-    result: { certain: true, error: result.error },
-    message: result.message ?? 'SQL evaluation failed',
+    else result = { ok: false, error: { kind: 'sql', code: error.code, message: error.message } }
   }
   return { owner, constraint, result }
+}
+// A check the evaluator does not support, saying why.
+function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
+  return { owner, constraint, result: { ok: false, error: { kind: 'unsupported', message: reason } } }
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

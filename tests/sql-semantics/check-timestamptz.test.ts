@@ -368,10 +368,7 @@ describe('portable Rust CHECK timestamptz', () => {
           [date],
         )
       ).rows[0]!.value
-      expect(evaluateDomain({ value: wrapped.a })[0].result).toEqual({
-        certain: true,
-        value: oracle,
-      })
+      expect(evaluateDomain({ value: wrapped.a })[0].result).toEqual({ ok: true, value: oracle })
     }
     cases.push({
       name: 'missing',
@@ -413,7 +410,7 @@ describe('portable Rust CHECK timestamptz', () => {
         finished_at: await publicInstant(finish),
         label: 'parity',
       })
-      expect(results[0].result).toEqual({ certain: true, value: accepted })
+      expect(results[0].result).toEqual({ ok: true, value: accepted })
       cases.push({
         name: `chronology ${start} -> ${finish}`,
         table: chronology,
@@ -454,7 +451,7 @@ describe('portable Rust CHECK timestamptz', () => {
       })[first.constraint],
     ).toEqual({ kind: 'Error', value: { state: Number.parseInt('22008', 36) } })
     expect(evaluateChronology({ started_at: epoch2000, finished_at: null })[0].result).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(() =>

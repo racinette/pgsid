@@ -329,30 +329,65 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
     }
     const cases: GoCheckCase[] = []
     for (const [raw, skip, code, result] of [
-      ['2000-01-01 00:00:00Z', false, null, { certain: true, value: true }],
-      ['2000-01-01 01:00:00+01', false, null, { certain: true, value: true }],
-      ['2000-01-01 00:00:00.000001Z', false, null, { certain: true, value: true }],
-      ['1999-12-31 23:59:59Z', false, '23514', { certain: true, value: false }],
-      ['1999-12-31 23:59:59.999999Z', false, '23514', { certain: true, value: false }],
-      ['1900-02-29 00:00:00Z', false, '22008', { certain: true, error: '22008' }],
-      ['', false, '22007', { certain: true, error: '22007' }],
-      ['2000-01-01 00:00:00+16', false, '22009', { certain: true, error: '22009' }],
-      ['2000-01-01 00:00:00.0000005Z', false, null, { certain: true, value: true }],
-      [null, false, null, { certain: true, value: null }],
-      ['1900-02-29 00:00:00Z', true, null, { certain: true, value: true }],
-      ['2000-001 00:00:00Z', false, null, { certain: true, value: true }],
-      ['1999/365 235959.999999Z', false, '23514', { certain: true, value: false }],
-      ['2000-367 000000+16', false, '22007', { certain: true, error: '22007' }],
-      ['2000-002', false, null, { certain: false }],
-      ['2000-01-02+05', false, null, { certain: true, value: true }],
-      ['1999-12-31+05', false, '23514', { certain: true, value: false }],
-      ['2000-01-01 00:00:00 America/New_York', false, null, { certain: false }],
+      ['2000-01-01 00:00:00Z', false, null, { ok: true, value: true }],
+      ['2000-01-01 01:00:00+01', false, null, { ok: true, value: true }],
+      ['2000-01-01 00:00:00.000001Z', false, null, { ok: true, value: true }],
+      ['1999-12-31 23:59:59Z', false, '23514', { ok: true, value: false }],
+      ['1999-12-31 23:59:59.999999Z', false, '23514', { ok: true, value: false }],
+      [
+        '1900-02-29 00:00:00Z',
+        false,
+        '22008',
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22008' }) },
+      ],
+      [
+        '',
+        false,
+        '22007',
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22007' }) },
+      ],
+      [
+        '2000-01-01 00:00:00+16',
+        false,
+        '22009',
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
+      ],
+      ['2000-01-01 00:00:00.0000005Z', false, null, { ok: true, value: true }],
+      [null, false, null, { ok: true, value: null }],
+      ['1900-02-29 00:00:00Z', true, null, { ok: true, value: true }],
+      ['2000-001 00:00:00Z', false, null, { ok: true, value: true }],
+      ['1999/365 235959.999999Z', false, '23514', { ok: true, value: false }],
+      [
+        '2000-367 000000+16',
+        false,
+        '22007',
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22007' }) },
+      ],
+      [
+        '2000-002',
+        false,
+        null,
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      ],
+      ['2000-01-02+05', false, null, { ok: true, value: true }],
+      ['1999-12-31+05', false, '23514', { ok: true, value: false }],
+      [
+        '2000-01-01 00:00:00 America/New_York',
+        false,
+        null,
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      ],
       // Shapes the temporal field rules decide, against real INSERTs.
-      ['2000-01-01 00:00:00+00005', false, '23514', { certain: true, value: false }],
-      ['+05 2000-01-01 06:00', false, null, { certain: true, value: true }],
-      ['BC 20000102 00:00+00', false, '23514', { certain: true, value: false }],
-      ['2000-01-01 12:00 now', false, '22007', { certain: true, error: '22007' }],
-      ['2000-01-01 00:00:00 -0015:59:59', false, null, { certain: true, value: true }],
+      ['2000-01-01 00:00:00+00005', false, '23514', { ok: true, value: false }],
+      ['+05 2000-01-01 06:00', false, null, { ok: true, value: true }],
+      ['BC 20000102 00:00+00', false, '23514', { ok: true, value: false }],
+      [
+        '2000-01-01 12:00 now',
+        false,
+        '22007',
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22007' }) },
+      ],
+      ['2000-01-01 00:00:00 -0015:59:59', false, null, { ok: true, value: true }],
     ] as const) {
       await pg.exec('BEGIN')
       try {
@@ -377,7 +412,8 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
       })
     }
     expect(evaluate({ anchor, skip: false })[0].result).toEqual({
-      certain: false,
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
     })
     expect(runtime.timestamptzFromText(runtime.makeTextValue('2000-01-01 00:00:00Z'))).toEqual({
       kind: 'Value',

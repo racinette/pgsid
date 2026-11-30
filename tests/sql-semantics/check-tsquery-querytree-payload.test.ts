@@ -22,6 +22,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('extracts owned query trees independently of native sizes through public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -312,8 +313,9 @@ it('extracts owned query trees independently of native sizes through public Go a
       }
     }
     const { bundle: tsBundle, api, runtime } = await compile('public-ts', context)
-    // Reading non-ASCII text depends on the server encoding, which the bundle above leaves
-    // undeclared; one declaring it reads such text as the server does.
+    // Reading non-ASCII text depends on the server encoding, and whether the server refuses a NUL
+    // byte on the client encoding, which the bundle above leaves undeclared; one declaring them
+    // reads such text as the server does.
     const encoded = (
       await compile('public-ts-utf8', {
         ...context,
@@ -322,7 +324,7 @@ it('extracts owned query trees independently of native sizes through public Go a
       })
     ).api
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
@@ -342,9 +344,12 @@ it('extracts owned query trees independently of native sizes through public Go a
               reads(column) ? row[column] : null,
             ),
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       return results
@@ -411,7 +416,10 @@ it('extracts owned query trees independently of native sizes through public Go a
         expect({ row, results: evaluate(row) }).toEqual({ row, results: expected })
       else
         for (const [name, result] of Object.entries(evaluate(row)))
-          expect([expected[name], { certain: false }], name).toContainEqual(result)
+          expect(
+            [expected[name], { ok: false, error: expect.objectContaining({ kind: 'database' }) }],
+            name,
+          ).toContainEqual(result)
     }
     const publicBase = publicRows[12]!
     expect(publicBase.item).toBe('a & b')
@@ -419,7 +427,9 @@ it('extracts owned query trees independently of native sizes through public Go a
       Object.fromEntries(
         Object.keys(definitions).map((name) => [
           name,
-          name === 'null_literal' ? { certain: true, value: true } : { certain: false },
+          name === 'null_literal'
+            ? { ok: true, value: true }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         ]),
       ),
     )
@@ -439,6 +449,24 @@ it('extracts owned query trees independently of native sizes through public Go a
         item,
         results: await server({ ...publicBase, item }),
       })
+    // The server refuses text with a NUL byte on a UTF8 client before any input function reads it;
+    // without the client encoding a check that reads such text waits on the server.
+    {
+      const row = { ...publicBase, item: 'a\0' },
+        expected = await server(row)
+      expect(
+        Object.fromEntries(
+          encoded
+            .evaluatePublicQueryRowsChecks(row)
+            .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
+        ),
+      ).toEqual(expected)
+      for (const [name, result] of Object.entries(evaluate(row)))
+        expect(
+          [expected[name], { ok: false, error: expect.objectContaining({ kind: 'database' }) }],
+          name,
+        ).toContainEqual(result)
+    }
     const good = complete.value
     const saved = structuredClone(good)
     evaluate(publicBase)
@@ -489,7 +517,6 @@ it('extracts owned query trees independently of native sizes through public Go a
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
       '\ud800',
-      'a\0',
     ]
     for (const bad of malformed)
       expect(

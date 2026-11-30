@@ -21,10 +21,11 @@ export function expectUndecidedOrRejected(
         (item as { constraint: string }).constraint,
         (item as { result: unknown }).result,
       ])
-    : value !== null && typeof value === 'object' && 'certain' in value
+    : value !== null && typeof value === 'object' && 'ok' in value
       ? [['', value]]
       : Object.entries(value as object)
   for (const [name, result] of named)
-    if (!reading || reading.includes(name)) expect(result, label).toMatchObject({ certain: false })
+    if (!reading || reading.includes(name))
+      expect(result, label).toMatchObject({ ok: false, error: { kind: 'database' } })
   return false
 }

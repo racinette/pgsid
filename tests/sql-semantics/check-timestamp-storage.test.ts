@@ -14,6 +14,7 @@ import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { comparable, entryResult } from '../support/check-server-results.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import {
   assembleWrittenCheckRust,
@@ -442,24 +443,11 @@ it('admits projected and rounded timestamp rows, containers and captured constan
               }
               results.push({
                 constraint,
-                result:
-                  outcome.kind === 'Error'
-                    ? {
-                        certain: true as const,
-                        error: outcome.value.state.toString(36).toUpperCase().padStart(5, '0'),
-                      }
-                    : { certain: true as const, value: outcome.kind === 'True' },
+                result: entryResult(outcome),
               })
             }
             const row = { v: stored, expected: expectedText, bypass },
-              actual = evaluate(row),
-              publicResult = (outcome: { kind: string; value?: { state: number } }) =>
-                outcome.kind === 'Error'
-                  ? {
-                      certain: true,
-                      error: outcome.value!.state.toString(36).toUpperCase().padStart(5, '0'),
-                    }
-                  : { certain: true, value: outcome.kind === 'True' }
+              actual = evaluate(row)
             // A public value the server rejects as input fails, as that input does, every check
             // that reads it; the others still decide.
             for (const expected of results)
@@ -469,7 +457,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
                 `${owner}/${id}/${expected.constraint}`,
               ).toEqual(
                 rejected && internal.reads(`public.${owner}`, expected.constraint).includes('v')
-                  ? { certain: true, error: '22008' }
+                  ? { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22008' }) }
                   : expected.result,
               )
             // The stored value itself stays exact through the evaluator entries.
@@ -488,11 +476,9 @@ it('admits projected and rounded timestamp rows, containers and captured constan
             })
             for (const expected of results)
               expect(
-                publicResult(
-                  storedResults[expected.constraint] as { kind: string; value?: { state: number } },
-                ),
+                comparable(entryResult(storedResults[expected.constraint])),
                 `${owner}/${id}/${expected.constraint}/internal`,
-              ).toEqual(expected.result)
+              ).toEqual(comparable(expected.result))
             cases.push({
               name: `${owner}/${id}/${expectedText}/${bypass}`,
               table,

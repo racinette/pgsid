@@ -369,10 +369,7 @@ describe('portable Rust CHECK dates', () => {
           date,
         ])
       ).rows[0]!.value
-      expect(evaluateDomain({ value: wrapped.a })[0].result).toEqual({
-        certain: true,
-        value: oracle,
-      })
+      expect(evaluateDomain({ value: wrapped.a })[0].result).toEqual({ ok: true, value: oracle })
       for (const [year, month, day] of constructors) {
         const result = runtime.dateFromYmd(year, month, day)
         if (result.kind === 'Value') {

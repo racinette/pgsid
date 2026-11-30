@@ -22,6 +22,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import type { CheckResult } from '../support/check-server-results.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -538,7 +539,7 @@ describe('portable stored money', () => {
     const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const expectedWire = Buffer.from('000000000000007d', 'hex')
     const evaluate = (
       amount: unknown,
@@ -570,32 +571,32 @@ describe('portable stored money', () => {
              FROM (SELECT $1::money AS amount, $2::money AS reference, $3::bytea AS expected) AS input`,
             [amount, reference, expected],
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       return results
     }
     const known = {
-      wire: { certain: true, value: true },
-      same: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
-      price: { certain: true, value: true },
+      wire: { ok: true, value: true },
+      same: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
+      price: { ok: true, value: true },
     }
     expect(evaluate('1.25')).toEqual(known)
     expect(await server('1.25')).toEqual(known)
-    expect(evaluate('1.24').price).toEqual({ certain: true, value: false })
+    expect(evaluate('1.24').price).toEqual({ ok: true, value: false })
     for (const [value, text] of [
       [-9223372036854775808n, '-92233720368547758.08'],
       [9223372036854775807n, '92233720368547758.07'],
     ] as const) {
       const bytes = Buffer.alloc(8)
       bytes.writeBigInt64BE(value)
-      expect(evaluate(text, text, bytes).wire).toEqual({
-        certain: true,
-        value: true,
-      })
+      expect(evaluate(text, text, bytes).wire).toEqual({ ok: true, value: true })
       expect(evaluate(text, text, bytes)).toEqual(await server(text, text, bytes))
     }
     // Text goes through the money input function exactly as the server reads the parameter.
@@ -615,7 +616,10 @@ describe('portable stored money', () => {
       expect({ text, results: evaluate(text) }).toEqual({ text, results: await server(text) })
     for (const amount of [undefined])
       expect(Object.values(evaluate(amount))).toEqual(
-        Array.from({ length: 5 }, () => ({ certain: false })),
+        Array.from({ length: 5 }, () => ({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })),
       )
     for (const amount of [
       1.25,
@@ -634,11 +638,11 @@ describe('portable stored money', () => {
         JSON.stringify(amount, (_, v) => String(v)),
       ).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
-      price: { certain: true, value: null },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
+      price: { ok: true, value: null },
     })
     expect(await server(null)).toEqual(evaluate(null))
     // NULL and failed operands handed to the evaluator directly.

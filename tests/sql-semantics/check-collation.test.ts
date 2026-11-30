@@ -24,6 +24,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 const supported = {
   equal: "plain = 'a'",
@@ -248,7 +249,7 @@ describe('CHECK text collation', () => {
     const evaluate = (await import(pathToFileURL(join(root, 'js/checks.js')).href))
       .evaluatePublicCollationChecksChecks as (
       row: object,
-    ) => { constraint: string; result: { certain: boolean; value?: boolean | null } }[]
+    ) => { constraint: string; result: CheckResult }[]
     const value = (value: number | boolean | string | null): Input =>
       value === null ? { kind: 'Null' } : { kind: 'Value', value }
     const projection = table.columns
@@ -291,7 +292,7 @@ describe('CHECK text collation', () => {
         }
         for (const item of evaluate(input))
           expect(item.result, item.constraint).toEqual({
-            certain: true,
+            ok: true,
             value: expected.get(item.constraint),
           })
       }

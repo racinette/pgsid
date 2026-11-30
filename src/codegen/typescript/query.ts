@@ -1224,6 +1224,8 @@ const renderWrapper = (
       }),
     )
     const result = factory.createIdentifier('check')
+    const checkResult = factory.createPropertyAccessExpression(result, 'result')
+    const checkError = factory.createPropertyAccessExpression(checkResult, 'error')
     inputStatements.push(
       factory.createForOfStatement(
         undefined,
@@ -1241,40 +1243,27 @@ const renderWrapper = (
         factory.createBlock(
           [
             factory.createIfStatement(
-              factory.createBinaryExpression(
-                factory.createStringLiteral('error'),
-                ts.SyntaxKind.InKeyword,
-                factory.createPropertyAccessExpression(result, 'result'),
+              factory.createLogicalAnd(
+                factory.createLogicalNot(factory.createPropertyAccessExpression(checkResult, 'ok')),
+                factory.createStrictEquality(
+                  factory.createPropertyAccessExpression(checkError, 'kind'),
+                  factory.createStringLiteral('sql'),
+                ),
               ),
               failure(
                 factory.createNewExpression(runtime('SqlError'), undefined, [
-                  factory.createPropertyAccessExpression(
-                    factory.createPropertyAccessExpression(result, 'result'),
-                    'error',
-                  ),
-                  factory.createBinaryExpression(
-                    factory.createPropertyAccessExpression(result, 'message'),
-                    ts.SyntaxKind.QuestionQuestionToken,
-                    factory.createStringLiteral('SQL evaluation failed'),
-                  ),
+                  factory.createPropertyAccessExpression(checkError, 'code'),
+                  factory.createPropertyAccessExpression(checkError, 'message'),
                   factory.createPropertyAccessExpression(result, 'owner'),
                   factory.createPropertyAccessExpression(result, 'constraint'),
                 ]),
               ),
             ),
             factory.createIfStatement(
-              factory.createBinaryExpression(
-                factory.createPropertyAccessExpression(
-                  factory.createPropertyAccessExpression(result, 'result'),
-                  'certain',
-                ),
-                ts.SyntaxKind.AmpersandAmpersandToken,
-                factory.createBinaryExpression(
-                  factory.createPropertyAccessExpression(
-                    factory.createPropertyAccessExpression(result, 'result'),
-                    'value',
-                  ),
-                  ts.SyntaxKind.EqualsEqualsEqualsToken,
+              factory.createLogicalAnd(
+                factory.createPropertyAccessExpression(checkResult, 'ok'),
+                factory.createStrictEquality(
+                  factory.createPropertyAccessExpression(checkResult, 'value'),
                   factory.createFalse(),
                 ),
               ),

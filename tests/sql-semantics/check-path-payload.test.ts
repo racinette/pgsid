@@ -10,6 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('validates SQL-coerced path point lists, partial states and binary precision through the public TypeScript API', async () => {
   const pg = await PGlite.create(),
@@ -59,7 +60,7 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     const wire = (
       await pg.query<{ wire: Uint8Array }>("SELECT path_send('[(0,0),(3,4)]'::path) wire")
     ).rows[0]!.wire
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (route: unknown, reference: unknown = value): Record<string, Result> =>
       Object.fromEntries(
         generated
@@ -67,10 +68,10 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
           .map((check: { constraint: string; result: Result }) => [check.constraint, check.result]),
       )
     const known = {
-      wire: { certain: true, value: true },
-      cardinality: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
+      wire: { ok: true, value: true },
+      cardinality: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
     }
     expect(evaluate(value)).toEqual(known)
     expect(
@@ -83,7 +84,10 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
       }),
     ).toEqual(known)
     expect(Object.values(evaluate(undefined))).toEqual(
-      Array.from({ length: 4 }, () => ({ certain: false })),
+      Array.from({ length: 4 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     const payloadPoints = [
       { x: 0n, y: 0n, wireKnown: true },
@@ -112,13 +116,13 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     ])
       expect(() => evaluate(bad)).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      cardinality: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
+      wire: { ok: true, value: null },
+      cardinality: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
     })
     expect(evaluate({ closed: false, points: [{ x: 0, y: 0 }] }).cardinality).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     // States no public value expresses go to the evaluator entries directly: points whose wire

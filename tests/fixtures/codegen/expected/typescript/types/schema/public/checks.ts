@@ -2,15 +2,10 @@ import * as _checkRust from "./checks-rust/checks.js";
 import type { DefaultEventId, EventId } from "./domains.js";
 type EvalValue<T> = {
     readonly certain: false;
-    readonly unimplemented?: true;
 } | {
     readonly certain: true;
     readonly value: T | null;
 };
-type EvalBool = EvalValue<boolean>;
-function evalBoolCertain(value: boolean | null): EvalBool { return { certain: true, value }; }
-function evalBoolUncertain(): EvalBool { return { certain: false }; }
-function evalBoolUnimplemented(): EvalBool { return { certain: false, unimplemented: true }; }
 function checkRawInput(row: object, name: string): unknown {
     return Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined;
 }
@@ -20,45 +15,50 @@ function checkInputInt8(row: object, name: string): EvalValue<bigint> {
         return { certain: true, value: null };
     return typeof value === "bigint" ? { certain: true, value } : { certain: false };
 }
-type CheckResult = EvalBool | {
-    readonly certain: true;
-    readonly error: string;
-    readonly message?: string;
-    readonly value?: never;
+export type CheckFailure = {
+    readonly kind: "sql";
+    readonly code: string;
+    readonly message: string;
+} | {
+    readonly kind: "database";
+    readonly waits: readonly string[];
+    readonly message: string;
+} | {
+    readonly kind: "unsupported";
+    readonly message: string;
 };
-type CheckEvaluation = {
+type CheckResult = {
+    readonly ok: true;
+    readonly value: boolean | null;
+} | {
+    readonly ok: false;
+    readonly error: CheckFailure;
+};
+export type CheckEvaluation = {
     readonly owner: string;
     readonly constraint: string;
     readonly result: CheckResult;
-    readonly message?: string;
 };
-const checkUndecidedInput = new Error("undecided CHECK input");
-const checkUnsupportedInput = new Error("unsupported CHECK input");
-function checkEvaluation(owner: string, constraint: string, evaluate: () => CheckResult, unknownMessage: string): CheckEvaluation {
+class CheckUndecidedRead {
+    constructor(readonly input: string, readonly kind: "database" | "unsupported") { }
+}
+function checkDecided(owner: string, constraint: string, evaluate: () => CheckResult): CheckEvaluation {
     let result: CheckResult;
     try {
         result = evaluate();
     }
     catch (error) {
-        if (error === checkUndecidedInput)
-            result = { certain: false };
-        else if (error === checkUnsupportedInput)
-            result = { certain: false, unimplemented: true };
+        if (error instanceof CheckUndecidedRead)
+            result = { ok: false, error: error.kind === "database" ? { kind: "database", waits: [], message: "How the server reads the value given for " + error.input + " depends on the database or the session." } : { kind: "unsupported", message: "The evaluator does not read the value given for " + error.input + "." } };
         else if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string" || !/^[A-Z0-9]{5}$/.test(error.code))
             throw error;
         else
-            result = { certain: true, error: error.code, message: error.message };
+            result = { ok: false, error: { kind: "sql", code: error.code, message: error.message } };
     }
-    if (!result.certain)
-        return { owner, constraint, result, message: unknownMessage };
-    if ("error" in result)
-        return {
-            owner,
-            constraint,
-            result: { certain: true, error: result.error },
-            message: result.message ?? "SQL evaluation failed",
-        };
     return { owner, constraint, result };
+}
+function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
+    return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 function checkRustRead<T extends {
@@ -69,7 +69,7 @@ function checkRustRead<T extends {
             value: _checkRust.SqlError;
         }).value);
     if ((value.kind === "Unknown" || value.kind === "Unimplemented") && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined)
-        throw value.kind === "Unknown" ? checkUndecidedInput : checkUnsupportedInput;
+        throw new CheckUndecidedRead(name, value.kind === "Unknown" ? "database" : "unsupported");
     return value;
 }
 function checkRustSqlError(error: _checkRust.SqlError): Error {
@@ -88,20 +88,30 @@ function checkRustInt8(row: object, name: string): _checkRust.Int8Value {
         return checkRustOutOfRange(input.value, "bigint");
     return _checkRust.makeInt8Value(input.value);
 }
-function checkRustOutcome(value: _checkRust.CheckOutcome): CheckResult {
+const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator.";
+const checkDatabaseReason = "The check depends on the database or the session.";
+function checkDatabaseReasonFor(row: object, inputs: readonly string[], hint: string): string {
+    const omitted = [...new Set(inputs)].filter(name => !Object.hasOwn(row, name) || Reflect.get(row, name) === undefined);
+    if (omitted.length === 0)
+        return hint || checkDatabaseReason;
+    return "The check reads the omitted " + (omitted.length === 1 ? "input " : "inputs ") + omitted.join(", ") + ".";
+}
+function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: readonly string[], hint: string, reason?: string, waits: readonly string[] = []): CheckResult {
     switch (value.kind) {
-        case "True": return evalBoolCertain(true);
-        case "False": return evalBoolCertain(false);
-        case "Null": return evalBoolCertain(null);
-        case "Unknown": return evalBoolUncertain();
-        case "Unimplemented": return evalBoolUnimplemented();
+        case "True": return { ok: true, value: true };
+        case "False": return { ok: true, value: false };
+        case "Null": return { ok: true, value: null };
+        case "Unknown": return { ok: false, error: { kind: "database", waits, message: reason ?? checkDatabaseReasonFor(row, inputs, hint) } };
+        case "Unimplemented": return { ok: false, error: { kind: "unsupported", message: reason ?? checkUnsupportedReason } };
         case "Error": return {
-            certain: true,
-            error: value.value.state.toString(36).toUpperCase().padStart(5, "0"),
-            message: _checkRust.sqlErrorMessage(value.value).message,
+            ok: false,
+            error: { kind: "sql", code: value.value.state.toString(36).toUpperCase().padStart(5, "0"), message: _checkRust.sqlErrorMessage(value.value).message },
         };
     }
     throw new Error("invalid Rust CHECK outcome");
+}
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome, hint = ""): CheckEvaluation {
+    return checkDecided(owner, constraint, () => checkRustOutcome(evaluate(), row, inputs, hint));
 }
 export type PublicDefaultEventIdCheckInput = {
     value?: DefaultEventId | null;
@@ -109,13 +119,13 @@ export type PublicDefaultEventIdCheckInput = {
 export type PublicEventIdCheckInput = {
     value?: EventId | null;
 };
-export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput) {
+export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): readonly CheckEvaluation[] {
     return [
-        checkEvaluation("public.event_id", "event_id_check", () => checkRustOutcome(_checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustRead(row, "value", checkRustInt8(row, "value")))), "A required input is unavailable, or its value or an evaluated expression is not supported.")
+        checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustRead(row, "value", checkRustInt8(row, "value"))))
     ];
 }
-export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput) {
+export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): readonly CheckEvaluation[] {
     return [
-        checkEvaluation("public.event_id", "event_id_check", () => checkRustOutcome(_checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustRead(row, "value", checkRustInt8(row, "value")))), "A required input is unavailable, or its value or an evaluated expression is not supported.")
+        checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustRead(row, "value", checkRustInt8(row, "value"))))
     ];
 }

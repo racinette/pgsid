@@ -26,7 +26,7 @@ export function internalCheckRows(
   }
   const entries = [
     ...checksSource.matchAll(
-      /checkEvaluation\("([^"]+)", "([^"]+)", \(\) => checkRustOutcome\(_checkRust\.(\w+)\((.*?)\)\), "/gu,
+      /checkRustEvaluate\("([^"]+)", "([^"]+)", row, \[[^\]]*\], \(\) => _checkRust\.(\w+)\((.*)\)(?:, "(?:[^"\\]|\\.)*")?\),?$/gmu,
     ),
   ].map(([, owner, constraint, entry, inputs]) => ({
     owner: owner!,

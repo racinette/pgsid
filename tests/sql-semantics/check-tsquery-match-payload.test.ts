@@ -22,6 +22,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('matches owned vectors and binary-origin queries through Rust and public Go and TypeScript validators without storage or encoding context', async () => {
   const pg = await PGlite.create(),
@@ -459,8 +460,9 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       }
     }
     const { bundle: tsBundle, api, runtime } = await compile('public-ts', context)
-    // Reading non-ASCII text depends on the server encoding, which the bundle above leaves
-    // undeclared; one declaring it reads such text as the server does.
+    // Reading non-ASCII text depends on the server encoding, and whether the server refuses a NUL
+    // byte on the client encoding, which the bundle above leaves undeclared; one declaring them
+    // reads such text as the server does.
     const encoded = (
       await compile('public-ts-utf8', {
         ...context,
@@ -469,7 +471,7 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       })
     ).api
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const results = (bundle: typeof api, row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         bundle
@@ -490,9 +492,12 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
               reads(column) ? row[column] : null,
             ),
           )
-          expected[name] = { certain: true, value: rows[0]!.value }
+          expected[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          expected[name] = { certain: true, error: (error as { code: string }).code }
+          expected[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       return expected
@@ -500,11 +505,14 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
     const matchesServer = async (row: Record<string, unknown>) => {
       const expected = await server(row)
       expect({ row, results: results(encoded, row) }).toEqual({ row, results: expected })
-      if (![row.item, row.reference].some((text) => /[^\0-\x7f]/u.test(String(text))))
+      if (![row.item, row.reference].some((text) => /[^\x01-\x7f]/u.test(String(text))))
         expect({ row, results: evaluate(row) }).toEqual({ row, results: expected })
       else
         for (const [name, result] of Object.entries(evaluate(row)))
-          expect([expected[name], { certain: false }], name).toContainEqual(result)
+          expect(
+            [expected[name], { ok: false, error: expect.objectContaining({ kind: 'database' }) }],
+            name,
+          ).toContainEqual(result)
     }
     // Text search values are public text, read through their input functions. Values only binary
     // input can store reach the public API as the text the server prints for them, and those whose
@@ -560,8 +568,17 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
     for (const reference of ['a', 'a &', 'a <0> b'])
       await matchesServer({ ...publicBase, reference })
     for (const item of ['a:1', 'a:0', "'unterminated"]) await matchesServer({ ...publicBase, item })
-    expect(evaluate({ ...publicBase, item: undefined }).same).toEqual({ certain: false })
-    expect(evaluate({ ...publicBase, item: undefined }).presence).toEqual({ certain: false })
+    // The server refuses text with a NUL byte in the client encoding before any input reads it.
+    for (const column of ['item', 'reference'])
+      await matchesServer({ ...publicBase, [column]: 'a\0' })
+    expect(evaluate({ ...publicBase, item: undefined }).same).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
+    expect(evaluate({ ...publicBase, item: undefined }).presence).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     const saved = structuredClone(publicBase)
     evaluate(publicBase)
     expect(publicBase).toEqual(saved)
@@ -610,7 +627,6 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
       '\ud800',
-      'a\0',
     ])
       expect(
         () => evaluate({ ...publicBase, item: bad }),

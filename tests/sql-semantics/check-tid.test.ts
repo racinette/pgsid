@@ -366,7 +366,10 @@ describe('portable heap tuple identifiers', () => {
         })
         .map((row: { constraint: string; result: unknown }) => [row.constraint, row.result]),
     )
-    expect(results).toEqual({ latest: { certain: false }, stored: { certain: true, value: true } })
+    expect(results).toEqual({
+      latest: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      stored: { ok: true, value: true },
+    })
   }, 600_000)
   it('witnesses native-layout hash differences while retaining endian-independent inputs', async () => {
     const rotate = (value: number, bits: number) =>

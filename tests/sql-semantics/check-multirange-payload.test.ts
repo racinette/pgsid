@@ -16,7 +16,7 @@ import {
   multirangeTypescriptInput,
   type MultirangeInputPayload,
 } from '../../tools/check-rust/multirange-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -89,7 +89,7 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (
       span: unknown,
       expected: bigint | null = 9007199254740993n,
@@ -152,23 +152,26 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
       })
     }
     for (const result of Object.values(evaluate(value)))
-      expect(result).toEqual({ certain: true, value: true })
-    expect(evaluate(value, 9007199254740994n).bound).toEqual({ certain: true, value: false })
-    expect(evaluate(value, 9007199254740994n, true).guarded).toEqual({ certain: true, value: true })
+      expect(result).toEqual({ ok: true, value: true })
+    expect(evaluate(value, 9007199254740994n).bound).toEqual({ ok: true, value: false })
+    expect(evaluate(value, 9007199254740994n, true).guarded).toEqual({ ok: true, value: true })
     // A missing value decides nothing that reads it.
     expectUndecidedOrRejected(() => evaluate(undefined, null, true), undefined, [
       'bound',
       'shape',
       'present',
     ])
-    expect(evaluate(undefined, null, true).guarded).toEqual({ certain: true, value: true })
+    expect(evaluate(undefined, null, true).guarded).toEqual({ ok: true, value: true })
     // A bound outside int8 is sent as is, and int8multirange input rejects it with 22003 while
     // reading the value, before any CHECK can skip it.
     await expect(
       pg.query('SELECT $1::int8multirange', ['{[9223372036854775808,9)}']),
     ).rejects.toMatchObject({ code: '22003' })
     for (const result of Object.values(evaluate([range(9223372036854775808n, 9n)], null, true)))
-      expect(result).toEqual({ certain: true, error: '22003' })
+      expect(result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
     // Payloads and malformed public values are type errors before any check runs.
     const member = {
       typeName: 'pg_catalog.int8range',

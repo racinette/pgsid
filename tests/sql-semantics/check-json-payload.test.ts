@@ -11,7 +11,11 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { jsonInputForms, invalidJsonInputForms } from './check-json-input-forms.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import {
+  serverCheckResults,
+  type CheckResult,
+  entryOutcome,
+} from '../support/check-server-results.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 
 it('validates lossless SQL-coerced JSON wrappers through the public TypeScript API and compares real INSERT outcomes', async () => {
@@ -63,7 +67,7 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     // A public json value is a JSON container, sent as its JSON text: one built from a JavaScript
     // value, or one holding JSON text as written (duplicate keys, escapes, spacing, number
     // spellings), which the stored-value evaluator entry also takes directly.
@@ -71,13 +75,13 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     // A JSON value to send, as a container; undefined and SQL NULL pass as themselves.
     const publicJson = (value: unknown) =>
       value === undefined || value === null ? value : constructors.json(value)
-    const outcome = (result: Result): unknown =>
-      !result.certain
-        ? { kind: 'Unknown' }
-        : 'error' in result
-          ? { kind: 'Error', value: runtime.makeSqlError(parseInt(result.error!, 36)) }
-          : { kind: result.value === null ? 'Null' : result.value ? 'True' : 'False' }
-    const outcomes = (results: Record<string, Result>) =>
+    const outcome = (result: unknown): unknown => {
+      const entry = entryOutcome(result)
+      return entry.kind === 'Error'
+        ? { kind: 'Error', value: runtime.makeSqlError(entry.value.state) }
+        : entry
+    }
+    const outcomes = (results: Record<string, unknown>) =>
       Object.fromEntries(Object.entries(results).map(([name, result]) => [name, outcome(result)]))
     const evaluateExtraction = (
       document: unknown,
@@ -147,10 +151,10 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     // Duplicate keys survive only in stored JSON text: the last one is the one extracted.
     expect(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)).toEqual(
       outcomes({
-        field_source: { certain: true, value: true },
-        field_text: { certain: true, value: true },
-        element_source: { certain: true, value: false },
-        array_length: { certain: true, error: '22023' },
+        field_source: { ok: true, value: true },
+        field_text: { ok: true, value: true },
+        element_source: { ok: true, value: false },
+        array_length: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22023' }) },
       }),
     )
     expect(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)).toEqual(
@@ -179,16 +183,16 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
         source,
       ).toEqual(await serverExtraction(source, ...row))
     expect(evaluateExtraction({ a: 2 }, 'a', null, '2', '2', null)).toEqual({
-      field_source: { certain: true, value: true },
-      field_text: { certain: true, value: true },
-      element_source: { certain: true, value: false },
-      array_length: { certain: true, error: '22023' },
+      field_source: { ok: true, value: true },
+      field_text: { ok: true, value: true },
+      element_source: { ok: true, value: false },
+      array_length: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22023' }) },
     })
     expect(evaluateExtraction(['x', null], null, -1, 'null', null, 2)).toEqual({
-      field_source: { certain: true, value: false },
-      field_text: { certain: true, value: true },
-      element_source: { certain: true, value: true },
-      array_length: { certain: true, value: true },
+      field_source: { ok: true, value: false },
+      field_text: { ok: true, value: true },
+      element_source: { ok: true, value: true },
+      array_length: { ok: true, value: true },
     })
     for (const [document, ...row] of [
       [{ a: 2 }, 'a', null, '2', '2', null],
@@ -214,7 +218,7 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       storedExtraction('{"a":"\\u0061"}', 'a', null, '"\\u0061"', 'a', null).field_text,
     ).toEqual({ kind: 'True' })
     expect(evaluateExtraction({ a: 'a' }, 'a', null, '"a"', 'a', null).field_text).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     // Reading a non-ASCII escape depends on the server encoding.
@@ -224,15 +228,15 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     // A JSON string holding NUL or a lone surrogate is sent escaped, so it reaches the server's
     // own JSON input and fails there.
     expect(evaluateExtraction({ a: 1, z: '\0' }, 'a', null, '1', '1', null).field_source).toEqual({
-      certain: true,
-      error: '22P05',
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22P05' }),
     })
     expect(
       evaluateExtraction({ a: 1, z: '\ud800' }, 'a', null, '1', '1', null).field_source,
-    ).toEqual({ certain: true, error: '22P02' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P02' }) })
     expect(
       evaluateExtraction({ a: 1, z: '\0' }, 'a', null, '1', '1', null, true).field_source,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     const evaluateText = (
       source_text: unknown,
       expected_source: unknown = source_text,
@@ -241,18 +245,27 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       generated.evaluatePublicJsonTextInputsChecks({ source_text, expected_source, bypass })[0]
         .result
     for (const source of jsonInputForms)
-      expect(evaluateText(source)).toEqual({ certain: true, value: true })
+      expect(evaluateText(source)).toEqual({ ok: true, value: true })
     for (const source of invalidJsonInputForms) {
-      expect(evaluateText(source)).toEqual({ certain: true, error: '22P02' })
-      expect(evaluateText(source, source, true)).toEqual({ certain: true, value: true })
+      expect(evaluateText(source)).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+      })
+      expect(evaluateText(source, source, true)).toEqual({ ok: true, value: true })
     }
-    expect(evaluateText('{}', '[]')).toEqual({ certain: true, value: false })
-    expect(evaluateText(null)).toEqual({ certain: true, value: null })
-    expect(evaluateText(undefined)).toEqual({ certain: false })
+    expect(evaluateText('{}', '[]')).toEqual({ ok: true, value: false })
+    expect(evaluateText(null)).toEqual({ ok: true, value: null })
+    expect(evaluateText(undefined)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     for (const source of ['"\ud800"', 123, {}])
       expect(() => evaluateText(source)).toThrow(TypeError)
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
-    expect(evaluateText('"a\0b"')).toEqual({ certain: false })
+    expect(evaluateText('"a\0b"')).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     // The generated API given the document as is, and given its JSON value as a container.
     const evaluateAsIs = (
       document: unknown,
@@ -277,9 +290,9 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
         expected_source: storedText(expected_source),
       })
     const allTrue = {
-      shape: { certain: true, value: true },
-      source: { certain: true, value: true },
-      present: { certain: true, value: true },
+      shape: { ok: true, value: true },
+      source: { ok: true, value: true },
+      present: { ok: true, value: true },
     }
     const oracleOf = async (source: string) =>
       (
@@ -362,8 +375,8 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       )
     }
     expect(evaluate({ a: 1 }, 'object', '{"a":1}')).toEqual(allTrue)
-    expect(evaluate({}).source).toEqual({ certain: true, value: true })
-    expect(evaluate('{}').shape).toEqual({ certain: true, value: false })
+    expect(evaluate({}).source).toEqual({ ok: true, value: true })
+    expect(evaluate('{}').shape).toEqual({ ok: true, value: false })
     // No JSON text: a value JSON cannot represent has no container, and a value that is not a
     // container is malformed, even one JSON could write.
     for (const document of [1n, Symbol('json'), () => 1])
@@ -381,14 +394,14 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       Array.from({ length: 3 }, () => ({ kind: 'Unknown' })),
     )
     expect(evaluate(undefined)).toEqual({
-      shape: { certain: false },
-      source: { certain: false },
-      present: { certain: false },
+      shape: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      source: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      present: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     })
     expect(evaluate(null)).toEqual({
-      shape: { certain: true, value: null },
-      source: { certain: true, value: null },
-      present: { certain: true, value: false },
+      shape: { ok: true, value: null },
+      source: { ok: true, value: null },
+      present: { ok: true, value: false },
     })
     expect(evaluate(null)).toEqual(
       await serverCheckResults(pg, 'json_payloads', {

@@ -12,6 +12,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('exposes precise reached XPath requirements through the stable public Go and TypeScript result shape', async () => {
   const pg = await PGlite.create(),
@@ -94,8 +95,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     type Result = {
       owner: string
       constraint: string
-      message?: string
-      result: { certain: boolean; value?: boolean; error?: string }
+      result: CheckResult
     }
     const evaluate = (row: unknown): Result[] =>
       generated.evaluatePublicXpathReasonPayloadsChecks(row)
@@ -103,8 +103,8 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     // Each check here returns its outcome with the reason it gives when undecided.
     const internal = internalCheckRows(
       ts.checks.replace(
-        /checkRustEvaluation\(("[^"]+", "[^"]+"), \(\) => _checkRust\.(\w+)\((.*)\), ("[^"]*")\)(,?)$/gmu,
-        'checkEvaluation($1, () => checkRustOutcome(_checkRust.$2($3)), $4)$5',
+        /checkRustEvaluation\(("[^"]+", "[^"]+", row, \[[^\]]*\]), \(\) => _checkRust\.(\w+)\((.*)\)((?:, "(?:[^"\\]|\\.)*")?)\)(,?)$/gmu,
+        'checkRustEvaluate($1, () => _checkRust.$2($3)$4)$5',
       ),
       runtime,
     )
@@ -169,45 +169,52 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       const results = evaluate(sample.row)
       for (const check of results) {
         if (check.constraint in sample.unknown) {
-          expect(check.result, sample.name + '_' + check.constraint).toEqual({ certain: false })
-          expect(Object.keys(check).sort()).toEqual(['constraint', 'message', 'owner', 'result'])
-          expect(check.message).toBeTruthy()
+          expect(check.result, sample.name + '_' + check.constraint).toEqual({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })
+          expect(Object.keys(check).sort()).toEqual(['constraint', 'owner', 'result'])
+          const message = check.result.ok ? undefined : check.result.error.message
+          expect(message).toBeTruthy()
           const specific = sample.unknown[check.constraint]!
-          if (specific) expect(check.message).toContain(specific)
+          if (specific) expect(message).toContain(specific)
           else
-            expect(check.message).not.toMatch(
+            expect(message).not.toMatch(
               /extraFloatDigits|xpathPowerOfTenBits|original XML storage/u,
             )
         } else {
           expect(check.result, sample.name + '_' + check.constraint).toEqual({
-            certain: true,
+            ok: true,
             value: true,
           })
-          expect(check.message).toBeUndefined()
         }
       }
       reference.push({ name: sample.name, results })
     }
     const preparedCases = [
-      { name: 'missing', row: {}, runtime: { certain: false } },
-      { name: 'bypass', row: { gate: true }, runtime: { certain: true, value: true } },
+      {
+        name: 'missing',
+        row: {},
+        runtime: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      },
+      { name: 'bypass', row: { gate: true }, runtime: { ok: true, value: true } },
       {
         name: 'reached',
         row: { gate: false, source: '<r/>' },
-        runtime: { certain: true, error: '10608' },
+        runtime: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '10608' }) },
       },
       {
         name: 'document',
         row: { gate: false, source: 'plain' },
-        runtime: { certain: true, error: '2200M' },
+        runtime: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '2200M' }) },
       },
-      { name: 'null', row: { gate: null, source: null }, runtime: { certain: true, value: null } },
+      { name: 'null', row: { gate: null, source: null }, runtime: { ok: true, value: null } },
     ]
     for (const sample of preparedCases) {
       const results = generated.evaluatePublicXpathPreparedPayloadsChecks(sample.row) as Result[]
       expect(results.find((c) => c.constraint === 'prepared_path')!.result, sample.name).toEqual({
-        certain: true,
-        error: '10608',
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '10608' }),
       })
       expect(results.find((c) => c.constraint === 'runtime_path')!.result, sample.name).toEqual(
         sample.runtime,

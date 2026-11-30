@@ -181,17 +181,20 @@ describe('CHECKs on public TypeScript arrays', () => {
   it('takes only public arrays in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
-    expect(result({ counts: [1, 2, 3, 4] }, 'few_counts')).toEqual({ certain: true, value: false })
+    expect(result({ counts: [1, 2, 3, 4] }, 'few_counts')).toEqual({ ok: true, value: false })
     expect(result({ grid: [[1, 2], [3]] }, 'corner_one')).toMatchObject({
-      certain: true,
-      error: '22P02',
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
     })
     // A NULL test reads the value as any other read does.
-    expect(result({ labels: null }, 'unlabeled')).toEqual({ certain: true, value: true })
-    expect(result({ labels: ['a'] }, 'unlabeled')).toEqual({ certain: true, value: false })
-    expect(result({ mood: 'low' }, 'moodless')).toEqual({ certain: true, value: false })
+    expect(result({ labels: null }, 'unlabeled')).toEqual({ ok: true, value: true })
+    expect(result({ labels: ['a'] }, 'unlabeled')).toEqual({ ok: true, value: false })
+    expect(result({ mood: 'low' }, 'moodless')).toEqual({ ok: true, value: false })
     // A label outside the captured ones may have been added to the type since.
-    expect(result({ mood: 'nope' }, 'moodless')).toMatchObject({ certain: false })
+    expect(result({ mood: 'nope' }, 'moodless')).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     for (const mood of [5, { kind: 'Null' }])
       expect(() => result({ mood }, 'moodless'), String(mood)).toThrow(TypeError)
     for (const labels of ['a', [1], { kind: 'Null' }, [['a'], ['b', 'c']]])

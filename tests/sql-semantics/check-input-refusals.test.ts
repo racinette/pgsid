@@ -12,11 +12,11 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 type Evaluation = {
   constraint: string
-  message?: string
-  result: { certain: boolean; value?: boolean | null; error?: string }
+  result: CheckResult
 }
 
 const schema = `CREATE TABLE nul_text(t text,n name,ts text[],
@@ -32,9 +32,9 @@ const contexts: Record<string, CheckExecutionContext> = {
 }
 const nul = String.fromCharCode(0)
 const texts = { ascii: 'a' + nul + 'b', wide: 'é' + nul, plain: 'é' } as const
-const refused = { certain: true, error: '22021' }
-const unknown = { certain: false }
-const passed = { certain: true, value: true }
+const refused = { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) }
+const unknown = { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+const passed = { ok: true, value: true }
 // The text a NUL byte makes the server refuse, by what is declared of the session.
 const expected: Record<string, Record<keyof typeof texts, object>> = {
   utf8: { ascii: refused, wide: refused, plain: passed },
@@ -139,7 +139,8 @@ it('refuses text holding a NUL byte as the server does in every target, where th
         for (const check of results) {
           typescript[`${label} ${name} ${check.constraint}`] = check.result
           // A refused text carries the server's own message.
-          if (check.result.error) expect(check.message, label + ' ' + name).toBe(refusal.slice(6))
+          if (!check.result.ok && check.result.error.kind === 'sql')
+            expect(check.result.error.message, label + ' ' + name).toBe(refusal.slice(6))
         }
       }
     }
@@ -178,8 +179,10 @@ func TestRefusals(t *testing.T) {
     checks, err := EvaluatePublicNulTextChecks(PublicNulTextCheckInput{T: KnownCheckValue(&text), N: KnownCheckValue(&text), Ts: KnownCheckValue([]string{other, text})})
     if err != nil { t.Fatal(name, err) }
     for _, check := range checks {
-      result := map[string]any{"certain": check.Result.Certain}
-      if check.Result.Certain && check.Result.Value.Error != "" { result["error"] = check.Result.Value.Error } else if check.Result.Certain { result["value"] = check.Result.Value.Value }
+      // Each result in the shape of the TypeScript one it is compared with.
+      result := map[string]any{"ok": false, "error": map[string]any{"kind": "database"}}
+      if check.Result.Unimplemented { result["error"] = map[string]any{"kind": "unsupported"} }
+      if check.Result.Certain && check.Result.Value.Error != "" { result["error"] = map[string]any{"kind": "sql", "code": check.Result.Value.Error} } else if check.Result.Certain { result = map[string]any{"ok": true, "value": check.Result.Value.Value} }
       results["${label} "+name+" "+check.Constraint] = result
     }
   }

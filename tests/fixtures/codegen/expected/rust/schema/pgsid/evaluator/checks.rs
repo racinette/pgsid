@@ -134,8 +134,9 @@ pub enum Decision {
 }
 
 // Why an evaluation the database decides is undecided, where the evaluation does not say: the
-// inputs the check reads that were omitted, if any.
-fn database_reason(reads: &[Read]) -> String {
+// inputs the check reads that were omitted, if any, else what its expression reaches that the
+// database may decide.
+fn database_reason(reads: &[Read], hint: &str) -> String {
     let mut omitted: Vec<&str> = Vec::new();
     for read in reads {
         if read.omitted && !omitted.contains(&read.input) {
@@ -143,19 +144,20 @@ fn database_reason(reads: &[Read]) -> String {
         }
     }
     match omitted.len() {
-        0 => DATABASE.to_owned(),
+        0 if hint.is_empty() => DATABASE.to_owned(),
+        0 => hint.to_owned(),
         1 => format!("The check reads the omitted input {}.", omitted[0]),
         _ => format!("The check reads the omitted inputs {}.", omitted.join(", ")),
     }
 }
 
-fn outcome(value: CheckOutcome, reads: &[Read], reason: Option<String>, waits: Vec<String>) -> Decision {
+fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<String>, waits: Vec<String>) -> Decision {
     match value {
         CheckOutcome::True => Decision::True,
         CheckOutcome::False => Decision::False,
         CheckOutcome::Null => Decision::Null,
         CheckOutcome::Error(error) => Decision::Error(error),
-        CheckOutcome::Unknown => Decision::Database { waits, reason: reason.unwrap_or_else(|| database_reason(reads)) },
+        CheckOutcome::Unknown => Decision::Database { waits, reason: reason.unwrap_or_else(|| database_reason(reads, hint)) },
         CheckOutcome::Unimplemented => Decision::Unsupported(reason.unwrap_or_else(|| UNSUPPORTED.to_owned())),
     }
 }
@@ -176,8 +178,8 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
 }
 
 /// A check's result: the first input whose reading fails it, else its evaluation.
-pub fn decide(reads: &[Read], evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
-    read_fault(reads).unwrap_or_else(|| outcome(evaluate(), reads, None, Vec::new()))
+pub fn decide(reads: &[Read], hint: &str, evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
+    read_fault(reads).unwrap_or_else(|| outcome(evaluate(), reads, hint, None, Vec::new()))
 }
 
 /// A check's result named by the table or domain that owns it, before it is reported.

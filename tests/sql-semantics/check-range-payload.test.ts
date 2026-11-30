@@ -13,6 +13,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoModule } from '../support/go-module.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('validates public int8range values in TypeScript, range payloads in Go, and lazy behavior in both', async () => {
   const pg = await PGlite.create(),
@@ -64,7 +65,7 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (
       span: unknown,
       expected: bigint | null = 9007199254740993n,
@@ -81,12 +82,12 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
       upper: { value: 9007199254740999n, inclusive: false },
     }
     for (const result of Object.values(evaluate(value)))
-      expect(result).toEqual({ certain: true, value: true })
-    expect(evaluate(value, 9007199254740994n).bound).toEqual({ certain: true, value: false })
-    expect(evaluate(value, 9007199254740994n, true).guarded).toEqual({ certain: true, value: true })
+      expect(result).toEqual({ ok: true, value: true })
+    expect(evaluate(value, 9007199254740994n).bound).toEqual({ ok: true, value: false })
+    expect(evaluate(value, 9007199254740994n, true).guarded).toEqual({ ok: true, value: true })
     const exclusive = { ...value, lower: { value: 9007199254740992n, inclusive: false } }
     for (const result of Object.values(evaluate(exclusive)))
-      expect(result).toEqual({ certain: true, value: true })
+      expect(result).toEqual({ ok: true, value: true })
     // An unbounded side has no inclusivity: the lower bound is NULL and not inclusive.
     const [unbounded] = (
       await pg.query<{ bound: boolean; shape: boolean }>(
@@ -94,10 +95,10 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
       )
     ).rows
     const open = evaluate({ ...value, lower: null }, null)
-    expect(open.bound).toEqual({ certain: true, value: unbounded!.bound })
-    expect(open.shape).toEqual({ certain: true, value: unbounded!.shape })
-    expect(open.present).toEqual({ certain: true, value: true })
-    expect(evaluate({ empty: true }, null).shape).toEqual({ certain: true, value: false })
+    expect(open.bound).toEqual({ ok: true, value: unbounded!.bound })
+    expect(open.shape).toEqual({ ok: true, value: unbounded!.shape })
+    expect(open.present).toEqual({ ok: true, value: true })
+    expect(evaluate({ empty: true }, null).shape).toEqual({ ok: true, value: false })
     const invalid: unknown[] = [
       undefined,
       '[1,9)',
@@ -143,7 +144,10 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
         ]),
       ).rejects.toMatchObject({ code: '22003' })
       for (const result of Object.values(evaluate(input, null, true)))
-        expect(result).toEqual({ certain: true, error: '22003' })
+        expect(result).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+        })
     }
     // The former payloads are not public values.
     for (const input of [
@@ -170,9 +174,9 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
       for (const bypass of [false, true])
         expect(() => evaluate(input, null, bypass)).toThrow(TypeError)
     const result = evaluate(null, null, true)
-    expect(result.bound).toEqual({ certain: true, value: true })
-    expect(result.shape).toEqual({ certain: true, value: null })
-    expect(result.present).toEqual({ certain: true, value: false })
+    expect(result.bound).toEqual({ ok: true, value: true })
+    expect(result.shape).toEqual({ ok: true, value: null })
+    expect(result.present).toEqual({ ok: true, value: false })
     // The server rejects a reversed range while reading the value, before any CHECK can skip it.
     for (const result of Object.values(
       evaluate(
@@ -185,7 +189,9 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
         true,
       ),
     ))
-      expect.soft(result).toEqual({ certain: true, error: '22000' })
+      expect
+        .soft(result)
+        .toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22000' }) })
     await pg.query(
       "INSERT INTO range_payloads VALUES('[9007199254740993,9007199254740999)'::int8range,$1,false)",
       [9007199254740993n],

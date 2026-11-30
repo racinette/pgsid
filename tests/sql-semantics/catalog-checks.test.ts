@@ -29,6 +29,7 @@ import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 import type { WriteValueLineage } from '../../src/query/value-lineage.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { type CheckResult, resultValue } from '../support/check-server-results.js'
 
 const run = promisify(execFile)
 
@@ -108,24 +109,24 @@ describe('catalog CHECK lowering', () => {
     expect(typescript.rust).not.toBeNull()
     expect(go.rust).not.toBeNull()
     expect(typescript.checks).toContain('_checkRust.evaluateCheck')
-    expect(typescript.checks).toContain('evalBool')
+    expect(typescript.checks).toContain('checkRustEvaluate')
     expect(go.checks).toContain('checkRustOutcome(checkrust.EvaluateCheck')
-    expect(typescript.checks).toMatch(/"email_length", \(\) => checkRustOutcome/u)
+    expect(typescript.checks).toMatch(/"email_length", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
       /"email_length", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
     )
-    expect(typescript.checks).toMatch(/"amount_plus", \(\) => checkRustOutcome/u)
+    expect(typescript.checks).toMatch(/"amount_plus", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
       /"amount_minus", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
     )
-    expect(typescript.checks).toMatch(/"enabled_equal", \(\) => checkRustOutcome/u)
+    expect(typescript.checks).toMatch(/"enabled_equal", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
       /"enabled_unequal", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
     )
-    expect(typescript.checks).toMatch(/"enabled_less", \(\) => checkRustOutcome/u)
-    expect(typescript.checks).toMatch(/"negative_floor", \(\) => checkRustOutcome/u)
-    expect(typescript.checks).toMatch(/"minimum_floor", \(\) => checkRustOutcome/u)
-    expect(typescript.checks).toMatch(/"conditional_check", \(\) => checkRustOutcome/u)
+    expect(typescript.checks).toMatch(/"enabled_less", row, \[[^\]]*\], \(\) => _checkRust\./u)
+    expect(typescript.checks).toMatch(/"negative_floor", row, \[[^\]]*\], \(\) => _checkRust\./u)
+    expect(typescript.checks).toMatch(/"minimum_floor", row, \[[^\]]*\], \(\) => _checkRust\./u)
+    expect(typescript.checks).toMatch(/"conditional_check", row, \[[^\]]*\], \(\) => _checkRust\./u)
     for (const name of [
       'simple_int4',
       'simple_bool',
@@ -135,14 +136,16 @@ describe('catalog CHECK lowering', () => {
       'scalar_bool',
       'scalar_no_else',
     ]) {
-      expect(typescript.checks).toMatch(new RegExp(`"${name}", \\(\\) => checkRustOutcome`))
+      expect(typescript.checks).toMatch(
+        new RegExp(`"${name}", row, \\[[^\\]]*\\], \\(\\) => _checkRust\\.`),
+      )
       expect(go.checks).toMatch(
         new RegExp(
           `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
         ),
       )
     }
-    expect(typescript.checks).toMatch(/"id_positive", \(\) => checkRustOutcome/u)
+    expect(typescript.checks).toMatch(/"id_positive", row, \[[^\]]*\], \(\) => _checkRust\./u)
 
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-rust-production-'))
     try {
@@ -170,22 +173,22 @@ describe('catalog CHECK lowering', () => {
       const generated = await import(pathToFileURL(join(directory, 'js', 'checks.js')).href)
       const result = generated.evaluatePublicRegulatedChecks({ email: 'b', amount: 1 }) as {
         constraint: string
-        result: { certain: boolean; value?: boolean | null }
+        result: CheckResult
       }[]
       expect(result.map((item) => item.constraint)).toEqual(
         catalogCheckGroups([table], [], [])[0]!.checks.map((item) => item.plan.name),
       )
       expect(result.find((item) => item.constraint === 'email_format')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: false,
       })
       expect(result.find((item) => item.constraint === 'email_length')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
       for (const name of ['amount_plus', 'amount_minus']) {
         expect(result.find((item) => item.constraint === name)?.result).toEqual({
-          certain: true,
+          ok: true,
           value: true,
         })
       }
@@ -195,8 +198,14 @@ describe('catalog CHECK lowering', () => {
         expect(evaluated).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              result: { certain: true, error: '22003' },
-              message: expect.any(String),
+              result: {
+                ok: false,
+                error: expect.objectContaining({
+                  kind: 'sql',
+                  code: '22003',
+                  message: expect.any(String),
+                }),
+              },
             }),
           ]),
         )
@@ -209,46 +218,48 @@ describe('catalog CHECK lowering', () => {
       }) as typeof result
       for (const name of ['enabled_equal', 'enabled_unequal']) {
         expect(enabledTrue.find((item) => item.constraint === name)?.result).toEqual({
-          certain: true,
+          ok: true,
           value: true,
         })
         expect(enabledFalse.find((item) => item.constraint === name)?.result).toEqual({
-          certain: true,
+          ok: true,
           value: false,
         })
       }
       expect(enabledTrue.find((item) => item.constraint === 'enabled_less')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: false,
       })
       expect(enabledFalse.find((item) => item.constraint === 'enabled_less')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
       expect(enabledTrue.find((item) => item.constraint === 'id_positive')?.result).toEqual({
-        certain: false,
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
       })
       expect(
         (generated.evaluatePublicRegulatedChecks({ enabled: null }) as typeof result).find(
           (item) => item.constraint === 'enabled_equal',
         )?.result,
-      ).toEqual({ certain: true, value: null })
+      ).toEqual({ ok: true, value: null })
       for (const [email, expected] of [
         ['', false],
         ['😀', true],
       ] as const) {
         const row = generated.evaluatePublicRegulatedChecks({ email }) as typeof result
         expect(row.find((item) => item.constraint === 'email_length')?.result).toEqual({
-          certain: true,
+          ok: true,
           value: expected,
         })
       }
       expect(result.find((item) => item.constraint === 'id_positive')?.result).toEqual({
-        certain: false,
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
       })
       const nullEmail = generated.evaluatePublicRegulatedChecks({ email: null }) as typeof result
       expect(nullEmail.find((item) => item.constraint === 'email_format')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: null,
       })
       expect(() =>
@@ -257,8 +268,14 @@ describe('catalog CHECK lowering', () => {
       expect(generated.evaluatePublicRegulatedChecks({ email: 'a', pattern: '(' })).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            result: { certain: true, error: '2201B' },
-            message: 'invalid regular expression',
+            result: {
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: '2201B',
+                message: 'invalid regular expression',
+              }),
+            },
           }),
         ]),
       )
@@ -268,15 +285,15 @@ describe('catalog CHECK lowering', () => {
         note: null,
       }) as typeof result
       expect(conditional.find((item) => item.constraint === 'negative_floor')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: false,
       })
       expect(conditional.find((item) => item.constraint === 'minimum_floor')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
       expect(conditional.find((item) => item.constraint === 'conditional_check')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
       const lazyCase = generated.evaluatePublicCaseRustChecks({
@@ -285,7 +302,7 @@ describe('catalog CHECK lowering', () => {
         note: null,
       }) as typeof result
       expect(lazyCase.find((item) => item.constraint === 'conditional_check')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
       expect(
@@ -294,8 +311,14 @@ describe('catalog CHECK lowering', () => {
         expect.arrayContaining([
           expect.objectContaining({
             constraint: 'conditional_check',
-            result: { certain: true, error: '22003' },
-            message: 'numeric value out of range',
+            result: {
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: '22003',
+                message: 'numeric value out of range',
+              }),
+            },
           }),
         ]),
       )
@@ -310,7 +333,7 @@ describe('catalog CHECK lowering', () => {
         scalar_no_else: true,
       })) {
         expect(conditional.find((item) => item.constraint === name)?.result).toEqual({
-          certain: true,
+          ok: true,
           value: expected,
         })
       }
@@ -319,10 +342,12 @@ describe('catalog CHECK lowering', () => {
         flag: true,
       }) as typeof result
       expect(partialCase.find((item) => item.constraint === 'simple_int4')?.result).toEqual({
-        certain: false,
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
       })
       expect(partialCase.find((item) => item.constraint === 'scalar_text')?.result).toEqual({
-        certain: false,
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
       })
       const nullGuard = generated.evaluatePublicCaseRustChecks({
         amount: 0,
@@ -330,11 +355,11 @@ describe('catalog CHECK lowering', () => {
         note: null,
       }) as typeof result
       expect(nullGuard.find((item) => item.constraint === 'simple_bool')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: null,
       })
       expect(nullGuard.find((item) => item.constraint === 'scalar_no_else')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
 
@@ -584,14 +609,11 @@ func TestMixedChecks(t *testing.T) {
       )
       const evaluate = generated.evaluatePublicCaseRustChecks as (
         row: Record<string, unknown>,
-      ) => { constraint: string; result: { certain: boolean; value?: boolean | null } }[]
+      ) => { constraint: string; result: CheckResult }[]
       for (const [index, row] of rows.entries()) {
         expect(
           Object.fromEntries(
-            evaluate(row).map((item) => [
-              item.constraint,
-              item.result.certain ? item.result.value : undefined,
-            ]),
+            evaluate(row).map((item) => [item.constraint, resultValue(item.result)]),
           ),
         ).toEqual(expected[index])
       }
@@ -613,7 +635,7 @@ func TestMixedChecks(t *testing.T) {
           return 0
         },
       }
-      expect(evaluateOnce(input)[0]!.result).toEqual({ certain: true, value: false })
+      expect(evaluateOnce(input)[0]!.result).toEqual({ ok: true, value: false })
       expect(reads).toBe(1)
       const goDirectory = join(directory, 'go')
       await writeGoChecks(
@@ -721,12 +743,12 @@ func TestMixedChecks(t *testing.T) {
       )
       const evaluate = generated.evaluatePublicRegulatedChecks as (
         row: Record<string, unknown>,
-      ) => { result: { certain: boolean; value?: boolean | null } }[]
+      ) => { result: CheckResult }[]
       const tsResults = ['a', 'b', null].map((email) => evaluate({ email })[0]!.result)
       expect(tsResults).toEqual([
-        { certain: true, value: true },
-        { certain: true, value: false },
-        { certain: true, value: null },
+        { ok: true, value: true },
+        { ok: true, value: false },
+        { ok: true, value: null },
       ])
 
       const goDirectory = join(directory, 'go')
@@ -773,11 +795,9 @@ func main() {
         Certain: boolean
         Value: { Value: boolean; Valid: boolean }
       }[]
+      for (const { Certain } of goResults) expect(Certain).toBe(true)
       expect(
-        goResults.map(({ Certain, Value }) => ({
-          certain: Certain,
-          value: Value.Valid ? Value.Value : null,
-        })),
+        goResults.map(({ Value }) => ({ ok: true, value: Value.Valid ? Value.Value : null })),
       ).toEqual(tsResults)
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -797,7 +817,7 @@ func main() {
       )
       const evaluateExtra = generated.evaluatePublicRegulatedChecks as (
         row: Record<string, unknown>,
-      ) => { constraint: string; result: { certain: boolean; value?: boolean | null } }[]
+      ) => { constraint: string; result: CheckResult }[]
       const tsResults = [
         {},
         { email: null },
@@ -810,45 +830,43 @@ func main() {
       expect(
         tsResults.map((row) => row.find((item) => item.constraint === 'email_format')?.result),
       ).toEqual([
-        { certain: false },
-        { certain: true, value: null },
-        { certain: true, value: false },
-        { certain: true, value: true },
-        { certain: true, value: true },
-        { certain: true, value: true },
-        { certain: true, value: false },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        { ok: true, value: null },
+        { ok: true, value: false },
+        { ok: true, value: true },
+        { ok: true, value: true },
+        { ok: true, value: true },
+        { ok: true, value: false },
       ])
       expect(
         tsResults.map((row) => row.find((item) => item.constraint === 'with_unknown')?.result),
       ).toEqual([
-        { certain: false },
-        { certain: false },
-        { certain: true, value: false },
-        { certain: false },
-        { certain: true, value: false },
-        { certain: true, value: true },
-        { certain: true, value: false },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        { ok: true, value: false },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        { ok: true, value: false },
+        { ok: true, value: true },
+        { ok: true, value: false },
       ])
       expect(tsResults.at(-1)?.find((item) => item.constraint === 'email_length')?.result).toEqual({
-        certain: true,
+        ok: true,
         value: false,
       })
       expect(evaluateExtra({}).find((item) => item.constraint === 'enabled_guard')?.result).toEqual(
-        {
-          certain: false,
-        },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
       )
       expect(
         evaluateExtra({ enabled: null }).find((item) => item.constraint === 'enabled_guard')
           ?.result,
-      ).toEqual({ certain: true, value: false })
+      ).toEqual({ ok: true, value: false })
       expect(
         evaluateExtra({ enabled: true }).find((item) => item.constraint === 'enabled_guard')
           ?.result,
-      ).toEqual({ certain: true, value: true })
+      ).toEqual({ ok: true, value: true })
       expect(
         evaluateExtra({ id: -1n }).find((item) => item.constraint === 'id_positive')?.result,
-      ).toEqual({ certain: true, value: false })
+      ).toEqual({ ok: true, value: false })
 
       const go = renderGoSchemaCheckArtifacts(
         [table],
@@ -901,8 +919,8 @@ func main() {
         goResults.map((row) => {
           const result = row.find((item) => item.Constraint === 'email_format')!.Result
           return result.Certain
-            ? { certain: true, value: result.Value.Valid ? result.Value.Value : null }
-            : { certain: false }
+            ? { ok: true, value: result.Value.Valid ? result.Value.Value : null }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
         }),
       ).toEqual(
         tsResults.map((row) => row.find((item) => item.constraint === 'email_format')?.result),
@@ -912,8 +930,8 @@ func main() {
           goResults.map((row) => {
             const result = row.find((item) => item.Constraint === constraint)!.Result
             return result.Certain
-              ? { certain: true, value: result.Value.Valid ? result.Value.Value : null }
-              : { certain: false }
+              ? { ok: true, value: result.Value.Valid ? result.Value.Value : null }
+              : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
           }),
         ).toEqual(
           tsResults.map((row) => row.find((item) => item.constraint === constraint)?.result),

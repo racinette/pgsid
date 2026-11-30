@@ -263,13 +263,16 @@ export async function usage(): Promise<bigint | null | undefined> {
       evaluatePublicBookingChecks: (row: object) => { constraint: string; result: unknown }[]
     }
     expect(checks.evaluatePublicBookingChecks({ seats: range('(0,100]') })).toMatchObject([
-      { constraint: 'bounded_seats', result: { certain: true, value: false } },
+      { constraint: 'bounded_seats', result: { ok: true, value: false } },
     ])
     expect(checks.evaluatePublicBookingChecks({ seats: range('[0,100)') })).toMatchObject([
-      { constraint: 'bounded_seats', result: { certain: true, value: true } },
+      { constraint: 'bounded_seats', result: { ok: true, value: true } },
     ])
     expect(checks.evaluatePublicBookingChecks({})).toMatchObject([
-      { constraint: 'bounded_seats', result: { certain: false } },
+      {
+        constraint: 'bounded_seats',
+        result: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      },
     ])
     expect(() => checks.evaluatePublicBookingChecks({ seats: '[0,100)' })).toThrow(TypeError)
     // A bound is null when unbounded or a value with its inclusivity; anything else is malformed.

@@ -12,6 +12,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('evaluates public XPath XML payloads and recovers query-invariant rendered storage in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -90,15 +91,15 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     type Result = {
       constraint: string
-      result: { certain: boolean; value?: boolean; error?: string }
+      result: CheckResult
     }
     const evaluate = (row: unknown): Result[] => generated.evaluatePublicXpathPayloadsChecks(row)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     // A check that reports a reason returns it beside its outcome; only the outcome is compared.
     const internal = internalCheckRows(
       ts.checks.replace(
-        /checkRustEvaluation\(("[^"]+", "[^"]+"), \(\) => _checkRust\.(\w+)\((.*)\), ("[^"]*")\)(,?)$/gmu,
-        'checkEvaluation($1, () => checkRustOutcome(_checkRust.$2($3)), $4)$5',
+        /checkRustEvaluation\(("[^"]+", "[^"]+", row, \[[^\]]*\]), \(\) => _checkRust\.(\w+)\((.*)\)((?:, "(?:[^"\\]|\\.)*")?)\)(,?)$/gmu,
+        'checkRustEvaluate($1, () => _checkRust.$2($3)$4)$5',
       ),
       Object.fromEntries(
         Object.entries(runtime).map(([name, entry]) => [
@@ -209,11 +210,15 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
         const row = { v: input.storage, path, expected, found, amount, bypass: false }
         for (const check of evaluate(row)) {
           const shown = JSON.stringify([row, check.constraint])
-          if (error) expect(check.result, shown).toMatchObject({ certain: true, error })
-          else expect(check.result, shown).toEqual({ certain: true, value: true })
+          if (error)
+            expect(check.result, shown).toMatchObject({
+              ok: false,
+              error: expect.objectContaining({ kind: 'sql', code: error }),
+            })
+          else expect(check.result, shown).toEqual({ ok: true, value: true })
         }
         for (const check of evaluate({ ...row, bypass: true }))
-          expect(check.result).toEqual({ certain: true, value: true })
+          expect(check.result).toEqual({ ok: true, value: true })
         const renderedRow = { ...row, v: { kind: 'RenderedText', value: input.rendered } }
         for (const outcome of stored(renderedRow)) {
           if (record.renderedUnknown) expect(outcome).toEqual({ kind: 'Unknown' })
@@ -225,18 +230,25 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
           expect(outcome).toEqual({ kind: 'True' })
       }
     const unsupplied = { path: '/*', expected: '<r/>', found: true, amount: 1, bypass: false }
-    for (const check of evaluate(unsupplied)) expect(check.result).toEqual({ certain: false })
+    for (const check of evaluate(unsupplied))
+      expect(check.result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })
     for (const check of evaluate({ ...unsupplied, bypass: true }))
-      expect(check.result).toEqual({ certain: true, value: true })
+      expect(check.result).toEqual({ ok: true, value: true })
     for (const check of evaluate({ ...unsupplied, v: '<r/>' }))
-      expect(check.result).toEqual({ certain: true, value: true })
+      expect(check.result).toEqual({ ok: true, value: true })
     // The server refuses a NUL byte in the UTF8 session before it reads any check.
     await expect(
       pg.query('INSERT INTO xpath_payloads(v) VALUES ($1)', ['\0']),
     ).rejects.toMatchObject({ code: '22021' })
     for (const bypass of [false, true])
       for (const check of evaluate({ ...unsupplied, v: '\0', bypass }))
-        expect(check.result).toEqual({ certain: true, error: '22021' })
+        expect(check.result).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22021' }),
+        })
     for (const v of [
       { kind: 'Value', value: '<r/>' },
       { kind: 'RenderedText', value: '<r/>' },

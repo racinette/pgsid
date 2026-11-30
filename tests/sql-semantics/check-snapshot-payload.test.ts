@@ -11,6 +11,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
   'validates SQL-coerced %s payloads and their value states through the public TypeScript API',
@@ -56,15 +57,21 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         throw new Error(e.stdout + e.stderr, { cause: e })
       })
       const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
-      type Result = { certain: boolean; value?: boolean | null; error?: string }
+      type Result = CheckResult
       const evaluateText = (source_text: unknown, expected_text: unknown = '1:9:'): Result =>
         generated.evaluatePublicSnapshotTextInputsChecks({ source_text, expected_text })[0].result
-      expect(evaluateText('1:9:')).toEqual({ certain: true, value: true })
-      expect(evaluateText('1:9:', 'wrong')).toEqual({ certain: true, value: false })
-      expect(evaluateText('invalid')).toEqual({ certain: true, error: '22P02' })
+      expect(evaluateText('1:9:')).toEqual({ ok: true, value: true })
+      expect(evaluateText('1:9:', 'wrong')).toEqual({ ok: true, value: false })
+      expect(evaluateText('invalid')).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+      })
       for (const value of ['\ud800', '\udc00']) expect(() => evaluateText(value)).toThrow(TypeError)
       // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
-      expect(evaluateText(String.fromCharCode(0))).toEqual({ certain: false })
+      expect(evaluateText(String.fromCharCode(0))).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })
       await expect(
         pg.query('INSERT INTO snapshot_text_inputs(source_text,expected_text) VALUES($1,$2)', [
           String.fromCharCode(0),
@@ -98,32 +105,38 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
                FROM (SELECT $1::nested_snapshot_edge AS position, $2::bytea AS expected) AS input`,
               [position, expected],
             )
-            results[name] = { certain: true, value: rows[0]!.value }
+            results[name] = { ok: true, value: rows[0]!.value }
           } catch (error) {
-            results[name] = { certain: true, error: (error as { code: string }).code }
+            results[name] = {
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: (error as { code: string }).code,
+              }),
+            }
           }
         return results
       }
       const known = {
-        wire: { certain: true, value: true },
-        lower_bound: { certain: true, value: true },
-        upper_bound: { certain: true, value: true },
-        pending: { certain: true, value: true },
-        available: { certain: true, value: true },
-        present: { certain: true, value: true },
-        absent: { certain: true, value: false },
+        wire: { ok: true, value: true },
+        lower_bound: { ok: true, value: true },
+        upper_bound: { ok: true, value: true },
+        pending: { ok: true, value: true },
+        available: { ok: true, value: true },
+        present: { ok: true, value: true },
+        absent: { ok: true, value: false },
       }
       expect(evaluate('1:9:3,5')).toEqual(known)
       expect(await server('1:9:3,5')).toEqual(known)
-      expect(evaluate('1:9:3,5', new Uint8Array([0])).wire).toEqual({ certain: true, value: false })
+      expect(evaluate('1:9:3,5', new Uint8Array([0])).wire).toEqual({ ok: true, value: false })
       expect(evaluate(null)).toEqual({
-        wire: { certain: true, value: null },
-        lower_bound: { certain: true, value: null },
-        upper_bound: { certain: true, value: null },
-        pending: { certain: true, value: null },
-        available: { certain: true, value: null },
-        present: { certain: true, value: false },
-        absent: { certain: true, value: true },
+        wire: { ok: true, value: null },
+        lower_bound: { ok: true, value: null },
+        upper_bound: { ok: true, value: null },
+        pending: { ok: true, value: null },
+        available: { ok: true, value: null },
+        present: { ok: true, value: false },
+        absent: { ok: true, value: true },
       })
       expect(await server(null)).toEqual(evaluate(null))
       expectUndecidedOrRejected(() => evaluate(undefined))
@@ -145,8 +158,11 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         '',
       ])
         expect({ text, results: evaluate(text) }).toEqual({ text, results: await server(text) })
-      expect(evaluate('1:9:3,3').wire).toEqual({ certain: true, value: false })
-      expect(evaluate('1:9:5,3').wire).toEqual({ certain: true, error: '22P02' })
+      expect(evaluate('1:9:3,3').wire).toEqual({ ok: true, value: false })
+      expect(evaluate('1:9:5,3').wire).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+      })
       const failure = { kind: 'Error', value: { state: parseInt('22003', 36) } }
       const payload = { xmin: 1n, xmax: 9n, xip: [{ bits: 3n }, { bits: 5n }] },
         value = { kind: 'Value', value: payload }
@@ -207,7 +223,7 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         const expected = (
           await pg.query<{ wire: Uint8Array }>(`SELECT ${type}_send($1::${type}) AS wire`, [text])
         ).rows[0]!.wire
-        expect(evaluate(text, expected).wire).toEqual({ certain: true, value: true })
+        expect(evaluate(text, expected).wire).toEqual({ ok: true, value: true })
         expect(evaluate(text, expected)).toEqual(await server(text, expected))
         const [xmin, xmax, xip] = text.split(':')
         const boundary = runtime.makeSnapshotValue({
@@ -265,18 +281,15 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         )
         if (sample.normalized === '1:9:9') {
           expect(evaluate(sample.normalized, row.wire).present).toEqual({
-            certain: true,
-            error: '22P02',
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
           })
           await expect(pg.query(`SELECT $1::${type}`, [sample.normalized])).rejects.toMatchObject({
             code: '22P02',
           })
         } else {
-          expect(evaluate(sample.normalized, row.wire).wire).toEqual({ certain: true, value: true })
-          expect(evaluate(sample.normalized, row.wire).present).toEqual({
-            certain: true,
-            value: true,
-          })
+          expect(evaluate(sample.normalized, row.wire).wire).toEqual({ ok: true, value: true })
+          expect(evaluate(sample.normalized, row.wire).present).toEqual({ ok: true, value: true })
         }
       }
       // The evaluator copies a snapshot's parts, so later changes to them do not reach it.

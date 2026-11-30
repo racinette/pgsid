@@ -14,7 +14,11 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import {
+  serverCheckResults,
+  type CheckResult,
+  entryOutcome,
+} from '../support/check-server-results.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -458,17 +462,17 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
           (
             generated.evaluatePublicBundlesChecks(row) as {
               constraint: string
-              result: { certain: boolean; value?: boolean | null }
+              result: CheckResult
             }[]
           ).map((c) => [c.constraint, c.result]),
         )
     // Public records are objects of their fields, the enum field its label.
     const publicGood = [{ n: 2, phase: 'z', label: 'hi' }]
     const expected = {
-      first_score: { certain: true, value: true },
-      equal: { certain: true, value: true },
-      count: { certain: true, value: true },
-      output: { certain: true, value: true },
+      first_score: { ok: true, value: true },
+      equal: { ok: true, value: true },
+      count: { ok: true, value: true },
+      output: { ok: true, value: true },
     }
     const before = structuredClone(publicGood)
     expect(evaluate({ a: publicGood, bypass: false })).toEqual(expected)
@@ -548,14 +552,20 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     for (const [name, result] of Object.entries(
       evaluate({ a: [{ n: 2, phase: 'z', label: 'bad\0label' }], bypass: false }),
     ))
-      expect(result, name).toMatchObject({ certain: false })
+      expect(result, name).toMatchObject({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })
     // A label outside the captured ones may have been added since, or the server may reject it;
     // it reads the array before any check runs, so every check reading it decides nothing, also
     // where the row bypasses the comparison.
     const added = [{ n: 2, phase: 'added', label: 'hi' }]
     for (const bypass of [false, true])
       for (const [name, result] of Object.entries(evaluate({ a: added, bypass })))
-        expect(result, `${bypass} ${name}`).toMatchObject({ certain: false })
+        expect(result, `${bypass} ${name}`).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })
     expect(() => evaluate({ a: '{"(2,z,hi)"}', bypass: false })).toThrow(TypeError)
     // The column declares one dimension, so a nested list is one record element: a type error.
     expect(() => evaluate({ a: [publicGood], bypass: false })).toThrow(TypeError)
@@ -597,12 +607,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     })
     expect(stored(grid)).toEqual(
       Object.fromEntries(
-        Object.entries(gridServer).map(([name, result]) => [
-          name,
-          'error' in result
-            ? { kind: 'Error', value: { state: parseInt(result.error, 36) } }
-            : { kind: result.value === null ? 'Null' : result.value ? 'True' : 'False' },
-        ]),
+        Object.entries(gridServer).map(([name, result]) => [name, entryOutcome(result)]),
       ),
     )
     await writeFile(

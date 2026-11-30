@@ -468,9 +468,9 @@ describe('portable transaction and command identifiers', () => {
         .map((row: { constraint: string; result: unknown }) => [row.constraint, row.result]),
     )
     expect(results).toEqual({
-      word: { certain: true, value: true },
-      age: { certain: false },
-      current: { certain: false },
+      word: { ok: true, value: true },
+      age: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      current: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     })
   }, 120_000)
   it('keeps numeric literals distinct from string input according to PostgreSQL type admission', async () => {

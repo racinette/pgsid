@@ -19,7 +19,12 @@ import {
   deferredJsonbEncodingForms,
 } from './check-jsonb-input-forms.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import {
+  serverCheckResults,
+  type CheckResult,
+  resultValue,
+  entryOutcome,
+} from '../support/check-server-results.js'
 
 it('validates public JSONB logical payloads, rejects malformed graphs and preserves SQL-coerced semantics through real INSERTs', async () => {
   const pg = await PGlite.create(),
@@ -192,7 +197,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     })
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     expect(generated.evaluatePublicJsonbConversionLegacyChecks({ flag: true })[0].result).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
@@ -200,15 +205,20 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     type Outcome = { kind: string; value?: { state: number } }
     const resultOf = (outcome: Outcome) =>
       outcome.kind === 'True' || outcome.kind === 'False'
-        ? { certain: true, value: outcome.kind === 'True' }
+        ? { ok: true, value: outcome.kind === 'True' }
         : outcome.kind === 'Null'
-          ? { certain: true, value: null }
+          ? { ok: true, value: null }
           : outcome.kind === 'Error'
             ? {
-                certain: true,
-                error: outcome.value!.state.toString(36).toUpperCase().padStart(5, '0'),
+                ok: false,
+                error: expect.objectContaining({
+                  kind: 'sql',
+                  code: outcome.value!.state.toString(36).toUpperCase().padStart(5, '0'),
+                }),
               }
-            : { certain: false }
+            : outcome.kind === 'Unimplemented'
+              ? { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
+              : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
     // A stored JSONB value keeps what no public JSON value carries (a number's exact digits, a
     // top-level JSON null, its node layout), so rows holding one go to each check's evaluator
     // entry. Other columns convert by their JavaScript type; a missing one is undecided.
@@ -288,7 +298,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         expected: constructors.json('custom'),
         bypass,
       })[0].result
-      expect(result).toEqual(bypass ? { certain: true, value: true } : { certain: false })
+      expect(result).toEqual(
+        bypass
+          ? { ok: true, value: true }
+          : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      )
     }
     expect(
       generated.evaluatePublicJsonbConversionBoundariesChecks({
@@ -296,7 +310,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         expected: null,
         bypass: false,
       })[0].result,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     await pg.exec(`INSERT INTO jsonb_conversion_boundaries VALUES('plain','"custom"',false)`)
     const conversions = (input: Record<string, unknown>) =>
       stored('jsonb_conversion_inputs', input, {
@@ -352,7 +366,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       }
       const before = structuredClone(input)
       for (const result of conversions(input))
-        expect(result.result, result.constraint).toEqual({ certain: true, value: true })
+        expect(result.result, result.constraint).toEqual({ ok: true, value: true })
       expect(input).toEqual(before)
       await publicMatchesServer(
         'jsonb_conversion_inputs',
@@ -388,10 +402,10 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       expect(
         conversions(input).find((c: { constraint: string }) => c.constraint === 'converted_text')!
           .result,
-      ).toEqual({ certain: true, value: false })
+      ).toEqual({ ok: true, value: false })
       input.bypass = true
       for (const result of conversions(input))
-        expect(result.result).toEqual({ certain: true, value: true })
+        expect(result.result).toEqual({ ok: true, value: true })
     }
     const conversionInput = {
       source_json: runtime.makeJsonValue('"\\u0000"'),
@@ -402,7 +416,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       conversions(conversionInput).find(
         (c: { constraint: string }) => c.constraint === 'converted_json',
       )!.result,
-    ).toEqual({ certain: true, error: '22P05' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P05' }) })
     // A JSON string holding NUL is sent escaped, so the public value fails the same way.
     expect(
       generated
@@ -412,7 +426,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
           bypass: false,
         })
         .find((c: { constraint: string }) => c.constraint === 'converted_json').result,
-    ).toEqual({ certain: true, error: '22P05' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P05' }) })
     await publicMatchesServer('jsonb_conversion_inputs', {
       source_json: json('"\\u0000"'),
       expected_json: json('null'),
@@ -430,7 +444,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       conversions(conversionInput).find(
         (c: { constraint: string }) => c.constraint === 'converted_json',
       )!.result,
-    ).toEqual({ certain: true, value: false })
+    ).toEqual({ ok: true, value: false })
     await expect(
       pg.query(
         'INSERT INTO jsonb_conversion_inputs(source_json,expected_json,bypass) VALUES($1::json,$2::jsonb,false)',
@@ -442,7 +456,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       conversions(conversionInput).find(
         (c: { constraint: string }) => c.constraint === 'converted_json',
       )!.result,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     for (const expected of ['雪', 'null'])
       await publicMatchesServer('jsonb_conversion_inputs', {
         source_json: json('"雪"'),
@@ -462,7 +476,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     expect(
       conversion(undefined).find((c: { constraint: string }) => c.constraint === 'converted_text')
         .result,
-    ).toEqual({ certain: false })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     // Text columns take strings, so value wrappers are malformed there.
     for (const source of [
       { kind: 'Unknown' },
@@ -475,7 +489,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         expected_number: runtime.makeJsonbValue('null'),
         bypass: false,
       }).find((c: { constraint: string }) => c.constraint === 'converted_number')!.result,
-    ).toEqual({ certain: true, error: '22003' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) })
     for (const source of [
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Value', value: '1' },
@@ -521,7 +535,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         }
         const before = JSON.stringify(input)
         for (const c of stored('jsonb_format_inputs', input))
-          expect(c.result).toEqual({ certain: true, value: true })
+          expect(c.result).toEqual({ ok: true, value: true })
         expect(JSON.stringify(input)).toBe(before)
         await publicMatchesServer('jsonb_format_inputs', {
           document: json(row.source),
@@ -548,7 +562,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       stored('jsonb_format_inputs', formatInput).find(
         (c: { constraint: string }) => c.constraint === 'pretty_layout',
       )!.result,
-    ).toEqual({ certain: true, value: false })
+    ).toEqual({ ok: true, value: false })
     const publicFormat = {
       document: constructors.json({ a: null, b: [null, 1] }),
       strip_arrays: true,
@@ -561,17 +575,17 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       generated
         .evaluatePublicJsonbFormatInputsChecks(publicFormat)
         .find((c: { constraint: string }) => c.constraint === 'pretty_layout').result,
-    ).toEqual({ certain: true, value: false })
+    ).toEqual({ ok: true, value: false })
     for (const c of generated.evaluatePublicJsonbFormatInputsChecks({
       ...publicFormat,
       document: undefined,
     }))
-      expect(c.result).toEqual({ certain: false })
+      expect(c.result).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     for (const c of stored('jsonb_format_inputs', {
       ...formatInput,
       document: { kind: 'Unknown' },
     }))
-      expect(c.result).toEqual({ certain: false })
+      expect(c.result).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     // Any JSON value is a document, even one shaped like an internal value.
     for (const document of [
       '{}',
@@ -590,7 +604,10 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ...formatInput,
       document: { kind: 'Error', value: { state: parseInt('22003', 36) } },
     }))
-      expect(c.result).toEqual({ certain: true, error: '22003' })
+      expect(c.result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
     for (const [lhs, rhs, key, index, members, positions] of [
       ['{"a":1,"b":2}', '{"a":3}', 'a', 0, true, false],
       ['{"aa":1,"é":2}', '{"雪":3,"aa":4}', 'é', 0, true, false],
@@ -629,8 +646,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       const before = JSON.stringify(input)
       expect(
         stored('jsonb_edit_inputs', input).every(
-          (c: { result: { certain: boolean; value?: boolean | null } }) =>
-            c.result.certain && c.result.value === true,
+          (c: { result: unknown }) => resultValue(c.result) === true,
         ),
       ).toBe(true)
       expect(JSON.stringify(input)).toBe(before)
@@ -664,7 +680,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         ...input,
         expected_concat: runtime.makeJsonbValue('"wrong"'),
       }).find((c: { constraint: string }) => c.constraint === 'merged_document')!
-      expect(wrong.result).toEqual({ certain: true, value: false })
+      expect(wrong.result).toEqual({ ok: true, value: false })
     }
     const editInput = {
       rhs: constructors.json({}),
@@ -675,13 +691,13 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       bypass: false,
     }
     for (const c of generated.evaluatePublicJsonbEditInputsChecks({ ...editInput, lhs: undefined }))
-      expect(c.result).toEqual({ certain: false })
+      expect(c.result).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     for (const c of stored('jsonb_edit_inputs', {
       ...editInput,
       rhs: runtime.makeJsonbValue('{}'),
       lhs: { kind: 'Unknown' },
     }))
-      expect(c.result).toEqual({ certain: false })
+      expect(c.result).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     // Any JSON value is a document, even one shaped like an internal value.
     for (const lhs of [
       '{}',
@@ -705,8 +721,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       delete_positions: true,
       bypass: false,
     }))
-      expect(c.result).toEqual({ certain: true, error: '22003' })
-    type ScalarResult = { certain: boolean; value?: boolean; error?: string }
+      expect(c.result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
+    type ScalarResult = CheckResult
     for (const [numericSource, booleanSource] of [
       [null, null],
       ['null', 'null'],
@@ -732,9 +751,12 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         input.expected_bool = (
           await pg.query<{ value: boolean | null }>('SELECT $1::jsonb::bool value', [booleanSource])
         ).rows[0]!.value
-        expected.flag_value = { certain: true, value: true }
+        expected.flag_value = { ok: true, value: true }
       } catch (e) {
-        expected.flag_value = { certain: true, error: (e as { code: string }).code }
+        expected.flag_value = {
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: (e as { code: string }).code }),
+        }
       }
       for (const [name, type] of Object.entries(scalarTargets)) {
         try {
@@ -744,10 +766,13 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
               [numericSource],
             )
           ).rows[0]!.value
-          expected['cast_' + name] = { certain: true, value: true }
+          expected['cast_' + name] = { ok: true, value: true }
         } catch (e) {
           input['expected_' + name] = null
-          expected['cast_' + name] = { certain: true, error: (e as { code: string }).code }
+          expected['cast_' + name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (e as { code: string }).code }),
+          }
         }
       }
       const before = JSON.stringify(input)
@@ -774,14 +799,14 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
           ')',
         args,
       )
-      if (Object.values(expected).every((r) => r.value === true)) await insert
+      if (Object.values(expected).every((r) => resultValue(r) === true)) await insert
       else
         await expect(insert).rejects.toMatchObject({
           code: expect.stringMatching(/^(22003|22023)$/),
         })
       expect(
         stored('jsonb_scalar_inputs', { ...input, bypass: true }).every(
-          (c) => c.result.certain && c.result.value === true,
+          (c) => resultValue(c.result) === true,
         ),
       ).toBe(true)
     }
@@ -791,13 +816,14 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         boolean_document: document,
         bypass: false,
       })
-    for (const c of scalarInputs(undefined)) expect(c.result.certain).toBe(false)
+    for (const c of scalarInputs(undefined))
+      expect(c.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     for (const c of stored('jsonb_scalar_inputs', {
       numeric_document: { kind: 'Unknown' },
       boolean_document: { kind: 'Unknown' },
       bypass: false,
     }))
-      expect(c.result.certain).toBe(false)
+      expect(c.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     // Any JSON value is a document, even one shaped like an internal value.
     for (const document of ['1', { kind: 'Value', value: { root: 0, nodes: [], characters: [] } }])
       await publicMatchesServer('jsonb_scalar_inputs', {
@@ -812,7 +838,10 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       boolean_document: { kind: 'Error', value: { state: parseInt('22012', 36) } },
       bypass: false,
     }))
-      expect(c.result).toEqual({ certain: true, error: '22012' })
+      expect(c.result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22012' }),
+      })
     const deferredGenerated = await import(pathToFileURL(join(root, 'js/deferred-checks.js')).href)
     for (const c of deferredGenerated.evaluatePublicJsonbRelationInputsChecks({
       lhs: constructors.json(1),
@@ -822,7 +851,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       bypass: false,
     }))
       if (['ordered_value', 'compared_value'].includes(c.constraint)) {
-        expect(c.result.certain).toBe(false)
+        expect(c.result).toMatchObject({ ok: false, error: { kind: 'database' } })
         expect(JSON.stringify(c)).toContain(
           'JSONB ordering requires declared database default collation C and server encoding UTF8',
         )
@@ -836,8 +865,8 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       bypass: true,
     }))
       if (['ordered_value', 'compared_value'].includes(c.constraint))
-        expect(c.result).toEqual({ certain: true, value: true })
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+        expect(c.result).toEqual({ ok: true, value: true })
+    type Result = CheckResult
     const relationRow = (
       lhs: unknown,
       rhs: unknown,
@@ -855,11 +884,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ...expected,
       bypass,
     })
-    const evaluateRelations = (...row: Parameters<typeof relationRow>): Record<string, Result> =>
+    const evaluateRelations = (...row: Parameters<typeof relationRow>): Record<string, unknown> =>
       Object.fromEntries(
         stored('jsonb_relation_inputs', relationRow(...row)).map((c) => [c.constraint, c.result]),
       )
-    const publicRelations = (...row: Parameters<typeof relationRow>): Record<string, Result> =>
+    const publicRelations = (...row: Parameters<typeof relationRow>): Record<string, unknown> =>
       Object.fromEntries(
         generated
           .evaluatePublicJsonbRelationInputsChecks(
@@ -908,7 +937,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       const before = JSON.stringify([first, second])
       expect(
         Object.values(evaluateRelations(first, second, expected)).every(
-          (r) => r.certain && r.value === true,
+          (r) => resultValue(r) === true,
         ),
       ).toBe(true)
       expect(JSON.stringify([first, second])).toBe(before)
@@ -933,9 +962,9 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     const relationValue = runtime.makeJsonbValue('{"a":1}')
     expect(
       evaluateRelations(relationValue, relationValue, { expected_equal: false }).same_value,
-    ).toEqual({ certain: true, value: false })
+    ).toEqual({ ok: true, value: false })
     expect(publicRelations({ a: 1 }, { a: 1 }, { expected_equal: false }).same_value).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     // Any JSON value is a document, even one shaped like an internal value.
@@ -948,19 +977,22 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       publicRelations(undefined, { a: 1 }),
       evaluateRelations({ kind: 'Unknown' }, relationValue),
     ])
-      expect(Object.values(relations).every((r) => r.certain === false)).toBe(true)
+      expect(Object.values(relations).every((r) => entryOutcome(r).kind === 'Unknown')).toBe(true)
     for (const relations of [
       publicRelations(undefined, { a: 1 }, {}, true),
       evaluateRelations({ kind: 'Unknown' }, relationValue, {}, true),
     ])
-      expect(Object.values(relations).every((r) => r.certain && r.value === true)).toBe(true)
+      expect(Object.values(relations).every((r) => resultValue(r) === true)).toBe(true)
     for (const result of Object.values(
       evaluateRelations(
         { kind: 'Error', value: { state: parseInt('22003', 36) } },
         { kind: 'Error', value: { state: parseInt('22012', 36) } },
       ),
     ))
-      expect(result).toEqual({ certain: true, error: '22003' })
+      expect(result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
     const readRow = (
       document: unknown,
       expected: Record<string, unknown> = {},
@@ -979,11 +1011,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ...expected,
       bypass,
     })
-    const evaluateReads = (...row: Parameters<typeof readRow>): Record<string, Result> =>
+    const evaluateReads = (...row: Parameters<typeof readRow>): Record<string, unknown> =>
       Object.fromEntries(
         stored('jsonb_read_inputs', readRow(...row)).map((c) => [c.constraint, c.result]),
       )
-    const publicReads = (...row: Parameters<typeof readRow>): Record<string, Result> =>
+    const publicReads = (...row: Parameters<typeof readRow>): Record<string, unknown> =>
       Object.fromEntries(
         generated
           .evaluatePublicJsonbReadInputsChecks(
@@ -1022,7 +1054,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         before = JSON.stringify(value)
       const inputs = { ...expected, field_name: key, element_index: index }
       expect(
-        Object.values(evaluateReads(value, inputs)).every((r) => r.certain && r.value === true),
+        Object.values(evaluateReads(value, inputs)).every((r) => resultValue(r) === true),
         source,
       ).toBe(true)
       expect(JSON.stringify(value)).toBe(before)
@@ -1047,44 +1079,47 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         ],
       )
       expect(evaluateReads(value, { ...inputs, expected_text: 'wrong' }).field_text).toEqual({
-        certain: true,
+        ok: true,
         value: false,
       })
       expect(
         evaluateReads(value, { ...inputs, expected_exists: !row.expected_exists }).key_exists,
-      ).toEqual({ certain: true, value: false })
+      ).toEqual({ ok: true, value: false })
     }
     expect(evaluateReads(runtime.makeJsonbValue('{}')).array_length).toEqual({
-      certain: true,
-      error: '22023',
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22023' }),
     })
-    expect(publicReads({}).array_length).toEqual({ certain: true, error: '22023' })
+    expect(publicReads({}).array_length).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22023' }),
+    })
     const unicodeSource = '{"a":{"aa":1,"é":2},"plain":"known"}',
       unicodeSubtree = runtime.makeJsonbValue(unicodeSource),
       subtreeSource = (
         await pg.query<{ value: string }>("SELECT ($1::jsonb->'a')::text value", [unicodeSource])
       ).rows[0]!.value
-    expect(evaluateReads(unicodeSubtree).field_source).toEqual({ certain: true, value: false })
+    expect(evaluateReads(unicodeSubtree).field_source).toEqual({ ok: true, value: false })
     expect(evaluateReads(unicodeSubtree, { expected_json: subtreeSource }).field_source).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
-    expect(evaluateReads(unicodeSubtree).field_text).toEqual({ certain: true, value: false })
+    expect(evaluateReads(unicodeSubtree).field_text).toEqual({ ok: true, value: false })
     expect(evaluateReads(unicodeSubtree, { expected_text: subtreeSource }).field_text).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(
       evaluateReads(unicodeSubtree, { field_name: 'plain', expected_text: 'known' }).field_text,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     const unicodeDocument = JSON.parse(unicodeSource)
-    expect(publicReads(unicodeDocument).field_source).toEqual({ certain: true, value: false })
+    expect(publicReads(unicodeDocument).field_source).toEqual({ ok: true, value: false })
     expect(publicReads(unicodeDocument, { expected_json: subtreeSource }).field_source).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(publicReads(unicodeDocument, { expected_text: subtreeSource }).field_text).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     for (const expected of [{}, { expected_json: subtreeSource, expected_text: subtreeSource }])
@@ -1099,7 +1134,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     for (const input of jsonbInputForms) {
       const source = (await pg.query<{ source: string }>('SELECT $1::jsonb::text source', [input]))
         .rows[0]!.source
-      expect(evaluateText(input, source), input).toEqual({ certain: true, value: true })
+      expect(evaluateText(input, source), input).toEqual({ ok: true, value: true })
       await pg.query('INSERT INTO jsonb_text_inputs VALUES($1,$2,false)', [input, source])
     }
     for (const input of invalidJsonbInputForms) {
@@ -1109,8 +1144,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         },
         (e: { code: string }) => e.code,
       )
-      expect(evaluateText(input), input).toEqual({ certain: true, error: state })
-      expect(evaluateText(input, '{}', true), input).toEqual({ certain: true, value: true })
+      expect(evaluateText(input), input).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: state }),
+      })
+      expect(evaluateText(input, '{}', true), input).toEqual({ ok: true, value: true })
       await expect(
         pg.query('INSERT INTO jsonb_text_inputs VALUES($1,$2,false)', [input, '{}']),
       ).rejects.toMatchObject({ code: state })
@@ -1119,26 +1157,32 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     for (const input of deferredJsonbEncodingForms) {
       const source = (await pg.query<{ source: string }>('SELECT $1::jsonb::text source', [input]))
         .rows[0]!.source
-      expect(evaluateText(input, source), input).toEqual({ certain: true, value: true })
+      expect(evaluateText(input, source), input).toEqual({ ok: true, value: true })
       await pg.query('INSERT INTO jsonb_text_inputs VALUES($1,$2,false)', [input, source])
-      expect(evaluateText(input, 'wrong'), input).toEqual({ certain: true, value: false })
+      expect(evaluateText(input, 'wrong'), input).toEqual({ ok: true, value: false })
       await expect(
         pg.query('INSERT INTO jsonb_text_inputs VALUES($1,$2,false)', [input, 'wrong']),
       ).rejects.toMatchObject({ code: '23514' })
     }
-    expect(evaluateText('{}', '[]')).toEqual({ certain: true, value: false })
-    expect(evaluateText(null)).toEqual({ certain: true, value: null })
-    expect(evaluateText(undefined)).toEqual({ certain: false })
+    expect(evaluateText('{}', '[]')).toEqual({ ok: true, value: false })
+    expect(evaluateText(null)).toEqual({ ok: true, value: null })
+    expect(evaluateText(undefined)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     for (const input of ['"\ud800"', 123, {}])
       expect(() => evaluateText(input), String(input)).toThrow(TypeError)
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
-    expect(evaluateText('"a\0b"')).toEqual({ certain: false })
+    expect(evaluateText('"a\0b"')).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     const evaluate = (
       document: unknown,
       expected_kind = 'object',
       expected_source = '{"a": 2}',
       bypass = false,
-    ): Record<string, Result> =>
+    ): Record<string, unknown> =>
       Object.fromEntries(
         stored('jsonb_payloads', { document, expected_kind, expected_source, bypass }).map((c) => [
           c.constraint,
@@ -1150,7 +1194,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       expected_kind = 'object',
       expected_source = '{"a": 2}',
       bypass = false,
-    ): Record<string, Result> =>
+    ): Record<string, unknown> =>
       Object.fromEntries(
         generated
           .evaluatePublicJsonbPayloadsChecks({
@@ -1184,7 +1228,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       const value = runtime.makeJsonbValue(row.source)
       const results = evaluate(value, row.kind, row.source)
       expect(
-        Object.values(results).every((c) => c.certain && c.value === true),
+        Object.values(results).every((c) => resultValue(c) === true),
         input,
       ).toBe(true)
       await pg.query('INSERT INTO jsonb_payloads VALUES($1::jsonb,$2,$3,false)', [
@@ -1192,10 +1236,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         row.kind,
         row.source,
       ])
-      expect(evaluate(value, 'wrong', row.source).shape, input).toEqual({
-        certain: true,
-        value: false,
-      })
+      expect(evaluate(value, 'wrong', row.source).shape, input).toEqual({ ok: true, value: false })
       for (const kind of [row.kind, 'wrong'])
         await publicMatchesServer('jsonb_payloads', {
           document: json(input),
@@ -1212,19 +1253,19 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ).rejects.toMatchObject({ code: '23514' })
     }
     const ambiguity = runtime.makeJsonbValue('{"aa":1,"é":2}')
-    expect(evaluate(ambiguity).shape).toEqual({ certain: true, value: true })
-    expect(evaluate(ambiguity).source).toEqual({ certain: true, value: false })
+    expect(evaluate(ambiguity).shape).toEqual({ ok: true, value: true })
+    expect(evaluate(ambiguity).source).toEqual({ ok: true, value: false })
     const unicodeObjectSource = (
       await pg.query<{ source: string }>('SELECT $1::jsonb::text source', ['{"aa":1,"é":2}'])
     ).rows[0]!.source
     expect(evaluate(ambiguity, 'object', unicodeObjectSource).source).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
-    expect(evaluate(ambiguity).present).toEqual({ certain: true, value: true })
-    expect(publicEvaluate({ aa: 1, é: 2 }).source).toEqual({ certain: true, value: false })
+    expect(evaluate(ambiguity).present).toEqual({ ok: true, value: true })
+    expect(publicEvaluate({ aa: 1, é: 2 }).source).toEqual({ ok: true, value: false })
     expect(publicEvaluate({ aa: 1, é: 2 }, 'object', unicodeObjectSource).source).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     const bad: unknown[] = [
@@ -1313,38 +1354,42 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       await publicMatchesServer('jsonb_read_inputs', readRow(json(JSON.stringify(value))))
     }
     for (const result of Object.values(publicEvaluate(undefined)))
-      expect(result.certain).toBe(false)
-    for (const result of Object.values(publicReads(undefined))) expect(result.certain).toBe(false)
+      expect(result).toMatchObject({ ok: false, error: { kind: 'database' } })
+    for (const result of Object.values(publicReads(undefined)))
+      expect(result).toMatchObject({ ok: false, error: { kind: 'database' } })
     expect(Object.values(evaluate({ kind: 'Unknown' }))).toEqual(
-      Array.from({ length: 4 }, () => ({ certain: false })),
+      Array.from({ length: 4 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     // A value no JSON value can express: a document with a JavaScript value JSON has no text for.
     for (const value of [1n, Symbol('jsonb'), () => 1])
       expect(() => publicEvaluate(value)).toThrow(TypeError)
-    expect(evaluate(null).present).toEqual({ certain: true, value: false })
-    expect(publicEvaluate(null).present).toEqual({ certain: true, value: false })
+    expect(evaluate(null).present).toEqual({ ok: true, value: false })
+    expect(publicEvaluate(null).present).toEqual({ ok: true, value: false })
     expect(evaluate(runtime.makeJsonbValue('null'), 'null', 'null').present).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(publicEvaluate('null', 'string', '"null"')).toEqual({
-      shape: { certain: true, value: true },
-      source: { certain: true, value: true },
-      present: { certain: true, value: true },
-      guarded: { certain: true, value: true },
+      shape: { ok: true, value: true },
+      source: { ok: true, value: true },
+      present: { ok: true, value: true },
+      guarded: { ok: true, value: true },
     })
     for (const result of Object.values(
       evaluate({ kind: 'Error', value: { state: parseInt('22003', 36) } }),
     ))
-      expect(result).toEqual({ certain: true, error: '22003' })
+      expect(result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
     const first = runtime.makeJsonbValue('{"a":1,"a":2}'),
       before = JSON.stringify(first)
-    expect(evaluate(first).source).toEqual({ certain: true, value: true })
+    expect(evaluate(first).source).toEqual({ ok: true, value: true })
     expect(JSON.stringify(first)).toBe(before)
-    expect(publicEvaluate(JSON.parse('{"a":1,"a":2}')).source).toEqual({
-      certain: true,
-      value: true,
-    })
+    expect(publicEvaluate(JSON.parse('{"a":1,"a":2}')).source).toEqual({ ok: true, value: true })
     const reordered = structuredClone(runtime.makeJsonbValue('{"a":2,"b":3}'))
     const firstNode = reordered.value.nodes[1].child,
       secondNode = reordered.value.nodes[firstNode].next
@@ -1352,7 +1397,7 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     reordered.value.nodes[secondNode].next = firstNode
     reordered.value.nodes[firstNode].next = 0
     expect(evaluate(reordered, 'object', '{"a": 2, "b": 3}').source).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
   } finally {

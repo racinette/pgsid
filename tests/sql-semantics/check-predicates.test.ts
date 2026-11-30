@@ -16,6 +16,7 @@ import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { importTypescriptChecks } from './check-production.js'
+import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -146,7 +147,9 @@ describe('CHECK list and range validators', () => {
       'predicate-production',
     )
     for (const name of Object.keys(definitions)) {
-      expect(typescript.checks).toMatch(new RegExp(`"${name}", \\(\\) => checkRustOutcome`))
+      expect(typescript.checks).toMatch(
+        new RegExp(`"${name}", row, \\[[^\\]]*\\], \\(\\) => _checkRust\\.`),
+      )
       expect(go.checks).toMatch(
         new RegExp(
           `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
@@ -180,13 +183,13 @@ describe('CHECK list and range validators', () => {
       for (const [index, row] of rows.entries()) {
         const results = generated.evaluatePublicPredicateChecksChecks(row) as {
           constraint: string
-          result: { certain: boolean; value?: boolean | null; error?: string }
+          result: CheckResult
         }[]
         expect(
           Object.fromEntries(
             results.map(({ constraint, result }) => [
               constraint,
-              result.certain ? (result.error ?? result.value) : undefined,
+              resultCode(result) ?? resultValue(result),
             ]),
           ),
         ).toEqual(expected[index])
@@ -252,9 +255,7 @@ describe('CHECK list and range validators', () => {
     try {
       const evaluate = (
         await importTypescriptChecks(directory, renderTypescriptSchemaCheckArtifacts([single]))
-      ).evaluatePublicPredicateChecksChecks as (
-        row: Row,
-      ) => { result: { certain: boolean; value?: boolean | null } }[]
+      ).evaluatePublicPredicateChecksChecks as (row: Row) => { result: CheckResult }[]
       let reads = 0
       expect(
         evaluate({
@@ -263,7 +264,7 @@ describe('CHECK list and range validators', () => {
             return 0
           },
         })[0]!.result,
-      ).toEqual({ certain: true, value: true })
+      ).toEqual({ ok: true, value: true })
       expect(reads).toBe(1)
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -306,9 +307,7 @@ describe('CHECK list and range validators', () => {
     try {
       const evaluate = (
         await importTypescriptChecks(directory, renderTypescriptSchemaCheckArtifacts([single]))
-      ).evaluatePublicPredicateChecksChecks as (
-        row: Row,
-      ) => { result: { certain: boolean; value?: boolean | null } }[]
+      ).evaluatePublicPredicateChecksChecks as (row: Row) => { result: CheckResult }[]
       // The expansion evaluates the subject again, but a supplied value is read once.
       for (const [amount, expected, expectedReads] of [
         [0, true, 1],
@@ -323,7 +322,7 @@ describe('CHECK list and range validators', () => {
               return amount
             },
           })[0]!.result,
-        ).toEqual({ certain: true, value: expected })
+        ).toEqual({ ok: true, value: expected })
         expect(reads).toBe(expectedReads)
       }
     } finally {

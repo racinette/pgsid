@@ -8,6 +8,7 @@ import {
   type MultirangeInputPayload,
 } from '../../tools/check-rust/multirange-input.js'
 import type { TableInfo } from '../../src/catalog/types.js'
+import { comparable } from '../support/check-server-results.js'
 import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/codegen/go/ast.js'
 import { goName } from '../../src/codegen/go/names.js'
 import { rangeGoInput, type RangeInputPayload } from '../../tools/check-rust/range-input.js'
@@ -67,10 +68,20 @@ export type GoCheckCase = {
   dateColumns?: readonly string[]
   timestampColumns?: readonly string[]
   timestamptzColumns?: readonly string[]
-  results: {
-    constraint: string
-    result: { certain: boolean; value?: boolean | null; error?: string; unimplemented?: boolean }
-  }[]
+  // The generated TypeScript results the Go checks must match, an error matched by its SQLSTATE.
+  results: { constraint: string; result: unknown }[]
+}
+
+// A TypeScript result as the Go one has it: decided with a value or an error code, or undecided.
+const goResult = (
+  result: unknown,
+): { certain: boolean; value?: boolean | null; error?: string } => {
+  const plain = comparable(result) as
+    { ok: true; value: boolean | null } | { ok: false; error: { kind: string; code?: string } }
+  if (plain.ok) return { certain: true, value: plain.value }
+  return plain.error.kind === 'sql'
+    ? { certain: true, error: plain.error.code }
+    : { certain: false }
 }
 
 export function renderGoCheckTests(
@@ -722,7 +733,8 @@ export function renderGoCheckTests(
     statements.push(
       expect(go.call(go.ident('len'), [actualResults]), go.number(results.length), 'CHECK count'),
     )
-    for (const [index, { constraint, result }] of results.entries()) {
+    for (const [index, { constraint, result: typescript }] of results.entries()) {
+      const result = goResult(typescript)
       const check = go.index(actualResults, go.number(index))
       const actual = go.selector(check, 'Result')
       statements.push(expect(go.selector(check, 'Constraint'), go.string(constraint), 'constraint'))

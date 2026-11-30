@@ -19,6 +19,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 const value = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -242,7 +243,7 @@ func TestZeroFloatValuesRemainUnknown(t *testing.T) {
     }
     type Result = {
       constraint: keyof typeof predicates
-      result: { certain: boolean; value?: boolean | null }
+      result: CheckResult
     }
     const evaluate = generated.evaluatePublicNativeNanInputsChecks as (row: object) => Result[]
     const inputs = [
@@ -263,8 +264,8 @@ func TestZeroFloatValuesRemainUnknown(t *testing.T) {
         const input = constraint.startsWith('single') ? row.single : row.double
         expect(result, constraint).toEqual(
           constraint.endsWith('_wire') && Number.isNaN(input)
-            ? { certain: false }
-            : { certain: true, value: oracle[constraint] },
+            ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+            : { ok: true, value: oracle[constraint] },
         )
       }
       // The stored bits are no public value; the evaluator entries take them directly and then

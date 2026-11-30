@@ -421,16 +421,22 @@ describe('portable smallint CHECK values', () => {
       generated
         .evaluatePublicSmallintChecksChecks({ a, b: 0, i: 0, big: 0n, flag: true })
         .find((check: { constraint: string }) => check.constraint === 'positive').result
-    expect(evaluate(-32768)).toEqual({ certain: true, value: false })
-    expect(evaluate(32767)).toEqual({ certain: true, value: true })
-    expect(evaluate(null)).toEqual({ certain: true, value: null })
-    expect(evaluate(undefined)).toEqual({ certain: false })
+    expect(evaluate(-32768)).toEqual({ ok: true, value: false })
+    expect(evaluate(32767)).toEqual({ ok: true, value: true })
+    expect(evaluate(null)).toEqual({ ok: true, value: null })
+    expect(evaluate(undefined)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     // An integer outside smallint is sent as is, and smallint input rejects it with 22003.
     for (const a of [-32769, 32768]) {
       await expect(
         pg.query('INSERT INTO smallint_checks(a) VALUES ($1)', [a]),
       ).rejects.toMatchObject({ code: '22003' })
-      expect(evaluate(a)).toEqual({ certain: true, error: '22003' })
+      expect(evaluate(a)).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+      })
     }
     for (const a of [1.5, '1', {}]) expect(() => evaluate(a)).toThrow(TypeError)
     for (const sql of ['a::smallint > 0', '(a % big) > 0']) {

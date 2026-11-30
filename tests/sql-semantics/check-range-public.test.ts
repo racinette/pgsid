@@ -212,12 +212,12 @@ describe('CHECKs on public TypeScript ranges', () => {
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
     // [1,10] is stored as [1,11), so its upper bound is 11.
     expect(result({ seats: span(1, 10, true, true) }, 'ten_seats')).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     expect(result({ seats: span(5, 3) }, 'ten_seats')).toMatchObject({
-      certain: true,
-      error: '22000',
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22000' }),
     })
     for (const seats of [
       { kind: 'Value', value: { empty: true } },

@@ -10,6 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 const failure = (code: string) => ({ kind: 'Error', value: { state: parseInt(code, 36) } })
 describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
   const maximum = type === 'xid8' ? -1n : 4294967295n
@@ -59,7 +60,7 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
     const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     // Public xid and cid values are numbers and xid8 values bigints, all unsigned.
     const publicMaximum = type === 'xid8' ? 18446744073709551615n : 4294967295
     const publicValue = (bits: bigint) =>
@@ -76,16 +77,13 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     expect(evaluate(publicMaximum)).toEqual({
-      wire: { certain: true, value: true },
-      same: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
-      price: { certain: true, value: true },
+      wire: { ok: true, value: true },
+      same: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
+      price: { ok: true, value: true },
     })
-    expect(evaluate(publicValue(maximum - 1n)).price).toEqual({
-      certain: true,
-      value: false,
-    })
+    expect(evaluate(publicValue(maximum - 1n)).price).toEqual({ ok: true, value: false })
     for (const value of type === 'xid8'
       ? [-9223372036854775808n, 9223372036854775807n, -1n]
       : [0n, 4294967295n]) {
@@ -93,13 +91,16 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
       if (type === 'xid8') bytes.writeBigInt64BE(value)
       else bytes.writeUInt32BE(Number(value))
       expect(evaluate(publicValue(value), publicValue(value), bytes).wire).toEqual({
-        certain: true,
+        ok: true,
         value: true,
       })
     }
     for (const amount of [undefined])
       expect(Object.values(evaluate(amount))).toEqual(
-        Array.from({ length: 5 }, () => ({ certain: false })),
+        Array.from({ length: 5 }, () => ({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })),
       )
     for (const amount of [
       '$1.25',
@@ -119,11 +120,11 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
     ])
       expect(() => evaluate(amount), String(amount)).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
-      price: { certain: true, value: null },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
+      price: { ok: true, value: null },
     })
     // A NULL or failed operand handed to the evaluator directly: NULL propagates through every
     // strict comparison, and a failure fails every check that reads it.

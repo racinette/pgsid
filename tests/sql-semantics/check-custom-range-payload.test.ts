@@ -22,7 +22,11 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 
@@ -173,7 +177,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const resultMap = (results: { constraint: string; result: Result }[]): Record<string, Result> =>
       Object.fromEntries(results.map((result) => [result.constraint, result.result]))
     const mismatches: ReturnType<typeof differingChecks> = []
@@ -502,12 +506,16 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
           bypass: false,
         }),
       ).parsed,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     for (const [text, bypass, expected] of [
-      ['{[1,2]}', false, { certain: true, value: true }],
-      ['{[1,3]}', false, { certain: true, value: false }],
-      ['{[bad,3]}', false, { certain: true, error: '22P02' }],
-      ['{[bad,3]}', true, { certain: true, value: true }],
+      ['{[1,2]}', false, { ok: true, value: true }],
+      ['{[1,3]}', false, { ok: true, value: false }],
+      [
+        '{[bad,3]}',
+        false,
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P02' }) },
+      ],
+      ['{[bad,3]}', true, { ok: true, value: true }],
     ] as const) {
       expect(
         resultMap(
@@ -532,10 +540,10 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     for (const result of Object.values(
       resultMap(generated.evaluatePublicCustomPayloadsChecks(row)),
     ))
-      expect(result).toEqual({ certain: true, value: true })
+      expect(result).toEqual({ ok: true, value: true })
     await compare('custom_payloads', generated.evaluatePublicCustomPayloadsChecks, row, rowText)
     expect(resultMap(generated.evaluatePublicCustomPayloadsChecks({ ...row, e: 2 })).bound).toEqual(
-      { certain: true, value: false },
+      { ok: true, value: false },
     )
     for (const change of [
       [{ e: 2 }, { e: '2' }],
@@ -620,10 +628,22 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     // reject it as it reads the row; a stored range is already ordered.
     const callbacksRow = { v: span(4, 1), w: span(3, 1), e: 4, bypass: true }
     const callbacks = resultMap(generated.evaluatePublicCustomCallbacksChecks(callbacksRow))
-    expect(callbacks.bound).toMatchObject({ certain: false })
-    expect(callbacks.ordered).toMatchObject({ certain: false })
-    expect(callbacks.guarded).toMatchObject({ certain: false })
-    expect(callbacks.rendered).toMatchObject({ certain: false })
+    expect(callbacks.bound).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
+    expect(callbacks.ordered).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
+    expect(callbacks.guarded).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
+    expect(callbacks.rendered).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     await compare(
       'custom_callbacks',
       generated.evaluatePublicCustomCallbacksChecks,
@@ -643,7 +663,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     expect(storedCallbacks['rendered']).toEqual(True)
     expect(
       resultMap(generated.evaluatePublicCustomHullsChecks({ m: [span(1, 2), span(5, 6)] })).hull,
-    ).toMatchObject({ certain: false })
+    ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     await pg.exec(
       `INSERT INTO custom_payloads VALUES('[1,2]','[3,4]','{[1,2]}','{[3,4]}','[1,2]',1)`,
     )

@@ -86,8 +86,8 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       )
     const raw = '<?xml version="1.0"?><r/>',
       rendered = '<r/>'
-    const known = { certain: true, value: true },
-      unknown = { certain: false }
+    const known = { ok: true, value: true },
+      unknown = { ok: false, error: expect.objectContaining({ kind: 'database' }) }
     const names = [
       'array_storage',
       'record_storage',
@@ -158,7 +158,12 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     ).rejects.toMatchObject({ code: '22021' })
     for (const bypass of [false, true])
       expect(evaluate(['\0'], { x: '\0', xs: ['\0'] }, rendered, bypass)).toEqual(
-        Object.fromEntries(names.map((name) => [name, { certain: true, error: '22021' }])),
+        Object.fromEntries(
+          names.map((name) => [
+            name,
+            { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) },
+          ]),
+        ),
       )
     for (const bad of ['\ud800', 1, { kind: 'Text', value: rendered }]) {
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered)).toThrow(TypeError)
@@ -191,18 +196,23 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     const outcome = (result: unknown) => {
       const kind = (result as { kind: string }).kind
       return kind === 'True' || kind === 'False'
-        ? { certain: true, value: kind === 'True' }
+        ? { ok: true, value: kind === 'True' }
         : kind === 'Error'
           ? {
-              certain: true,
-              error: (result as { value: { state: number } }).value.state
-                .toString(36)
-                .toUpperCase()
-                .padStart(5, '0'),
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: (result as { value: { state: number } }).value.state
+                  .toString(36)
+                  .toUpperCase()
+                  .padStart(5, '0'),
+              }),
             }
-          : ['Unknown', 'Unimplemented'].includes(kind)
+          : kind === 'Unknown'
             ? unknown
-            : result
+            : kind === 'Unimplemented'
+              ? { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
+              : result
     }
     const storedArray = (cell: unknown) =>
       runtimeChecks.makeArrayValue({
@@ -250,16 +260,22 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     )
     const failure = { kind: 'Error', value: { state: parseInt('22003', 36) } }
     expect(Object.values(stored(failure, failure, rendered))).toEqual(
-      Array(5).fill({ certain: true, error: '22003' }),
+      Array(5).fill({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) }),
     )
-    // Cells whose text no value holds never decide a check that reads them.
+    // Cells whose text no value holds never decide a check that reads them: the evaluator does not
+    // read a payload no column could hold, so such a check is unsupported, not left to the server.
     for (const bad of [
       { kind: 'Xml', value: '\0' },
       { kind: 'Xml', value: '\ud800' },
       { kind: 'XmlRenderedText', value: '\udc00' },
     ]) {
       const results = storedOrRejected(() => storedCells(bad, rendered))
-      if (results) for (const name of names) expect(results[name], name).toEqual(unknown)
+      if (results)
+        for (const name of names)
+          expect(results[name], name).toEqual({
+            ok: false,
+            error: expect.objectContaining({ kind: 'unsupported' }),
+          })
     }
     const cell = { kind: 'Xml', value: raw },
       xs = array(cell),

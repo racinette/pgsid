@@ -11,6 +11,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 const failure = (code: string) => ({ kind: 'Error', value: { state: parseInt(code, 36) } })
 describe('public catalog alias payloads', () => {
   let pg: PGlite, directory: string
@@ -62,7 +63,7 @@ describe('public catalog alias payloads', () => {
     const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     // Each constraint evaluated by the server over the same parameter text.
     const server = async (table: string, row: Record<string, unknown>) => {
       const columns = (
@@ -87,9 +88,12 @@ describe('public catalog alias payloads', () => {
             `SELECT ${definition.replace(/^CHECK /u, '')} AS value FROM (SELECT ${values.join(', ')}) AS input`,
             columns.map(({ name }) => row[name]),
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       return results
@@ -112,11 +116,11 @@ describe('public catalog alias payloads', () => {
           ]),
         )
       const known = {
-        wire: { certain: true, value: true },
-        same: { certain: true, value: true },
-        present: { certain: true, value: true },
-        absent: { certain: true, value: false },
-        minimum: { certain: true, value: true },
+        wire: { ok: true, value: true },
+        same: { ok: true, value: true },
+        present: { ok: true, value: true },
+        absent: { ok: true, value: false },
+        minimum: { ok: true, value: true },
       }
       expect(evaluate('125')).toEqual(known)
       expect(
@@ -126,10 +130,7 @@ describe('public catalog alias payloads', () => {
           expected: Buffer.from('0000007d', 'hex'),
         }),
       ).toEqual(known)
-      expect(evaluate('124').minimum).toEqual({
-        certain: true,
-        value: false,
-      })
+      expect(evaluate('124').minimum).toEqual({ ok: true, value: false })
       for (const value of [0n, 4294967295n]) {
         const bytes = Buffer.alloc(4)
         bytes.writeUInt32BE(Number(value))
@@ -141,13 +142,13 @@ describe('public catalog alias payloads', () => {
             expected: bytes,
           }),
         )
-        expect(evaluate(text, text, bytes).wire).toEqual({
-          certain: true,
-          value: true,
-        })
+        expect(evaluate(text, text, bytes).wire).toEqual({ ok: true, value: true })
       }
       expect(Object.values(evaluate(undefined))).toEqual(
-        Array.from({ length: 5 }, () => ({ certain: false })),
+        Array.from({ length: 5 }, () => ({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })),
       )
       // A name resolves against the database's catalog, but a signature alias rejects a bare name
       // before any lookup.
@@ -161,7 +162,10 @@ describe('public catalog alias payloads', () => {
         )
       else
         expect(Object.values(evaluate('named_object'))).toEqual(
-          Array.from({ length: 5 }, () => ({ certain: false })),
+          Array.from({ length: 5 }, () => ({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })),
         )
       for (const amount of [
         1.25,
@@ -180,11 +184,11 @@ describe('public catalog alias payloads', () => {
           JSON.stringify(amount, (_, v) => String(v)),
         ).toThrow(TypeError)
       expect(evaluate(null)).toEqual({
-        wire: { certain: true, value: null },
-        same: { certain: true, value: null },
-        present: { certain: true, value: false },
-        absent: { certain: true, value: true },
-        minimum: { certain: true, value: null },
+        wire: { ok: true, value: null },
+        same: { ok: true, value: null },
+        present: { ok: true, value: false },
+        absent: { ok: true, value: true },
+        minimum: { ok: true, value: null },
       })
       // A NULL or failed operand handed to the evaluator directly.
       const rows = (amount: unknown) =>

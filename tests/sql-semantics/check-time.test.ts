@@ -428,7 +428,7 @@ describe('time, timetz and interval CHECK values', () => {
       const results = evaluate(wrapped)
       for (const item of results)
         expect(item.result, `${item.constraint}: ${texts.join('/')}`).toEqual({
-          certain: true,
+          ok: true,
           value: result[item.constraint as keyof typeof result],
         })
       cases.push({
@@ -441,9 +441,8 @@ describe('time, timetz and interval CHECK values', () => {
         results,
       })
     }
-    expect(evaluate({}).every((item: GoCheckCase['results'][number]) => !item.result.certain)).toBe(
-      true,
-    )
+    for (const item of evaluate({}) as GoCheckCase['results'])
+      expect(item.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     const midnight = { microseconds: 0 }
     const zonedMidnight = { microseconds: 0, offsetSeconds: 0 }
     const zeroSpan = { months: 0, days: 0, microseconds: 0n }
@@ -452,7 +451,7 @@ describe('time, timetz and interval CHECK values', () => {
       evaluate({ local_time: midnight, zoned_time: zonedMidnight, span: zeroSpan }).find(
         (item: GoCheckCase['results'][number]) => item.constraint === 'local_equal',
       ).result,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     for (const invalid of [
       '24:00',
       0n,
@@ -493,7 +492,7 @@ describe('time, timetz and interval CHECK values', () => {
         zoned_time: zonedMidnight,
         span: zeroSpan,
       }),
-    ).toMatchObject({ certain: true, error: '22008' })
+    ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22008' }) })
     for (const offsetSeconds of [57600, -57600])
       expect(
         localEqual({
@@ -501,7 +500,7 @@ describe('time, timetz and interval CHECK values', () => {
           zoned_time: { microseconds: 0, offsetSeconds },
           span: zeroSpan,
         }),
-      ).toMatchObject({ certain: true, error: '22009' })
+      ).toMatchObject({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) })
     for (const [text, code] of [
       ['24:00:00.000001', '22008'],
       ['00:00:00+16', '22009'],

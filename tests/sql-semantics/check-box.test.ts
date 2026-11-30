@@ -21,6 +21,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { boxInputForms, deferredBoxPlatformForms } from './check-box-input-forms.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -521,7 +522,7 @@ describe('portable boxes', () => {
       '4008000000000000401000000000000000000000000000000000000000000000',
       'hex',
     )
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (
       edge: unknown,
       reference: unknown = value,
@@ -533,10 +534,10 @@ describe('portable boxes', () => {
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const knownResults = {
-      wire: { certain: true, value: true },
-      same: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
+      wire: { ok: true, value: true },
+      same: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
     }
     expect(evaluate(value)).toEqual(knownResults)
     // The server orders a box's corners on input, so a public box names either corner first.
@@ -548,13 +549,13 @@ describe('portable boxes', () => {
     ] as const) {
       const stored = (await pg.query<{ wire: Uint8Array }>('SELECT box_send($1::box) wire', [text]))
         .rows[0]!.wire
-      expect(evaluate(edge, edge, Buffer.from(stored))['wire']).toEqual({
-        certain: true,
-        value: true,
-      })
+      expect(evaluate(edge, edge, Buffer.from(stored))['wire']).toEqual({ ok: true, value: true })
     }
     expect(Object.values(evaluate(undefined))).toEqual(
-      Array.from({ length: 4 }, () => ({ certain: false })),
+      Array.from({ length: 4 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     const payload = {
       highX: 0x4008000000000000n,
@@ -580,10 +581,10 @@ describe('portable boxes', () => {
     ])
       expect(() => evaluate(edge)).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
     })
     // States no public value expresses go to the evaluator entries directly: a value whose wire
     // bits are unknown keeps every result but the wire comparison, an unknown or failed operand

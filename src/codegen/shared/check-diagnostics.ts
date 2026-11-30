@@ -422,8 +422,20 @@ export function checkUnknownMessage(
   if (expression.kind === 'uncertain')
     return 'This CHECK expression is not supported by the local evaluator.'
   if (reason) return `Local evaluation is incomplete: ${reason}`
-  let message =
-    'A required input is unavailable, or its value or an evaluated expression is not supported.'
+  const hints = checkDatabaseHints(expression, context)
+  return (
+    'A required input is unavailable, or its value or an evaluated expression is not supported.' +
+    (hints ? ' ' + hints : '')
+  )
+}
+
+// What a CHECK's expression reaches that the server's catalog, session or settings may decide and
+// the project does not declare, as sentences; empty where it reaches none of them.
+export function checkDatabaseHints(
+  expression: EvalBoolExpression,
+  context: CheckExecutionContext = {},
+): string {
+  let message = ''
   if (containsSignature(expression, catalogMetadata))
     message +=
       ' Metadata name rendering can require the deployment catalog and search path; captured type and collation facts do not supply deployment names.'
@@ -522,10 +534,12 @@ export function checkUnknownMessage(
   if (context.mathLibrary !== 'musl' && needsNumericLibrary(expression))
     message +=
       ' A numeric logarithm or power whose precision estimate falls on a rounding boundary, and a text search rank normalised by document length, also require sql.codegen.checks.mathLibrary: musl.'
-  return context.trigonometry !== 'fdlibm' &&
+  if (
+    context.trigonometry !== 'fdlibm' &&
     context.mathLibrary !== 'musl' &&
     needsTrigonometry(expression)
-    ? message +
-        ' Circle-to-polygon coordinate generation and float8 trigonometry also require sql.codegen.checks.trigonometry: fdlibm.'
-    : message
+  )
+    message +=
+      ' Circle-to-polygon coordinate generation and float8 trigonometry also require sql.codegen.checks.trigonometry: fdlibm.'
+  return message.trim()
 }

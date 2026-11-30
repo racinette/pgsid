@@ -21,6 +21,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { entryResult } from '../support/check-server-results.js'
 
 const run = promisify(execFile)
 const forms: Record<string, string> = {
@@ -249,13 +250,7 @@ it('admits projected dates through generated public row adapters and checked rec
         results = []
       for (const [constraint, sql] of Object.entries(forms)) {
         const outcome = await observe(pg, sql, value, wire)
-        const result =
-          outcome.kind === 'Error'
-            ? {
-                certain: true as const,
-                error: outcome.value.state.toString(36).toUpperCase().padStart(5, '0'),
-              }
-            : { certain: true as const, value: outcome.kind === 'True' }
+        const result = entryResult(outcome)
         results.push({ constraint, result, outcome })
       }
       // The projected date as a public value: ISO text with astronomical years, read from
@@ -288,7 +283,11 @@ it('admits projected dates through generated public row adapters and checked rec
         expect(
           actual.find((k: { constraint: string }) => k.constraint === r.constraint)!.result,
           `${zone} ${r.constraint}`,
-        ).toEqual(input === undefined ? r.result : { certain: true, error: input })
+        ).toEqual(
+          input === undefined
+            ? r.result
+            : { ok: false, error: expect.objectContaining({ kind: 'sql', code: input }) },
+        )
       const stored = internal('public.storage_date_values', {
         d: days === null ? runtime.dateNull() : runtime.makeStoredDateValue(days),
         expected: wire === null ? runtime.textNull() : runtime.makeTextValue(wire),

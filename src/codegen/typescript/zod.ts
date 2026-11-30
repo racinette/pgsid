@@ -24,20 +24,21 @@ const helpers = `function pgsidAccepts(encode: () => unknown): boolean {
     throw error
   }
 }
-function pgsidDomain(evaluate: (row: never) => readonly { result: { certain: boolean; value?: boolean | null; error?: string } }[], value: unknown): boolean {
+function pgsidDomain(evaluate: (row: never) => readonly { result: PgsidCheckResult }[], value: unknown): boolean {
   try {
-    return evaluate({ value } as never).every(({ result }) => !(result.certain && ('error' in result || result.value === false)))
+    return evaluate({ value } as never).every(({ result }) => (result.ok ? result.value !== false : result.error.kind !== 'sql'))
   } catch (error) {
     if (error instanceof TypeError) return false
     throw error
   }
 }
-function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => readonly { constraint: string; message?: string; result: { certain: boolean; value?: boolean | null; error?: string } }[]): S {
+type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
+function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => readonly { constraint: string; result: PgsidCheckResult }[]): S {
   return schema.superRefine((row, context) => {
     for (const check of evaluate(row as never)) {
-      if ('error' in check.result && check.result.error)
-        context.addIssue({ code: 'custom', message: check.message ?? 'SQL evaluation failed', params: { code: check.result.error, constraint: check.constraint } })
-      else if (check.result.certain && check.result.value === false)
+      if (!check.result.ok && check.result.error.kind === 'sql')
+        context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
+      else if (check.result.ok && check.result.value === false)
         context.addIssue({ code: 'custom', message: 'new row violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint } })
     }
   })
@@ -390,10 +391,13 @@ export function renderTypescriptZodSchemas(input: {
   ]
   const runtime = parsedHelpers().filter(
     (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      ((statement.name?.text === 'pgsidAccepts' && custom) ||
-        (statement.name?.text === 'pgsidDomain' && domainEvaluators.size > 0) ||
-        (statement.name?.text === 'pgsidChecked' && evaluators.length > 0)),
+      (ts.isTypeAliasDeclaration(statement) &&
+        statement.name.text === 'PgsidCheckResult' &&
+        (domainEvaluators.size > 0 || evaluators.length > 0)) ||
+      (ts.isFunctionDeclaration(statement) &&
+        ((statement.name?.text === 'pgsidAccepts' && custom) ||
+          (statement.name?.text === 'pgsidDomain' && domainEvaluators.size > 0) ||
+          (statement.name?.text === 'pgsidChecked' && evaluators.length > 0))),
   )
   return printFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
 }

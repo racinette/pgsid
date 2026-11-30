@@ -242,20 +242,23 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
   it('takes only public values in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
-    expect(result({ body: 'a b c' }, 'few_lexemes')).toEqual({ certain: true, value: false })
-    expect(result({ doc: support.json({ a: 1 }) }, 'has_a')).toEqual({ certain: true, value: true })
-    expect(result({ doc: support.json(null) }, 'has_a')).toEqual({ certain: true, value: false })
-    expect(result({ doc: null }, 'has_a')).toEqual({ certain: true, value: null })
+    expect(result({ body: 'a b c' }, 'few_lexemes')).toEqual({ ok: true, value: false })
+    expect(result({ doc: support.json({ a: 1 }) }, 'has_a')).toEqual({ ok: true, value: true })
+    expect(result({ doc: support.json(null) }, 'has_a')).toEqual({ ok: true, value: false })
+    expect(result({ doc: null }, 'has_a')).toEqual({ ok: true, value: null })
     expect(result({ spaced: support.json([1, 2, 3]) }, 'short_spaced')).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(result({ spaced: support.jsonText('[ 1, 2, 3 ]') }, 'short_spaced')).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
-    expect(result({ flag: '\\141' }, 'not_a')).toEqual({ certain: true, value: false })
-    expect(result({}, 'few_lexemes')).toMatchObject({ certain: false })
+    expect(result({ flag: '\\141' }, 'not_a')).toEqual({ ok: true, value: false })
+    expect(result({}, 'few_lexemes')).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     for (const [row, constraint] of [
       [{ body: { kind: 'Value', value: { lexemes: [], nativeBytes: 0 } } }, 'few_lexemes'],
       [{ body: { kind: 'Unknown' } }, 'few_lexemes'],

@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { type CheckResult, resultValue } from '../support/check-server-results.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -84,7 +85,9 @@ it('preserves exact int8 values through table and domain validators', async () =
       'int8-production',
     )
     for (const name of Object.keys(definitions)) {
-      expect(typescript.checks).toMatch(new RegExp(`"${name}", \\(\\) => checkRustOutcome`))
+      expect(typescript.checks).toMatch(
+        new RegExp(`"${name}", row, \\[[^\\]]*\\], \\(\\) => _checkRust\\.`),
+      )
       expect(go.checks).toMatch(
         new RegExp(
           `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
@@ -118,14 +121,11 @@ it('preserves exact int8 values through table and domain validators', async () =
     for (const [index, row] of rows.entries()) {
       const result = generated.evaluatePublicInt8ChecksChecks(row) as {
         constraint: string
-        result: { certain: boolean; value?: boolean | null }
+        result: CheckResult
       }[]
       expect(
         Object.fromEntries(
-          result.map(({ constraint, result }) => [
-            constraint,
-            result.certain ? result.value : undefined,
-          ]),
+          result.map(({ constraint, result }) => [constraint, resultValue(result)]),
         ),
       ).toEqual(expected[index])
       const domainResult = generated.evaluatePublicPositiveBigintDomainChecks(
@@ -134,7 +134,9 @@ it('preserves exact int8 values through table and domain validators', async () =
       const value =
         row.amount === undefined ? undefined : row.amount === null ? null : row.amount > 0n
       expect(domainResult[0].result).toEqual(
-        value === undefined ? { certain: false } : { certain: true, value },
+        value === undefined
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+          : { ok: true, value: value },
       )
     }
     // int8 values are bigints, as queries send them: neither their decimal text nor a
@@ -175,14 +177,20 @@ it('preserves exact int8 values through table and domain validators', async () =
     // A bigint outside int8 is sent as is, and int8 input rejects it with 22003.
     for (const value of [9223372036854775808n, -9223372036854775809n]) {
       for (const check of generated.evaluatePublicInt8ChecksChecks({ amount: value }))
-        expect(check.result).toMatchObject({ certain: true, error: '22003' })
+        expect(check.result).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+        })
       for (const check of generated.evaluatePublicPositiveBigintDomainChecks({ value }))
-        expect(check.result).toMatchObject({ certain: true, error: '22003' })
+        expect(check.result).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+        })
     }
     const positive = generated
       .evaluatePublicInt8ChecksChecks({ amount: 42n })
       .find((check: { constraint: string }) => check.constraint === 'positive')
-    expect(positive.result).toEqual({ certain: true, value: true })
+    expect(positive.result).toEqual({ ok: true, value: true })
 
     await writeFile(join(directory, 'go.mod'), 'module int8-production\n\ngo 1.25\n')
     await writeFile(join(directory, 'checks.go'), go.checks)

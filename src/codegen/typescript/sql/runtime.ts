@@ -1,28 +1,12 @@
 import ts from 'typescript'
 
-// The result types generated CHECK adapters share, each with what it names.
+// The value type generated CHECK input readers share, with what it names.
 const helpers: Record<string, { dependencies: readonly string[]; source: string }> = {
   EvalValue: {
     dependencies: [],
     source: `type EvalValue<T> =
-  | { readonly certain: false; readonly unimplemented?: true }
+  | { readonly certain: false }
   | { readonly certain: true; readonly value: T | null }`,
-  },
-  EvalBool: {
-    dependencies: ['EvalValue'],
-    source: `type EvalBool = EvalValue<boolean>`,
-  },
-  evalBoolCertain: {
-    dependencies: ['EvalBool'],
-    source: `function evalBoolCertain(value: boolean | null): EvalBool { return { certain: true, value } }`,
-  },
-  evalBoolUncertain: {
-    dependencies: ['EvalBool'],
-    source: `function evalBoolUncertain(): EvalBool { return { certain: false } }`,
-  },
-  evalBoolUnimplemented: {
-    dependencies: ['EvalBool'],
-    source: `function evalBoolUnimplemented(): EvalBool { return { certain: false, unimplemented: true } }`,
   },
 }
 

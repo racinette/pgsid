@@ -20,6 +20,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -289,7 +290,7 @@ describe('portable line value foundation', () => {
     const internal = internalCheckRows(bundle.checks, runtime)
     const value = { a: 1, b: -1, c: 0 }
     const wire = Buffer.from('3ff0000000000000bff00000000000000000000000000000', 'hex')
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (
       axis: unknown,
       reference: unknown = value,
@@ -301,14 +302,17 @@ describe('portable line value foundation', () => {
           .map((check: { constraint: string; result: Result }) => [check.constraint, check.result]),
       )
     const knownResults = {
-      payload_wire: { certain: true, value: true },
-      payload_equal: { certain: true, value: true },
-      payload_present: { certain: true, value: true },
-      payload_null: { certain: true, value: false },
+      payload_wire: { ok: true, value: true },
+      payload_equal: { ok: true, value: true },
+      payload_present: { ok: true, value: true },
+      payload_null: { ok: true, value: false },
     }
     expect(evaluate(value)).toEqual(knownResults)
     expect(Object.values(evaluate(undefined))).toEqual(
-      Array.from({ length: 4 }, () => ({ certain: false })),
+      Array.from({ length: 4 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     // line_in rejects A and B that are both within 1e-6 of zero, not only exact zeros.
     for (const [text, axis] of [
@@ -316,7 +320,10 @@ describe('portable line value foundation', () => {
       ['{-0.000001,0.000001,1}', { a: -0.000001, b: 0.000001, c: 1 }],
     ] as const) {
       await expect(pg.query('SELECT $1::line', [text])).rejects.toMatchObject({ code: '22P02' })
-      expect(evaluate(axis)['payload_present']).toMatchObject({ certain: true, error: '22P02' })
+      expect(evaluate(axis)['payload_present']).toMatchObject({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+      })
     }
     const payload = { a: 0x3ff0000000000000n, b: -4616189618054758400n, c: 0n, wireKnown: true }
     for (const axis of [
@@ -353,15 +360,21 @@ describe('portable line value foundation', () => {
       expect(checks).toHaveLength(4)
       for (const check of checks)
         expect(check).toMatchObject({
-          result: { certain: true, error: '22P02' },
-          message: 'invalid line specification: A and B cannot both be zero',
+          result: {
+            ok: false,
+            error: expect.objectContaining({
+              kind: 'sql',
+              code: '22P02',
+              message: 'invalid line specification: A and B cannot both be zero',
+            }),
+          },
         })
     }
     expect(evaluate(null)).toEqual({
-      payload_wire: { certain: true, value: null },
-      payload_equal: { certain: true, value: null },
-      payload_present: { certain: true, value: false },
-      payload_null: { certain: true, value: true },
+      payload_wire: { ok: true, value: null },
+      payload_equal: { ok: true, value: null },
+      payload_present: { ok: true, value: false },
+      payload_null: { ok: true, value: true },
     })
     // A public NaN coefficient and a negative zero keep their meaning and their wire bits.
     const negativeZero = Buffer.from('7ff80000000000003ff00000000000008000000000000000', 'hex')

@@ -37,7 +37,7 @@ import {
   compositeTypescriptInput,
   type CompositeInputPayload,
 } from '../../tools/check-rust/composite-input.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import { differingChecks, serverCheckResults, decided } from '../support/check-server-results.js'
 import {
   runCheckParity,
   type Input,
@@ -469,8 +469,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
         // Sending an array or record writes its element types' catalog OIDs.
         if (deploymentIds && !bypass)
           for (const name of ['wire', 'multi_wire']) {
-            if ((local[name] as { certain: boolean }).certain)
-              expect(local[name], `${p.name} ${name}`).toEqual(server[name])
+            if (decided(local[name])) expect(local[name], `${p.name} ${name}`).toEqual(server[name])
             delete local[name]
             delete server[name]
           }

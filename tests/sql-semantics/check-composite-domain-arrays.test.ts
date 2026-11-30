@@ -18,7 +18,11 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 
 const input = (value: string | number | boolean | null) =>
@@ -254,7 +258,7 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
           (
             generated.evaluatePublicBundlesChecks(row) as {
               constraint: string
-              result: { certain: boolean; value?: boolean | null }
+              result: CheckResult
             }[]
           ).map((c) => [c.constraint, c.result]),
         )
@@ -262,10 +266,10 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
     // element domain, its NOT NULL and CHECK, and the field's typmod.
     const publicGood = [{ n: 2, phase: 'z', label: 'hi' }],
       expected = {
-        first_score: { certain: true, value: true },
-        equal: { certain: true, value: true },
-        count: { certain: true, value: true },
-        output: { certain: true, value: true },
+        first_score: { ok: true, value: true },
+        equal: { ok: true, value: true },
+        count: { ok: true, value: true },
+        output: { ok: true, value: true },
       },
       before = structuredClone(publicGood)
     expect(evaluate({ a: publicGood, bypass: false })).toEqual(expected)
@@ -338,13 +342,19 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
       for (const [name, result] of Object.entries(
         evaluate({ a: [{ n: 40000, phase: 'z', label: 'hi' }], bypass }),
       ))
-        expect(result, name).toMatchObject({ certain: true, error: '22003' })
+        expect(result, name).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+        })
     // A label outside the captured ones may have been added since, or the server may reject it
     // before any check runs, so no check reading the array decides, a bypassed one included.
     const added = [{ n: 2, phase: 'added', label: 'hi' }]
     for (const bypass of [false, true])
       for (const [name, result] of Object.entries(evaluate({ a: added, bypass })))
-        expect(result, name).toEqual({ certain: false })
+        expect(result, name).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })
     // Stored arrays of the domain hold elements already coerced to it, so the entries take them
     // without replaying the domain: a NULL element and a record of NULL fields included.
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)

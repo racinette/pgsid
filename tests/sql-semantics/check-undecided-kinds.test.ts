@@ -12,6 +12,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { renderTypescriptQueryHelpers } from '../../src/codegen/typescript/query.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -41,9 +42,18 @@ CREATE TABLE thirds (
 );
 `
 
-const unsupported = { certain: false, unimplemented: true }
-const database = { certain: false }
-const passed = { certain: true, value: true }
+const unsupported = { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
+const database = { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+const passed = { ok: true, value: true }
+// The reasons and waits each target gives for the same causes: an omitted input, and a number's
+// XPath text, which follows the session's extra_float_digits the project does not declare.
+const omitted = { kind: 'database', waits: [], message: 'The check reads the omitted input n.' }
+const thirdDigits = {
+  kind: 'database',
+  waits: ['sql.codegen.checks.extraFloatDigits'],
+  message:
+    'XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
+}
 
 let pg: PGlite
 let catalog: CatalogSnapshot
@@ -67,7 +77,7 @@ const temporary = async (prefix: string): Promise<string> => {
 }
 
 // The generated TypeScript checks, compiled and loaded, under the session settings given.
-const typescriptChecks = async (context: CheckExecutionContext = {}) => {
+const typescriptChecks = async (context: CheckExecutionContext = {}, usage?: string) => {
   const root = await temporary('pgsid-undecided-kinds-ts-')
   const typescript = renderTypescriptSchemaCheckArtifacts(catalog.tables, catalog.domains, [], {
     enums: catalog.enums,
@@ -76,6 +86,8 @@ const typescriptChecks = async (context: CheckExecutionContext = {}) => {
   await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
   await writeFile(join(root, 'checks.ts'), typescript.checks)
+  await writeFile(join(root, 'queryable.ts'), renderTypescriptQueryHelpers())
+  if (usage) await writeFile(join(root, 'usage.ts'), usage)
   for (const artifact of checkTypescriptArtifacts(typescript.rustFiles!)) {
     const target = join(root, 'checks-rust', artifact.path)
     await mkdir(dirname(target), { recursive: true })
@@ -93,6 +105,7 @@ const typescriptChecks = async (context: CheckExecutionContext = {}) => {
     '--outDir',
     join(root, 'js'),
     join(root, 'checks.ts'),
+    ...(usage ? [join(root, 'usage.ts')] : []),
   ]).catch((error: { stdout?: string; stderr?: string }) => {
     throw new Error(`${error.stdout}${error.stderr}`)
   })
@@ -113,9 +126,41 @@ it('tells an unsupported read from one the database decides in TypeScript', asyn
     n_positive: passed,
   })
   expect(evaluate({ codes: null, moods: ['calm', 'sad'] })).toEqual({
-    codes_present: { certain: true, value: null },
+    codes_present: { ok: true, value: null },
     moods_present: database,
     n_positive: database,
+  })
+}, 240_000)
+
+// The TypeScript reasons and waits are Rust's for the same causes, and the runtime's error classes
+// are failures a check can report.
+it('says why a check is undecided and what it waits on as Rust does, in TypeScript', async () => {
+  const generated = await typescriptChecks(
+    { serverEncoding: 'UTF8' },
+    `import type { CheckFailure } from './checks.js'
+import { SqlError, UndecidedDatabaseError, UnsupportedError } from './queryable.js'
+const failures: CheckFailure[] = [
+  new SqlError('22012', 'division by zero'),
+  new UndecidedDatabaseError('The value depends on the database or the session.', ['sql.codegen.checks.extraFloatDigits']),
+  new UnsupportedError('The evaluator does not implement the behaviour the value needs.'),
+]
+void failures
+`,
+  )
+  const results = (name: string, row: object) =>
+    Object.fromEntries(
+      (generated[name](row) as { constraint: string; result: unknown }[]).map((item) => [
+        item.constraint,
+        item.result,
+      ]),
+    )
+  expect(results('evaluatePublicKindsChecks', { moods: ['calm'] }).n_positive).toEqual({
+    ok: false,
+    error: omitted,
+  })
+  expect(results('evaluatePublicThirdsChecks', { n: 3 })).toEqual({
+    planned_third: { ok: false, error: thirdDigits },
+    row_third: { ok: false, error: thirdDigits },
   })
 }, 240_000)
 
@@ -129,7 +174,7 @@ it('refuses a NUL in text another type reads as the server does in TypeScript', 
   const declared = await typescriptChecks({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' })
   expect(
     (declared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
-  ).toEqual([{ certain: true, error: '22021' }])
+  ).toEqual([{ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) }])
   const undeclared = await typescriptChecks()
   expect(
     (undeclared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
@@ -267,9 +312,9 @@ it.skipIf(!cargoAvailable)(
     expect(result.stdout.trim().split('\n')).toEqual([
       'codes_present unsupported Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
       'moods_present Some(true)',
-      'n_positive database [] The check reads the omitted input n.',
-      'planned_third database ["sql.codegen.checks.extraFloatDigits"] XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
-      'row_third database ["sql.codegen.checks.extraFloatDigits"] XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
+      `n_positive database [] ${omitted.message}`,
+      `planned_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
+      `row_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
     ])
   },
   1_000_000,

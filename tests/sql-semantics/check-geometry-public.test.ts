@@ -140,14 +140,17 @@ describe('geometric CHECKs on public TypeScript values', () => {
           .map(({ constraint, result }) => [constraint, result]),
       )
     expect(results({ frame: { high: point(11, 10), low: point(0, 0) } })['small_frame']).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     expect(results({ frame: { high: point(0, 0), low: point(5, 5) } })['small_frame']).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
-    expect(results({})['small_frame']).toMatchObject({ certain: false })
+    expect(results({})['small_frame']).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     expect(() => results({ frame: '(1,2),(0,0)' })).toThrow(TypeError)
     expect(() => results({ ring: { center: point(0, 0), radius: 1n } })).toThrow(TypeError)
   })

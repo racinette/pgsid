@@ -26,10 +26,10 @@ type EvaluationCall = {
   args: string[]
 }
 
-// Each constraint evaluation in the generated checks, in either form: a plain check,
-// checkEvaluation(owner, constraint, () => checkRustOutcome(_checkRust.<entry>(...)), message),
-// or a diagnostic one, checkRustEvaluation(owner, constraint, () => _checkRust.<entry>(...),
-// message).
+// Each constraint evaluation in the generated checks: a plain or a diagnostic one,
+// checkRustEvaluate(owner, constraint, row, inputs, () => _checkRust.<entry>(...)) or
+// checkRustEvaluation with the same arguments, or one the evaluator does not support,
+// checkUnsupported(owner, constraint, reason), which calls no entry.
 function evaluationCalls(source: string): { calls: EvaluationCall[]; count: number } {
   const file = ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
   const calls: EvaluationCall[] = []
@@ -38,21 +38,16 @@ function evaluationCalls(source: string): { calls: EvaluationCall[]; count: numb
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      ['checkEvaluation', 'checkRustEvaluation'].includes(node.expression.text) &&
+      ['checkRustEvaluate', 'checkRustEvaluation', 'checkUnsupported'].includes(
+        node.expression.text,
+      ) &&
       // The helpers' own calls pass names through; a constraint's evaluation names its owner.
       node.arguments[0] &&
       ts.isStringLiteral(node.arguments[0])
     ) {
       count++
-      const [owner, constraint, run] = node.arguments
-      let body = run && ts.isArrowFunction(run) ? run.body : undefined
-      if (
-        body &&
-        ts.isCallExpression(body) &&
-        ts.isIdentifier(body.expression) &&
-        body.expression.text === 'checkRustOutcome'
-      )
-        body = body.arguments[0]
+      const [owner, constraint, , , run] = node.arguments
+      const body = run && ts.isArrowFunction(run) ? run.body : undefined
       if (
         owner &&
         constraint &&

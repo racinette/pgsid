@@ -15,7 +15,11 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
@@ -321,7 +325,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
       evaluate = (a: unknown, bypass = false) =>
         generated.evaluatePublicBundlesChecks({ a, bypass }) as {
           constraint: string
-          result: { certain: boolean; value?: boolean | null }
+          result: CheckResult
         }[]
     const good = {
       kind: 'Value',

@@ -40,10 +40,17 @@ const portableItems = (value: unknown) =>
 const publicResult = (outcome: unknown) => {
   const { kind, value } = outcome as { kind: string; value?: { state: number } }
   if (kind === 'True' || kind === 'False' || kind === 'Null')
-    return { certain: true, value: kind === 'Null' ? null : kind === 'True' }
-  if (kind === 'Unknown') return { certain: false }
-  if (kind === 'Unimplemented') return { certain: false, unimplemented: true }
-  return { certain: true, error: value!.state.toString(36).toUpperCase().padStart(5, '0') }
+    return { ok: true, value: kind === 'Null' ? null : kind === 'True' }
+  if (kind === 'Unknown') return { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+  if (kind === 'Unimplemented')
+    return { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
+  return {
+    ok: false,
+    error: expect.objectContaining({
+      kind: 'sql',
+      code: value!.state.toString(36).toUpperCase().padStart(5, '0'),
+    }),
+  }
 }
 const fields = [
   { name: 'amount', type: 'numeric', literal: '12.50' },
@@ -160,12 +167,15 @@ describe('CHECK input nullness', () => {
         if (unsupported) {
           results.push({
             constraint: constraint.name,
-            result: { certain: false, unimplemented: true },
+            result: { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) },
           })
           continue
         }
         if (missing && !shortCircuit) {
-          results.push({ constraint: constraint.name, result: { certain: false } })
+          results.push({
+            constraint: constraint.name,
+            result: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+          })
           continue
         }
         const projection = table.columns.map((column) => {
@@ -181,7 +191,7 @@ describe('CHECK input nullness', () => {
         ).rows[0]!
         results.push({
           constraint: constraint.name,
-          result: { certain: true, value: oracle.result },
+          result: { ok: true, value: oracle.result },
         })
       }
       cases.push({ name, table, row, nullViaValue, results })
@@ -467,11 +477,14 @@ fn nullness() {
         return [outcomes[name + '_null'], outcomes[name + '_present']]
       }
       expect(pair(null), name).toEqual([
-        { certain: true, value: true },
-        { certain: true, value: false },
+        { ok: true, value: true },
+        { ok: true, value: false },
       ])
       expect(entries({ kind: 'Null' }), name).toEqual([{ kind: 'True' }, { kind: 'False' }])
-      expect(pair(undefined), name).toEqual([{ certain: false }, { certain: false }])
+      expect(pair(undefined), name).toEqual([
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      ])
       expect(entries({ kind: 'Unknown' }), name).toEqual([{ kind: 'Unknown' }, { kind: 'Unknown' }])
       for (const input of invalid)
         expectUndecidedOrRejected(() => evaluate({ [name]: input }), name, [
@@ -491,8 +504,8 @@ fn nullness() {
           .map((item) => item.result),
         name,
       ).toEqual([
-        { certain: true, error: '22009' },
-        { certain: true, error: '22009' },
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
+        { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
       ])
   })
 

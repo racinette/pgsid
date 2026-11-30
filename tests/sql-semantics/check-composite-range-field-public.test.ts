@@ -15,7 +15,12 @@ import { rangeTypescriptInput, type RangeInputPayload } from '../../tools/check-
 import { multirangeTypescriptInput } from '../../tools/check-rust/multirange-input.js'
 import { arrayTypescriptInput } from '../../tools/check-rust/array-input.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+  decided,
+} from '../support/check-server-results.js'
 import { expectUndecidedOrRejected } from './check-public-inputs.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
@@ -88,7 +93,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (generated.evaluatePublicGateChecks(row) as { constraint: string; result: Result }[]).map(
@@ -96,7 +101,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
         ),
       )
     const names = ['lower_n', 'equal', 'output', 'multi_output', 'array_output']
-    const expected = Object.fromEntries(names.map((name) => [name, { certain: true, value: true }]))
+    const expected = Object.fromEntries(names.map((name) => [name, { ok: true, value: true }]))
     // Public bounds are records of their fields, so each row decides what PostgreSQL decides.
     type Bound = { value: unknown; inclusive: boolean } | null
     type Period = { empty: boolean; lower?: Bound; upper?: Bound }
@@ -207,16 +212,19 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
     const outcome = (result: unknown): Result => {
       const kind = (result as { kind: string }).kind
       return kind === 'True' || kind === 'False' || kind === 'Null'
-        ? { certain: true, value: kind === 'Null' ? null : kind === 'True' }
+        ? { ok: true, value: kind === 'Null' ? null : kind === 'True' }
         : kind === 'Error'
           ? {
-              certain: true,
-              error: (result as { value: { state: number } }).value.state
-                .toString(36)
-                .toUpperCase()
-                .padStart(5, '0'),
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: (result as { value: { state: number } }).value.state
+                  .toString(36)
+                  .toUpperCase()
+                  .padStart(5, '0'),
+              }),
             }
-          : { certain: false }
+          : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
     }
     // The multirange and array hold the same range, as the row read from the table does.
     const stored = (value: RangeInputPayload, bypass = false) =>
@@ -281,7 +289,7 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
       })
     }
     for (const [name, result] of Object.entries(stored(forged)))
-      if (result.certain) expect(result, name).toEqual(expected[name])
+      if (decided(result)) expect(result, name).toEqual(expected[name])
     const mutations: ((v: RangeInputPayload) => void)[] = [
       (v) => {
         v.elementType = 'public.other'
@@ -319,17 +327,23 @@ INSERT INTO gate SELECT a,span_multirange(a),ARRAY[a],false FROM(SELECT span(ROW
       const results = storedOrRejected(() => stored(invalid))
       if (results)
         for (const [name, result] of Object.entries(results))
-          expect(result, `${index} ${name}`).toEqual({ certain: false })
+          expect(result, `${index} ${name}`).toEqual({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })
       const skipped = storedOrRejected(() => stored(invalid, true))
       if (skipped) expect(skipped, String(index)).toEqual(expected)
     }
     const partial = structuredClone(fixture)
     Object.assign(field(partial, 0, 0), { kind: 'Unknown' })
-    expect(stored(partial).lower_n).toEqual({ certain: false })
+    expect(stored(partial).lower_n).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     const nullBound = structuredClone(fixture)
     Object.assign(nullBound.bounds[0]!, { kind: 'Null' })
     nullBound.lowerInclusive = false
-    expect(stored(nullBound).lower_n).toEqual({ certain: true, value: null })
+    expect(stored(nullBound).lower_n).toEqual({ ok: true, value: null })
     // The former payloads are not public values. A range of records is left undecided whole, so
     // its shape is not checked yet; a malformed one there is at least never decided.
     const payload = { kind: 'Value', value: fixture }

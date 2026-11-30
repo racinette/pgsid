@@ -1,7 +1,13 @@
 import { expect, it } from 'vitest'
 import { expectUndecidedOrRejected } from './check-public-inputs.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+  entryResult,
+  decided,
+} from '../support/check-server-results.js'
 import { PGlite } from '@electric-sql/pglite'
 import { execFile } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
@@ -127,7 +133,7 @@ it('validates nested domain array identities and owned payloads in public Go and
       expected_first: 10,
       bypass: false,
     }
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (groups: unknown, extra: Record<string, unknown> = {}) =>
       generated.evaluatePublicNestedPlansChecks({ ...row, groups, ...extra }) as {
         constraint: string
@@ -139,10 +145,11 @@ it('validates nested domain array identities and owned payloads in public Go and
       expected_lower: null,
       expected_first: null,
     }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
-    for (const result of evaluate(undefined)) expect(result.result.certain).toBe(false)
+      expect(result.result).toMatchObject({ ok: true, value: true })
+    for (const result of evaluate(undefined))
+      expect(result.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     for (const result of evaluate(undefined, { bypass: true }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
+      expect(result.result).toMatchObject({ ok: true, value: true })
     // The column declares one dimension, so each element of the outer list is one group, itself a
     // list, and the server reads each as quoted array text with the domain's check applied.
     const mismatches: ReturnType<typeof differingChecks> = []
@@ -216,20 +223,7 @@ it('validates nested domain array identities and owned payloads in public Go and
       expectUndecidedOrRejected(() => evaluate(value), JSON.stringify(value))
     // Inner arrays not starting at 1, unknown or failed cells and stored values of other types go
     // to the evaluator entries directly.
-    const outcome = (result: unknown): Result => {
-      const kind = (result as { kind: string }).kind
-      return kind === 'True' || kind === 'False' || kind === 'Null'
-        ? { certain: true, value: kind === 'Null' ? null : kind === 'True' }
-        : kind === 'Error'
-          ? {
-              certain: true,
-              error: (result as { value: { state: number } }).value.state
-                .toString(36)
-                .toUpperCase()
-                .padStart(5, '0'),
-            }
-          : { certain: false }
-    }
+    const outcome = entryResult
     const stored = (groups: unknown, extra: Record<string, unknown> = {}) => {
       const values: Record<string, unknown> = { ...row, ...extra }
       return Object.entries(
@@ -255,7 +249,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     }
     for (const result of stored(sample()))
       expect(result.result, result.constraint + ': ' + JSON.stringify(result)).toMatchObject({
-        certain: true,
+        ok: true,
         value: true,
       })
     for (const result of stored(runtime.arrayNull(), {
@@ -264,10 +258,11 @@ it('validates nested domain array identities and owned payloads in public Go and
       expected_lower: null,
       expected_first: null,
     }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
-    for (const result of stored(runtime.arrayUnknown())) expect(result.result.certain).toBe(false)
+      expect(result.result).toMatchObject({ ok: true, value: true })
+    for (const result of stored(runtime.arrayUnknown()))
+      expect(result.result).toMatchObject({ ok: false, error: { kind: 'database' } })
     for (const result of stored(runtime.arrayUnknown(), { bypass: true }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
+      expect(result.result).toMatchObject({ ok: true, value: true })
     const withNull = sample()
     withNull.elements[0] = { kind: 'Null' } as unknown as (typeof withNull.elements)[number]
     withNull.nullBitmap.value = true
@@ -276,22 +271,27 @@ it('validates nested domain array identities and owned payloads in public Go and
       expected_lower: null,
       expected_first: null,
     }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
+      expect(result.result).toMatchObject({ ok: true, value: true })
     const partial = sample()
     partial.elements[0]!.value.elements[0] = {
       kind: 'Unknown',
     } as unknown as (typeof partial.elements)[number]['value']['elements'][number]
     for (const result of stored(partial))
-      expect(result.result.certain, result.constraint).toBe(result.constraint !== 'inner_first')
+      if (result.constraint === 'inner_first')
+        expect(result.result).toMatchObject({ ok: false, error: { kind: 'database' } })
+      else expect(decided(result.result as CheckResult), result.constraint).toBe(true)
     const error = sample()
     error.elements[0]!.value.elements[0] = {
       kind: 'Error',
       value: { state: parseInt('22012', 36) },
     } as unknown as (typeof error.elements)[number]['value']['elements'][number]
     for (const result of stored(error))
-      expect(result.result).toMatchObject({ certain: true, error: '22012' })
+      expect(result.result).toMatchObject({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22012' }),
+      })
     for (const result of stored(error, { bypass: true }))
-      expect(result.result).toMatchObject({ certain: true, value: true })
+      expect(result.result).toMatchObject({ ok: true, value: true })
     const wrongIdentity = sample()
     wrongIdentity.elements[0]!.value.elementType = 'pg_catalog.text'
     const wrongFamily = sample()
@@ -300,13 +300,15 @@ it('validates nested domain array identities and owned payloads in public Go and
     wrongShape.elements[0]!.value.dimensions[0]!.length = 3
     const wrongPrimitive = sample()
     wrongPrimitive.elements[0]!.value.elements[0]!.value = 2 ** 40
-    // A stored value no column could hold is rejected as it is built or decides nothing.
+    // A stored value no column could hold is rejected as it is built or decides nothing: the
+    // evaluator does not read it, which no database state would change.
     for (const value of [wrongFamily, wrongShape, wrongPrimitive]) {
       const results = storedOrRejected(() => stored(value))
       if (results)
         for (const result of results)
           expect(result.result, JSON.stringify(value) + ' ' + result.constraint).toEqual({
-            certain: false,
+            ok: false,
+            error: expect.objectContaining({ kind: 'unsupported' }),
           })
     }
     // The stored inner array's type name is not read, so it decides only what the well-formed
@@ -315,7 +317,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     const renamed = storedOrRejected(() => stored(wrongIdentity))
     if (renamed)
       for (const [index, result] of renamed.entries())
-        if (result.result.certain)
+        if (decided(result.result as CheckResult))
           expect(result.result, result.constraint).toEqual(wellFormed[index]!.result)
     // A cyclic payload is no value at all: it never reaches a check.
     const cycle = sample()

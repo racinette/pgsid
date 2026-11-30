@@ -23,6 +23,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { type CheckResult, resultValue } from '../support/check-server-results.js'
 
 it('validates SQL-coerced ACL payloads, domains and partial inputs through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -234,7 +235,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
@@ -271,9 +272,12 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
               return typeof value === 'bigint' ? value.toString() : value
             }),
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       return results
     }
@@ -315,7 +319,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     for (const row of publicRows) {
       const results = evaluate(row)
       expect({ row, results }).toEqual({ row, results: await server(row) })
-      if (Object.values(results).some((r) => r.value === false)) publicRejections++
+      if (Object.values(results).some((r) => resultValue(r) === false)) publicRejections++
     }
     expect(publicRejections).toBe(5)
     const publicBase = publicRows[0]!
@@ -332,10 +336,12 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
       const results = evaluate({ ...publicBase, item: spelled, reference: spelled })
       for (const [name, result] of Object.entries(results))
         expect(result, name).toEqual(
-          name === 'null_literal' ? { certain: true, value: true } : { certain: false },
+          name === 'null_literal'
+            ? { ok: true, value: true }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         )
       expect(await server({ ...publicBase, item: spelled })).toMatchObject({
-        same: { certain: true, error: '42704' },
+        same: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '42704' }) },
       })
     }
     for (const item of [undefined, '=r/postgres', '=r/nosuch', 'nosuch=r', 'public=r'])
@@ -347,7 +353,9 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
       Object.fromEntries(
         Object.keys(definitions).map((name) => [
           name,
-          name === 'null_literal' ? { certain: true, value: true } : { certain: false },
+          name === 'null_literal'
+            ? { ok: true, value: true }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         ]),
       ),
     )

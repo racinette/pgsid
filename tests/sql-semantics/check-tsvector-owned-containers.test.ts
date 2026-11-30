@@ -241,12 +241,18 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     )
     const result = (o: Outcome) =>
       o.kind === 'Unknown'
-        ? { certain: false }
+        ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
         : o.kind === 'Unimplemented'
-          ? { certain: false, unimplemented: true }
+          ? { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
           : o.kind === 'Error'
-            ? { certain: true, error: o.value.state.toString(36).toUpperCase().padStart(5, '0') }
-            : { certain: true, value: o.kind === 'Null' ? null : o.kind === 'True' }
+            ? {
+                ok: false,
+                error: expect.objectContaining({
+                  kind: 'sql',
+                  code: o.value.state.toString(36).toUpperCase().padStart(5, '0'),
+                }),
+              }
+            : { ok: true, value: o.kind === 'Null' ? null : o.kind === 'True' }
     const tsBundle = renderTypescriptSchemaCheckArtifacts([table], catalog.domains, [], {
         executionContext: context,
         compositeTypeGraph: catalog.compositeTypeGraph,
@@ -375,8 +381,19 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
             (outcomes[name] as { kind: string }).kind,
           )
     }
-    for (const bad of ['\ud800', 'a\0', 1, a])
+    for (const bad of ['\ud800', 1, a])
       expect(() => evaluate({ ...cases[0]!.public, items: [bad] }), String(bad)).toThrow(TypeError)
+    // The server refuses a parameter whose text has a NUL byte when the client encoding is UTF8,
+    // before any expression reads it, which these checks leave undeclared: every check that reads
+    // the array, its NULL test included, waits on the server.
+    expect(evaluate({ ...cases[0]!.public, items: ['a\0'], bypass: false })).toEqual(
+      Object.fromEntries(
+        Object.keys(evaluate(cases[0]!.public)).map((name) => [
+          name,
+          { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        ]),
+      ),
+    )
     const goRoot = join(root, 'public-go'),
       goBundle = renderGoSchemaCheckArtifacts(
         [table],

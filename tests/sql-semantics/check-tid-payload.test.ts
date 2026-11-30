@@ -10,6 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 // PostgreSQL's own result for each CHECK of a table on one row, the values sent as a query sends
 // them: bytea as bytes, everything else as its text, and null as SQL NULL.
 async function serverResults(
@@ -39,9 +40,12 @@ async function serverResults(
           columns.map(({ name }) => row[name] ?? null),
         )
       ).rows[0]!.result
-      results[name] = { certain: true, value }
+      results[name] = { ok: true, value: value }
     } catch (error) {
-      results[name] = { certain: true, error: (error as { code: string }).code }
+      results[name] = {
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+      }
     }
   return results
 }
@@ -94,11 +98,7 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
     const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
-    type Result = {
-      certain: boolean
-      value?: boolean | null
-      error?: string
-    }
+    type Result = CheckResult
     // Public tid values are the server's text, read through its input function.
     const text = (packed: bigint) => `(${packed / 65536n},${packed % 65536n})`
     const expectedWire = Buffer.from('ffffffffffff', 'hex')
@@ -119,43 +119,43 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
       expected = expectedWire,
     ) => serverResults(pg, 'heap_pointer_payloads', { amount, reference, expected })
     expect(evaluate(text(maximum))).toEqual({
-      wire: { certain: true, value: true },
-      same: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
-      price: { certain: true, value: true },
+      wire: { ok: true, value: true },
+      same: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
+      price: { ok: true, value: true },
     })
     expect(evaluate(text(maximum))).toEqual(await server(text(maximum)))
-    expect(evaluate(text(maximum - 1n)).price).toEqual({
-      certain: true,
-      value: false,
-    })
+    expect(evaluate(text(maximum - 1n)).price).toEqual({ ok: true, value: false })
     expect(evaluate(text(maximum - 1n))).toEqual(await server(text(maximum - 1n)))
     for (const value of [0n, 281474976710655n, 65536n]) {
       const bytes = Buffer.alloc(6)
       bytes.writeUIntBE(Number(value), 0, 6)
-      expect(evaluate(text(value), text(value), bytes).wire).toEqual({
-        certain: true,
-        value: true,
-      })
+      expect(evaluate(text(value), text(value), bytes).wire).toEqual({ ok: true, value: true })
       expect(evaluate(text(value), text(value), bytes)).toEqual(
         await server(text(value), text(value), bytes),
       )
     }
     // The input function ignores what follows the closing parenthesis.
     const trailing = Buffer.from('000000010002', 'hex')
-    expect(evaluate('(1,2)x', '(1,2)', trailing).wire).toEqual({ certain: true, value: true })
+    expect(evaluate('(1,2)x', '(1,2)', trailing).wire).toEqual({ ok: true, value: true })
     expect(evaluate('(1,2)x', '(1,2)', trailing)).toEqual(await server('(1,2)x', '(1,2)', trailing))
     // Malformed text fails each check reading it with the server's own input error.
     for (const amount of ['(1,', '(1,2', '']) {
       expect(Object.values(evaluate(amount))).toEqual(
-        Array.from({ length: 5 }, () => ({ certain: true, error: '22P02' })),
+        Array.from({ length: 5 }, () => ({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+        })),
       )
       expect(evaluate(amount)).toEqual(await server(amount))
     }
     for (const amount of [undefined])
       expect(Object.values(evaluate(amount))).toEqual(
-        Array.from({ length: 5 }, () => ({ certain: false })),
+        Array.from({ length: 5 }, () => ({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })),
       )
     for (const amount of [
       1.25,
@@ -172,11 +172,11 @@ describe.each(['tid'] as const)('public %s payloads', (type) => {
     ])
       expect(() => evaluate(amount), String(amount)).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
-      price: { certain: true, value: null },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
+      price: { ok: true, value: null },
     })
     expect(evaluate(null)).toEqual(await server(null))
     // A NULL or failed operand handed to the evaluator directly: NULL propagates through every

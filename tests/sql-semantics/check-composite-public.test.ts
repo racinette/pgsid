@@ -204,22 +204,25 @@ describe('CHECKs on public TypeScript composites', () => {
         .evaluatePublicNotesChecks(send(row) as object)
         .find((check) => check.constraint === constraint)!.result
     expect(result({ home: { street: 'a', zip: 'x' } }, 'postal_zip')).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     // Type modifiers apply as the server reads the value: a varchar too long fails and a numeric
     // rounds to its scale before the check.
-    expect(result({ code: 'long' }, 'has_code')).toMatchObject({ certain: true, error: '22001' })
-    expect(result({ code: 'ab   ' }, 'has_code')).toEqual({ certain: true, value: true })
+    expect(result({ code: 'long' }, 'has_code')).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22001' }),
+    })
+    expect(result({ code: 'ab   ' }, 'has_code')).toEqual({ ok: true, value: true })
     for (const codes of [['long'], [null, 'long']])
       expect(result({ codes }, 'first_code'), JSON.stringify(codes)).toMatchObject({
-        certain: true,
-        error: '22001',
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '22001' }),
       })
-    expect(result({ amount: n('99.96') }, 'small_amount')).toEqual({ certain: true, value: false })
+    expect(result({ amount: n('99.96') }, 'small_amount')).toEqual({ ok: true, value: false })
     expect(result({ amount: n('12345') }, 'small_amount')).toMatchObject({
-      certain: true,
-      error: '22003',
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22003' }),
     })
     // A value its type modifier rejects is never certainly within a check.
     for (const [row, constraint] of [
@@ -240,7 +243,7 @@ describe('CHECKs on public TypeScript composites', () => {
     // A composite is any object of its fields: unknown keys are ignored and missing fields are
     // NULL, as queries send them, so a stray object is an all-NULL row rather than malformed.
     expect(result({ home: { kind: 'Value', value: {} } }, 'postal_zip')).toEqual({
-      certain: true,
+      ok: true,
       value: null,
     })
   })

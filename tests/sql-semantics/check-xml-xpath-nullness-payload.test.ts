@@ -12,7 +12,11 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 
 it('preserves validated partial XML knowledge through public scalars, arrays and records', async () => {
   const pg = await PGlite.create(),
@@ -80,8 +84,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
     const internal = internalCheckRows(ts.checks, runtime)
     type Result = {
       constraint: string
-      message?: string
-      result: { certain: boolean; value?: boolean | null; error?: string }
+      result: CheckResult
     }
     const evaluate = (input: unknown): Result[] =>
       generated.evaluatePublicXmlNullPayloadsChecks(input)
@@ -104,8 +107,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       })
       expect(results).toHaveLength(10)
       for (const check of results)
-        if (!check.result.certain || 'error' in check.result) expect(check.message).toBeTruthy()
-        else expect(check.message).toBeUndefined()
+        if (!check.result.ok) expect(check.result.error.message).toBeTruthy()
       mismatches.push(
         ...differingChecks(
           JSON.stringify(x),
@@ -126,9 +128,9 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
     const reference: unknown[] = []
     const outcome = (result: { kind: string }) =>
       result.kind === 'True' || result.kind === 'False'
-        ? { certain: true, value: result.kind === 'True' }
+        ? { ok: true, value: result.kind === 'True' }
         : ['Unknown', 'Unimplemented'].includes(result.kind)
-          ? { certain: false }
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
           : result
     const stored = (x: unknown) => {
       const cell = runtime.arrayElementFromXml(x)
@@ -163,8 +165,8 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
           (constraint === 'document' && document.kind === 'Unknown')
         expect(outcome(result as { kind: string }), constraint).toEqual(
           unknown
-            ? { certain: false }
-            : { certain: true, value: constraint === 'document' ? document.value : false },
+            ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+            : { ok: true, value: constraint === 'document' ? document.value : false },
         )
       }
       reference.push({ document, results: Object.fromEntries(results) })
@@ -184,7 +186,10 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
       for (const [constraint, result] of Object.entries(
         stored(runtime.makeXmlKnowledge(document, content)),
       ))
-        expect(outcome(result as { kind: string }), constraint).toEqual({ certain: false })
+        expect(outcome(result as { kind: string }), constraint).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })
     // The former payload shapes are not public values.
     const invalid: unknown[] = [
       {},

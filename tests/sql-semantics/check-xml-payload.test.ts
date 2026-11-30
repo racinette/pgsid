@@ -96,21 +96,18 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       }) as Record<string, unknown>
     const raw = '<?xml version="1.0"?><r/>',
       rendered = '<r/>'
-    expect(evaluate(raw, raw).storage).toEqual({
-      certain: true,
-      value: true,
-    })
-    expect(evaluate(raw, rendered).storage).toEqual({
-      certain: true,
-      value: false,
-    })
+    expect(evaluate(raw, raw).storage).toEqual({ ok: true, value: true })
+    expect(evaluate(raw, rendered).storage).toEqual({ ok: true, value: false })
     for (const expected of [raw, rendered, Buffer.from(raw).toString('hex'), null])
       expect(evaluate(raw, expected)).toEqual(await server(raw, expected))
     expect(stored({ kind: 'Value', value: raw }, raw).storage).toEqual({ kind: 'True' })
     expect(stored({ kind: 'Value', value: raw }, rendered).storage).toEqual({ kind: 'False' })
     expect(stored({ kind: 'Value', value: '\u0001' }, '\u0001').storage).toEqual({ kind: 'True' })
     // The input function rejects a control character the stored value can hold.
-    expect(evaluate('\u0001', '\u0001').storage).toMatchObject({ certain: true, error: '2200N' })
+    expect(evaluate('\u0001', '\u0001').storage).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '2200N' }),
+    })
     expect(evaluate('\u0001', '\u0001')).toEqual(await server('\u0001', '\u0001'))
     expect(stored({ kind: 'RenderedText', value: rendered }, rendered).storage).toEqual({
       kind: 'Unknown',
@@ -121,7 +118,7 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     ).toEqual({ kind: 'True' })
     expect(stored({ kind: 'RenderedText', value: '' }, '').rendered).toEqual({ kind: 'True' })
     expect(evaluate(rendered, Buffer.from(rendered).toString('hex')).rendered).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     for (const [v, expected] of [
@@ -133,11 +130,11 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     ] as const)
       expect(evaluate(v, expected), v).toEqual(await server(v, expected))
     expect(Object.values(evaluate(undefined, 'expected'))).toEqual([
-      { certain: false },
-      { certain: false },
-      { certain: false },
+      { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     ])
-    expect(evaluate(undefined, 'expected', true).storage).toEqual({ certain: true, value: true })
+    expect(evaluate(undefined, 'expected', true).storage).toEqual({ ok: true, value: true })
     // Text holding a NUL byte is the server's refusal, in this UTF8 session, before any check.
     for (const bypass of [false, true])
       expect(evaluate('\0', 'expected', bypass)).toEqual(await server('\0', 'expected', bypass))
@@ -160,8 +157,8 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       expect(() => evaluate(v, 'expected')).toThrow(TypeError)
       expect(() => evaluate(v, 'expected', true)).toThrow(TypeError)
     }
-    expect(evaluate(null, null).storage).toEqual({ certain: true, value: true })
-    expect(evaluate(null, null).present).toEqual({ certain: true, value: false })
+    expect(evaluate(null, null).storage).toEqual({ ok: true, value: true })
+    expect(evaluate(null, null).present).toEqual({ ok: true, value: false })
     expect(evaluate(null, null)).toEqual(await server(null, null))
     for (const c of Object.values(
       stored({ kind: 'Error', value: runtime.makeSqlError(parseInt('22003', 36)) }, ''),

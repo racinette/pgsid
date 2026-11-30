@@ -24,7 +24,7 @@ import {
   multirangeTypescriptInput,
   type MultirangeInputPayload,
 } from '../../tools/check-rust/multirange-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import {
   scalarRangeBackends,
@@ -234,7 +234,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       const [low, high] = [await bounds(first), await bounds(last)]
       return [low.lower, low.upper, high.upper] as const
     }
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const map = (results: { constraint: string; result: Result }[]): Record<string, Result> =>
       Object.fromEntries(results.map((r) => [r.constraint, r.result]))
     const declarations: GoDeclaration[] = [],
@@ -323,7 +323,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       for (const r of Object.values(
         map(evaluate({ ...publicRow, v: null, w: null, m: null, items: null })),
       ))
-        expect(r).toEqual({ certain: true, value: null })
+        expect(r).toEqual({ ok: true, value: null })
       // A bound of another shape is a type error, as are payloads.
       const wrong =
         backend.type === 'pg_catalog.jsonb'

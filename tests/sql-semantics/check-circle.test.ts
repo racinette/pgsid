@@ -24,6 +24,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { circleInputForms, deferredCirclePlatformForms } from './check-circle-input-forms.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import type { CheckResult } from '../support/check-server-results.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -713,7 +714,7 @@ describe('portable circles', () => {
     const internal = internalCheckRows(bundle.checks, runtime)
     const value = { center: { x: 0, y: 0 }, radius: 3 }
     const wire = Buffer.from('000000000000000000000000000000004008000000000000', 'hex')
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (
       disk: unknown,
       reference: unknown = value,
@@ -725,14 +726,17 @@ describe('portable circles', () => {
           .map((c: { constraint: string; result: Result }) => [c.constraint, c.result]),
       )
     const knownResults = {
-      wire: { certain: true, value: true },
-      same: { certain: true, value: true },
-      present: { certain: true, value: true },
-      absent: { certain: true, value: false },
+      wire: { ok: true, value: true },
+      same: { ok: true, value: true },
+      present: { ok: true, value: true },
+      absent: { ok: true, value: false },
     }
     expect(evaluate(value)).toEqual(knownResults)
     expect(Object.values(evaluate(undefined))).toEqual(
-      Array.from({ length: 4 }, () => ({ certain: false })),
+      Array.from({ length: 4 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     for (const disk of [
       '((0,0),(3,4))',
@@ -744,10 +748,10 @@ describe('portable circles', () => {
     ])
       expect(() => evaluate(disk)).toThrow(TypeError)
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
     })
     // States no public value expresses go to the evaluator entries directly: a value whose wire
     // bits are unknown keeps every result but the wire comparison, a failed operand fails every
@@ -1019,7 +1023,7 @@ describe('portable circles', () => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
     const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (row: object): Record<string, Result> =>
       Object.fromEntries(
         generated
@@ -1037,29 +1041,30 @@ describe('portable circles', () => {
       skip_validation: false,
     }
     expect(evaluate(row)).toEqual({
-      disk_construct: { certain: true, value: true },
-      disk_circumscribe: { certain: true, value: null },
-      disk_inscribe: { certain: true, value: true },
+      disk_construct: { ok: true, value: true },
+      disk_circumscribe: { ok: true, value: null },
+      disk_inscribe: { ok: true, value: true },
     })
     expect(evaluate({ ...row, recorded_disk_wire: Buffer.from([0]) }).disk_construct).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     expect(evaluate({ ...row, recorded_disk_wire: Buffer.alloc(24) }).disk_construct).toEqual({
-      certain: false,
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
     })
     expect(
       evaluate({
         ...row,
         recorded_disk: { center: { x: 1.7e308, y: 0 }, radius: 1.7e308 },
       }).disk_inscribe,
-    ).toEqual({ certain: true, error: '22003' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) })
     expect(
       evaluate({
         ...row,
         region: { high: { x: 1e308, y: 1 }, low: { x: 1e308, y: 0 } },
       }).disk_circumscribe,
-    ).toEqual({ certain: true, error: '22003' })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) })
     // The payload format the public API used to take is no value of these columns.
     for (const [name, payload] of [
       ['position', { kind: 'Value', value: { x: 0x7ff8000000000000n, y: 0x3ff0000000000000n } }],

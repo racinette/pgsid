@@ -16,7 +16,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import {
   runCheckParity,
   type Input,
@@ -476,16 +476,18 @@ describe('portable SQL floating-point values', () => {
     const evaluate = (a: unknown, d: unknown = 1, skip: boolean = true) =>
       generated.evaluatePublicPublicFloatValuesChecks({ a, d, skip }) as {
         constraint: string
-        result: { certain: boolean; value?: boolean | null; error?: string }
-        message?: string
+        result: CheckResult
       }[]
     const result = (a: unknown, d: unknown = 1, name = 'positive4') =>
       evaluate(a, d).find((check) => check.constraint === name)!.result
-    expect(result(-1)).toEqual({ certain: true, value: false })
+    expect(result(-1)).toEqual({ ok: true, value: false })
     for (const a of [0, -0, 1, Math.fround(1.1), Infinity, NaN])
-      expect(result(a)).toEqual({ certain: true, value: true })
-    expect(result(null)).toEqual({ certain: true, value: null })
-    expect(result(undefined)).toEqual({ certain: false })
+      expect(result(a)).toEqual({ ok: true, value: true })
+    expect(result(null)).toEqual({ ok: true, value: null })
+    expect(result(undefined)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     // A number that is not an exact real is read as the server reads its text: rounded, or out of range.
     for (const a of [1.1, 1e100, 1e-100])
       expect(result(a)).toEqual(
@@ -497,7 +499,10 @@ describe('portable SQL floating-point values', () => {
           })
         ).positive4,
       )
-    expect(result(1e100)).toEqual({ certain: true, error: '22003' })
+    expect(result(1e100)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22003' }),
+    })
     for (const a of [
       '1',
       {},
@@ -509,7 +514,7 @@ describe('portable SQL floating-point values', () => {
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
     ])
       expect(() => result(a)).toThrow(TypeError)
-    expect(result(1, 1.1, 'positive8')).toEqual({ certain: true, value: true })
+    expect(result(1, 1.1, 'positive8')).toEqual({ ok: true, value: true })
     for (const d of [
       { kind: 'Value', value: 0x3ff0000000000000n },
       { kind: 'Value', value: 9223372036854775808n },
@@ -526,7 +531,7 @@ describe('portable SQL floating-point values', () => {
     expect(bits.getInt32(0)).toBe(-2147483648)
     bits.setFloat64(0, 1)
     expect(bits.getBigInt64(0)).toBe(0x3ff0000000000000n)
-    expect(result(1, 1, 'positive8')).toEqual({ certain: true, value: true })
+    expect(result(1, 1, 'positive8')).toEqual({ ok: true, value: true })
     const rows = (a: unknown, d: unknown = runtime.makeFloat8Bits(0x3ff0000000000000n)) =>
       internal('public.public_float_values', { a, d, skip: runtime.makeBoolValue(true) })
     expect(rows(runtime.makeFloat4Bits(0x3f800000)).positive4).toEqual({ kind: 'True' })
@@ -538,10 +543,12 @@ describe('portable SQL floating-point values', () => {
     expect(rows(error('22003')).positive4).toEqual(error('22003'))
     expect(runtime.sqlErrorMessage({ state: parseInt('22003', 36) }).message).toBeTruthy()
     const failure = evaluate(1, 1, false).find((check) => check.constraint === 'guarded_divide')!
-    expect(failure.result).toMatchObject({ certain: true, error: '22012' })
-    expect(failure.message).toBeTruthy()
+    expect(failure.result).toMatchObject({
+      ok: false,
+      error: { kind: 'sql', code: '22012', message: expect.stringMatching(/./u) },
+    })
     expect(evaluate(1).find((check) => check.constraint === 'guarded_divide')!.result).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
   }, 120_000)

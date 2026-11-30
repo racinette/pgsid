@@ -26,7 +26,7 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult, decided } from '../support/check-server-results.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
@@ -150,7 +150,7 @@ it('injects compiled nested range contexts before public ownership validation wi
     }
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const map = (row: unknown): Record<string, Result> =>
       Object.fromEntries(
         (
@@ -211,7 +211,7 @@ it('injects compiled nested range contexts before public ownership validation wi
       const local = map(row),
         server = await serverCheckResults(pg, 'array_payloads', text)
       for (const name of hashes)
-        if (!row.bypass && local[name]!.certain) {
+        if (!row.bypass && decided(local[name])) {
           expect(local[name]).toEqual(server[name])
           delete local[name]
           delete server[name]
@@ -226,17 +226,24 @@ it('injects compiled nested range contexts before public ownership validation wi
       expect(row).toEqual(before)
     }
     for (const name of hashes)
-      if (name !== 'hash_nested') expect(map(publicRow)[name]).toMatchObject({ certain: false })
+      if (name !== 'hash_nested')
+        expect(map(publicRow)[name]).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })
     // A label outside the captured ones may have been added since, or the server may reject it as
     // it reads the row, so it decides no check that reads it, bypassed or not; the others still
     // decide.
     const added = { ...publicRow, v: span(span('z', 'added'), span('mid', 'a')) }
-    expect(map(added).ordered).toMatchObject({ certain: false })
+    expect(map(added).ordered).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     const bypassed = map({ ...publicRow, bypass: true })
     for (const [name, result] of Object.entries(map({ ...added, bypass: true })))
       expect(result).toEqual(
         internal.reads('public.array_payloads', name).includes('v')
-          ? { certain: false }
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
           : bypassed[name],
       )
     // Payloads, forged contexts included, are not public values.

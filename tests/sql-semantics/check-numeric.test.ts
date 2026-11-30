@@ -529,9 +529,9 @@ describe('portable Rust CHECK numeric comparisons', () => {
         .find((check: { constraint: string }) => check.constraint === 'equal')
     const evaluate = (a: unknown, b: unknown) => evaluation(a, b).result
     const one = numeric('1')
-    expect(evaluate(numeric('1.2300'), numeric('1.23'))).toEqual({ certain: true, value: true })
+    expect(evaluate(numeric('1.2300'), numeric('1.23'))).toEqual({ ok: true, value: true })
     expect(evaluate(numeric('9007199254740993'), numeric('9007199254740992'))).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     expect(() =>
@@ -547,8 +547,11 @@ describe('portable Rust CHECK numeric comparisons', () => {
         runtime.makeNumericValue('9007199254740992'),
       ).equal,
     ).toEqual({ kind: 'False' })
-    expect(evaluate(null, one)).toEqual({ certain: true, value: null })
-    expect(evaluate(undefined, one)).toEqual({ certain: false })
+    expect(evaluate(null, one)).toEqual({ ok: true, value: null })
+    expect(evaluate(undefined, one)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     // A numeric is a numeric value, not its text or a lookalike.
     for (const a of ['1', '1.2300', { toString: () => '1' }])
       expect(() => evaluate(a, one), String(a)).toThrow(TypeError)
@@ -565,8 +568,13 @@ describe('portable Rust CHECK numeric comparisons', () => {
     expect(evaluation(undefined, one)).toMatchObject({
       owner: 'public.numeric_checks',
       constraint: 'equal',
-      result: { certain: false },
-      message: expect.stringContaining('input is unavailable'),
+      result: {
+        ok: false,
+        error: expect.objectContaining({
+          kind: 'database',
+          message: expect.stringContaining('omitted input'),
+        }),
+      },
     })
     for (const [code, message] of [
       ['22003', 'numeric value out of range'],

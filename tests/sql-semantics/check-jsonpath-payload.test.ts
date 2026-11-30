@@ -12,7 +12,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 
 it('checks public JSONPath graph boundaries and preserves valid coerced values in Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -79,7 +79,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     )
     const build = (source: string) =>
       operations.jsonpathFromCoercedSourceUtf8(runtime.makeTextValue(source))
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     // A public jsonpath value is the server's text, read through its input function.
     const evaluate = (path: unknown, expected: string | null = '$."a"', bypass = false) =>
       generated.evaluatePublicPathPayloadsChecks({ path, expected, bypass }) as {
@@ -110,7 +110,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
         await pg.query<{ output: string }>('SELECT $1::jsonpath::text output', [source])
       ).rows[0]!.output
       for (const check of evaluate(source, expected))
-        expect(check.result).toEqual({ certain: true, value: true })
+        expect(check.result).toEqual({ ok: true, value: true })
       for (const text of [expected, 'wrong'])
         expect(results(source, text), source).toEqual(await server(source, text))
       const path = build(source)
@@ -135,7 +135,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
         evaluate(operations.jsonpathFromStoredText(runtime.makeTextValue(expected)), expected),
       ).toThrow(TypeError)
       for (const check of evaluate(source, expected))
-        expect(check.result).toEqual({ certain: true, value: true })
+        expect(check.result).toEqual({ ok: true, value: true })
       for (const path of [source, expected])
         expect(results(path, expected), path).toEqual(await server(path, expected))
     }
@@ -231,7 +231,11 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     // text no query can send.
     for (const path of invalid) {
       if (path === undefined) {
-        for (const check of evaluate(path)) expect(check.result).toEqual({ certain: false })
+        for (const check of evaluate(path))
+          expect(check.result).toEqual({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })
       } else if (typeof path === 'string') {
         expect(results(path), path).toEqual(await server(path))
       } else expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
@@ -245,7 +249,11 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     ])
       expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
     // How the session refuses a NUL byte depends on its client encoding, which is not declared.
-    for (const check of evaluate('\0')) expect(check.result).toEqual({ certain: false })
+    for (const check of evaluate('\0'))
+      expect(check.result).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })
     // Malformed text fails each check reading it with the server's own input error.
     for (const [path, error] of [
       ['', '22P02'],
@@ -254,7 +262,10 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       ['exists ($).type()', '42601'],
     ]) {
       for (const check of evaluate(path!))
-        expect(check.result, path).toEqual({ certain: true, error })
+        expect(check.result, path).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'sql', code: error }),
+        })
       expect(results(path), path).toEqual(await server(path!))
     }
     for (const outcome of Object.values(
@@ -263,7 +274,7 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       expect(outcome).toMatchObject({ kind: 'Error', value: { state: parseInt('22012', 36) } })
     expect(stored(runtime.textNull(), null).present).toEqual({ kind: 'False' })
     expect(evaluate(null, null).find((check) => check.constraint === 'present')!.result).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     expect(results(null, null)).toEqual(await server(null, null))

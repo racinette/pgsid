@@ -22,7 +22,14 @@ import {
   type OwnedArrayInputCell,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import {
+  serverCheckResults,
+  type CheckResult,
+  decided,
+  entryOutcome,
+  resultCode,
+  resultValue,
+} from '../support/check-server-results.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
@@ -397,12 +404,11 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
       ]
     const cases = []
     for (const s of samples) {
-      const expected: Record<string, { certain: boolean; value?: boolean | null; error?: string }> =
-        {}
+      const expected: Record<string, CheckResult> = {}
       for (const [name, sql] of Object.entries(forms)) {
         try {
           expected[name] = {
-            certain: true,
+            ok: true,
             value: (
               await pg.query<{ v: boolean | null }>(
                 `SELECT ${sql} v FROM(SELECT ${s.sql} items,${s.probeSql} probe,ARRAY[${wideSql}] reference) q`,
@@ -410,7 +416,10 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
             ).rows[0]!.v,
           }
         } catch (error) {
-          expected[name] = { certain: true, error: (error as { code: string }).code }
+          expected[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       cases.push({ expected })
@@ -474,10 +483,12 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
         probe: '=r/postgres',
         reference: '{}',
       })
-    expect(named['covers']).toMatchObject({ certain: false })
+    expect(named['covers']).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     for (const name of Object.keys(forms))
-      if ((named[name] as { certain: boolean }).certain)
-        expect(named[name], name).toEqual(namedServer[name])
+      if (decided(named[name] as CheckResult)) expect(named[name], name).toEqual(namedServer[name])
     // The column declares one dimension, so a nested list is one aclitem element, and no aclitem's
     // public value is a list.
     for (const items of [
@@ -498,10 +509,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     // Stored ACLs, by role OID and with null bitmap metadata, go to the evaluator entries directly.
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    const outcome = (result: { value?: boolean | null; error?: string }) =>
-      result.error !== undefined
-        ? { kind: 'Error', value: { state: parseInt(result.error, 36) } }
-        : { kind: result.value === null ? 'Null' : result.value ? 'True' : 'False' }
+    const outcome = entryOutcome
     const acl = (p: typeof a | null) =>
       p === null
         ? runtime.aclitemNull()
@@ -606,7 +614,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
       assertions = cases.flatMap((c, i) =>
         Object.entries(c.expected).map(
           ([name, r]) =>
-            `if r:=results[${i}]["${name}"]; ${r.error ? `!r.Certain||r.Value.Error!="${r.error}"` : r.value === null ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${r.value}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+            `if r:=results[${i}]["${name}"]; ${resultCode(r) ? `!r.Certain||r.Value.Error!="${resultCode(r)}"` : resultValue(r) === null ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${resultValue(r)}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
         ),
       )
     await writeFile(

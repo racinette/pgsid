@@ -11,6 +11,7 @@ import {
 } from '../shared/check-rust-evaluator.js'
 import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
+import { checkDatabaseHints } from '../shared/check-diagnostics.js'
 import {
   printItem,
   rust,
@@ -37,7 +38,7 @@ type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
 export interface RustCheckPlan {
   groups: readonly {
     group: CatalogCheckGroup
-    checks: readonly { owner: string; constraint: string; prepared: PreparedCheck }[]
+    checks: readonly { owner: string; constraint: string; prepared: PreparedCheck; hint: string }[]
   }[]
   context: CheckExecutionContext
   containers: RustCheckContainers
@@ -123,6 +124,9 @@ export function planRustChecks(
       owner: `${source.schema}.${source.name}`,
       constraint: plan.name,
       prepared: prepared.checks[index++]!,
+      // What the expression reaches that the database may decide, which says why it is undecided
+      // where the evaluation does not.
+      hint: checkDatabaseHints(plan.expression, context),
     })),
   }))
   return {
@@ -523,6 +527,7 @@ export function rustCheckItems(
             check.prepared.diagnosticEntryName ? 'decide_diagnosed' : 'decide',
           ),
           rust.ref_(rust.ident('reads')),
+          rust.string(check.hint),
           {
             kind: 'closure',
             move: true,

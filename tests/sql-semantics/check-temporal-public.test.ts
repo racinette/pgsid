@@ -149,13 +149,13 @@ describe('temporal CHECKs on public TypeScript values', () => {
           .evaluatePublicWindowsChecks(row)
           .map(({ constraint, result }) => [constraint, result]),
       )
-    expect(results({ day: '1999-12-31' })['modern_day']).toEqual({ certain: true, value: false })
-    expect(results({ day: '2000-01-01' })['modern_day']).toEqual({ certain: true, value: true })
-    expect(results({ span: { infinity: 1 } })['short_span']).toEqual({
-      certain: true,
-      value: false,
+    expect(results({ day: '1999-12-31' })['modern_day']).toEqual({ ok: true, value: false })
+    expect(results({ day: '2000-01-01' })['modern_day']).toEqual({ ok: true, value: true })
+    expect(results({ span: { infinity: 1 } })['short_span']).toEqual({ ok: true, value: false })
+    expect(results({})['modern_day']).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(results({})['modern_day']).toMatchObject({ certain: false })
     expect(() => results({ day: new Date() })).toThrow(TypeError)
     expect(() => results({ instant: { epochMicroseconds: 1 } })).toThrow(TypeError)
   })

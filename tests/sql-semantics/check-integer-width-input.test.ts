@@ -9,11 +9,11 @@ import { pathToFileURL } from 'node:url'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 type Evaluation = {
   constraint: string
-  message?: string
-  result: { certain: boolean; value?: boolean | null; error?: string }
+  result: CheckResult
 }
 
 const schema = `CREATE TABLE wide_ints(s int2,i int4,b int8,
@@ -70,13 +70,14 @@ it('fails a TypeScript integer outside its width with the server integer input e
         const check = (
           generated.evaluatePublicWideIntsChecks({ [column]: value }) as Evaluation[]
         ).find((item) => item.constraint === column + '_check')!
-        local[column + ' ' + value] = check.result.error
-          ? check.result.error + ' ' + check.message
-          : check.result
+        local[column + ' ' + value] =
+          !check.result.ok && check.result.error.kind === 'sql'
+            ? check.result.error.code + ' ' + check.result.error.message
+            : check.result
         server[column + ' ' + value] = await pg
           .query(`INSERT INTO wide_ints(${column}) VALUES ($1)`, [value])
           .then(
-            () => ({ certain: true, value: true }),
+            () => ({ ok: true, value: true }),
             (error: { code: string; message: string }) => error.code + ' ' + error.message,
           )
       }

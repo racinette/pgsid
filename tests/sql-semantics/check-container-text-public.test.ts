@@ -238,26 +238,29 @@ describe('CHECKs on text-valued elements in public containers', () => {
   it('takes only public element text in the schema-level CHECK API', () => {
     const result = (row: object, constraint: string) =>
       checks.evaluatePublicNotesChecks(row).find((check) => check.constraint === constraint)!.result
-    expect(result({ docs: ['a b c'] }, 'short_docs')).toEqual({ certain: true, value: false })
-    expect(result({ docs: ["'a"] }, 'short_docs')).toMatchObject({ certain: true, error: '42601' })
+    expect(result({ docs: ['a b c'] }, 'short_docs')).toEqual({ ok: true, value: false })
+    expect(result({ docs: ["'a"] }, 'short_docs')).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '42601' }),
+    })
     expect(result({ metas: [{ info: support.json({ a: 1 }) }] }, 'metas_a')).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
-    expect(result({ infos: [support.json(null)] }, 'has_a')).toEqual({
-      certain: true,
-      value: false,
-    })
+    expect(result({ infos: [support.json(null)] }, 'has_a')).toEqual({ ok: true, value: false })
     expect(result({ infos: [support.jsonText(' {"a": 1} ')] }, 'has_a')).toEqual({
-      certain: true,
+      ok: true,
       value: true,
     })
     expect(result({ raws: [support.jsonText(' [ ] ')] }, 'object_raws')).toEqual({
-      certain: true,
+      ok: true,
       value: false,
     })
     // The server rejects an empty JSON path before the check is reached.
-    expect(result({ paths: [''] }, 'few_paths')).toMatchObject({ certain: true, error: '22P02' })
+    expect(result({ paths: [''] }, 'few_paths')).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
+    })
     for (const [row, constraint] of [
       [{ docs: [1] }, 'short_docs'],
       [{ docs: [{ kind: 'Value', value: { lexemes: [] } }] }, 'short_docs'],

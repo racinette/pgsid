@@ -21,6 +21,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { type CheckResult, entryOutcome, resultCode } from '../support/check-server-results.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -333,14 +334,10 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
     const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
     const unwrap = (input: Input): unknown =>
       input.kind === 'Value' ? input.value : input.kind === 'Null' ? null : input
-    const publicState = (result: {
-      certain: boolean
-      error?: string
-      value?: boolean | null
-    }): string =>
-      !result.certain
-        ? 'Unknown'
-        : (result.error ?? (result.value === null ? 'Null' : result.value ? 'True' : 'False'))
+    const publicState = (result: CheckResult): string => {
+      const entry = entryOutcome(result)
+      return entry.kind === 'Error' ? resultCode(result)! : entry.kind
+    }
     const goCases: string[] = []
     const goArray = (input: Input): string => {
       if (input.kind === 'Null') return 'checkruntime.ArrayNull()'
@@ -407,7 +404,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
         (
           generated.evaluatePublicVectorContextChecks(row) as {
             constraint: string
-            result: { certain: boolean; error?: string; value?: boolean | null }
+            result: CheckResult
           }[]
         ).map((e) => [e.constraint, publicState(e.result)]),
       )

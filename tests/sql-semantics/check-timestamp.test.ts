@@ -553,7 +553,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
         ),
       })
       expect(results[0].result).toEqual({
-        certain: true,
+        ok: true,
         value: local === null || instant === null ? null : accepted,
       })
       cases.push({
@@ -609,9 +609,9 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       }
       const result: GoCheckCase['results'][number]['result'] =
         sqlstate && sqlstate !== '23514'
-          ? { certain: true, error: sqlstate }
+          ? { ok: false, error: expect.objectContaining({ kind: 'sql', code: sqlstate }) }
           : {
-              certain: true,
+              ok: true,
               value: active && (zone === null || local === null) ? null : sqlstate !== '23514',
             }
       expect(evaluateFixed(wrapped)[0].result).toEqual(result)
@@ -624,7 +624,10 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
         results: [{ constraint: 'agreement', result }],
       })
     }
-    expect(evaluate({})[0].result).toEqual({ certain: false })
+    expect(evaluate({})[0].result).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     const epoch2000 = await publicStamp(
       "TIMESTAMPTZ '2000-01-01 00:00:00Z'",
       [],
@@ -658,10 +661,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
           'localMicroseconds',
         ),
       })[0].result,
-    ).toEqual({
-      certain: true,
-      value: false,
-    })
+    ).toEqual({ ok: true, value: false })
     for (const nulls of ['pointers', 'structs']) {
       const root = join(directory, nulls)
       await mkdir(root)

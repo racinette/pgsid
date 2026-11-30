@@ -26,7 +26,7 @@ import {
   arrayTypescriptInput,
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
-import { serverCheckResults } from '../support/check-server-results.js'
+import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
@@ -137,7 +137,7 @@ it('attaches compiled enum definitions before public range, multirange and recur
     }
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const map = (row: unknown): Record<string, Result> =>
       Object.fromEntries(
         (
@@ -207,11 +207,11 @@ it('attaches compiled enum definitions before public range, multirange and recur
     })
     for (const bypass of [false, true])
       expect(map({ ...publicRow, v: span('z', 'added'), bypass })).toEqual({
-        contained: { certain: false },
-        nested_order: { certain: true, value: true },
-        ordered: { certain: false },
-        output: { certain: false },
-        position: { certain: false },
+        contained: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        nested_order: { ok: true, value: true },
+        ordered: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        output: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        position: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
       })
     // Payloads, forged label lists included, are not public values.
     for (const payload of [v, { ...v, enumLabels: 'forged', enumCount: 999 }])

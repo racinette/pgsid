@@ -22,6 +22,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { type CheckResult, entryResult, entryOutcome } from '../support/check-server-results.js'
 
 it('ranks owned vectors and binary-origin queries with public weight arrays, metadata independence and native Float4 behavior', async () => {
   const pg = await PGlite.create(),
@@ -620,19 +621,9 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
-    const result = (outcome: Outcome): Result =>
-      outcome.kind === 'Unknown'
-        ? { certain: false }
-        : outcome.kind === 'Error'
-          ? { certain: true, error: outcome.value.state.toString(36).toUpperCase() }
-          : { certain: true, value: outcome.kind === 'Null' ? null : outcome.kind === 'True' }
-    const outcome = (result: Result): Outcome =>
-      !result.certain
-        ? { kind: 'Unknown' }
-        : result.error
-          ? { kind: 'Error', value: { state: parseInt(result.error, 36) } }
-          : { kind: result.value === null ? 'Null' : result.value ? 'True' : 'False' }
+    type Result = CheckResult
+    const result = (outcome: Outcome): Result => entryResult(outcome) as Result
+    const outcome = (result: Result): Outcome => entryOutcome(result) as Outcome
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
@@ -662,9 +653,12 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
               new RegExp(`\\b${column}\\b`, 'u').test(sql) ? row[column] : null,
             ),
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       return results
     }
@@ -820,7 +814,9 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
       Object.fromEntries(
         Object.keys(definitions).map((name) => [
           name,
-          name === 'null_literal' ? { certain: true, value: true } : { certain: false },
+          name === 'null_literal'
+            ? { ok: true, value: true }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         ]),
       ),
     )
@@ -926,7 +922,7 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     })
     expect(evaluate({ ...publicBase, item: undefined, reference: 'a &' })).toEqual({
       ...rejectedQuery,
-      presence: { certain: false },
+      presence: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
     })
     for (const sample of partialCases) {
       const expected = { ...publicCases[12]!.expected }

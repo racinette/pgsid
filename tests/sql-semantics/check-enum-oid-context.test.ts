@@ -113,10 +113,10 @@ describe('enum OIDs without deployment catalog access', () => {
             .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
         )
         expect(results).toEqual({
-          label_order: { certain: true, value: true },
-          label_hash: { certain: false },
-          seeded_hash: { certain: false },
-          literal_hash: { certain: false },
+          label_order: { ok: true, value: true },
+          label_hash: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+          seeded_hash: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+          literal_hash: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         })
       }
       const root = join(directory, 'go')

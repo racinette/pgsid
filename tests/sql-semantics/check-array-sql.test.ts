@@ -306,7 +306,7 @@ evaluatePublicFamily2Checks(nested)
         expected_count: 2,
       })
       expect(result).toHaveLength(1)
-      expect(result[0].result).toEqual({ certain: true, value: true })
+      expect(result[0].result).toEqual({ ok: true, value: true })
       goCases.push(
         `{builder:=checkruntime.MakeArrayArguments(${JSON.stringify(elementType)},${family});builder=checkruntime.AppendArrayDimension(builder,-2,2);builder=checkruntime.AppendArrayArgument(builder,${goExpression(expressions[index]!)});builder=checkruntime.AppendArrayArgument(builder,checkruntime.ArrayElement{Kind:checkruntime.ArrayElementNull});value:=checkruntime.FinishArrayArguments(builder);result:=func() []CheckEvaluation {r, e := evaluatePublicFamily${family}Checks(publicFamily${family}CheckInput{Value:KnownCheckValue(value),ExpectedCount:KnownCheckValue(int32(2))}); if e != nil {panic(e)}; return r}();if len(result)!=1 || !result[0].Result.Certain || !result[0].Result.Value.Valid || !result[0].Result.Value.Value {t.Fatalf("family ${family}: %+v",result)}}`,
       )
@@ -416,17 +416,16 @@ evaluatePublicFamily2Checks(nested)
             dimension,
             bypass: false,
           }))
-            expect(result.result).toEqual({ certain: true, value: true })
+            expect(result.result).toEqual({ ok: true, value: true })
         }
         outcomes.push({ literal, dimension, expected: row })
       }
     expect(
       generated.evaluatePublicFamily2Checks({ value: null, expected_count: 2 })[0].result,
-    ).toEqual({ certain: true, value: false })
+    ).toEqual({ ok: true, value: false })
     expect(
-      generated.evaluatePublicFamily2Checks({ value: undefined, expected_count: 2 })[0].result
-        .certain,
-    ).toBe(false)
+      generated.evaluatePublicFamily2Checks({ value: undefined, expected_count: 2 })[0].result,
+    ).toMatchObject({ ok: false, error: { kind: 'database' } })
     const family2 = (value: unknown, count = 2) =>
       internal('public.family_2', { value, expected_count: int4(count) })['count']
     expect(family2(runtime.arrayNull())).toEqual({ kind: 'False' })
@@ -529,7 +528,7 @@ evaluatePublicFamily2Checks(nested)
           expected_count: 2,
         })
         .find((check: { constraint: string }) => check.constraint === 'composition').result,
-    ).toEqual({ certain: true, value: true })
+    ).toEqual({ ok: true, value: true })
     const present = (value: unknown) => storedRows('public.null_arrays', { value })['present']
     expect(present(stored(partial))).toEqual(True)
     expect(present(runtime.arrayNull())).toEqual({ kind: 'False' })
@@ -538,14 +537,15 @@ evaluatePublicFamily2Checks(nested)
     )
     expect(present(failure('22012'))).toEqual(failure('22012'))
     for (const [value, expected] of [
-      [[null, 1], { certain: true, value: true }],
-      [null, { certain: true, value: false }],
-      [[], { certain: true, value: true }],
+      [[null, 1], { ok: true, value: true }],
+      [null, { ok: true, value: false }],
+      [[], { ok: true, value: true }],
     ] as const)
       expect(generated.evaluatePublicNullArraysChecks({ value })[0].result).toEqual(expected)
-    expect(generated.evaluatePublicNullArraysChecks({ value: undefined })[0].result.certain).toBe(
-      false,
-    )
+    expect(generated.evaluatePublicNullArraysChecks({ value: undefined })[0].result).toMatchObject({
+      ok: false,
+      error: { kind: 'database' },
+    })
     goCases.push(
       `{for _,value:=range []checkruntime.ArrayValue{checkruntime.ArrayNull(),checkruntime.ArrayUnknown(),{Kind:checkruntime.ArrayValueError,Error:checkruntime.SqlError{State:3452558}}} {result:=func() []CheckEvaluation {r, e := evaluatePublicNullArraysChecks(publicNullArraysCheckInput{Value:KnownCheckValue(value)}); if e != nil {panic(e)}; return r}()[0].Result;if value.Kind==checkruntime.ArrayValueNull && (!result.Certain || !result.Value.Valid || result.Value.Value) {t.Fatal("NULL array",result)};if value.Kind==checkruntime.ArrayValueUnknown && result.Certain {t.Fatal("Unknown array",result)};if value.Kind==checkruntime.ArrayValueError && (!result.Certain || result.Value.Error=="") {t.Fatal("array error",result)}}}`,
     )

@@ -34,6 +34,7 @@ import {
   type CompositeInputPayload,
 } from '../../tools/check-rust/composite-input.js'
 import { go, printGoFile } from '../../src/codegen/go/ast.js'
+import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -344,12 +345,11 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       ]
     const cases = []
     for (const sample of samples) {
-      const expected: Record<string, { certain: boolean; value?: boolean | null; error?: string }> =
-        {}
+      const expected: Record<string, CheckResult> = {}
       for (const [name, sql] of Object.entries(forms)) {
         try {
           expected[name] = {
-            certain: true,
+            ok: true,
             value: (
               await pg.query<{ v: boolean | null }>(
                 `SELECT ${sql} v FROM(SELECT ${sample.sql} payload,${goodSql} reference,${aSql} probe,false bypass) q`,
@@ -357,7 +357,10 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
             ).rows[0]!.v,
           }
         } catch (error) {
-          expected[name] = { certain: true, error: (error as { code: string }).code }
+          expected[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       let accepted = true
@@ -366,7 +369,11 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       } catch {
         accepted = false
       }
-      expect(accepted).toBe(!Object.values(expected).some((v) => v.error || v.value === false))
+      expect(accepted).toBe(
+        !Object.values(expected).some(
+          (v) => resultCode(v) !== undefined || resultValue(v) === false,
+        ),
+      )
       cases.push({
         row: {
           payload:
@@ -480,15 +487,14 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       ]
     const publicCases: {
       row: Record<string, unknown>
-      expected: Record<string, { certain: boolean; value?: boolean | null; error?: string }>
+      expected: Record<string, CheckResult>
     }[] = []
     for (const sample of publicSamples) {
-      const expected: Record<string, { certain: boolean; value?: boolean | null; error?: string }> =
-        {}
+      const expected: Record<string, CheckResult> = {}
       for (const [name, sql] of Object.entries(forms)) {
         try {
           expected[name] = {
-            certain: true,
+            ok: true,
             value: (
               await pg.query<{ v: boolean | null }>(
                 `SELECT ${sql} v FROM(SELECT ${sample.sql} payload,${goodPublicSql} reference,${aPublicSql} probe,false bypass) q`,
@@ -496,7 +502,10 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
             ).rows[0]!.v,
           }
         } catch (error) {
-          expected[name] = { certain: true, error: (error as { code: string }).code }
+          expected[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       let accepted = true
@@ -507,7 +516,11 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       } catch {
         accepted = false
       }
-      expect(accepted).toBe(!Object.values(expected).some((v) => v.error || v.value === false))
+      expect(accepted).toBe(
+        !Object.values(expected).some(
+          (v) => resultCode(v) !== undefined || resultValue(v) === false,
+        ),
+      )
       publicCases.push({
         row: { payload: sample.payload, reference: goodPublic, probe: aPublic, bypass: false },
         expected,
@@ -520,7 +533,12 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     const partialPublic = envelopePublic(leafPublic(), [leafPublic()])
     partialPublic.primary_leaf = { ...leafPublic(), entry: '=r/postgres' }
     expect(evaluate({ ...publicCases[0]!.row, payload: partialPublic })).toEqual(
-      Object.fromEntries(Object.keys(forms).map((name) => [name, { certain: false }])),
+      Object.fromEntries(
+        Object.keys(forms).map((name) => [
+          name,
+          { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        ]),
+      ),
     )
     // A field the ACL input rejects fails every check that reads the row, as the server rejects
     // the parameter.
@@ -530,7 +548,10 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     ).rejects.toMatchObject({ code: '22P02' })
     expect(evaluate({ ...publicCases[0]!.row, payload: rejected })).toEqual(
       Object.fromEntries(
-        Object.keys(forms).map((name) => [name, { certain: true, error: '22P02' }]),
+        Object.keys(forms).map((name) => [
+          name,
+          { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P02' }) },
+        ]),
       ),
     )
     const malformedPublic = envelopePublic(
@@ -554,7 +575,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     ).toEqual({ kind: 'Error', value: { state: parseInt('22003', 36) } })
     expect(
       Object.values(evaluate({ ...publicCases[0]!.row, payload: undefined, bypass: true })),
-    ).toEqual(Object.keys(forms).map(() => ({ certain: true, value: true })))
+    ).toEqual(Object.keys(forms).map(() => ({ ok: true, value: true })))
     const partialLeaf = { ...leaf(), fields: [{ kind: 'Unknown' }, leaf().fields[1]!] }
     const partial = envelope(partialLeaf as CompositeInputPayload, [leaf()])
     const malformed = envelope(leaf({ ...a, grantOptions: 4294967296n }), [leaf()])
@@ -615,7 +636,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
       assertions = cases.flatMap((c, i) =>
         Object.entries(c.expected).map(
           ([name, v]) =>
-            `if r:=results[${i}]["${name}"]; ${v.error ? `!r.Certain||r.Value.Error!="${v.error}"` : v.value === null ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${v.value}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+            `if r:=results[${i}]["${name}"]; ${resultCode(v) ? `!r.Certain||r.Value.Error!="${resultCode(v)}"` : resultValue(v) === null ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${resultValue(v)}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
         ),
       )
     await writeFile(

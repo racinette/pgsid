@@ -108,6 +108,7 @@ import {
 } from './check-range-fixtures.js'
 // @ts-expect-error -- Espalier input policy is a runtime JavaScript rule.
 import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.sql.mjs'
+import type { CheckResult } from '../support/check-server-results.js'
 
 const run = promisify(execFile)
 // Exploratory measurements point the runner at generated worlds; their report sits beside them
@@ -395,17 +396,20 @@ export function publicEncoder(codec: Codec): (value: unknown, name: string) => s
 }
 `)
 
-const normalized = (results: Result[]): Result[] =>
-  results.map(({ constraint, result, message }) => ({
+// The generated checks' results as this suite records and compares them: decided, with a value or
+// the server's error code, or undecided, marked where the evaluator does not support the check;
+// with the message where there is no value.
+const normalized = (results: readonly { constraint: string; result: CheckResult }[]): Result[] =>
+  results.map(({ constraint, result }) => ({
     constraint,
-    ...(message ? { message } : {}),
-    result: result.certain
-      ? result.error
-        ? { certain: true, error: result.error }
-        : { certain: true, value: result.value }
-      : result.unimplemented
-        ? { certain: false, unimplemented: true }
-        : { certain: false },
+    ...(result.ok ? {} : { message: result.error.message }),
+    result: result.ok
+      ? { certain: true, value: result.value }
+      : result.error.kind === 'sql'
+        ? { certain: true, error: result.error.code }
+        : result.error.kind === 'unsupported'
+          ? { certain: false, unimplemented: true }
+          : { certain: false },
   }))
 
 describe('world CHECK INSERT parity', () => {
@@ -413,7 +417,10 @@ describe('world CHECK INSERT parity', () => {
   let directory: string
   let catalog: CatalogSnapshot
   let executionContext: CheckExecutionContext
-  let generated: Record<string, (row: Record<string, unknown>) => Result[]>
+  let generated: Record<
+    string,
+    (row: Record<string, unknown>) => { constraint: string; result: CheckResult }[]
+  >
   const collationNames = new Map<number, string>()
   const oracleCollation = (column: Pick<ColumnInfo, 'collationOid'>): string => {
     if (!column.collationOid) return ''
@@ -705,7 +712,10 @@ describe('world CHECK INSERT parity', () => {
     // The same checks with each evaluator entry call open to substituted inputs.
     const substitutable = (await import(
       pathToFileURL(join(directory, 'js/checks-substitutable.js')).href
-    )) as Record<string, (row: Record<string, unknown>) => Result[]> & {
+    )) as Record<
+      string,
+      (row: Record<string, unknown>) => { constraint: string; result: CheckResult }[]
+    > & {
       setCheckWorldSubstitute(
         substitute: ((owner: string, constraint: string, args: unknown[]) => unknown[]) | undefined,
       ): void
@@ -1890,8 +1900,10 @@ describe('world CHECK INSERT parity', () => {
             `${item.name}: ${name} has neither a public nor an evaluator value (${entryValues.get(name)}: ${JSON.stringify(inexactInputs.get(`${item.name}/${name}`))})`,
           )
       // The evaluator entries, taking the evaluator's value of each input in `values` and the
-      // public value of every other.
-      const runEntries = (values: ReadonlyMap<string, string>): Result[] => {
+      // public value of every other, as the generated checks report them.
+      const runEntries = (
+        values: ReadonlyMap<string, string>,
+      ): { constraint: string; result: CheckResult }[] => {
         substitutable.setCheckWorldSubstitute((checkOwner, constraint, args) => {
           const reads = entryInputs.get(`${checkOwner}\0${constraint}`)
           if (reads?.length !== args.length)
@@ -1903,16 +1915,15 @@ describe('world CHECK INSERT parity', () => {
           })
         })
         try {
-          return normalized(
-            substitutable[evaluate]!(
-              Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),
-            ),
+          return substitutable[evaluate]!(
+            Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),
           )
         } finally {
           substitutable.setCheckWorldSubstitute(undefined)
         }
       }
-      const entryResults = runEntries(entryValues)
+      const generatedEntryResults = runEntries(entryValues),
+        entryResults = normalized(generatedEntryResults)
       // Go's CHECK inputs still take an XML payload, the value as stored, until they take public
       // values. Its public reading can be undecided where that payload is not: XML text
       // well-formed only as content waits on the session's XML option when sent, but not once
@@ -1920,7 +1931,9 @@ describe('world CHECK INSERT parity', () => {
       const goValues = new Map(entryValues)
       for (const name of xmlColumns)
         if (texts[name] !== null) goValues.set(name, 'Go reads the stored XML payload')
-      const goResults = goValues.size === entryValues.size ? entryResults : runEntries(goValues)
+      // Go is compared with the generated results themselves, in the public shape.
+      const goResults =
+        goValues.size === entryValues.size ? generatedEntryResults : runEntries(goValues)
       for (const name of xmlColumns) {
         const sent = publicRow[name]
         if (typeof sent !== 'string' || entryValues.has(name)) continue
@@ -2040,10 +2053,11 @@ describe('world CHECK INSERT parity', () => {
         recorded_coalesced: new Uint8Array(16),
         skip_validation: false,
       }
-      for (const result of evaluate({ ...baseline, candidate_point: undefined })) {
-        expect(result.result.certain, result.constraint).toBe(false)
-        expect(result.message, result.constraint).toBeTruthy()
-      }
+      for (const result of evaluate({ ...baseline, candidate_point: undefined }))
+        expect(result.result, result.constraint).toMatchObject({
+          ok: false,
+          error: { kind: 'database', message: expect.stringMatching(/./u) },
+        })
       // Text, partial or non-number coordinates and the evaluator's payloads are not points.
       for (const candidate of [
         '(0,0)',
@@ -2073,7 +2087,8 @@ describe('world CHECK INSERT parity', () => {
       }
       const missing: Record<string, unknown> = { ...baseline }
       delete missing.candidate_point
-      expect(evaluate(missing).every(({ result }) => !result.certain)).toBe(true)
+      for (const { result } of evaluate(missing))
+        expect(result).toMatchObject({ ok: false, error: { kind: 'database' } })
       expect(normalized(evaluate(baseline)).map(({ result }) => result)).toEqual([
         { certain: true, value: true },
         { certain: true, value: true },

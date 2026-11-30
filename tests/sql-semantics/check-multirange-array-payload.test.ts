@@ -291,16 +291,19 @@ it('validates multirange array and domain-cell profiles before copying public in
       {
         const result = evaluate(undefined, publicSpans, null, true)
         for (const name of ['first', 'shape', 'present']) {
-          expect(result[name]).toMatchObject({ certain: false })
+          expect(result[name]).toMatchObject({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })
           assertions++
         }
-        expect(result.guarded).toEqual({ certain: true, value: true })
+        expect(result.guarded).toEqual({ ok: true, value: true })
       }
       {
         const result = evaluate(null)
-        expect(result.first).toEqual({ certain: true, value: false })
-        expect(result.shape).toEqual({ certain: true, value: null })
-        expect(result.present).toEqual({ certain: true, value: false })
+        expect(result.first).toEqual({ ok: true, value: false })
+        expect(result.shape).toEqual({ ok: true, value: null })
+        expect(result.present).toEqual({ ok: true, value: false })
       }
       // Stored values go to the evaluator entries directly: element and array identities other
       // than the column's, unknown or failed elements and bounds, and arrays of the array domain.

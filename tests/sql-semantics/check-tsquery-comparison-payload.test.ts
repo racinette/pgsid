@@ -22,6 +22,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 it('compares SQL-coerced query payloads and optional size through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -296,7 +297,7 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
     const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const evaluate = (row: Record<string, unknown>): Record<string, Result> =>
       Object.fromEntries(
         api
@@ -316,9 +317,12 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
               reads(column) ? row[column] : null,
             ),
           )
-          results[name] = { certain: true, value: rows[0]!.value }
+          results[name] = { ok: true, value: rows[0]!.value }
         } catch (error) {
-          results[name] = { certain: true, error: (error as { code: string }).code }
+          results[name] = {
+            ok: false,
+            error: expect.objectContaining({ kind: 'sql', code: (error as { code: string }).code }),
+          }
         }
       }
       return results
@@ -353,7 +357,7 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
       const expected = await server(row)
       // Ordering these two words compares their checksums, whose sign follows the platform's char.
       if (row.item === 'fGEtsNKMDB' && row.reference === '6P7Sag1hsi')
-        expected.raw = { certain: false }
+        expected.raw = { ok: false, error: expect.objectContaining({ kind: 'database' }) }
       expect({ row, results: evaluate(row) }).toEqual({ row, results: expected })
     }
     const publicBase = publicRows[12]!
@@ -362,12 +366,15 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
       Object.fromEntries(
         Object.keys(definitions).map((name) => [
           name,
-          name === 'null_literal' ? { certain: true, value: true } : { certain: false },
+          name === 'null_literal'
+            ? { ok: true, value: true }
+            : { ok: false, error: expect.objectContaining({ kind: 'database' }) },
         ]),
       ),
     )
-    // Text the tsquery input rejects fails every check that reads it.
-    for (const item of ['a', 'a &', '(a', 'a:Z', '!', 'a <0> b', 'a <16385> b', "'a'b"])
+    // Text the tsquery input rejects fails every check that reads it, as does text with a NUL
+    // byte, which the server refuses in the client encoding before any input function reads it.
+    for (const item of ['a', 'a &', '(a', 'a:Z', '!', 'a <0> b', 'a <16385> b', "'a'b", 'a\0'])
       expect({ item, results: evaluate({ ...publicBase, item }) }).toEqual({
         item,
         results: await server({ ...publicBase, item }),
@@ -422,7 +429,6 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
       '\ud800',
-      'a\0',
     ]
     for (const bad of malformed)
       expect(

@@ -12,7 +12,11 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 
 it('validates partial text cells in public arrays and nested records', async () => {
   const pg = await PGlite.create(),
@@ -77,8 +81,7 @@ it('validates partial text cells in public arrays and nested records', async () 
     const internal = internalCheckRows(ts.checks, runtime)
     type Result = {
       constraint: string
-      message?: string
-      result: { certain: boolean; value?: boolean | null; error?: string }
+      result: CheckResult
     }
     const evaluate = (row: object) => generated.evaluatePublicTextKnowledgeChecks(row) as Result[]
     const quoted = (value: string) => `"${value.replace(/["\\]/gu, (c) => '\\' + c)}"`
@@ -93,8 +96,7 @@ it('validates partial text cells in public arrays and nested records', async () 
       const results = evaluate({ xs: [cell], r: { v: cell, a: [cell] }, expected })
       expect(results).toHaveLength(5)
       for (const check of results)
-        if (!check.result.certain || 'error' in check.result) expect(check.message).toBeTruthy()
-        else expect(check.message).toBeUndefined()
+        if (!check.result.ok) expect(check.result.error.message).toBeTruthy()
       const element = cell === null ? 'NULL' : quoted(cell)
       mismatches.push(
         ...differingChecks(
@@ -122,35 +124,44 @@ it('validates partial text cells in public arrays and nested records', async () 
     const outcome = (result: unknown) => {
       const kind = (result as { kind: string }).kind
       return kind === 'True' || kind === 'False' || kind === 'Null'
-        ? { certain: true, value: kind === 'Null' ? null : kind === 'True' }
+        ? { ok: true, value: kind === 'Null' ? null : kind === 'True' }
         : kind === 'Error'
           ? {
-              certain: true,
-              error: (result as { value: { state: number } }).value.state
-                .toString(36)
-                .toUpperCase()
-                .padStart(5, '0'),
+              ok: false,
+              error: expect.objectContaining({
+                kind: 'sql',
+                code: (result as { value: { state: number } }).value.state
+                  .toString(36)
+                  .toUpperCase()
+                  .padStart(5, '0'),
+              }),
             }
-          : ['Unknown', 'Unimplemented'].includes(kind)
-            ? { certain: false }
-            : result
+          : kind === 'Unknown'
+            ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+            : kind === 'Unimplemented'
+              ? { ok: false, error: expect.objectContaining({ kind: 'unsupported' }) }
+              : result
     }
     const fixtures = [
       {
         cell: { kind: 'TextNonNull' },
-        nullness: { certain: true, value: false },
-        bytes: { certain: false },
+        nullness: { ok: true, value: false },
+        bytes: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
       },
       {
         cell: { kind: 'Null' },
-        nullness: { certain: true, value: true },
-        bytes: { certain: true, value: null },
+        nullness: { ok: true, value: true },
+        bytes: { ok: true, value: null },
       },
-      { cell: { kind: 'Unknown' }, nullness: { certain: false }, bytes: { certain: false } },
+      {
+        cell: { kind: 'Unknown' },
+        nullness: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+        bytes: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+      },
       {
         cell: { kind: 'Error', value: { state: parseInt('22003', 36) } },
-        nullness: { certain: true, error: '22003' },
-        bytes: { certain: true, error: '22003' },
+        nullness: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) },
+        bytes: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22003' }) },
       },
     ]
     const reference: unknown[] = []

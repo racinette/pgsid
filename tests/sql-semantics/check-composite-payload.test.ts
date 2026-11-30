@@ -26,6 +26,7 @@ import { rangeRustCell, type RangeInputCell } from '../../tools/check-rust/range
 import { readRangeFixture, readRangeBoundCell } from './check-range-fixtures.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
+import type { CheckResult } from '../support/check-server-results.js'
 
 type Cell =
   | RangeInputCell
@@ -314,7 +315,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
         (
           generated.evaluatePublicRecordsChecks(row) as {
             constraint: string
-            result: { certain: boolean; value?: boolean | null }
+            result: CheckResult
           }[]
         ).map((c) => [c.constraint, c.result]),
       )
@@ -385,7 +386,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
               [row.expected_null, row.expected_not_null, row.choose_first, row.bypass],
             )
           ).rows[0]!.value
-          expected[c.name] = { certain: true, value }
+          expected[c.name] = { ok: true, value: value }
         }
         const saved = snapshot(row)
         expect(evaluate(row), sample.name + ' ' + wrong).toEqual(expected)
@@ -503,8 +504,14 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
     }
     // A label outside the captured ones may have been added since, so it decides nothing.
     const added = { ...base, v: { ...base.v, child: { ...good.public, phase: 'added' } } }
-    expect(evaluate(added).phase).toMatchObject({ certain: false })
-    expect(evaluate(added).json_phase).toMatchObject({ certain: false })
+    expect(evaluate(added).phase).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
+    expect(evaluate(added).json_phase).toMatchObject({
+      ok: false,
+      error: expect.objectContaining({ kind: 'database' }),
+    })
     // Stored composites go to the evaluator entries directly: range hints the caller forged, an
     // ordinal outside the type's labels and a record missing a field.
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)

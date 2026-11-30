@@ -28,7 +28,11 @@ import {
   type OwnedArrayInputPayload,
 } from '../../tools/check-rust/array-input.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  differingChecks,
+  serverCheckResults,
+  type CheckResult,
+} from '../support/check-server-results.js'
 import { expectUndecidedOrRejected } from './check-public-inputs.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
@@ -150,7 +154,7 @@ it('injects compiled array-bound contexts before public range, multirange and re
     }
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
-    type Result = { certain: boolean; value?: boolean | null; error?: string }
+    type Result = CheckResult
     const map = (row: unknown) =>
       Object.fromEntries(
         (
@@ -202,7 +206,10 @@ it('injects compiled array-bound contexts before public range, multirange and re
         for (const name of Object.keys(server).filter(
           (name) => name.startsWith('hash_') && name !== 'hash_nested',
         )) {
-          expect(local[name], name).toMatchObject({ certain: false })
+          expect(local[name], name).toMatchObject({
+            ok: false,
+            error: expect.objectContaining({ kind: 'database' }),
+          })
           delete local[name]
           delete server[name]
         }

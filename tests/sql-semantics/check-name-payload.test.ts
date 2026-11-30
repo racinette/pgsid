@@ -56,28 +56,36 @@ it('validates SQL-coerced name strings and defers invalid encodings without impo
       )
     for (const value of ['', 'alpha', 'é😀', 'a '.repeat(60)])
       expect(evaluate(value)).toEqual({
-        wire: /[^\x00-\x7f]/u.test(value) ? { certain: false } : { certain: true, value: true },
-        same: { certain: true, value: true },
-        rendered: { certain: true, value: true },
-        present: { certain: true, value: true },
-        absent: { certain: true, value: false },
+        wire: /[^\x00-\x7f]/u.test(value)
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+          : { ok: true, value: true },
+        same: { ok: true, value: true },
+        rendered: { ok: true, value: true },
+        present: { ok: true, value: true },
+        absent: { ok: true, value: false },
       })
-    expect(evaluate('alpha', 'beta', 'beta').same).toEqual({ certain: true, value: false })
+    expect(evaluate('alpha', 'beta', 'beta').same).toEqual({ ok: true, value: false })
     expect(Object.values(evaluate(undefined, 'valid', 'valid'))).toEqual(
-      Array.from({ length: 5 }, () => ({ certain: false })),
+      Array.from({ length: 5 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     for (const value of [123, {}, '\ud800', '\udc00'])
       expect(() => evaluate(value, 'valid', 'valid')).toThrow(TypeError)
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
     expect(Object.values(evaluate('a\0b', 'valid', 'valid'))).toEqual(
-      Array.from({ length: 5 }, () => ({ certain: false })),
+      Array.from({ length: 5 }, () => ({
+        ok: false,
+        error: expect.objectContaining({ kind: 'database' }),
+      })),
     )
     expect(evaluate(null)).toEqual({
-      wire: { certain: true, value: null },
-      same: { certain: true, value: null },
-      rendered: { certain: true, value: null },
-      present: { certain: true, value: false },
-      absent: { certain: true, value: true },
+      wire: { ok: true, value: null },
+      same: { ok: true, value: null },
+      rendered: { ok: true, value: null },
+      present: { ok: true, value: false },
+      absent: { ok: true, value: true },
     })
   } finally {
     await pg.close()

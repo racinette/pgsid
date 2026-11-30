@@ -10,17 +10,22 @@ come with its base domains' first. NOT NULL, which PostgreSQL checks before any
 CHECK, is not validated.
 
 An evaluated predicate has three SQL answers: true, false, and null. False
-rejects the row. True and null pass, as they do in PostgreSQL. A fourth result,
-unknown, means the local validator could not decide. It occurs when a required
-column was omitted or an operation stopped before producing an answer. Unknown
-lets the write reach PostgreSQL, which remains authoritative.
+rejects the row. True and null pass, as they do in PostgreSQL. A constraint
+without an answer fails in one of three ways. An evaluation error carries the
+SQLSTATE and message the server raises and stops validation. Undecided for the
+database means only the server can answer: a required column was omitted, or
+the answer depends on its catalog, session, settings or platform. It says why,
+and in TypeScript and Rust it names the declarable settings it waits on, where
+declaring them would decide it. Unsupported means the evaluator does not
+support what the constraint reaches, saying what: a gap in the generator, not a
+property of PostgreSQL. Both undecided kinds let the write reach PostgreSQL,
+which remains authoritative.
 
-An evaluation error is distinct from unknown and SQL null. It carries a
-SQLSTATE and stops validation. Boolean expressions preserve SQL evaluation
-order, so a deciding left operand can avoid evaluating a right operand that
-would error. A known false value decides an AND; a known true value decides an
-OR. Otherwise uncertainty propagates until a later operand can decide the
-expression.
+An evaluation error is distinct from an undecided result and SQL null. Boolean
+expressions preserve SQL evaluation order, so a deciding left operand can avoid
+evaluating a right operand that would error. A known false value decides an
+AND; a known true value decides an OR. Otherwise uncertainty propagates until a
+later operand can decide the expression.
 
 A searched conditional evaluates its conditions in order. False and SQL null
 skip an arm; a true condition evaluates only its selected result. If a
@@ -59,8 +64,8 @@ runtime directory have their checks lowered together, translated once, and
 pruned to what any of them calls, so a check two queries write appears once.
 
 The generator lowers each constraint separately. A constraint outside the
-supported expression or value subset is unknown, with the reason in its
-message, and keeps its place in the result order. An operation that waits only
+supported expression or value subset is unsupported, saying why, and keeps its
+place in the result order. An operation that waits only
 on an undeclared database setting, such as JSONB ordering without the declared
 collation, is unknown by itself, so the rest of its constraint can still
 decide.

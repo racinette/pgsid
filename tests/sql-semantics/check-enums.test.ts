@@ -220,7 +220,10 @@ describe('catalog enum CHECKs', () => {
         const scalarElse =
           ['scalar_enum', 'scalar_null'].includes(constraint.name) && row['flag'] === false
         if (missing && !skipped && !scalarElse) {
-          results.push({ constraint: constraint.name, result: { certain: false } })
+          results.push({
+            constraint: constraint.name,
+            result: { ok: false, error: expect.objectContaining({ kind: 'database' }) },
+          })
           continue
         }
         const projection = table.columns.map(
@@ -234,7 +237,7 @@ describe('catalog enum CHECKs', () => {
         ).rows[0]!
         results.push({
           constraint: constraint.name,
-          result: { certain: true, value: oracle.value },
+          result: { ok: true, value: oracle.value },
         })
       }
       cases.push({ name, table, row, results })
@@ -446,12 +449,18 @@ fn enum_checks() {
     expect(
       evaluate({ state: 'invalid', peer: 'queued' }).find((item) => item.constraint === 'equality')!
         .result,
-    ).toEqual({ certain: false })
+    ).toEqual({ ok: false, error: expect.objectContaining({ kind: 'database' }) })
     expect(evaluate({ state: 'ready', amount: 2147483647 })).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          result: { certain: true, error: '22003' },
-          message: expect.any(String),
+          result: {
+            ok: false,
+            error: expect.objectContaining({
+              kind: 'sql',
+              code: '22003',
+              message: expect.any(String),
+            }),
+          },
         }),
       ]),
     )
