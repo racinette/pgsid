@@ -290,8 +290,9 @@ it('validates SQL-coerced tsquery payloads, domains and optional stored size thr
         ]),
       ),
     )
-    // Text the tsquery input rejects fails every check that reads it.
-    for (const item of ['a', 'a &', '(a', 'a:Z', '!', 'a <0> b', 'a <16385> b', "'a'b"])
+    // Text the tsquery input rejects fails every check that reads it, as does text holding a NUL
+    // byte, which the UTF8 session refuses before tsquery input reads it.
+    for (const item of ['a', 'a &', '(a', 'a:Z', '!', 'a <0> b', 'a <16385> b', "'a'b", 'a\0'])
       expect({ item, results: evaluate({ ...publicBase, item }) }).toEqual({
         item,
         results: await server({ ...publicBase, item }),
@@ -346,7 +347,6 @@ it('validates SQL-coerced tsquery payloads, domains and optional stored size thr
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
       '\ud800',
-      'a\0',
     ]
     for (const bad of malformed)
       expect(

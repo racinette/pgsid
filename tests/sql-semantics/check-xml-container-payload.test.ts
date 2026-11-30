@@ -151,7 +151,16 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
         fields: [cell, { kind: 'Array', value: array(cell).value }],
       },
     })
-    for (const bad of ['\0', '\ud800', 1, { kind: 'Text', value: rendered }]) {
+    // The server refuses a NUL byte in the UTF8 session before it reads any check, in an array
+    // element and a record field alike.
+    await expect(
+      pg.query('INSERT INTO xml_container_payloads(xs) VALUES ($1)', ['{"\0"}']),
+    ).rejects.toMatchObject({ code: '22021' })
+    for (const bypass of [false, true])
+      expect(evaluate(['\0'], { x: '\0', xs: ['\0'] }, rendered, bypass)).toEqual(
+        Object.fromEntries(names.map((name) => [name, { certain: true, error: '22021' }])),
+      )
+    for (const bad of ['\ud800', 1, { kind: 'Text', value: rendered }]) {
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered)).toThrow(TypeError)
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered, true)).toThrow(TypeError)
     }

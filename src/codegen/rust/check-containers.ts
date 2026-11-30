@@ -143,7 +143,8 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   ): RustExpression | null => {
     if (typeMod < 0) return value
     const coercion = checkTypeModifierCoercion(type)
-    return coercion
+    if (coercion.kind === 'relabel') return value
+    return coercion.kind === 'function'
       ? call(
           coercion.callable,
           value,
@@ -252,7 +253,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           rust.bool(chain.some((layer) => layer.notNull)),
           owners.length
             ? rust.call(
-                rust.expressionPath(...(parameter as { path: string[] }).path, 'check_value'),
+                rust.expressionPath(...(parameter as { path: string[] }).path, 'decide_checks'),
                 rust.call(
                   rust.expressionPath(...values, 'CheckValue', 'from'),
                   rust.ident('value'),
@@ -606,7 +607,11 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                     kind: 'tuple-struct',
                     path: ['Some'],
                     items: [
-                      { kind: 'tuple-struct', path: ['Some'], items: [rust.binding('error')] },
+                      {
+                        kind: 'tuple-struct',
+                        path: ['Fault', 'Error'],
+                        items: [rust.binding('error')],
+                      },
                     ],
                   },
                   body: rust.call(
@@ -618,9 +623,17 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                   pattern: {
                     kind: 'tuple-struct',
                     path: ['Some'],
-                    items: [{ kind: 'path', path: ['None'] }],
+                    items: [{ kind: 'path', path: ['Fault', 'Database'] }],
                   },
                   body: rust.expressionPath('CompositeValue', 'Unknown'),
+                },
+                {
+                  pattern: {
+                    kind: 'tuple-struct',
+                    path: ['Some'],
+                    items: [{ kind: 'path', path: ['Fault', 'Unsupported'] }],
+                  },
+                  body: rust.expressionPath('CompositeValue', 'Unimplemented'),
                 },
                 { pattern: { kind: 'path', path: ['None'] }, body: rust.ident('composite') },
               ],

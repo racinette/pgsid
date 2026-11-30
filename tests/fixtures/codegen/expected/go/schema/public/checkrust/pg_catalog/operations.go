@@ -8395,7 +8395,7 @@ func binarySendBits(input checkruntime.Int8Value, width int) checkruntime.ByteaV
 	}
 	return checkruntime.ByteaUnresolved(unresolvedFlavor)
 }
-func bitComparePayload(left string, right string) int {
+func bitByteDifference(left string, right string) int {
 	left = langruntime.CheckedString(left)
 	right = langruntime.CheckedString(right)
 	a := []rune(left)
@@ -8423,6 +8423,17 @@ func bitComparePayload(left string, right string) int {
 			return langruntime.CheckedSignedSubtract(leftByte, rightByte)
 		}
 	}
+	return 0
+}
+func bitComparePayload(left string, right string) int {
+	left = langruntime.CheckedString(left)
+	right = langruntime.CheckedString(right)
+	difference := bitByteDifference(left, right)
+	if difference != 0 {
+		return difference
+	}
+	a := []rune(left)
+	b := []rune(right)
 	if len(a) < len(b) {
 		return langruntime.CheckedSignedNegate(1)
 	}
@@ -8431,7 +8442,7 @@ func bitComparePayload(left string, right string) int {
 	}
 	return 0
 }
-func bitCompare(left checkruntime.BitValue, right checkruntime.BitValue) checkruntime.Int4Value {
+func bitCompare(left checkruntime.BitValue, right checkruntime.BitValue, musl bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	if left.Kind == checkruntime.BitValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -8482,6 +8493,10 @@ func bitCompare(left checkruntime.BitValue, right checkruntime.BitValue) checkru
 			b := langruntime.CheckedString(right.Value)
 			borrowedA := a
 			borrowedB := b
+			difference := bitByteDifference(borrowedA, borrowedB)
+			if difference != 0 {
+				return checkruntime.MemcmpResult(difference, musl)
+			}
 			result := bitComparePayload(borrowedA, borrowedB)
 			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: result}
 		}
@@ -8526,8 +8541,8 @@ func bitLength(input checkruntime.BitValue) checkruntime.Int4Value {
 func BitLengthE2i8(input checkruntime.BitValue) checkruntime.Int4Value {
 	return bitLength(input)
 }
-func Bitcmp2r1v(left checkruntime.BitValue, right checkruntime.BitValue) checkruntime.Int4Value {
-	return bitCompare(left, right)
+func Bitcmp2r1v(left checkruntime.BitValue, right checkruntime.BitValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return bitCompare(left, right, memcmpMusl || signOnly)
 }
 func Biteq320u(left checkruntime.BitValue, right checkruntime.BitValue) checkruntime.BoolValue {
 	unresolvedFlavor := 0
@@ -8543,7 +8558,7 @@ func Biteq320u(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8583,7 +8598,7 @@ func BitgePy56(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8623,7 +8638,7 @@ func Bitgt2srl(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8663,7 +8678,7 @@ func BitleY0d7(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8703,7 +8718,7 @@ func Bitlt6ybn(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8743,7 +8758,7 @@ func BitneXjg3(left checkruntime.BitValue, right checkruntime.BitValue) checkrun
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8784,8 +8799,8 @@ func OctetLengthAcdm(input checkruntime.BitValue) checkruntime.Int4Value {
 	}
 	return length
 }
-func VarbitcmpVqwo(left checkruntime.BitValue, right checkruntime.BitValue) checkruntime.Int4Value {
-	return bitCompare(left, right)
+func VarbitcmpVqwo(left checkruntime.BitValue, right checkruntime.BitValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return bitCompare(left, right, memcmpMusl || signOnly)
 }
 func VarbiteqD8r9(left checkruntime.BitValue, right checkruntime.BitValue) checkruntime.BoolValue {
 	unresolvedFlavor := 0
@@ -8801,7 +8816,7 @@ func VarbiteqD8r9(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8841,7 +8856,7 @@ func Varbitge3izz(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8881,7 +8896,7 @@ func Varbitgt31v4(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8921,7 +8936,7 @@ func Varbitle42o0(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -8961,7 +8976,7 @@ func VarbitltXsv2(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -9001,7 +9016,7 @@ func VarbitneSbck(left checkruntime.BitValue, right checkruntime.BitValue) check
 	if right.Kind == checkruntime.BitValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := bitCompare(left, right)
+	compared := bitCompare(left, right, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -12255,7 +12270,7 @@ func ByteacatZitv(left checkruntime.ByteaValue, right checkruntime.ByteaValue) c
 	}
 	return checkruntime.ByteaUnresolved(localFlavor664)
 }
-func byteaCompare(left checkruntime.ByteaValue, right checkruntime.ByteaValue) checkruntime.Int4Value {
+func byteaCompare(left checkruntime.ByteaValue, right checkruntime.ByteaValue, musl bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	if left.Kind == checkruntime.ByteaValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -12329,7 +12344,7 @@ func byteaCompare(left checkruntime.ByteaValue, right checkruntime.ByteaValue) c
 				aByte := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(highA, 16), lowA)
 				bByte := langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(highB, 16), lowB)
 				if aByte != bByte {
-					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedSubtract(aByte, bByte)}
+					return checkruntime.MemcmpResult(langruntime.CheckedSignedSubtract(aByte, bByte), musl)
 				}
 				index = langruntime.CheckedIndex(langruntime.CheckedAdd(index, 2))
 			}
@@ -12344,8 +12359,8 @@ func byteaCompare(left checkruntime.ByteaValue, right checkruntime.ByteaValue) c
 	}
 	return checkruntime.Int4Unresolved(unresolvedFlavor)
 }
-func Byteacmp2x4q(left checkruntime.ByteaValue, right checkruntime.ByteaValue) checkruntime.Int4Value {
-	return byteaCompare(left, right)
+func Byteacmp2x4q(left checkruntime.ByteaValue, right checkruntime.ByteaValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return byteaCompare(left, right, memcmpMusl || signOnly)
 }
 func BytealtBe6e(left checkruntime.ByteaValue, right checkruntime.ByteaValue) checkruntime.BoolValue {
 	unresolvedFlavor := 0
@@ -12375,7 +12390,7 @@ func BytealtBe6e(left checkruntime.ByteaValue, right checkruntime.ByteaValue) ch
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -12429,7 +12444,7 @@ func BytealeVi7d(left checkruntime.ByteaValue, right checkruntime.ByteaValue) ch
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -12483,7 +12498,7 @@ func Byteagt221r(left checkruntime.ByteaValue, right checkruntime.ByteaValue) ch
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -12537,7 +12552,7 @@ func ByteagePaor(left checkruntime.ByteaValue, right checkruntime.ByteaValue) ch
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -12591,7 +12606,7 @@ func ByteaLargerIqg1(left checkruntime.ByteaValue, right checkruntime.ByteaValue
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueError, Error: error}
@@ -12648,7 +12663,7 @@ func ByteaSmallerIook(left checkruntime.ByteaValue, right checkruntime.ByteaValu
 	if right.Kind == checkruntime.ByteaValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := byteaCompare(left, right)
+	result := byteaCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.ByteaValue{Kind: checkruntime.ByteaValueError, Error: error}
@@ -19201,22 +19216,112 @@ func clockFieldsLegacy(units checkruntime.TextValue, input clockFieldInput) chec
 	}
 	return Float8Bkfn(number)
 }
-func Extract5l0q(units checkruntime.TextValue, input checkruntime.TimeValue) checkruntime.NumericValue {
+func Extract5l0q(units checkruntime.TextValue, input checkruntime.TimeValue, identifierLimit int, identifierUtf8 bool) checkruntime.NumericValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimeValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.TimeValue{Kind: checkruntime.TimeValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	return timeExtractUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timeExtractUnits(units checkruntime.TextValue, input checkruntime.TimeValue) checkruntime.NumericValue {
 	return clockFieldsNumeric(units, clockFieldsTime(input))
 }
-func ExtractO3bx(units checkruntime.TextValue, input checkruntime.TimetzValue) checkruntime.NumericValue {
+func ExtractO3bx(units checkruntime.TextValue, input checkruntime.TimetzValue, identifierLimit int, identifierUtf8 bool) checkruntime.NumericValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimetzValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.TimetzValue{Kind: checkruntime.TimetzValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	return timetzExtractUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timetzExtractUnits(units checkruntime.TextValue, input checkruntime.TimetzValue) checkruntime.NumericValue {
 	return clockFieldsNumeric(units, clockFieldsTimetz(input))
 }
-func ExtractXn2y(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.NumericValue {
+func ExtractXn2y(units checkruntime.TextValue, input checkruntime.IntervalValue, identifierLimit int, identifierUtf8 bool) checkruntime.NumericValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input.Kind == checkruntime.IntervalValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.IntervalValue{Kind: checkruntime.IntervalValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	return intervalExtractUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func intervalExtractUnits(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.NumericValue {
 	return clockFieldsNumeric(units, clockFieldInput{value: input, zone: 0, family: 3})
 }
-func DatePartJht9(units checkruntime.TextValue, input checkruntime.TimeValue) checkruntime.Float8Value {
+func DatePartJht9(units checkruntime.TextValue, input checkruntime.TimeValue, identifierLimit int, identifierUtf8 bool) checkruntime.Float8Value {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimeValueError {
+		error := input.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input == (checkruntime.TimeValue{Kind: checkruntime.TimeValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueNull}
+	}
+	return timeDatePartUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timeDatePartUnits(units checkruntime.TextValue, input checkruntime.TimeValue) checkruntime.Float8Value {
 	return clockFieldsLegacy(units, clockFieldsTime(input))
 }
-func DatePartYjvq(units checkruntime.TextValue, input checkruntime.TimetzValue) checkruntime.Float8Value {
+func DatePartYjvq(units checkruntime.TextValue, input checkruntime.TimetzValue, identifierLimit int, identifierUtf8 bool) checkruntime.Float8Value {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimetzValueError {
+		error := input.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input == (checkruntime.TimetzValue{Kind: checkruntime.TimetzValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueNull}
+	}
+	return timetzDatePartUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timetzDatePartUnits(units checkruntime.TextValue, input checkruntime.TimetzValue) checkruntime.Float8Value {
 	return clockFieldsLegacy(units, clockFieldsTimetz(input))
 }
-func DatePartFb3a(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.Float8Value {
+func DatePartFb3a(units checkruntime.TextValue, input checkruntime.IntervalValue, identifierLimit int, identifierUtf8 bool) checkruntime.Float8Value {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input.Kind == checkruntime.IntervalValueError {
+		error := input.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input == (checkruntime.IntervalValue{Kind: checkruntime.IntervalValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueNull}
+	}
+	return intervalDatePartUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func intervalDatePartUnits(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.Float8Value {
 	return clockFieldsLegacy(units, clockFieldInput{value: input, zone: 0, family: 3})
 }
 func RecordBinaryInitial(input checkruntime.CompositeValue) checkruntime.ByteaValue {
@@ -35447,7 +35552,7 @@ func jsonbOrderByte(code int, width int, index int) int {
 	}
 	return langruntime.CheckedSignedAdd(128, langruntime.CheckedSignedRemainder(code, 64))
 }
-func jsonbOrderSpan(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPayload, startA int, endA int, startB int, endB int) int {
+func jsonbOrderSpanBytes(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPayload, startA int, endA int, startB int, endB int) int {
 	startA = langruntime.CheckedIndex(startA)
 	endA = langruntime.CheckedIndex(endA)
 	startB = langruntime.CheckedIndex(startB)
@@ -35473,10 +35578,23 @@ func jsonbOrderSpan(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPa
 		a = langruntime.CheckedAdd(a, 1)
 		b = langruntime.CheckedAdd(b, 1)
 	}
-	if a < endA {
+	return 0
+}
+func jsonbOrderSpan(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPayload, startA int, endA int, startB int, endB int) int {
+	startA = langruntime.CheckedIndex(startA)
+	endA = langruntime.CheckedIndex(endA)
+	startB = langruntime.CheckedIndex(startB)
+	endB = langruntime.CheckedIndex(endB)
+	bytes := jsonbOrderSpanBytes(left, right, startA, endA, startB, endB)
+	if bytes != 0 {
+		return bytes
+	}
+	lengthA := langruntime.CheckedSubtract(endA, startA)
+	lengthB := langruntime.CheckedSubtract(endB, startB)
+	if lengthA > lengthB {
 		return 1
 	}
-	if b < endB {
+	if lengthA < lengthB {
 		return langruntime.CheckedSignedNegate(1)
 	}
 	return 0
@@ -35575,7 +35693,7 @@ func jsonbOrderRank(kind int) int {
 	}
 	return 0
 }
-func jsonbOrderWalk(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPayload) checkruntime.Int4Value {
+func jsonbOrderWalk(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPayload, musl bool) checkruntime.Int4Value {
 	first := left.Nodes[left.Root]
 	second := right.Nodes[right.Root]
 	if first.Kind < 5 && second.Kind == 5 {
@@ -35590,9 +35708,9 @@ func jsonbOrderWalk(left *checkruntime.JsonbPayload, right *checkruntime.JsonbPa
 		}
 		return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 1}
 	}
-	return jsonbOrderWalkFrom(left, left.Root, right, right.Root)
+	return jsonbOrderWalkFrom(left, left.Root, right, right.Root, musl)
 }
-func jsonbOrderWalkFrom(left *checkruntime.JsonbPayload, leftRoot int, right *checkruntime.JsonbPayload, rightRoot int) checkruntime.Int4Value {
+func jsonbOrderWalkFrom(left *checkruntime.JsonbPayload, leftRoot int, right *checkruntime.JsonbPayload, rightRoot int, musl bool) checkruntime.Int4Value {
 	leftRoot = langruntime.CheckedIndex(leftRoot)
 	rightRoot = langruntime.CheckedIndex(rightRoot)
 	frames := []jsonbOrderFrame{}
@@ -35605,6 +35723,10 @@ func jsonbOrderWalkFrom(left *checkruntime.JsonbPayload, leftRoot int, right *ch
 		a := left.Nodes[frame.left]
 		b := right.Nodes[frame.right]
 		if frame.key {
+			bytes := jsonbOrderSpanBytes(left, right, a.KeyStart, a.KeyEnd, b.KeyStart, b.KeyEnd)
+			if bytes != 0 {
+				return checkruntime.MemcmpResult(bytes, musl)
+			}
 			compared := jsonbOrderSpan(left, right, a.KeyStart, a.KeyEnd, b.KeyStart, b.KeyEnd)
 			if compared != 0 {
 				return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: compared}
@@ -35622,6 +35744,10 @@ func jsonbOrderWalkFrom(left *checkruntime.JsonbPayload, leftRoot int, right *ch
 			if a.Kind == 3 {
 				compared = numericCompare(jsonbRelationNumber(left, a), jsonbRelationNumber(right, b))
 			} else if a.Kind == 4 {
+				bytes := jsonbOrderSpanBytes(left, right, a.TextStart, a.TextEnd, b.TextStart, b.TextEnd)
+				if bytes != 0 {
+					return checkruntime.MemcmpResult(bytes, musl)
+				}
 				compared = checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: jsonbOrderSpan(left, right, a.TextStart, a.TextEnd, b.TextStart, b.TextEnd)}
 			} else if a.Kind < 3 {
 				if a.Kind < b.Kind {
@@ -35687,7 +35813,7 @@ func jsonbOrderRankBound(shape *checkruntime.JsonbPayload, index int, highest bo
 	}
 	return found
 }
-func jsonbOrderShape(a *checkruntime.JsonbPayload, ai int, b *checkruntime.JsonbPayload, bi int) int {
+func jsonbOrderShape(a *checkruntime.JsonbPayload, ai int, b *checkruntime.JsonbPayload, bi int, musl bool) int {
 	ai = langruntime.CheckedIndex(ai)
 	bi = langruntime.CheckedIndex(bi)
 	left := a.Nodes[ai]
@@ -35710,7 +35836,7 @@ func jsonbOrderShape(a *checkruntime.JsonbPayload, ai int, b *checkruntime.Jsonb
 		return 1
 	}
 	if left.Kind < 5 || (checkruntime.JsonbShapeExact(a, ai) && checkruntime.JsonbShapeExact(b, bi)) {
-		compared := jsonbOrderWalkFrom(a, ai, b, bi)
+		compared := jsonbOrderWalkFrom(a, ai, b, bi, musl)
 		if compared.Kind == checkruntime.Int4ValueValue {
 			order := langruntime.CheckedI32(compared.Value)
 			return order
@@ -35734,12 +35860,16 @@ func jsonbOrderShape(a *checkruntime.JsonbPayload, ai int, b *checkruntime.Jsonb
 		if left.Kind == 6 {
 			first := a.Nodes[childA]
 			second := b.Nodes[childB]
+			bytes := jsonbOrderSpanBytes(a, b, first.KeyStart, first.KeyEnd, second.KeyStart, second.KeyEnd)
+			if bytes != 0 && musl == false {
+				return langruntime.CheckedSignedNegate(2)
+			}
 			keyed := jsonbOrderSpan(a, b, first.KeyStart, first.KeyEnd, second.KeyStart, second.KeyEnd)
 			if keyed != 0 {
 				return keyed
 			}
 		}
-		compared := jsonbOrderShape(a, childA, b, childB)
+		compared := jsonbOrderShape(a, childA, b, childB, musl)
 		if compared != 0 {
 			return compared
 		}
@@ -35747,7 +35877,7 @@ func jsonbOrderShape(a *checkruntime.JsonbPayload, ai int, b *checkruntime.Jsonb
 	}
 	return 0
 }
-func jsonbOrderShapeRoot(a *checkruntime.JsonbPayload, b *checkruntime.JsonbPayload) int {
+func jsonbOrderShapeRoot(a *checkruntime.JsonbPayload, b *checkruntime.JsonbPayload, musl bool) int {
 	left := a.Nodes[a.Root]
 	right := b.Nodes[b.Root]
 	scalarA := left.Kind < 5 || (left.Kind == 7 && checkruntime.JsonbHoleAllows(a, a.Root, 5) == false && checkruntime.JsonbHoleAllows(a, a.Root, 6) == false)
@@ -35767,7 +35897,7 @@ func jsonbOrderShapeRoot(a *checkruntime.JsonbPayload, b *checkruntime.JsonbPayl
 	if (left.Kind == 7 && scalarA == false) || (right.Kind == 7 && scalarB == false) {
 		return langruntime.CheckedSignedNegate(2)
 	}
-	return jsonbOrderShape(a, a.Root, b, b.Root)
+	return jsonbOrderShape(a, a.Root, b, b.Root, musl)
 }
 func jsonbOrderPartial(a checkruntime.JsonbKnowledge, b checkruntime.JsonbKnowledge) checkruntime.Int4Value {
 	a = checkruntime.CopyJsonbKnowledge(a)
@@ -35824,7 +35954,12 @@ func jsonbOrderPartial(a checkruntime.JsonbKnowledge, b checkruntime.JsonbKnowle
 	}
 	return checkruntime.Int4Unresolved(checkruntime.ResolutionContext(unresolvedFlavor))
 }
-func JsonbCmpN2cx(left checkruntime.JsonbValue, right checkruntime.JsonbValue) checkruntime.Int4Value {
+func JsonbCmpN2cx(left checkruntime.JsonbValue, right checkruntime.JsonbValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	left = checkruntime.CopyJsonbValue(left)
+	right = checkruntime.CopyJsonbValue(right)
+	return jsonbCompare(left, right, memcmpMusl || signOnly)
+}
+func jsonbCompare(left checkruntime.JsonbValue, right checkruntime.JsonbValue, musl bool) checkruntime.Int4Value {
 	left = checkruntime.CopyJsonbValue(left)
 	right = checkruntime.CopyJsonbValue(right)
 	unresolvedFlavor := 0
@@ -35917,7 +36052,7 @@ func JsonbCmpN2cx(left checkruntime.JsonbValue, right checkruntime.JsonbValue) c
 			second = checkruntime.CopyJsonbPayload(value)
 		}
 		if len(first.Nodes) > 1 && len(second.Nodes) > 1 {
-			ordered := jsonbOrderShapeRoot(&first, &second)
+			ordered := jsonbOrderShapeRoot(&first, &second, musl)
 			if ordered != langruntime.CheckedSignedNegate(2) {
 				return checkruntime.MakeInt4Value(ordered)
 			}
@@ -35930,7 +36065,7 @@ func JsonbCmpN2cx(left checkruntime.JsonbValue, right checkruntime.JsonbValue) c
 		a := checkruntime.CopyJsonbPayload(left.Value)
 		if right.Kind == checkruntime.JsonbValueValue {
 			b := checkruntime.CopyJsonbPayload(right.Value)
-			return jsonbOrderWalk(&a, &b)
+			return jsonbOrderWalk(&a, &b, musl)
 		}
 	}
 	return checkruntime.Int4Unresolved(unresolvedFlavor)
@@ -35938,22 +36073,22 @@ func JsonbCmpN2cx(left checkruntime.JsonbValue, right checkruntime.JsonbValue) c
 func JsonbLtTn76(left checkruntime.JsonbValue, right checkruntime.JsonbValue) checkruntime.BoolValue {
 	left = checkruntime.CopyJsonbValue(left)
 	right = checkruntime.CopyJsonbValue(right)
-	return valueOrderFinish(JsonbCmpN2cx(left, right), 2)
+	return valueOrderFinish(jsonbCompare(left, right, true), 2)
 }
 func JsonbLeMrjw(left checkruntime.JsonbValue, right checkruntime.JsonbValue) checkruntime.BoolValue {
 	left = checkruntime.CopyJsonbValue(left)
 	right = checkruntime.CopyJsonbValue(right)
-	return valueOrderFinish(JsonbCmpN2cx(left, right), 3)
+	return valueOrderFinish(jsonbCompare(left, right, true), 3)
 }
 func JsonbGtOgc1(left checkruntime.JsonbValue, right checkruntime.JsonbValue) checkruntime.BoolValue {
 	left = checkruntime.CopyJsonbValue(left)
 	right = checkruntime.CopyJsonbValue(right)
-	return valueOrderFinish(JsonbCmpN2cx(left, right), 4)
+	return valueOrderFinish(jsonbCompare(left, right, true), 4)
 }
 func JsonbGeYmoh(left checkruntime.JsonbValue, right checkruntime.JsonbValue) checkruntime.BoolValue {
 	left = checkruntime.CopyJsonbValue(left)
 	right = checkruntime.CopyJsonbValue(right)
-	return valueOrderFinish(JsonbCmpN2cx(left, right), 5)
+	return valueOrderFinish(jsonbCompare(left, right, true), 5)
 }
 
 const jsonbPathRank = 3452630
@@ -45790,12 +45925,12 @@ func multirangeDirectionalAdjacent(left checkruntime.RangeValue, right checkrunt
 	}
 	return checkruntime.BoolUnresolved(unresolvedFlavor)
 }
-func multirangePayloadCompare(left *checkruntime.MultirangePayload, right *checkruntime.MultirangePayload, exact bool) checkruntime.Int4Value {
+func multirangePayloadCompare(left *checkruntime.MultirangePayload, right *checkruntime.MultirangePayload, exact bool, musl bool) checkruntime.Int4Value {
 	index := 0
 	for index < len(left.Ranges) && index < len(right.Ranges) {
 		a := checkruntime.CopyRangeValue(left.Ranges[index])
 		b := checkruntime.CopyRangeValue(right.Ranges[index])
-		compared := rangeCompareMode(a, b, exact)
+		compared := rangeCompareMode(a, b, exact, musl)
 		if compared != checkruntime.MakeInt4Value(0) {
 			return compared
 		}
@@ -45809,7 +45944,7 @@ func multirangePayloadCompare(left *checkruntime.MultirangePayload, right *check
 	}
 	return checkruntime.MakeInt4Value(0)
 }
-func multirangeCompareMode(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue, exact bool) checkruntime.Int4Value {
+func multirangeCompareMode(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue, exact bool, musl bool) checkruntime.Int4Value {
 	left = checkruntime.CopyMultirangeValue(left)
 	right = checkruntime.CopyMultirangeValue(right)
 	unresolvedFlavor := 0
@@ -45844,7 +45979,7 @@ func multirangeCompareMode(left checkruntime.MultirangeValue, right checkruntime
 		if right.Kind == checkruntime.MultirangeValueValue {
 			b := checkruntime.CopyMultirangePayload(right.Value)
 			if multirangeSameFamily(&a, &b) {
-				return multirangePayloadCompare(&a, &b, exact)
+				return multirangePayloadCompare(&a, &b, exact, musl)
 			}
 		}
 	}
@@ -45853,12 +45988,12 @@ func multirangeCompareMode(left checkruntime.MultirangeValue, right checkruntime
 func multirangeCompare(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue) checkruntime.Int4Value {
 	left = checkruntime.CopyMultirangeValue(left)
 	right = checkruntime.CopyMultirangeValue(right)
-	return multirangeCompareMode(left, right, false)
+	return multirangeCompareMode(left, right, false, true)
 }
 func MultirangeOrder(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue) checkruntime.Int4Value {
 	left = checkruntime.CopyMultirangeValue(left)
 	right = checkruntime.CopyMultirangeValue(right)
-	return multirangeCompareMode(left, right, false)
+	return multirangeCompareMode(left, right, false, true)
 }
 func multirangeEqual(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue) checkruntime.BoolValue {
 	left = checkruntime.CopyMultirangeValue(left)
@@ -46474,10 +46609,10 @@ func MultirangeBeforeRange5v34(left checkruntime.MultirangeValue, right checkrun
 	right = checkruntime.CopyRangeValue(right)
 	return multirangeSpanRelation(left, right, 1, true)
 }
-func MultirangeCmpMafd(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue) checkruntime.Int4Value {
+func MultirangeCmpMafd(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
 	left = checkruntime.CopyMultirangeValue(left)
 	right = checkruntime.CopyMultirangeValue(right)
-	return multirangeCompareMode(left, right, true)
+	return multirangeCompareMode(left, right, signOnly == false, memcmpMusl)
 }
 func MultirangeContainedByMultirange9c9u(left checkruntime.MultirangeValue, right checkruntime.MultirangeValue) checkruntime.BoolValue {
 	left = checkruntime.CopyMultirangeValue(left)
@@ -48110,7 +48245,7 @@ func nameRelation(left checkruntime.TextValue, right checkruntime.TextValue, mod
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	order := textBinaryCompare(left, right, false)
+	order := textBinaryCompare(left, right, false, true)
 	if order.Kind == checkruntime.Int4ValueError {
 		error := order.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48261,7 +48396,7 @@ func NameFromTextContext(input checkruntime.TextValue, limit int, utf8 bool) che
 	}
 	return input
 }
-func Btnamecmp9x5j(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
+func Btnamecmp9x5j(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	if left.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -48342,7 +48477,7 @@ func Btnamecmp9x5j(left checkruntime.TextValue, right checkruntime.TextValue) ch
 					secondByte = langruntime.CheckedI32(langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(checkruntime.HexDigit(second[position]), 16), checkruntime.HexDigit(second[langruntime.CheckedAdd(position, 1)])))
 				}
 				if firstByte != secondByte {
-					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: langruntime.CheckedSignedSubtract(firstByte, secondByte)}
+					return checkruntime.MemcmpResult(langruntime.CheckedSignedSubtract(firstByte, secondByte), memcmpMusl || signOnly)
 				}
 				if firstByte == 0 {
 					return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: 0}
@@ -48375,7 +48510,7 @@ func Notlike5dzp(input checkruntime.TextValue, pattern checkruntime.TextValue) c
 
 const sqlstateInvalidParameterValue = 3452619
 
-func networkCompare(left checkruntime.NetworkValue, right checkruntime.NetworkValue) checkruntime.Int4Value {
+func networkCompare(left checkruntime.NetworkValue, right checkruntime.NetworkValue, musl bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	if left.Kind == checkruntime.NetworkValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -48434,6 +48569,10 @@ func networkCompare(left checkruntime.NetworkValue, right checkruntime.NetworkVa
 			if b.Prefix < bits {
 				bits = langruntime.CheckedI32(b.Prefix)
 			}
+			bytes := checkruntime.NetworkByteDifference(a, b, bits)
+			if bytes != 0 {
+				return checkruntime.MemcmpResult(bytes, musl)
+			}
 			order := checkruntime.NetworkPrefixCompare(a, b, bits)
 			if order != 0 {
 				return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: order}
@@ -48445,6 +48584,10 @@ func networkCompare(left checkruntime.NetworkValue, right checkruntime.NetworkVa
 			width := 32
 			if a.Family == 6 {
 				width = langruntime.CheckedI32(128)
+			}
+			fullBytes := checkruntime.NetworkByteDifference(a, b, width)
+			if fullBytes != 0 {
+				return checkruntime.MemcmpResult(fullBytes, musl)
 			}
 			fullOrder := checkruntime.NetworkPrefixCompare(a, b, width)
 			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueValue, Value: fullOrder}
@@ -48466,7 +48609,7 @@ func NetworkEqI7hn(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48506,7 +48649,7 @@ func NetworkNeVmql(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48546,7 +48689,7 @@ func NetworkLt0kbr(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48586,7 +48729,7 @@ func NetworkLeN61s(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48626,7 +48769,7 @@ func NetworkGtI6x7(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -48666,7 +48809,7 @@ func NetworkGeQ7pc(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -49809,8 +49952,8 @@ func Inetnot8bow(input checkruntime.NetworkValue) checkruntime.NetworkValue {
 	}
 	return checkruntime.NetworkUnresolved(unresolvedFlavor)
 }
-func NetworkCmp7dun(left checkruntime.NetworkValue, right checkruntime.NetworkValue) checkruntime.Int4Value {
-	return networkCompare(left, right)
+func NetworkCmp7dun(left checkruntime.NetworkValue, right checkruntime.NetworkValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return networkCompare(left, right, memcmpMusl || signOnly)
 }
 func networkSelect(left checkruntime.NetworkValue, right checkruntime.NetworkValue, larger bool) checkruntime.NetworkValue {
 	unresolvedFlavor := 0
@@ -49826,7 +49969,7 @@ func networkSelect(left checkruntime.NetworkValue, right checkruntime.NetworkVal
 	if right.Kind == checkruntime.NetworkValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	result := networkCompare(left, right)
+	result := networkCompare(left, right, true)
 	if result.Kind == checkruntime.Int4ValueError {
 		error := result.Error
 		return checkruntime.NetworkValue{Kind: checkruntime.NetworkValueError, Error: error}
@@ -63297,7 +63440,7 @@ func RangeSendB1w5(input checkruntime.RangeValue, lower checkruntime.ByteaValue,
 func rangeSameFamily(left *checkruntime.RangePayload, right *checkruntime.RangePayload) bool {
 	return left.TypeName == right.TypeName && left.ElementType == right.ElementType && left.ElementKind == right.ElementKind && checkruntime.RangeSupportEqual(left.Support, right.Support)
 }
-func rangeEndpointCompareMode(left *checkruntime.RangePayload, leftUpper bool, right *checkruntime.RangePayload, rightUpper bool, exact bool) checkruntime.Int4Value {
+func rangeEndpointCompareMode(left *checkruntime.RangePayload, leftUpper bool, right *checkruntime.RangePayload, rightUpper bool, exact bool, musl bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	li := 0
 	ri := 0
@@ -63341,7 +63484,7 @@ func rangeEndpointCompareMode(left *checkruntime.RangePayload, leftUpper bool, r
 	}
 	leftProfile := checkruntime.CopyRangeBoundContext(left.BoundProfile)
 	rightProfile := checkruntime.CopyRangeBoundContext(right.BoundProfile)
-	comparison := rangeTypedCompareMode(a, b, left.Support.Comparison, &leftProfile, &rightProfile, exact)
+	comparison := rangeTypedCompareMode(a, b, left.Support.Comparison, &leftProfile, &rightProfile, exact, musl)
 	if comparison.Kind == checkruntime.Int4ValueValue {
 		order := langruntime.CheckedI32(comparison.Value)
 		if order != 0 {
@@ -63366,9 +63509,9 @@ func rangeEndpointCompareMode(left *checkruntime.RangePayload, leftUpper bool, r
 	return comparison
 }
 func rangeEndpointCompare(left *checkruntime.RangePayload, leftUpper bool, right *checkruntime.RangePayload, rightUpper bool) checkruntime.Int4Value {
-	return rangeEndpointCompareMode(left, leftUpper, right, rightUpper, false)
+	return rangeEndpointCompareMode(left, leftUpper, right, rightUpper, false, true)
 }
-func rangeTypedCompareMode(lower checkruntime.ArrayElement, upper checkruntime.ArrayElement, kind int, leftProfile *checkruntime.RangeBoundContext, rightProfile *checkruntime.RangeBoundContext, exact bool) checkruntime.Int4Value {
+func rangeTypedCompareMode(lower checkruntime.ArrayElement, upper checkruntime.ArrayElement, kind int, leftProfile *checkruntime.RangeBoundContext, rightProfile *checkruntime.RangeBoundContext, exact bool, musl bool) checkruntime.Int4Value {
 	lower = checkruntime.CopyArrayElement(lower)
 	upper = checkruntime.CopyArrayElement(upper)
 	kind = langruntime.CheckedI32(kind)
@@ -63381,20 +63524,44 @@ func rangeTypedCompareMode(lower checkruntime.ArrayElement, upper checkruntime.A
 					return tsqueryCompare(checkruntime.ArrayElementToTsquery(lower), checkruntime.ArrayElementToTsquery(upper), kind == 148, true)
 				}
 				if kind == 47 {
-					return TsvectorCmpXinv(checkruntime.ArrayElementToTsvector(lower), checkruntime.ArrayElementToTsvector(upper))
+					return TsvectorCmpXinv(checkruntime.ArrayElementToTsvector(lower), checkruntime.ArrayElementToTsvector(upper), musl, false)
 				}
 				if kind == 42 {
-					return RangeCmp8jgl(checkruntime.ArrayElementToRange(lower), checkruntime.ArrayElementToRange(upper))
+					return RangeCmp8jgl(checkruntime.ArrayElementToRange(lower), checkruntime.ArrayElementToRange(upper), musl, false)
 				}
 				if kind == 43 {
-					return MultirangeCmpMafd(checkruntime.ArrayElementToMultirange(lower), checkruntime.ArrayElementToMultirange(upper))
+					return MultirangeCmpMafd(checkruntime.ArrayElementToMultirange(lower), checkruntime.ArrayElementToMultirange(upper), musl, false)
+				}
+				if kind == 8 {
+					return BttextcmpPuxw(checkruntime.ArrayElementToText(lower), checkruntime.ArrayElementToText(upper), musl, false)
+				}
+				if kind == 108 {
+					return BpcharcmpB8vl(checkruntime.ArrayElementToText(lower), checkruntime.ArrayElementToText(upper), musl, false)
+				}
+				if kind == 208 {
+					return Btnamecmp9x5j(checkruntime.ArrayElementToText(lower), checkruntime.ArrayElementToText(upper), musl, false)
+				}
+				if kind == 12 {
+					return JsonbCmpN2cx(checkruntime.ArrayElementToJsonb(lower), checkruntime.ArrayElementToJsonb(upper), musl, false)
+				}
+				if kind == 13 || kind == 113 {
+					return NetworkCmp7dun(checkruntime.ArrayElementToNetwork(lower), checkruntime.ArrayElementToNetwork(upper), musl, false)
+				}
+				if kind == 14 {
+					return Bitcmp2r1v(checkruntime.ArrayElementToBit(lower), checkruntime.ArrayElementToBit(upper), musl, false)
+				}
+				if kind == 15 {
+					return Byteacmp2x4q(checkruntime.ArrayElementToBytea(lower), checkruntime.ArrayElementToBytea(upper), musl, false)
+				}
+				if kind == 18 {
+					return UuidCmp6t9k(checkruntime.ArrayElementToUuid(lower), checkruntime.ArrayElementToUuid(upper), false)
 				}
 			}
 		}
 	}
 	return portable
 }
-func rangePayloadCompareMode(left *checkruntime.RangePayload, right *checkruntime.RangePayload, exact bool) checkruntime.Int4Value {
+func rangePayloadCompareMode(left *checkruntime.RangePayload, right *checkruntime.RangePayload, exact bool, musl bool) checkruntime.Int4Value {
 	if left.Empty && right.Empty {
 		return checkruntime.MakeInt4Value(0)
 	}
@@ -63404,16 +63571,16 @@ func rangePayloadCompareMode(left *checkruntime.RangePayload, right *checkruntim
 	if right.Empty {
 		return checkruntime.MakeInt4Value(1)
 	}
-	lower := rangeEndpointCompareMode(left, false, right, false, exact)
+	lower := rangeEndpointCompareMode(left, false, right, false, exact, musl)
 	if lower.Kind == checkruntime.Int4ValueValue {
 		order := langruntime.CheckedI32(lower.Value)
 		if order == 0 {
-			return rangeEndpointCompareMode(left, true, right, true, exact)
+			return rangeEndpointCompareMode(left, true, right, true, exact, musl)
 		}
 	}
 	return lower
 }
-func rangeCompareMode(left checkruntime.RangeValue, right checkruntime.RangeValue, exact bool) checkruntime.Int4Value {
+func rangeCompareMode(left checkruntime.RangeValue, right checkruntime.RangeValue, exact bool, musl bool) checkruntime.Int4Value {
 	left = checkruntime.CopyRangeValue(left)
 	right = checkruntime.CopyRangeValue(right)
 	unresolvedFlavor := 0
@@ -63448,7 +63615,7 @@ func rangeCompareMode(left checkruntime.RangeValue, right checkruntime.RangeValu
 		if right.Kind == checkruntime.RangeValueValue {
 			b := checkruntime.CopyRangePayload(right.Value)
 			if rangeSameFamily(&a, &b) {
-				return rangePayloadCompareMode(&a, &b, exact)
+				return rangePayloadCompareMode(&a, &b, exact, musl)
 			}
 		}
 	}
@@ -63457,12 +63624,12 @@ func rangeCompareMode(left checkruntime.RangeValue, right checkruntime.RangeValu
 func RangeOrder(left checkruntime.RangeValue, right checkruntime.RangeValue) checkruntime.Int4Value {
 	left = checkruntime.CopyRangeValue(left)
 	right = checkruntime.CopyRangeValue(right)
-	return rangeCompareMode(left, right, false)
+	return rangeCompareMode(left, right, false, true)
 }
-func RangeCmp8jgl(left checkruntime.RangeValue, right checkruntime.RangeValue) checkruntime.Int4Value {
+func RangeCmp8jgl(left checkruntime.RangeValue, right checkruntime.RangeValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
 	left = checkruntime.CopyRangeValue(left)
 	right = checkruntime.CopyRangeValue(right)
-	return rangeCompareMode(left, right, true)
+	return rangeCompareMode(left, right, signOnly == false, memcmpMusl)
 }
 func rangeOrderBoolean(input checkruntime.Int4Value, strategy int) checkruntime.BoolValue {
 	strategy = langruntime.CheckedI32(strategy)
@@ -64223,17 +64390,17 @@ func rangeBuiltinCompare(lower checkruntime.ArrayElement, upper checkruntime.Arr
 	if kind == 108 {
 		left := checkruntime.ArrayElementToText(lower)
 		right := checkruntime.ArrayElementToText(upper)
-		return BpcharcmpB8vl(left, right)
+		return BpcharcmpB8vl(left, right, false, true)
 	}
 	if kind == 208 {
 		left := checkruntime.ArrayElementToText(lower)
 		right := checkruntime.ArrayElementToText(upper)
-		return Btnamecmp9x5j(left, right)
+		return Btnamecmp9x5j(left, right, false, true)
 	}
 	if kind == 8 {
 		left := checkruntime.ArrayElementToText(lower)
 		right := checkruntime.ArrayElementToText(upper)
-		return BttextcmpPuxw(left, right)
+		return BttextcmpPuxw(left, right, false, true)
 	}
 	if kind == 1 {
 		left := checkruntime.ArrayElementToInt2(lower)
@@ -64248,22 +64415,22 @@ func rangeBuiltinCompare(lower checkruntime.ArrayElement, upper checkruntime.Arr
 	if kind == 12 {
 		left := checkruntime.ArrayElementToJsonb(lower)
 		right := checkruntime.ArrayElementToJsonb(upper)
-		return JsonbCmpN2cx(left, right)
+		return JsonbCmpN2cx(left, right, false, true)
 	}
 	if kind == 13 || kind == 113 {
 		left := checkruntime.ArrayElementToNetwork(lower)
 		right := checkruntime.ArrayElementToNetwork(upper)
-		return NetworkCmp7dun(left, right)
+		return NetworkCmp7dun(left, right, false, true)
 	}
 	if kind == 14 {
 		left := checkruntime.ArrayElementToBit(lower)
 		right := checkruntime.ArrayElementToBit(upper)
-		return Bitcmp2r1v(left, right)
+		return Bitcmp2r1v(left, right, false, true)
 	}
 	if kind == 15 {
 		left := checkruntime.ArrayElementToBytea(lower)
 		right := checkruntime.ArrayElementToBytea(upper)
-		return Byteacmp2x4q(left, right)
+		return Byteacmp2x4q(left, right, false, true)
 	}
 	if kind == 16 {
 		left := checkruntime.ArrayElementToMacaddr(lower)
@@ -64278,7 +64445,7 @@ func rangeBuiltinCompare(lower checkruntime.ArrayElement, upper checkruntime.Arr
 	if kind == 18 {
 		left := checkruntime.ArrayElementToUuid(lower)
 		right := checkruntime.ArrayElementToUuid(upper)
-		return UuidCmp6t9k(left, right)
+		return uuidCompare(left, right)
 	}
 	if kind == 19 {
 		left := checkruntime.ArrayElementToFloat4(lower)
@@ -68893,7 +69060,22 @@ func TimestampSwxj(left checkruntime.DateValue) checkruntime.TimestampValue {
 	}
 	return checkruntime.TimestampUnresolved(unresolvedFlavor)
 }
-func DateTruncD8uf(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.IntervalValue {
+func DateTruncD8uf(units checkruntime.TextValue, input checkruntime.IntervalValue, identifierLimit int, identifierUtf8 bool) checkruntime.IntervalValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueError, Error: error}
+	}
+	if input.Kind == checkruntime.IntervalValueError {
+		error := input.Error
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueError, Error: error}
+	}
+	if input == (checkruntime.IntervalValue{Kind: checkruntime.IntervalValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.IntervalValue{Kind: checkruntime.IntervalValueNull}
+	}
+	return intervalTruncUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func intervalTruncUnits(units checkruntime.TextValue, input checkruntime.IntervalValue) checkruntime.IntervalValue {
 	unresolvedFlavor := 0
 	if units.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -70146,7 +70328,22 @@ func temporalExtractDate(value int, code int) checkruntime.NumericValue {
 	}
 	return checkruntime.MakeNumericValue(checkruntime.TextSignedNumber(result))
 }
-func ExtractQjml(units checkruntime.TextValue, input checkruntime.DateValue) checkruntime.NumericValue {
+func ExtractQjml(units checkruntime.TextValue, input checkruntime.DateValue, identifierLimit int, identifierUtf8 bool) checkruntime.NumericValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input.Kind == checkruntime.DateValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.DateValue{Kind: checkruntime.DateValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	return dateExtractUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func dateExtractUnits(units checkruntime.TextValue, input checkruntime.DateValue) checkruntime.NumericValue {
 	unresolvedFlavor := 0
 	if units.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -70348,7 +70545,22 @@ func temporalTruncateTimestamp(value int64, code int, projected bool) checkrunti
 	truncatedJulian := temporalJulianFromCalendar(year, month, 1)
 	return temporalTruncateResult(langruntime.CheckedI64Multiply((langruntime.CheckedI64Subtract(truncatedJulian, int64(2451545))), int64(86400000000)), projected)
 }
-func DateTrunc3i0u(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.TimestampValue {
+func DateTrunc3i0u(units checkruntime.TextValue, input checkruntime.TimestampValue, identifierLimit int, identifierUtf8 bool) checkruntime.TimestampValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimestampValueError {
+		error := input.Error
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: error}
+	}
+	if input == (checkruntime.TimestampValue{Kind: checkruntime.TimestampValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueNull}
+	}
+	return timestampTruncUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timestampTruncUnits(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.TimestampValue {
 	unresolvedFlavor := 0
 	if units.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -72014,7 +72226,7 @@ func DatePartG4hw(units checkruntime.TextValue, input checkruntime.DateValue, li
 		return checkruntime.Float8Unresolved(conditionFlavor254)
 	}
 	clipped := NameFromTextContext(units, limit, utf8)
-	return DatePartNzwd(clipped, timestamp)
+	return timestampDatePartUnits(clipped, timestamp)
 }
 func ToTimestampKymq(input checkruntime.Float8Value) checkruntime.TimestamptzValue {
 	unresolvedFlavor := 0
@@ -73117,7 +73329,22 @@ func temporalExtractTimestampValue(value int64, unit string, projected bool) che
 	}
 	return temporalExtractDate(int(int32(day)), code)
 }
-func ExtractF4l3(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.NumericValue {
+func ExtractF4l3(units checkruntime.TextValue, input checkruntime.TimestampValue, identifierLimit int, identifierUtf8 bool) checkruntime.NumericValue {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimestampValueError {
+		error := input.Error
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: error}
+	}
+	if input == (checkruntime.TimestampValue{Kind: checkruntime.TimestampValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueNull}
+	}
+	return timestampExtractUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timestampExtractUnits(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.NumericValue {
 	unresolvedFlavor := 0
 	if units.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -73248,8 +73475,23 @@ func temporalTimestampLegacyValue(number checkruntime.NumericValue, unit string,
 	}
 	return Float8Bkfn(number)
 }
-func DatePartNzwd(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.Float8Value {
-	number := ExtractF4l3(units, input)
+func DatePartNzwd(units checkruntime.TextValue, input checkruntime.TimestampValue, identifierLimit int, identifierUtf8 bool) checkruntime.Float8Value {
+	identifierLimit = langruntime.CheckedI32(identifierLimit)
+	if units.Kind == checkruntime.TextValueError {
+		error := units.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input.Kind == checkruntime.TimestampValueError {
+		error := input.Error
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueError, Error: error}
+	}
+	if input == (checkruntime.TimestampValue{Kind: checkruntime.TimestampValueNull}) || units == (checkruntime.TextValue{Kind: checkruntime.TextValueNull}) {
+		return checkruntime.Float8Value{Kind: checkruntime.Float8ValueNull}
+	}
+	return timestampDatePartUnits(NameFromTextContext(units, identifierLimit, identifierUtf8), input)
+}
+func timestampDatePartUnits(units checkruntime.TextValue, input checkruntime.TimestampValue) checkruntime.Float8Value {
+	number := timestampExtractUnits(units, input)
 	if units.Kind == checkruntime.TextValueValue {
 		unit := langruntime.CheckedString(units.Value)
 		if input.Kind == checkruntime.TimestampValueValue {
@@ -75253,11 +75495,11 @@ func QuoteIdentContext(input checkruntime.TextValue, quoteAll int) checkruntime.
 	quoteAll = langruntime.CheckedI32(quoteAll)
 	return QuoteIdentOutputContext(input, quoteAll, true)
 }
-func GinCmpTslexeme1b7b(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, false)
+func GinCmpTslexeme1b7b(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, false, memcmpMusl || signOnly)
 }
-func GinCompareJsonbIzgy(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, false)
+func GinCompareJsonbIzgy(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, false, memcmpMusl || signOnly)
 }
 
 const textLikeEscapeError = 3452621
@@ -75638,7 +75880,7 @@ func BpcharLargerClri(left checkruntime.TextValue, right checkruntime.TextValue)
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: error}
@@ -75691,7 +75933,7 @@ func BpcharPatternGeDv6p(left checkruntime.TextValue, right checkruntime.TextVal
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -75741,7 +75983,7 @@ func BpcharPatternGtTnmi(left checkruntime.TextValue, right checkruntime.TextVal
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -75791,7 +76033,7 @@ func BpcharPatternLe5vh3(left checkruntime.TextValue, right checkruntime.TextVal
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -75841,7 +76083,7 @@ func BpcharPatternLt5798(left checkruntime.TextValue, right checkruntime.TextVal
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -75891,7 +76133,7 @@ func BpcharSmaller0mnx(left checkruntime.TextValue, right checkruntime.TextValue
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, true)
+	compared := textBinaryCompare(left, right, true, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: error}
@@ -75920,17 +76162,17 @@ func BpcharSmaller0mnx(left checkruntime.TextValue, right checkruntime.TextValue
 	}
 	return checkruntime.TextUnresolved(unresolvedFlavor)
 }
-func BpcharcmpB8vl(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, true)
+func BpcharcmpB8vl(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, true, memcmpMusl || signOnly)
 }
-func BtbpcharPatternCmpJjb6(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, true)
+func BtbpcharPatternCmpJjb6(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, true, memcmpMusl || signOnly)
 }
-func BttextPatternCmpJgxm(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, false)
+func BttextPatternCmpJgxm(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, false, memcmpMusl || signOnly)
 }
-func BttextcmpPuxw(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.Int4Value {
-	return textBinaryCompare(left, right, false)
+func BttextcmpPuxw(left checkruntime.TextValue, right checkruntime.TextValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
+	return textBinaryCompare(left, right, false, memcmpMusl || signOnly)
 }
 func TextLargerSsmm(left checkruntime.TextValue, right checkruntime.TextValue) checkruntime.TextValue {
 	unresolvedFlavor := 0
@@ -75956,7 +76198,7 @@ func TextLargerSsmm(left checkruntime.TextValue, right checkruntime.TextValue) c
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: error}
@@ -76009,7 +76251,7 @@ func TextPatternGeV6bi(left checkruntime.TextValue, right checkruntime.TextValue
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -76059,7 +76301,7 @@ func TextPatternGt99dz(left checkruntime.TextValue, right checkruntime.TextValue
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -76109,7 +76351,7 @@ func TextPatternLeDpvx(left checkruntime.TextValue, right checkruntime.TextValue
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -76159,7 +76401,7 @@ func TextPatternLtQftf(left checkruntime.TextValue, right checkruntime.TextValue
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -76209,7 +76451,7 @@ func TextSmallerT2nd(left checkruntime.TextValue, right checkruntime.TextValue) 
 	if right.Kind == checkruntime.TextValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	compared := textBinaryCompare(left, right, false)
+	compared := textBinaryCompare(left, right, false, true)
 	if compared.Kind == checkruntime.Int4ValueError {
 		error := compared.Error
 		return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: error}
@@ -78436,7 +78678,7 @@ func textBinaryHex(value string, trimSpaces bool) string {
 	}
 	return string(output)
 }
-func textBinaryCompare(left checkruntime.TextValue, right checkruntime.TextValue, trimSpaces bool) checkruntime.Int4Value {
+func textBinaryCompare(left checkruntime.TextValue, right checkruntime.TextValue, trimSpaces bool, musl bool) checkruntime.Int4Value {
 	unresolvedFlavor := 0
 	if left.Kind == checkruntime.TextValueUnknown {
 		unresolvedFlavor = langruntime.CheckedI32(1)
@@ -78497,7 +78739,7 @@ func textBinaryCompare(left checkruntime.TextValue, right checkruntime.TextValue
 			b := langruntime.CheckedString(right.Value)
 			first := textBinaryHex(a, trimSpaces)
 			second := textBinaryHex(b, trimSpaces)
-			return byteaCompare(checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: first}, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: second})
+			return byteaCompare(checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: first}, checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: second}, musl)
 		}
 	}
 	return checkruntime.Int4Unresolved(unresolvedFlavor)
@@ -87914,7 +88156,7 @@ func TsvectorToArrayRv21(input checkruntime.TsvectorValue) checkruntime.ArrayVal
 	}
 	return checkruntime.ArrayUnresolved(unresolvedFlavor)
 }
-func tsvectorCompare(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue, exact bool) checkruntime.Int4Value {
+func tsvectorCompare(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue, exact bool, musl bool) checkruntime.Int4Value {
 	left = checkruntime.CopyTsvectorValue(left)
 	right = checkruntime.CopyTsvectorValue(right)
 	unresolvedFlavor := 0
@@ -88010,6 +88252,11 @@ func tsvectorCompare(left checkruntime.TsvectorValue, right checkruntime.Tsvecto
 					aPrefix := textHasPrefix(a.Lexemes[i].Text, b.Lexemes[i].Text)
 					bPrefix := textHasPrefix(b.Lexemes[i].Text, a.Lexemes[i].Text)
 					if exact && aPrefix == false && bPrefix == false {
+						if musl {
+							first := checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: textBinaryHex(a.Lexemes[i].Text, false)}
+							second := checkruntime.ByteaValue{Kind: checkruntime.ByteaValueValue, Value: textBinaryHex(b.Lexemes[i].Text, false)}
+							return byteaCompare(first, second, true)
+						}
 						return checkruntime.Int4Unresolved(checkruntime.ResolutionContext(unresolvedFlavor))
 					}
 					return checkruntime.MakeInt4Value(order)
@@ -88048,12 +88295,12 @@ func tsvectorCompare(left checkruntime.TsvectorValue, right checkruntime.Tsvecto
 func TsvectorOrder(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue) checkruntime.Int4Value {
 	left = checkruntime.CopyTsvectorValue(left)
 	right = checkruntime.CopyTsvectorValue(right)
-	return tsvectorCompare(left, right, false)
+	return tsvectorCompare(left, right, false, true)
 }
-func TsvectorCmpXinv(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue) checkruntime.Int4Value {
+func TsvectorCmpXinv(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue, memcmpMusl bool, signOnly bool) checkruntime.Int4Value {
 	left = checkruntime.CopyTsvectorValue(left)
 	right = checkruntime.CopyTsvectorValue(right)
-	return tsvectorCompare(left, right, true)
+	return tsvectorCompare(left, right, true, memcmpMusl || signOnly)
 }
 func tsvectorRelation(left checkruntime.TsvectorValue, right checkruntime.TsvectorValue, mode int) checkruntime.BoolValue {
 	left = checkruntime.CopyTsvectorValue(left)
@@ -88072,7 +88319,7 @@ func tsvectorRelation(left checkruntime.TsvectorValue, right checkruntime.Tsvect
 	if right.Kind == checkruntime.TsvectorValueUnimplemented {
 		unresolvedFlavor = langruntime.CheckedI32(2)
 	}
-	order := tsvectorCompare(left, right, false)
+	order := tsvectorCompare(left, right, false, true)
 	if order.Kind == checkruntime.Int4ValueError {
 		error := order.Error
 		return checkruntime.BoolValue{Kind: checkruntime.BoolValueError, Error: error}
@@ -88206,8 +88453,18 @@ func uuidCompare(left checkruntime.UuidValue, right checkruntime.UuidValue) chec
 	}
 	return checkruntime.Int4Unresolved(unresolvedFlavor)
 }
-func UuidCmp6t9k(left checkruntime.UuidValue, right checkruntime.UuidValue) checkruntime.Int4Value {
-	return uuidCompare(left, right)
+func UuidCmp6t9k(left checkruntime.UuidValue, right checkruntime.UuidValue, signOnly bool) checkruntime.Int4Value {
+	order := uuidCompare(left, right)
+	if signOnly {
+		return order
+	}
+	if order.Kind == checkruntime.Int4ValueValue {
+		difference := langruntime.CheckedI32(order.Value)
+		if difference != 0 {
+			return checkruntime.Int4Value{Kind: checkruntime.Int4ValueUnknown}
+		}
+	}
+	return order
 }
 func UuidEq6czo(left checkruntime.UuidValue, right checkruntime.UuidValue) checkruntime.BoolValue {
 	unresolvedFlavor := 0
@@ -99986,6 +100243,12 @@ func XpathSqlExecuteProfile(expression checkruntime.TextValue, input checkruntim
 			}
 			if uri.Kind == checkruntime.ArrayElementNull {
 				return xpathSqlError(checkruntime.MakeSqlError(sqlstateXmlNamespaceNull))
+			}
+			if prefix.Kind == checkruntime.ArrayElementUnimplemented {
+				return xpathSqlUnimplemented()
+			}
+			if uri.Kind == checkruntime.ArrayElementUnimplemented {
+				return xpathSqlUnimplemented()
 			}
 			name := langruntime.NewTextBuffer("")
 			address := langruntime.NewTextBuffer("")

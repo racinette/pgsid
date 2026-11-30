@@ -572,6 +572,19 @@ pub fn check_requirement_message(reason: i32) -> TextValue {
     TextValue::Value(output)
 }
 
+// The execution settings a requirement code waits on, each by the name the project declares it
+// under: declaring them would decide what the code leaves unknown. A cause that no setting
+// decides names none.
+pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
+    let mut waits: Vec<TextValue> = Vec::new();
+    if reason <= 0 || reason > 511 { return waits; };
+    if (reason/1)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathPowerOfTenBits")); };
+    if (reason/8)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathRecursionLimit")); };
+    if (reason/16)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.extraFloatDigits")); };
+    if (reason/64)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.serverEncoding")); };
+    waits
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,

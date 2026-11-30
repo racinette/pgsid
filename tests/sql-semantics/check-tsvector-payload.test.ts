@@ -428,6 +428,8 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
       'a:16384',
       "a:1 'b' :2",
       '\\',
+      // The UTF8 session refuses a NUL byte before tsvector input reads the text.
+      'a\0',
       ...storedOnly,
     ])
       expect({ item, results: evaluate({ ...publicBase, item }) }).toEqual({
@@ -474,7 +476,6 @@ it('validates SQL-coerced tsvector payloads, domains and optional stored size th
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
       '\ud800',
-      'a\0',
     ])
       expect(
         () => evaluate({ ...publicBase, item: bad }),

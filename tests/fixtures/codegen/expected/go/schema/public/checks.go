@@ -176,8 +176,8 @@ func checkRustEvaluate(evaluate func() EvalBool) (result EvalBool) {
 }
 
 type checkReadFault struct {
-	failure   checkruntime.SqlError
-	undecided bool
+	failure                checkruntime.SqlError
+	undecided, unsupported bool
 }
 
 func checkRustReadResult(fault any) (EvalBool, bool) {
@@ -190,6 +190,9 @@ func checkRustReadResult(fault any) (EvalBool, bool) {
 	}
 	if read.undecided {
 		return evalBoolUncertain(), true
+	}
+	if read.unsupported {
+		return evalBoolUnimplemented(), true
 	}
 	return checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: read.failure}), true
 }
@@ -302,7 +305,7 @@ func checkRustReadInt8Value(supplied bool, value checkruntime.Int8Value) checkru
 		panic(checkReadFault{undecided: true})
 	}
 	if supplied && value.Kind == checkruntime.Int8ValueUnimplemented {
-		panic(checkReadFault{undecided: true})
+		panic(checkReadFault{unsupported: true})
 	}
 	return value
 }

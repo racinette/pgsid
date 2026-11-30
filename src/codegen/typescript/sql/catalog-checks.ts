@@ -78,7 +78,10 @@ import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
-import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
+import {
+  checkTypeModifierCoercion,
+  type CheckTypeModifierCoercion,
+} from '../../shared/check-type-modifiers.js'
 import {
   transpileCheckRustTypescriptFiles,
   typescriptRuntimeName,
@@ -123,10 +126,13 @@ function readPublicText(
   return visit(expression) as EvalBoolExpression
 }
 
-// The function the server applies a type modifier with when it reads a parameter of the type.
-function typeModifierCoercion(type: string): { callable: string; explicit: boolean } | null {
+// How the server applies a type modifier when it reads a parameter of the type, with the
+// runtime's name for a length coercion.
+function typeModifierCoercion(type: string): CheckTypeModifierCoercion {
   const coercion = checkTypeModifierCoercion(type)
-  return coercion && { ...coercion, callable: typescriptRuntimeName(coercion.callable) }
+  return coercion.kind === 'function'
+    ? { ...coercion, callable: typescriptRuntimeName(coercion.callable) }
+    : coercion
 }
 
 // The runtime value types a CHECK input can be read as.
@@ -446,7 +452,12 @@ export function renderTypescriptSchemaCheckArtifacts(
     [options.executionContext?.clientEncoding, options.executionContext?.serverEncoding].map(
       (encoding) => (encoding === 'UTF8' ? factory.createTrue() : factory.createFalse()),
     )
-  const textAdapters = new Set(['checkRustText', 'checkRustName', 'checkRustRefcursor'])
+  const textAdapters = new Set([
+    'checkRustText',
+    'checkRustName',
+    'checkRustRefcursor',
+    'checkRustTypeText',
+  ])
   // A scalar adapter reads a row; a converter hands it a one-field row named after the value.
   const oneFieldRow = () =>
     factory.createObjectLiteralExpression([
@@ -523,7 +534,11 @@ export function renderTypescriptSchemaCheckArtifacts(
         [
           type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
             ? helperCall('checkRustJsonText', [oneFieldRow(), identifier('name')])
-            : helperCall('checkRustTypeText', [oneFieldRow(), identifier('name')]),
+            : helperCall('checkRustTypeText', [
+                oneFieldRow(),
+                identifier('name'),
+                ...textEncoding(),
+              ]),
           ...text.args.map((arg) =>
             typeof arg === 'boolean'
               ? arg
@@ -542,7 +557,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       runtimeCall(
         typescriptRuntimeName('jsonpath_from_text'),
         [
-          helperCall('checkRustTypeText', [oneFieldRow(), identifier('name')]),
+          helperCall('checkRustTypeText', [oneFieldRow(), identifier('name'), ...textEncoding()]),
           options.executionContext?.defaultCollation === 'C'
             ? factory.createTrue()
             : factory.createFalse(),
@@ -554,7 +569,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       ),
     )
   }
-  const undecided = (name: string): boolean => name.startsWith('checkRustUndecided')
+  const undecided = (name: string): boolean => name.startsWith('checkRustUnsupported')
   // A field's type modifier applies as the server applies it reading the field: through the type's
   // length coercion.
   const typeModified = (
@@ -564,7 +579,8 @@ export function renderTypescriptSchemaCheckArtifacts(
   ): ts.Expression | null => {
     if (typeMod < 0) return value
     const coercion = typeModifierCoercion(type)
-    return coercion
+    if (coercion.kind === 'relabel') return value
+    return coercion.kind === 'function'
       ? runtimeCall(
           coercion.callable,
           [
@@ -693,7 +709,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         layers.includes(-1) ||
         layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
       )
-        return 'checkRustUndecidedElement'
+        return 'checkRustUnsupportedElement'
       const order = layers
         .map((layer, index) => ({ layer, index }))
         .sort((left, right) => right.layer - left.layer || left.index - right.index)
@@ -727,11 +743,11 @@ export function renderTypescriptSchemaCheckArtifacts(
   const elementConverter = (type: string, typeMod = -1): string => {
     const definition = domainElementDefinition(type)
     if (!definition) return plainElementConverter(type, typeMod)
-    if (typeMod >= 0) return 'checkRustUndecidedElement'
+    if (typeMod >= 0) return 'checkRustUnsupportedElement'
     const domain = domainNamed(type)
     return domain
       ? domainConverter(domain, elementConverter(definition.base))
-      : 'checkRustUndecidedElement'
+      : 'checkRustUnsupportedElement'
   }
   // Containers hand every cell to its converter, NULL included, as array and record input do.
   const plainElementConverter = (type: string, typeMod: number): string =>
@@ -752,7 +768,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       // undecided rather than read around it.
       const call = (member: string, convert: string) =>
         undecided(convert) || (typeMod >= 0 && member !== 'arrayElementFromArray')
-          ? 'checkRustUndecidedElement'
+          ? 'checkRustUnsupportedElement'
           : cell(
               runtimeCall(member, [helperCall(convert, [identifier('value'), identifier('name')])]),
             )
@@ -763,7 +779,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         return call('arrayElementFromRange', rangeConverter(type))
       if (arrayLikeElementType(type) && !isCatalogVectorType(type))
         return call('arrayElementFromArray', arrayConverter(type, [1], typeMod))
-      return cell(scalarElement(type, typeMod) ?? 'checkRustUndecidedElement')
+      return cell(scalarElement(type, typeMod) ?? 'checkRustUnsupportedElement')
     })
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
@@ -778,7 +794,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       'ArrayValue',
       () => {
         const element = arrayLikeElementType(type)!
-        if (undecided(elementConverter(element, typeMod))) return 'checkRustUndecidedArray'
+        if (undecided(elementConverter(element, typeMod))) return 'checkRustUnsupportedArray'
         const array = helperCall('checkRustPublicArray', [
           identifier('value'),
           identifier('name'),
@@ -802,13 +818,15 @@ export function renderTypescriptSchemaCheckArtifacts(
       const profile = compositeProfile(type)
       const definition = profile && compositePhysicalType(profile, profile.identity)
       const root = compositeNodes(type, options.executionContext)?.[0]
-      if (!profile || !definition || !root) return 'checkRustUndecidedComposite'
+      if (!profile || !definition || !root) return 'checkRustUnsupportedComposite'
       const fields = [...definition.fields].sort((left, right) => left.position - right.position)
       const converters = fields.map((field) => {
         const fieldType = compositeFieldType(profile, field.type, true)
-        return fieldType ? elementConverter(fieldType, field.typeMod) : 'checkRustUndecidedElement'
+        return fieldType
+          ? elementConverter(fieldType, field.typeMod)
+          : 'checkRustUnsupportedElement'
       })
-      if (converters.some(undecided)) return 'checkRustUndecidedComposite'
+      if (converters.some(undecided)) return 'checkRustUnsupportedComposite'
       return runtimeCall('compositeFromCoercedPlan', [
         helperCall('checkRustPublicComposite', [
           identifier('value'),
@@ -825,7 +843,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   const multirangeConverter = (type: string): string =>
     defineConverter(`multirange\0${type}`, 'checkRustMultirange', 'MultirangeValue', () => {
       const profile = multirangeTypeProfile(type)!
-      if (undecided(rangeConverter(profile.rangeType))) return 'checkRustUndecidedMultirange'
+      if (undecided(rangeConverter(profile.rangeType))) return 'checkRustUnsupportedMultirange'
       return helperCall('checkRustPublicMultirange', [
         identifier('value'),
         identifier('name'),
@@ -846,13 +864,13 @@ export function renderTypescriptSchemaCheckArtifacts(
           ? []
           : rangeBoundProfiles(profile, options.executionContext)
       if (!nodes || undecided(elementConverter(profile.elementType)))
-        return 'checkRustUndecidedRange'
+        return 'checkRustUnsupportedRange'
       const labels = profile.subtypeEnum?.values
       const subtypeDomain = domainNamed(profile.subtype)
       const bound = subtypeDomain
         ? domainConverter(subtypeDomain, elementConverter(profile.elementType))
         : elementConverter(profile.elementType)
-      if (undecided(bound)) return 'checkRustUndecidedRange'
+      if (undecided(bound)) return 'checkRustUnsupportedRange'
       return helperCall('checkRustPublicRange', [
         identifier('value'),
         identifier('name'),
@@ -1248,8 +1266,9 @@ export function renderTypescriptSchemaCheckArtifacts(
               : []),
           ])
         }
-        // A value is read as the server reads the parameter, through the type modifier too; a
-        // modifier the evaluator cannot apply leaves the value undecided.
+        // A value is read as the server reads the parameter, through the type modifier too, which a
+        // type without a length coercion leaves as it is; a modifier the evaluator cannot apply
+        // leaves a value it does not read.
         const typedRead = (item: (typeof prepared.inputs)[number]): ts.Expression => {
           const value = read(item)
           const typeMod = item.nullness ? -1 : inputTypeMod(group, item.name)
@@ -1257,10 +1276,11 @@ export function renderTypescriptSchemaCheckArtifacts(
           if (typeMod < 0 || (isArrayLikeType(item.type) && !isCatalogVectorType(item.type)))
             return value
           const coercion = typeModifierCoercion(item.type)
-          if (!coercion)
+          if (coercion.kind === 'relabel') return value
+          if (coercion.kind === 'unsupported')
             return runtimeCall(
-              `${item.rustType[0]!.toLowerCase()}${item.rustType.slice(1, -'Value'.length)}Unknown`,
-              [],
+              `${item.rustType[0]!.toLowerCase()}${item.rustType.slice(1, -'Value'.length)}Unresolved`,
+              [numberLiteral(2)],
             )
           return runtimeCall(
             coercion.callable,
@@ -2108,7 +2128,7 @@ function checkRustPublicMultirange(value: unknown, name: string, typeName: strin
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
 function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T): T {
   if (value.kind === 'Error') throw checkRustSqlError((value as unknown as { value: _checkRust.SqlError }).value)
-  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) throw checkUndecidedInput
+  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) throw value.kind === 'Unknown' ? checkUndecidedInput : checkUnsupportedInput
   return value
 }
 // A part of the wrong shape is a type error before anything is sent, so every part's shape is
@@ -2136,7 +2156,8 @@ function checkRustParts() {
         return { kind: 'Unknown' }
       }
       if (part.kind === 'Error') fail(checkRustSqlError(part.value))
-      else if (part.kind === 'Unknown' || part.kind === 'Unimplemented') fail(checkUndecidedInput)
+      else if (part.kind === 'Unknown') fail(checkUndecidedInput)
+      else if (part.kind === 'Unimplemented') fail(checkUnsupportedInput)
       return part
     },
     done(): void {
@@ -2153,27 +2174,28 @@ function checkRustDomainCell(value: unknown, name: string, domain: string, notNu
   const results = evaluate?.() ?? []
   for (const index of order) {
     const { constraint, result, message } = results[index]!
-    if (!result.certain) throw checkUndecidedInput
+    if (!result.certain) throw result.unimplemented ? checkUnsupportedInput : checkUndecidedInput
     if ('error' in result) throw Object.assign(new Error(message ?? 'SQL evaluation failed'), { code: result.error })
     if (result.value === false) throw Object.assign(new Error('value for domain ' + domain + ' violates check constraint "' + constraint + '"'), { code: '23514' })
   }
   return element
 }
-// Values of types whose conversion is not decided yet: well-formed values stay Unknown.
-function checkRustUndecidedElement(): _checkRust.ArrayElement {
-  return { kind: 'Unknown' }
+// Values of types whose conversion is not built: a well-formed value is one the evaluator does not
+// read.
+function checkRustUnsupportedElement(): _checkRust.ArrayElement {
+  return { kind: 'Unimplemented' }
 }
-function checkRustUndecidedArray(value: unknown, name: string): _checkRust.ArrayValue {
-  return Array.isArray(value) ? _checkRust.arrayUnknown() : checkRustInvalid(name)
+function checkRustUnsupportedArray(value: unknown, name: string): _checkRust.ArrayValue {
+  return Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
-function checkRustUndecidedRange(value: unknown, name: string): _checkRust.RangeValue {
-  return value !== null && typeof value === 'object' ? _checkRust.rangeUnknown() : checkRustInvalid(name)
+function checkRustUnsupportedRange(value: unknown, name: string): _checkRust.RangeValue {
+  return value !== null && typeof value === 'object' ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
-function checkRustUndecidedMultirange(value: unknown, name: string): _checkRust.MultirangeValue {
-  return Array.isArray(value) ? _checkRust.multirangeUnknown() : checkRustInvalid(name)
+function checkRustUnsupportedMultirange(value: unknown, name: string): _checkRust.MultirangeValue {
+  return Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
-function checkRustUndecidedComposite(value: unknown, name: string): _checkRust.CompositeValue {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? _checkRust.compositeUnknown() : checkRustInvalid(name)
+function checkRustUnsupportedComposite(value: unknown, name: string): _checkRust.CompositeValue {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
 function checkRustCompositeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.CompositeValue): _checkRust.CompositeValue {
   const value = Reflect.get(row, name)
@@ -2592,12 +2614,13 @@ function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf
   if (checkRustNulRefusal(input.value, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
   return _checkRust.makeTextValue(input.value)
 }
-// Text another type's input reads, which holds no NUL byte or lone surrogate.
-function checkRustTypeText(row: object, name: string): _checkRust.TextValue {
+// Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
+function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
-  if (input.value.includes(String.fromCharCode(0)) || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
+  if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
+  if (checkRustNulRefusal(input.value, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
   return _checkRust.makeTextValue(input.value)
 }
 // A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
@@ -2669,13 +2692,16 @@ type CheckEvaluation = {
   readonly result: CheckResult
   readonly message?: string
 }
-// A supplied input whose reading is undecided may be one the server rejects.
+// A supplied input whose reading is undecided may be one the server rejects: for the database's
+// reason, or because the evaluator does not read it.
 const checkUndecidedInput = new Error('undecided CHECK input')
+const checkUnsupportedInput = new Error('unsupported CHECK input')
 function checkEvaluation(owner: string, constraint: string, evaluate: () => CheckResult, unknownMessage: string): CheckEvaluation {
   let result: CheckResult
   try { result = evaluate() }
   catch (error) {
     if (error === checkUndecidedInput) result = { certain: false }
+    else if (error === checkUnsupportedInput) result = { certain: false, unimplemented: true }
     else if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string' || !/^[A-Z0-9]{5}$/.test(error.code)) throw error
     else result = { certain: true, error: error.code, message: error.message }
   }

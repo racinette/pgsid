@@ -230,10 +230,16 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
       expect(check.result).toEqual({ certain: true, value: true })
     for (const check of evaluate({ ...unsupplied, v: '<r/>' }))
       expect(check.result).toEqual({ certain: true, value: true })
+    // The server refuses a NUL byte in the UTF8 session before it reads any check.
+    await expect(
+      pg.query('INSERT INTO xpath_payloads(v) VALUES ($1)', ['\0']),
+    ).rejects.toMatchObject({ code: '22021' })
+    for (const bypass of [false, true])
+      for (const check of evaluate({ ...unsupplied, v: '\0', bypass }))
+        expect(check.result).toEqual({ certain: true, error: '22021' })
     for (const v of [
       { kind: 'Value', value: '<r/>' },
       { kind: 'RenderedText', value: '<r/>' },
-      '\0',
       '\ud800',
       { kind: 'Value', value: '\0' },
       { kind: 'RenderedText', value: '\ud800' },

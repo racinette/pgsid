@@ -81,12 +81,18 @@ pub fn read<T, V>(value: &super::super::CheckValue<T>, unknown: V, null: V, read
     }
 }
 
-/// How a given value's reading fails every check that reads it: with the error the server's input
-/// raises, or undecided. An unknown value fails nothing before a check reaches it.
-pub fn supplied<T>(
-    value: &super::super::CheckValue<T>,
-    fault: Option<Option<SqlError>>,
-) -> Option<Option<SqlError>> {
+/// How a given value's reading fails every check that reads it, before any check runs: with the
+/// error the server's input raises, undecided as only the database decides it, or with a value the
+/// evaluator does not read.
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Error(SqlError),
+    Database,
+    Unsupported,
+}
+
+/// A given value's fault. An unknown value fails nothing before a check reaches it.
+pub fn supplied<T>(value: &super::super::CheckValue<T>, fault: Option<Fault>) -> Option<Fault> {
     match value {
         super::super::CheckValue::Unknown => None,
         _ => fault,
@@ -103,42 +109,74 @@ fn state_code(error: SqlError) -> String {
     code
 }
 
-fn failure(error: SqlError) -> super::super::CheckResult {
-    super::super::CheckResult::Error { state: state_code(error), message: sql_error_message(error).message.to_owned() }
+const DATABASE: &str = "A required input is unavailable, or a value depends on the database or the session.";
+
+const UNSUPPORTED: &str = "An input's value or an evaluated expression is not supported by the evaluator.";
+
+/// A check's result before it is reported: decided, or undecided as only the database decides it,
+/// with the declarable settings it waits on, or because the evaluator does not support what the
+/// check reaches, each with its reason.
+pub enum Decision {
+    True,
+    False,
+    Null,
+    Error(SqlError),
+    Database { reason: String, waits: Vec<String> },
+    Unsupported(String),
 }
 
-const UNDECIDED: &str = "A required input is unavailable, or its value or an evaluated expression is not supported.";
-
-fn outcome(value: CheckOutcome, reason: &str) -> super::super::CheckResult {
+fn outcome(value: CheckOutcome, reason: Option<String>, waits: Vec<String>) -> Decision {
     match value {
-        CheckOutcome::True => super::super::CheckResult::True,
-        CheckOutcome::False => super::super::CheckResult::False,
-        CheckOutcome::Null => super::super::CheckResult::Null,
-        CheckOutcome::Error(error) => failure(error),
-        CheckOutcome::Unknown | CheckOutcome::Unimplemented => {
-            super::super::CheckResult::Undecided { reason: reason.to_owned() }
-        }
+        CheckOutcome::True => Decision::True,
+        CheckOutcome::False => Decision::False,
+        CheckOutcome::Null => Decision::Null,
+        CheckOutcome::Error(error) => Decision::Error(error),
+        CheckOutcome::Unknown => Decision::Database { reason: reason.unwrap_or_else(|| DATABASE.to_owned()), waits },
+        CheckOutcome::Unimplemented => Decision::Unsupported(reason.unwrap_or_else(|| UNSUPPORTED.to_owned())),
     }
 }
 
-fn read_fault(faults: &[Option<Option<SqlError>>]) -> Option<super::super::CheckResult> {
+fn read_fault(faults: &[Option<Fault>]) -> Option<Decision> {
     faults.iter().flatten().next().map(|fault| match fault {
-        Some(error) => failure(*error),
-        None => super::super::CheckResult::Undecided { reason: UNDECIDED.to_owned() },
+        Fault::Error(error) => Decision::Error(*error),
+        Fault::Database => Decision::Database { reason: DATABASE.to_owned(), waits: Vec::new() },
+        Fault::Unsupported => Decision::Unsupported(UNSUPPORTED.to_owned()),
     })
 }
 
 /// A check's result: the first input whose reading fails it, else its evaluation.
-pub fn decide(faults: &[Option<Option<SqlError>>], evaluate: impl FnOnce() -> CheckOutcome) -> super::super::CheckResult {
-    read_fault(faults).unwrap_or_else(|| outcome(evaluate(), UNDECIDED))
+pub fn decide(faults: &[Option<Fault>], evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
+    read_fault(faults).unwrap_or_else(|| outcome(evaluate(), None, Vec::new()))
 }
 
-pub fn evaluation(
+/// A check's result named by the table or domain that owns it, before it is reported.
+pub struct Decided {
     owner: &'static str,
     constraint: &'static str,
-    result: super::super::CheckResult,
-) -> super::super::CheckEvaluation {
-    super::super::CheckEvaluation { owner, constraint, result }
+    decision: Decision,
+}
+
+pub fn evaluation(owner: &'static str, constraint: &'static str, decision: Decision) -> Decided {
+    Decided { owner, constraint, decision }
+}
+
+fn report(decided: Decided) -> super::super::CheckEvaluation {
+    let result = match decided.decision {
+        Decision::True => super::super::CheckResult::True,
+        Decision::False => super::super::CheckResult::False,
+        Decision::Null => super::super::CheckResult::Null,
+        Decision::Error(error) => super::super::CheckResult::Error {
+            state: state_code(error),
+            message: sql_error_message(error).message.to_owned(),
+        },
+        Decision::Database { reason, .. } | Decision::Unsupported(reason) => super::super::CheckResult::Undecided { reason },
+    };
+    super::super::CheckEvaluation { owner: decided.owner, constraint: decided.constraint, result }
+}
+
+/// The checks' results as they are reported.
+pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
+    decided.into_iter().map(report).collect()
 }
 
 pub fn int8(value: &i64) -> Int8Value {

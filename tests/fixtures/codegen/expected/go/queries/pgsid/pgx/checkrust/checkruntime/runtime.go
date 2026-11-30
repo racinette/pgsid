@@ -502,6 +502,25 @@ type TextValue struct {
 	Value string
 	Error SqlError
 }
+
+func CopyTextValue(value TextValue) TextValue {
+	switch value.Kind {
+	case TextValueUnknown:
+		return TextValue{Kind: TextValueUnknown}
+	case TextValueUnimplemented:
+		return TextValue{Kind: TextValueUnimplemented}
+	case TextValueNull:
+		return TextValue{Kind: TextValueNull}
+	case TextValueValue:
+		return TextValue{Kind: TextValueValue, Value: langruntime.CheckedString(value.Value)}
+	case TextValueError:
+		return TextValue{Kind: TextValueError, Error: value.Error}
+	case TextValueNonNull:
+		return TextValue{Kind: TextValueNonNull}
+	}
+	panic("unknown enum variant")
+}
+
 type XmlKnowledge struct {
 	Document BoolValue
 	Content  BoolValue
@@ -918,6 +937,30 @@ func CheckRequirementMessage(reason int) TextValue {
 		return TextValue{Kind: TextValueUnknown}
 	}
 	return TextValue{Kind: TextValueValue, Value: string(output)}
+}
+func CheckRequirementWaits(reason int) []TextValue {
+	reason = langruntime.CheckedI32(reason)
+	waits := []TextValue{}
+	if reason <= 0 || reason > 511 {
+		return waits
+	}
+	if langruntime.CheckedSignedRemainder((langruntime.CheckedSignedDivide(reason, 1)), 2) != 0 {
+		langruntime.CheckedAdd(len(waits), 1)
+		waits = append(waits, MakeTextValue("sql.codegen.checks.xpathPowerOfTenBits"))
+	}
+	if langruntime.CheckedSignedRemainder((langruntime.CheckedSignedDivide(reason, 8)), 2) != 0 {
+		langruntime.CheckedAdd(len(waits), 1)
+		waits = append(waits, MakeTextValue("sql.codegen.checks.xpathRecursionLimit"))
+	}
+	if langruntime.CheckedSignedRemainder((langruntime.CheckedSignedDivide(reason, 16)), 2) != 0 {
+		langruntime.CheckedAdd(len(waits), 1)
+		waits = append(waits, MakeTextValue("sql.codegen.checks.extraFloatDigits"))
+	}
+	if langruntime.CheckedSignedRemainder((langruntime.CheckedSignedDivide(reason, 64)), 2) != 0 {
+		langruntime.CheckedAdd(len(waits), 1)
+		waits = append(waits, MakeTextValue("sql.codegen.checks.serverEncoding"))
+	}
+	return waits
 }
 
 type SqlError struct {
@@ -5519,6 +5562,13 @@ func Int4Unresolved(flavor int) Int4Value {
 	}
 	return Int4Value{Kind: Int4ValueUnimplemented}
 }
+func MemcmpResult(difference int, musl bool) Int4Value {
+	difference = langruntime.CheckedI32(difference)
+	if difference == 0 || musl {
+		return Int4Value{Kind: Int4ValueValue, Value: difference}
+	}
+	return Int4Value{Kind: Int4ValueUnknown}
+}
 func Int8Unresolved(flavor int) Int8Value {
 	flavor = langruntime.CheckedI32(flavor)
 	if flavor == 1 {
@@ -6180,6 +6230,27 @@ func NetworkAddressByte(address NetworkAddress, index int, high bool) int {
 		return langruntime.CheckedSignedDivide(word, 256)
 	}
 	return langruntime.CheckedSignedRemainder(word, 256)
+}
+func NetworkByteDifference(left NetworkAddress, right NetworkAddress, bits int) int {
+	bits = langruntime.CheckedI32(bits)
+	index := 0
+	remaining := bits
+	high := true
+	for remaining >= 8 {
+		a := NetworkAddressByte(left, index, high)
+		b := NetworkAddressByte(right, index, high)
+		if a != b {
+			return langruntime.CheckedSignedSubtract(a, b)
+		}
+		remaining = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(remaining, 8))
+		if high {
+			high = false
+		} else {
+			high = true
+			index = langruntime.CheckedAdd(index, 1)
+		}
+	}
+	return 0
 }
 func NetworkPrefixCompare(left NetworkAddress, right NetworkAddress, bits int) int {
 	bits = langruntime.CheckedI32(bits)

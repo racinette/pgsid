@@ -138,10 +138,12 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
       { certain: false },
     ])
     expect(evaluate(undefined, 'expected', true).storage).toEqual({ certain: true, value: true })
+    // Text holding a NUL byte is the server's refusal, in this UTF8 session, before any check.
+    for (const bypass of [false, true])
+      expect(evaluate('\0', 'expected', bypass)).toEqual(await server('\0', 'expected', bypass))
     for (const v of [
       42,
       {},
-      '\0',
       '\ud800',
       { kind: 'Value', value: raw },
       { kind: 'RenderedText', value: rendered },

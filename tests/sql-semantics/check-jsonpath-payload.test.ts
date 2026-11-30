@@ -240,11 +240,12 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       build('$.a'),
       operations.jsonpathFromStoredText(runtime.makeTextValue('$."a"')),
       { kind: 'Error', value: { state: parseInt('22012', 36) } },
-      '\0',
       '\ud800',
       1,
     ])
       expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
+    // How the session refuses a NUL byte depends on its client encoding, which is not declared.
+    for (const check of evaluate('\0')) expect(check.result).toEqual({ certain: false })
     // Malformed text fails each check reading it with the server's own input error.
     for (const [path, error] of [
       ['', '22P02'],

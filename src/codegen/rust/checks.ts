@@ -192,7 +192,7 @@ export function payload(
     rust.call(evaluator('checks', name), ...args)
   const reference = rust.ref_(base)
   const serverUtf8 = rust.bool(context.serverEncoding === 'UTF8')
-  const text = (value: RustExpression) => checks('text', rust.ref_(value))
+  const text = (value: RustExpression) => checks('text', rust.ref_(value), serverUtf8)
   const shown = rust.method(base, 'to_string')
   const textInput = (
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null,
@@ -412,20 +412,20 @@ export function rustCheckItems(
       path(...runtime(rustType), 'Null'),
       { kind: 'closure', parameters: [{ pattern: rust.binding('value') }], body: converted },
     )
-    // A value is read through the type modifier too; one the evaluator cannot apply leaves the
-    // value undecided.
+    // A value is read through the type modifier too, which a type without a length coercion leaves
+    // as it is; one the evaluator cannot apply leaves a value it does not read.
     if (found.typeMod >= 0 && !container) {
       const coercion = checkTypeModifierCoercion(input.type)
-      value = coercion
-        ? rust.call(
-            path(...subject.values, 'evaluator', 'pg_catalog', coercion.callable),
-            value,
-            rust.call(path(...runtime('make_int4_value')), rust.number(found.typeMod)),
-            ...(coercion.explicit
-              ? [rust.call(path(...runtime('make_bool_value')), rust.bool(false))]
-              : []),
-          )
-        : path(...runtime(rustType), 'Unknown')
+      if (coercion.kind === 'function')
+        value = rust.call(
+          path(...subject.values, 'evaluator', 'pg_catalog', coercion.callable),
+          value,
+          rust.call(path(...runtime('make_int4_value')), rust.number(found.typeMod)),
+          ...(coercion.explicit
+            ? [rust.call(path(...runtime('make_bool_value')), rust.bool(false))]
+            : []),
+        )
+      else if (coercion.kind === 'unsupported') value = path(...runtime(rustType), 'Unimplemented')
     }
     return value
   }
@@ -441,7 +441,7 @@ export function rustCheckItems(
         },
         body: rust.call(
           rust.ident('Some'),
-          rust.call(rust.ident('Some'), {
+          rust.call(valueExpression('evaluator', 'checks', 'Fault', 'Error'), {
             kind: 'unary',
             operator: '*',
             operand: rust.ident('error'),
@@ -449,24 +449,28 @@ export function rustCheckItems(
         ),
       },
       {
-        pattern: {
-          kind: 'or',
-          items: [
-            { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-            { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
-          ],
-        },
-        body: rust.call(rust.ident('Some'), rust.ident('None')),
+        pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
+        body: rust.call(
+          rust.ident('Some'),
+          valueExpression('evaluator', 'checks', 'Fault', 'Database'),
+        ),
+      },
+      {
+        pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
+        body: rust.call(
+          rust.ident('Some'),
+          valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
+        ),
       },
       { pattern: { kind: 'wild' }, body: rust.ident('None') },
     ],
   })
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
-    const undecided = (reason: string): RustExpression => ({
-      kind: 'struct',
-      path: [...subject.values, 'CheckResult', 'Undecided'],
-      fields: [{ name: 'reason', value: rust.method(rust.string(reason), 'to_owned') }],
-    })
+    const undecided = (reason: string): RustExpression =>
+      rust.call(
+        valueExpression('evaluator', 'checks', 'Decision', 'Unsupported'),
+        rust.method(rust.string(reason), 'to_owned'),
+      )
     const evaluated = (result: RustExpression) =>
       rust.call(
         valueExpression('evaluator', 'checks', 'evaluation'),
@@ -557,8 +561,15 @@ export function rustCheckItems(
       ),
     ],
   })
-  const evaluations = rust.macro('vec', ...checks.map(evaluation))
-  if (owner.kind === 'domain')
+  const decisions = rust.macro('vec', ...checks.map(evaluation))
+  const reported = (decided: RustExpression) =>
+    rust.call(valueExpression('evaluator', 'checks', 'reported'), decided)
+  const evaluations = reported(decisions)
+  if (owner.kind === 'domain') {
+    const valueParameter = {
+      pattern: rust.binding('value'),
+      type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
+    }
     return [
       {
         kind: 'impl',
@@ -566,17 +577,22 @@ export function rustCheckItems(
         items: [
           {
             kind: 'fn',
+            name: 'decide_checks',
+            visibility: 'pub(crate)',
+            parameters: [valueParameter],
+            result: rust.vec(values('evaluator', 'checks', 'Decided')),
+            body: [rust.return(decisions)],
+          },
+          {
+            kind: 'fn',
             name: 'check_value',
             visibility: 'pub',
             doc: `Evaluates the CHECKs of ${owner.domain.schema}.${owner.domain.name} on a value, which may be NULL or unknown.`,
-            parameters: [
-              {
-                pattern: rust.binding('value'),
-                type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
-              },
-            ],
+            parameters: [valueParameter],
             result: rust.vec(evaluationType),
-            body: [rust.return(evaluations)],
+            body: [
+              rust.return(reported(rust.call(path('Self', 'decide_checks'), rust.ident('value')))),
+            ],
           },
           {
             ...evaluate,
@@ -598,6 +614,7 @@ export function rustCheckItems(
         ],
       },
     ]
+  }
   const { table } = owner
   if (!checks.length && !owner.domains.length) return []
   const name = `${owner.row}CheckInput`

@@ -90,7 +90,8 @@ export interface GoCheckPublicContainerOptions {
  * Converters from public Go values to the evaluator's values for the types containers hold,
  * generated once per type: a scalar through its family's converter, a range through the
  * evaluator's range constructor, so PostgreSQL's input rules apply as they do to a parameter. A
- * type the conversion cannot decide gets a converter that leaves the value undecided.
+ * type the conversion does not build gets a converter that leaves a value the evaluator does not
+ * read.
  */
 export function createGoCheckPublicContainers(options: GoCheckPublicContainerOptions) {
   const declarations: GoDeclaration[] = []
@@ -107,9 +108,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   let jsonpathReached = false
   // Whether a converter names a type of the value package.
   let values = false
-  const undecided = (name: string): boolean => name.startsWith('checkPublicUndecided')
+  const undecided = (name: string): boolean => name.startsWith('checkPublicUnsupported')
   const undecidedFor = (returnType: string): string => {
-    const name = `checkPublicUndecided${returnType}`
+    const name = `checkPublicUnsupported${returnType}`
     if (!names.has(name)) {
       names.set(name, name)
       declarations.push(
@@ -119,9 +120,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           [{ type: runtime(returnType) }],
           [
             go.return(
-              returnType === 'ArrayElement'
-                ? go.composite(element, [go.keyValue('Kind', runtime('ArrayElementUnknown'))])
-                : go.call(runtime(`${returnType.slice(0, -'Value'.length)}Unknown`)),
+              go.composite(runtime(returnType), [
+                go.keyValue('Kind', runtime(`${returnType}Unimplemented`)),
+              ]),
             ),
           ],
         ),
@@ -160,7 +161,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   const typeModified = (type: string, typeMod: number, read: GoExpression): GoExpression | null => {
     if (typeMod < 0) return read
     const coercion = checkTypeModifierCoercion(type)
-    if (!coercion) return null
+    if (coercion.kind === 'relabel') return read
+    if (coercion.kind === 'unsupported') return null
     callables.add(coercion.callable)
     packages.add('operations')
     return go.call(operations(goCallable(coercion.callable)), [
@@ -173,13 +175,16 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     const input = checkRustTextInput(type, options.context)
     if (!input) return null
     callables.add(input.callable)
-    helpers.add('checkPublicText')
+    helpers.add('checkPublicTextValue')
     if (input.module === 'operations') packages.add('operations')
     return go.call(
       input.module === 'runtime'
         ? runtime(goCallable(input.callable))
         : operations(goCallable(input.callable)),
-      [go.call(go.ident('checkPublicText'), [text]), ...input.args.map(literal)],
+      [
+        go.call(go.ident('checkPublicTextValue'), [text, ...textEncoding(options.context)]),
+        ...input.args.map(literal),
+      ],
     )
   }
   // A non-NULL scalar part, read as the server reads that value sent on its own.
@@ -212,10 +217,10 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return null
       }
       packages.add('operations')
-      helpers.add('checkPublicText')
+      helpers.add('checkPublicTextValue')
       return wrap(
         go.call(operations('JsonpathFromText'), [
-          go.call(go.ident('checkPublicText'), [text()]),
+          go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
           literal(options.context?.defaultCollation === 'C'),
           literal(options.context?.serverEncoding === 'UTF8'),
         ]),

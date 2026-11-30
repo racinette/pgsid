@@ -47,17 +47,22 @@ impl postgres_types::ToSql for DefaultEventId {
 }
 
 impl DefaultEventId {
-    /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or unknown.
-    pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+    pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
         vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0.0));
             let faults = [super::pgsid::evaluator::checks::supplied(&value, match &input_value {
-                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(Some(*error)),
-                super::pgsid::evaluator::checkruntime::Int8Value::Unknown | super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(None),
+                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
+                super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&faults, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
         }))
+    }
+
+    /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or unknown.
+    pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
 
     /// Evaluates the CHECKs of public.default_event_id on the value.
@@ -98,17 +103,22 @@ impl postgres_types::ToSql for EventId {
 }
 
 impl EventId {
-    /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or unknown.
-    pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+    pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
         vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0));
             let faults = [super::pgsid::evaluator::checks::supplied(&value, match &input_value {
-                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(Some(*error)),
-                super::pgsid::evaluator::checkruntime::Int8Value::Unknown | super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(None),
+                super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
+                super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
+                super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&faults, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
         }))
+    }
+
+    /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or unknown.
+    pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
 
     /// Evaluates the CHECKs of public.event_id on the value.
@@ -182,7 +192,7 @@ pub struct EventsCheckInput {
 impl EventsCheckInput {
     /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        vec!(EventId::check_value(self.id.as_ref()), DefaultEventId::check_value(self.default_id.as_ref()), vec!()).into_iter().flatten().collect()
+        vec!(EventId::check_value(self.id.as_ref()), DefaultEventId::check_value(self.default_id.as_ref()), super::pgsid::evaluator::checks::reported(vec!())).into_iter().flatten().collect()
     }
 
     /// The first CHECK of the table the columns fail, as the server would report it.

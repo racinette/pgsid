@@ -203,19 +203,19 @@ func TestServerOutcomes(t *testing.T) {
 		}
 	}
 }
-// A part the conversion cannot decide, such as an enum label the captured catalog does not list,
+// A part only the database decides, such as an enum label the captured catalog does not list,
 // leaves every check reading the value undecided rather than decided around that part; an unset
-// input leaves only the checks that reach it undecided.
+// input leaves only the checks that reach it undecided. Both are the database's to decide.
 func TestUndecidedParts(t *testing.T) {
 	input := valid()
 	input.Moods = KnownCheckValue(ptr(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("unknown")))))
-	if r := results(t, input)["moods_calm"]; r.Certain {
+	if r := results(t, input)["moods_calm"]; r.Certain || r.Unimplemented {
 		t.Errorf("unknown label part: %+v", r)
 	}
 	input = valid()
 	input.Span = CheckOptional[*pgsid.Range[int32]]{}
 	r := results(t, input)
-	if r["span_lower"].Certain || !r["items_short"].Certain {
+	if r["span_lower"].Certain || r["span_lower"].Unimplemented || !r["items_short"].Certain {
 		t.Errorf("unset span: %+v", r)
 	}
 }

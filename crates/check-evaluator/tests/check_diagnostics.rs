@@ -1,6 +1,6 @@
 use pgsid_check_evaluator::{
     check_requirement_filter, check_requirement_for_outcome, check_requirement_merge,
-    check_requirement_message, BoolValue, CheckOutcome, TextValue,
+    check_requirement_message, check_requirement_waits, BoolValue, CheckOutcome, TextValue,
 };
 
 #[test]
@@ -48,4 +48,43 @@ fn requirement_messages_distinguish_missing_implementation_from_execution_contex
     let TextValue::Value(message) = check_requirement_message(17) else { panic!("missing combined diagnostic") };
     assert!(message.contains("extraFloatDigits") && message.contains("xpathPowerOfTenBits"));
     assert!(matches!(check_requirement_message(0), TextValue::Unknown));
+}
+
+#[test]
+fn requirement_waits_name_only_the_declarable_settings() {
+    let waits = |code: i32| -> Vec<String> {
+        check_requirement_waits(code)
+            .into_iter()
+            .map(|wait| match wait {
+                TextValue::Value(name) => name,
+                _ => panic!("a wait without a name for {code}"),
+            })
+            .collect()
+    };
+    assert_eq!(waits(1), ["sql.codegen.checks.xpathPowerOfTenBits"]);
+    assert_eq!(waits(8), ["sql.codegen.checks.xpathRecursionLimit"]);
+    assert_eq!(waits(16), ["sql.codegen.checks.extraFloatDigits"]);
+    assert_eq!(waits(64), ["sql.codegen.checks.serverEncoding"]);
+    for code in [2, 4, 32, 128, 256] {
+        assert!(waits(code).is_empty(), "{code}");
+    }
+    assert_eq!(
+        waits(511),
+        [
+            "sql.codegen.checks.xpathPowerOfTenBits",
+            "sql.codegen.checks.xpathRecursionLimit",
+            "sql.codegen.checks.extraFloatDigits",
+            "sql.codegen.checks.serverEncoding",
+        ]
+    );
+    for invalid in [-1, 0, 512] {
+        assert!(waits(invalid).is_empty(), "{invalid}");
+    }
+    for bit in 0..9 {
+        let code = 1 << bit;
+        let TextValue::Value(message) = check_requirement_message(code) else { panic!("missing diagnostic for {code}") };
+        for wait in waits(code) {
+            assert!(message.contains(&wait), "{code}: {message}");
+        }
+    }
 }

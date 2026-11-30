@@ -920,8 +920,9 @@ export function renderGoSchemaCheckArtifacts(
               : []),
           ])
         }
-        // A value is read as the server reads the parameter, through the type modifier too; a
-        // modifier the evaluator cannot apply leaves the value undecided.
+        // A value is read as the server reads the parameter, through the type modifier too, which a
+        // type without a length coercion leaves as it is; a modifier the evaluator cannot apply
+        // leaves a value it does not read.
         const typedRead = (item: (typeof prepared.inputs)[number]): GoExpression => {
           const value = read(item)
           const typeMod = item.nullness ? -1 : inputTypeMod(group, item.name)
@@ -935,12 +936,14 @@ export function renderGoSchemaCheckArtifacts(
               go.number(typeMod),
             ])
           const coercion = checkTypeModifierCoercion(item.type)
-          if (!coercion)
+          if (coercion.kind === 'relabel') return value
+          if (coercion.kind === 'unsupported')
             return go.call(
               go.selector(
                 go.ident('checkruntime'),
-                `${item.rustType.slice(0, -'Value'.length)}Unknown`,
+                `${item.rustType.slice(0, -'Value'.length)}Unresolved`,
               ),
+              [go.number(2)],
             )
           readCallables.add(coercion.callable)
           return go.call(go.selector(go.ident('pg_catalog'), goCallable(coercion.callable)), [
@@ -1133,7 +1136,7 @@ export function renderGoSchemaCheckArtifacts(
       [
         when('Error', go.keyValue('failure', go.selector(go.ident('value'), 'Error'))),
         when('Unknown', go.keyValue('undecided', go.ident('true'))),
-        when('Unimplemented', go.keyValue('undecided', go.ident('true'))),
+        when('Unimplemented', go.keyValue('unsupported', go.ident('true'))),
         go.return(go.ident('value')),
       ],
     )
@@ -1340,7 +1343,7 @@ export function renderGoSchemaCheckArtifacts(
         ...(publicPackages.has('operations')
           ? [{ path: `${rustImportPath}/checkrust/pg_catalog`, as: 'pg_catalog' }]
           : []),
-        ...(['checkPublicText', 'checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
+        ...(['checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
           publicConverters.has(name),
         )
           ? [{ path: 'unicode/utf8' }]
@@ -2392,16 +2395,18 @@ func checkRustEvaluate(evaluate func() EvalBool) (result EvalBool) {
   }()
   return evaluate()
 }
-// A read that fails a check: the input's error, or that its reading is undecided.
+// A read that fails a check: the input's error, or that its reading is undecided, for the
+// database's reason or because the evaluator does not read it.
 type checkReadFault struct {
   failure checkruntime.SqlError
-  undecided bool
+  undecided, unsupported bool
 }
 func checkRustReadResult(fault any) (EvalBool, bool) {
   if fault == nil { return EvalBool{}, false }
   read, ok := fault.(checkReadFault)
   if !ok { panic(fault) }
   if read.undecided { return evalBoolUncertain(), true }
+  if read.unsupported { return evalBoolUnimplemented(), true }
   return checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: read.failure}), true
 }
 func checkRustNullnessRead(nullness checkruntime.BoolValue, read func()) checkruntime.BoolValue {

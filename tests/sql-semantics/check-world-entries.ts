@@ -132,14 +132,14 @@ export function entryNullness(runtime: Record<string, unknown>): (value: unknown
   }
 }
 
-// The columns, as owner and column name, whose generated public converter leaves every non-NULL
-// value undecided: the public CHECK API cannot read them, while the entries can.
+// The columns, as owner and column name, whose generated public converter does not read any
+// non-NULL value: the public CHECK API leaves them unsupported, while the entries can read them.
 export function undecidedPublicColumns(source: string): Set<string> {
   const columns = new Set<string>()
   for (const call of evaluationCalls(source).calls)
     for (const arg of call.args)
       for (const [, column] of arg.matchAll(
-        /checkRust\w+Column\(row, "([^"]+)", checkRustUndecided\w*\)/gu,
+        /checkRust\w+Column\(row, "([^"]+)", checkRustUnsupported\w*\)/gu,
       ))
         columns.add(`${call.owner}\0${column}`)
   return columns

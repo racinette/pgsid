@@ -1,0 +1,257 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { PGlite } from '@electric-sql/pglite'
+import { snapshotCatalog } from '../../src/catalog/snapshot.js'
+import type { CatalogSnapshot } from '../../src/catalog/types.js'
+import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
+import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import { parseConfigString } from '../../src/config/loader.js'
+import { buildProject } from '../../src/project-runtime.js'
+import { writeRustCrate } from '../support/rust-crate.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+
+const run = promisify(execFile)
+
+// The modifier a domain over varchar(3) applies to an array element is one the conversion does not
+// build, so a check reading the array is not supported. A label the captured catalog does not list
+// may have been added since, and an omitted column is the database's to fill: both are the
+// database's to decide.
+const schema = `CREATE TYPE mood AS ENUM ('calm', 'glad');
+CREATE DOMAIN code AS varchar(3);
+CREATE TABLE kinds (
+  codes code[],
+  moods mood[],
+  n integer,
+  CONSTRAINT codes_present CHECK (cardinality(codes) > 0),
+  CONSTRAINT moods_present CHECK (cardinality(moods) > 0),
+  CONSTRAINT n_positive CHECK (n > 0)
+);
+CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
+`
+
+const unsupported = { certain: false, unimplemented: true }
+const database = { certain: false }
+const passed = { certain: true, value: true }
+
+let pg: PGlite
+let catalog: CatalogSnapshot
+const roots: string[] = []
+
+beforeAll(async () => {
+  pg = await PGlite.create()
+  await pg.exec(schema)
+  catalog = await snapshotCatalog(pg)
+}, 120_000)
+
+afterAll(async () => {
+  await pg?.close()
+  for (const root of roots) await rm(root, { recursive: true, force: true })
+})
+
+const temporary = async (prefix: string): Promise<string> => {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  roots.push(root)
+  return root
+}
+
+// The generated TypeScript checks, compiled and loaded, under the session settings given.
+const typescriptChecks = async (context: CheckExecutionContext = {}) => {
+  const root = await temporary('pgsid-undecided-kinds-ts-')
+  const typescript = renderTypescriptSchemaCheckArtifacts(catalog.tables, catalog.domains, [], {
+    enums: catalog.enums,
+    executionContext: context,
+  })
+  await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
+  await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
+  await writeFile(join(root, 'checks.ts'), typescript.checks)
+  for (const artifact of checkTypescriptArtifacts(typescript.rustFiles!)) {
+    const target = join(root, 'checks-rust', artifact.path)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, artifact.content)
+  }
+  await run('node_modules/.bin/tsc', [
+    '--strict',
+    '--skipLibCheck',
+    '--target',
+    'es2022',
+    '--module',
+    'nodenext',
+    '--moduleResolution',
+    'nodenext',
+    '--outDir',
+    join(root, 'js'),
+    join(root, 'checks.ts'),
+  ]).catch((error: { stdout?: string; stderr?: string }) => {
+    throw new Error(`${error.stdout}${error.stderr}`)
+  })
+  return await import(pathToFileURL(join(root, 'js/checks.js')).href)
+}
+
+it('tells an unsupported read from one the database decides in TypeScript', async () => {
+  const generated = await typescriptChecks()
+  const evaluate = (row: object) =>
+    Object.fromEntries(
+      (generated.evaluatePublicKindsChecks(row) as { constraint: string; result: unknown }[]).map(
+        (item) => [item.constraint, item.result],
+      ),
+    )
+  expect(evaluate({ codes: ['ab'], moods: ['calm'], n: 1 })).toEqual({
+    codes_present: unsupported,
+    moods_present: passed,
+    n_positive: passed,
+  })
+  expect(evaluate({ codes: null, moods: ['calm', 'sad'] })).toEqual({
+    codes_present: { certain: true, value: null },
+    moods_present: database,
+    n_positive: database,
+  })
+}, 240_000)
+
+// Text another type's input reads is validated as any text sent is, so a NUL byte is the server's
+// refusal where the session's encodings are declared, and the database's to decide where not.
+it('refuses a NUL in text another type reads as the server does in TypeScript', async () => {
+  await expect(
+    pg.query('INSERT INTO notes (x) VALUES ($1)', ['a' + String.fromCharCode(0) + 'b']),
+  ).rejects.toMatchObject({ code: '22021' })
+  const row = { x: 'a' + String.fromCharCode(0) + 'b' }
+  const declared = await typescriptChecks({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' })
+  expect(
+    (declared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
+  ).toEqual([{ certain: true, error: '22021' }])
+  const undeclared = await typescriptChecks()
+  expect(
+    (undeclared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
+  ).toEqual([database])
+}, 240_000)
+
+it('tells an unsupported read from one the database decides in Go', async () => {
+  const root = await temporary('pgsid-undecided-kinds-go-')
+  const go = renderGoSchemaArtifacts(
+    catalog,
+    parseConfigString(
+      'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
+    ),
+    {},
+    join(root, 'schema'),
+    'kinds/schema',
+  )
+  expect(go.diagnostics).toEqual([])
+  for (const artifact of go.artifacts) {
+    await mkdir(dirname(artifact.path), { recursive: true })
+    await writeFile(artifact.path, artifact.content)
+  }
+  await writeFile(
+    join(root, 'go.mod'),
+    'module kinds\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
+  )
+  await writeFile(
+    join(root, 'go.sum'),
+    await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
+  )
+  await writeFile(
+    join(root, 'schema/public/kinds_test.go'),
+    `package public
+
+import "testing"
+
+// Each check's result as certain, unsupported or the database's.
+func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
+	results, err := EvaluatePublicKindsChecks(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, result := range results {
+		switch {
+		case result.Result.Certain:
+			kinds[result.Constraint] = "certain"
+		case result.Result.Unimplemented:
+			kinds[result.Constraint] = "unsupported"
+		default:
+			kinds[result.Constraint] = "database"
+		}
+	}
+	return kinds
+}
+
+func TestKinds(t *testing.T) {
+	one := int32(1)
+	given := kinds(t, PublicKindsCheckInput{Codes: KnownCheckValue([]Code{"ab"}), Moods: KnownCheckValue([]Mood{"calm"}), N: KnownCheckValue(&one)})
+	if given["codes_present"] != "unsupported" || given["moods_present"] != "certain" || given["n_positive"] != "certain" {
+		t.Errorf("given: %v", given)
+	}
+	unlisted := kinds(t, PublicKindsCheckInput{Moods: KnownCheckValue([]Mood{"calm", "sad"})})
+	if unlisted["moods_present"] != "database" || unlisted["n_positive"] != "database" {
+		t.Errorf("unlisted label and omitted column: %v", unlisted)
+	}
+}
+`,
+  )
+  await run('go', ['test', '-p', '1', './...'], { cwd: root }).catch(
+    (error: { stdout?: string; stderr?: string }) => {
+      throw new Error(`${error.stdout}${error.stderr}`)
+    },
+  )
+}, 240_000)
+
+const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
+const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
+
+// Rust reports an undecided check by its reason alone.
+const main = `mod db;
+
+use db::pgsid::*;
+use db::public::*;
+
+fn main() {
+    let given = KindsCheckInput {
+        codes: CheckValue::Value(vec![Some(Code("ab".to_owned()))]),
+        moods: CheckValue::Value(vec![Some(Mood::Calm)]),
+        n: CheckValue::Unknown,
+    };
+    for evaluation in given.evaluate() {
+        let shown = match evaluation.result {
+            CheckResult::Undecided { reason } => reason,
+            result => format!("{result:?}"),
+        };
+        println!("{} {}", evaluation.constraint, shown);
+    }
+}
+`
+
+it.skipIf(!cargoAvailable)(
+  'tells an unsupported read from one the database decides in Rust',
+  async () => {
+    const root = await temporary('pgsid-undecided-kinds-rust-')
+    await writeRustCrate(root, 'pgsid-undecided-kinds')
+    await writeFile(join(root, 'schema.sql'), schema)
+    await writeFile(
+      join(root, 'pgsid.yaml'),
+      'schema: schema.sql\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
+    )
+    const built = await buildProject({ baseDirectory: root })
+    expect(built.state.diagnostics).toEqual([])
+    await writeFile(join(root, 'src', 'main.rs'), main)
+    const result = await run(cargo, ['run', '--offline', '--quiet'], {
+      cwd: root,
+      env: { ...process.env, CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target') },
+      timeout: 900_000,
+      maxBuffer: 64 * 1024 * 1024,
+    }).catch((error: { stdout?: string; stderr?: string }) => {
+      throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+    })
+    expect(result.stdout.trim().split('\n')).toEqual([
+      'codes_present Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
+      'moods_present True',
+      'n_positive A required input is unavailable, or a value depends on the database or the session.',
+    ])
+  },
+  1_000_000,
+)

@@ -130,6 +130,8 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
             let prefix = mapping.elements[index].clone(); let uri = mapping.elements[index+1].clone();
             if let ArrayElement::Null = prefix { return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_NULL)); };
             if let ArrayElement::Null = uri { return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_NULL)); };
+            if let ArrayElement::Unimplemented = prefix { return xpath_sql_unimplemented(); };
+            if let ArrayElement::Unimplemented = uri { return xpath_sql_unimplemented(); };
             let mut name = String::new(); let mut address = String::new(); let mut name_known = false; let mut uri_known = false;
             if let ArrayElement::Text(value) = prefix { name = value; name_known = true; };
             if let ArrayElement::Text(value) = uri { address = value; uri_known = true; };

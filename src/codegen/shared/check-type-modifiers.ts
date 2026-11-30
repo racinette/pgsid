@@ -3,15 +3,23 @@ import { rustCallableName } from '../../postgres/builtins/rust-name.js'
 import { checkRustCallableNames } from './check-rust-source.js'
 
 /**
- * The function the server applies a type modifier with when it reads a parameter of the type: the
- * type's length coercion, given the modifier and, where it takes one, that the cast is implicit.
- * `callable` is the evaluator's name for it; null when the evaluator has none.
+ * How the server applies a type modifier when it reads a parameter of the type: through the
+ * type's length coercion, given the modifier and, where it takes one, that the cast is implicit,
+ * with `callable` the evaluator's name for it; or, where the type has no length coercion, by
+ * relabelling the value, which leaves it as it is. Unsupported where the evaluator has no such
+ * function, or where the type is the deployment's own, whose casts are not captured here.
  */
-export function checkTypeModifierCoercion(
-  type: string,
-): { callable: string; explicit: boolean } | null {
+export type CheckTypeModifierCoercion =
+  | { kind: 'function'; callable: string; explicit: boolean }
+  | { kind: 'relabel' }
+  | { kind: 'unsupported' }
+
+export function checkTypeModifierCoercion(type: string): CheckTypeModifierCoercion {
   const conversion = builtinCast(type, type)
-  if (conversion?.method !== 'f' || !conversion.implementation) return null
+  // A pg_cast row from the type to itself with a function is its length coercion; without one the
+  // server applies a RelabelType.
+  if (!conversion?.implementation)
+    return type.startsWith('pg_catalog.') ? { kind: 'relabel' } : { kind: 'unsupported' }
   const callable = builtinMetadata(conversion.implementation)
   if (
     callable.kind !== 'function' ||
@@ -19,9 +27,9 @@ export function checkTypeModifierCoercion(
     callable.args[1] !== 'pg_catalog.int4' ||
     (callable.args.length === 3 && callable.args[2] !== 'pg_catalog.bool')
   )
-    return null
+    return { kind: 'unsupported' }
   const name = rustCallableName(callable)
   return checkRustCallableNames().has(name)
-    ? { callable: name, explicit: callable.args.length === 3 }
-    : null
+    ? { kind: 'function', callable: name, explicit: callable.args.length === 3 }
+    : { kind: 'unsupported' }
 }

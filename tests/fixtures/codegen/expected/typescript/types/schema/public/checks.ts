@@ -33,6 +33,7 @@ type CheckEvaluation = {
     readonly message?: string;
 };
 const checkUndecidedInput = new Error("undecided CHECK input");
+const checkUnsupportedInput = new Error("unsupported CHECK input");
 function checkEvaluation(owner: string, constraint: string, evaluate: () => CheckResult, unknownMessage: string): CheckEvaluation {
     let result: CheckResult;
     try {
@@ -41,6 +42,8 @@ function checkEvaluation(owner: string, constraint: string, evaluate: () => Chec
     catch (error) {
         if (error === checkUndecidedInput)
             result = { certain: false };
+        else if (error === checkUnsupportedInput)
+            result = { certain: false, unimplemented: true };
         else if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string" || !/^[A-Z0-9]{5}$/.test(error.code))
             throw error;
         else
@@ -66,7 +69,7 @@ function checkRustRead<T extends {
             value: _checkRust.SqlError;
         }).value);
     if ((value.kind === "Unknown" || value.kind === "Unimplemented") && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined)
-        throw checkUndecidedInput;
+        throw value.kind === "Unknown" ? checkUndecidedInput : checkUnsupportedInput;
     return value;
 }
 function checkRustSqlError(error: _checkRust.SqlError): Error {

@@ -20,12 +20,18 @@ pub fn nullness<T>(value: &super::super::CheckValue<T>) -> BoolValue {
     }
 }
 
-/// How a given value's reading fails every check that reads it: with the error the server's input
-/// raises, or undecided. An unknown value fails nothing before a check reaches it.
-pub fn supplied<T>(
-    value: &super::super::CheckValue<T>,
-    fault: Option<Option<SqlError>>,
-) -> Option<Option<SqlError>> {
+/// How a given value's reading fails every check that reads it, before any check runs: with the
+/// error the server's input raises, undecided as only the database decides it, or with a value the
+/// evaluator does not read.
+#[derive(Clone, Copy)]
+pub enum Fault {
+    Error(SqlError),
+    Database,
+    Unsupported,
+}
+
+/// A given value's fault. An unknown value fails nothing before a check reaches it.
+pub fn supplied<T>(value: &super::super::CheckValue<T>, fault: Option<Fault>) -> Option<Fault> {
     match value {
         super::super::CheckValue::Unknown => None,
         _ => fault,
@@ -42,57 +48,92 @@ fn state_code(error: SqlError) -> String {
     code
 }
 
-fn failure(error: SqlError) -> super::super::CheckResult {
-    super::super::CheckResult::Error { state: state_code(error), message: sql_error_message(error).message.to_owned() }
+const DATABASE: &str = "A required input is unavailable, or a value depends on the database or the session.";
+const UNSUPPORTED: &str = "An input's value or an evaluated expression is not supported by the evaluator.";
+
+/// A check's result before it is reported: decided, or undecided as only the database decides it,
+/// with the declarable settings it waits on, or because the evaluator does not support what the
+/// check reaches, each with its reason.
+pub enum Decision {
+    True,
+    False,
+    Null,
+    Error(SqlError),
+    Database { reason: String, waits: Vec<String> },
+    Unsupported(String),
 }
 
-const UNDECIDED: &str = "A required input is unavailable, or its value or an evaluated expression is not supported.";
-
-fn outcome(value: CheckOutcome, reason: &str) -> super::super::CheckResult {
+fn outcome(value: CheckOutcome, reason: Option<String>, waits: Vec<String>) -> Decision {
     match value {
-        CheckOutcome::True => super::super::CheckResult::True,
-        CheckOutcome::False => super::super::CheckResult::False,
-        CheckOutcome::Null => super::super::CheckResult::Null,
-        CheckOutcome::Error(error) => failure(error),
-        CheckOutcome::Unknown | CheckOutcome::Unimplemented => {
-            super::super::CheckResult::Undecided { reason: reason.to_owned() }
-        }
+        CheckOutcome::True => Decision::True,
+        CheckOutcome::False => Decision::False,
+        CheckOutcome::Null => Decision::Null,
+        CheckOutcome::Error(error) => Decision::Error(error),
+        CheckOutcome::Unknown => Decision::Database { reason: reason.unwrap_or_else(|| DATABASE.to_owned()), waits },
+        CheckOutcome::Unimplemented => Decision::Unsupported(reason.unwrap_or_else(|| UNSUPPORTED.to_owned())),
     }
 }
 
-fn read_fault(faults: &[Option<Option<SqlError>>]) -> Option<super::super::CheckResult> {
+fn read_fault(faults: &[Option<Fault>]) -> Option<Decision> {
     faults.iter().flatten().next().map(|fault| match fault {
-        Some(error) => failure(*error),
-        None => super::super::CheckResult::Undecided { reason: UNDECIDED.to_owned() },
+        Fault::Error(error) => Decision::Error(*error),
+        Fault::Database => Decision::Database { reason: DATABASE.to_owned(), waits: Vec::new() },
+        Fault::Unsupported => Decision::Unsupported(UNSUPPORTED.to_owned()),
     })
 }
 
 /// A check's result: the first input whose reading fails it, else its evaluation.
-pub fn decide(faults: &[Option<Option<SqlError>>], evaluate: impl FnOnce() -> CheckOutcome) -> super::super::CheckResult {
-    read_fault(faults).unwrap_or_else(|| outcome(evaluate(), UNDECIDED))
+pub fn decide(faults: &[Option<Fault>], evaluate: impl FnOnce() -> CheckOutcome) -> Decision {
+    read_fault(faults).unwrap_or_else(|| outcome(evaluate(), None, Vec::new()))
 }
 
-/// A check's result where its evaluation says why it is undecided.
-pub fn decide_diagnosed(
-    faults: &[Option<Option<SqlError>>],
-    evaluate: impl FnOnce() -> CheckEvaluationResult,
-) -> super::super::CheckResult {
+/// A check's result where its evaluation says why it is undecided and what it waits on.
+pub fn decide_diagnosed(faults: &[Option<Fault>], evaluate: impl FnOnce() -> CheckEvaluationResult) -> Decision {
     read_fault(faults).unwrap_or_else(|| {
         let result = evaluate();
         let reason = match check_requirement_message(result.reason) {
-            TextValue::Value(reason) => reason,
-            _ => UNDECIDED.to_owned(),
+            TextValue::Value(reason) => Some(reason),
+            _ => None,
         };
-        outcome(result.outcome, &reason)
+        let waits = check_requirement_waits(result.reason)
+            .into_iter()
+            .filter_map(|wait| match wait {
+                TextValue::Value(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        outcome(result.outcome, reason, waits)
     })
 }
 
-pub fn evaluation(
+/// A check's result named by the table or domain that owns it, before it is reported.
+pub struct Decided {
     owner: &'static str,
     constraint: &'static str,
-    result: super::super::CheckResult,
-) -> super::super::CheckEvaluation {
-    super::super::CheckEvaluation { owner, constraint, result }
+    decision: Decision,
+}
+
+pub fn evaluation(owner: &'static str, constraint: &'static str, decision: Decision) -> Decided {
+    Decided { owner, constraint, decision }
+}
+
+fn report(decided: Decided) -> super::super::CheckEvaluation {
+    let result = match decided.decision {
+        Decision::True => super::super::CheckResult::True,
+        Decision::False => super::super::CheckResult::False,
+        Decision::Null => super::super::CheckResult::Null,
+        Decision::Error(error) => super::super::CheckResult::Error {
+            state: state_code(error),
+            message: sql_error_message(error).message.to_owned(),
+        },
+        Decision::Database { reason, .. } | Decision::Unsupported(reason) => super::super::CheckResult::Undecided { reason },
+    };
+    super::super::CheckEvaluation { owner: decided.owner, constraint: decided.constraint, result }
+}
+
+/// The checks' results as they are reported.
+pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
+    decided.into_iter().map(report).collect()
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
@@ -108,9 +149,9 @@ fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
         Some(TextValue::Unknown)
     }
 }
-/// Text another type's input reads: one holding a NUL byte stays undecided.
-pub fn text(value: &str) -> TextValue {
-    if value.contains('\0') { TextValue::Unknown } else { make_text_value(value) }
+/// Text another type's input reads, refused as any text sent is.
+pub fn text(value: &str, server_utf8: bool) -> TextValue {
+    nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
 }
 pub fn text_value(value: &str, server_utf8: bool) -> TextValue {
     nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
@@ -334,28 +375,30 @@ pub fn enumeration(ordinal: i32) -> EnumValue {
 }
 
 /// The server reads a container's parts in order: the first part its input refuses fails the whole
-/// value, and an undecided part leaves it undecided, since that part may be the one refused.
+/// value, and an undecided part leaves it undecided as that part is, since that part may be the one
+/// refused.
 pub struct Parts {
-    fault: Option<Option<SqlError>>,
+    fault: Option<Fault>,
 }
 pub fn parts() -> Parts {
     Parts { fault: None }
 }
-fn fail(parts: &mut Parts, fault: Option<SqlError>) {
+fn fail(parts: &mut Parts, fault: Fault) {
     if parts.fault.is_none() {
         parts.fault = Some(fault);
     }
 }
 pub fn part(parts: &mut Parts, element: ArrayElement) -> ArrayElement {
     match &element {
-        ArrayElement::Error(error) => fail(parts, Some(*error)),
-        ArrayElement::Unknown | ArrayElement::Unimplemented => fail(parts, None),
+        ArrayElement::Error(error) => fail(parts, Fault::Error(*error)),
+        ArrayElement::Unknown => fail(parts, Fault::Database),
+        ArrayElement::Unimplemented => fail(parts, Fault::Unsupported),
         _ => {}
     }
     element
 }
 /// A container's failure, if a part failed it.
-pub fn parts_fault(parts: &Parts) -> Option<Option<SqlError>> {
+pub fn parts_fault(parts: &Parts) -> Option<Fault> {
     parts.fault
 }
 
@@ -375,7 +418,7 @@ pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
     let mut parts = parts();
     let mut lengths = Vec::new();
     if value.lengths(&mut lengths, 0).is_err() {
-        fail(&mut parts, Some(make_sql_error(INVALID_TEXT_REPRESENTATION)));
+        fail(&mut parts, Fault::Error(make_sql_error(INVALID_TEXT_REPRESENTATION)));
     }
     let mut cells = Vec::new();
     value.values(&mut cells);
@@ -389,8 +432,9 @@ pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
         arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
     }
     match parts_fault(&parts) {
-        Some(Some(error)) => ArrayValue::Error(error),
-        Some(None) => ArrayValue::Unknown,
+        Some(Fault::Error(error)) => ArrayValue::Error(error),
+        Some(Fault::Database) => ArrayValue::Unknown,
+        Some(Fault::Unsupported) => ArrayValue::Unimplemented,
         None => finish_array_arguments(arguments),
     }
 }
@@ -414,8 +458,9 @@ pub fn range<T>(
     };
     let (lower_element, upper_element) = (read(lower), read(upper));
     match parts_fault(&parts) {
-        Some(Some(error)) => return RangeValue::Error(error),
-        Some(None) => return RangeValue::Unknown,
+        Some(Fault::Error(error)) => return RangeValue::Error(error),
+        Some(Fault::Database) => return RangeValue::Unknown,
+        Some(Fault::Unsupported) => return RangeValue::Unimplemented,
         None => {}
     }
     let flags = format!(
@@ -440,8 +485,9 @@ pub fn multirange<T>(
         members = append_array_argument(members, part(&mut parts, array_element_from_range(span(item))));
     }
     match parts_fault(&parts) {
-        Some(Some(error)) => MultirangeValue::Error(error),
-        Some(None) => MultirangeValue::Unknown,
+        Some(Fault::Error(error)) => MultirangeValue::Error(error),
+        Some(Fault::Database) => MultirangeValue::Unknown,
+        Some(Fault::Unsupported) => MultirangeValue::Unimplemented,
         None => construct(finish_array_constructor(members)),
     }
 }
@@ -451,13 +497,7 @@ const CHECK_VIOLATION: u32 = 3505720;
 
 /// A part of a domain type, read through the domain's input: the base type's input, then the
 /// domain's NOT NULL and CHECK constraints, in `order`, base domains first.
-pub fn domain_cell(
-    base: ArrayElement,
-    null: bool,
-    not_null: bool,
-    evaluations: Vec<super::super::CheckEvaluation>,
-    order: &[usize],
-) -> ArrayElement {
+pub fn domain_cell(base: ArrayElement, null: bool, not_null: bool, decided: Vec<Decided>, order: &[usize]) -> ArrayElement {
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return base;
     }
@@ -465,16 +505,12 @@ pub fn domain_cell(
         return ArrayElement::Error(make_sql_error(NOT_NULL_VIOLATION));
     }
     for index in order {
-        match &evaluations[*index].result {
-            super::super::CheckResult::True | super::super::CheckResult::Null => {}
-            super::super::CheckResult::False => return ArrayElement::Error(make_sql_error(CHECK_VIOLATION)),
-            super::super::CheckResult::Error { state, .. } => {
-                return match u32::from_str_radix(state, 36) {
-                    Ok(state) => ArrayElement::Error(make_sql_error(state)),
-                    Err(_) => ArrayElement::Unknown,
-                }
-            }
-            super::super::CheckResult::Undecided { .. } => return ArrayElement::Unknown,
+        match &decided[*index].decision {
+            Decision::True | Decision::Null => {}
+            Decision::False => return ArrayElement::Error(make_sql_error(CHECK_VIOLATION)),
+            Decision::Error(error) => return ArrayElement::Error(*error),
+            Decision::Database { .. } => return ArrayElement::Unknown,
+            Decision::Unsupported(_) => return ArrayElement::Unimplemented,
         }
     }
     base
