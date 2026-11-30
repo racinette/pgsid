@@ -2650,6 +2650,8 @@ export function emitCheckRustEvaluator(
     }
   }
   const arrayStorageInProgress = new Set<EvalExpression>()
+  // The comparator calls a sort orders rows by, which it reads only the sign of.
+  const signCalls = new WeakSet<object>()
   const emitScalarInner = (
     scope: LoweringScope,
     node: EvalExpression,
@@ -3698,11 +3700,12 @@ export function emitCheckRustEvaluator(
       finishPreparation(guard, scope.preparation, diagnostics.reference(guard))
       return { name, type }
     }
-    // A comparator called as the expression's own call is read for its value; one an array,
-    // record, row or range comparison calls is read for its sign alone.
+    // A comparator called as the expression's own call is read for its value, unless a sort
+    // orders rows by it; one an array, record, row or range comparison calls is read for its sign
+    // alone.
     const valueCalls = new WeakSet<object>()
     const valueCall = <T extends object>(call: T): T => {
-      valueCalls.add(call)
+      if (!signCalls.has(call)) valueCalls.add(call)
       return call
     }
     const emitCall = (
@@ -12035,6 +12038,8 @@ export function emitCheckRustEvaluator(
           scalar.let(rightValue, invoke(`array_element_to_${prefix}`, right))
           bindLocal(key.inputs[0], { name: leftValue, type: key.type })
           bindLocal(key.inputs[1], { name: rightValue, type: key.type })
+          // Sorting reads each comparison's sign alone, reversed for a descending key.
+          if (key.comparison.kind === 'call') signCalls.add(key.comparison.call)
           const value = emitScalar(rowsScope, key.comparison, scalar, used)
           if (value.type !== 'pg_catalog.int4')
             throw new UnsupportedCheckRustExpression('Sort comparison must return int4')

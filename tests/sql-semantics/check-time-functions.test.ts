@@ -226,10 +226,31 @@ describe('temporal fields, hashes, truncation, bins and calendar age', () => {
         { ...stored, name: name + '_stored' },
       ]
     })
+    // The server clips each unit to its identifier byte limit; planning computes constants under
+    // the settings the group runs under.
+    const unitContext = {
+      maxIdentifierBytes: Number(
+        (
+          await pg.query<{ value: string }>(
+            "SELECT pg_catalog.current_setting('max_identifier_length') AS value",
+          )
+        ).rows[0]!.value,
+      ),
+    } as const
     const group = prepareCheckRustGroup(
       constraints.map((constraint) => ({
         expression: (() => {
-          const expression = lowerTableCheck(table, constraint, [], catalog.domains)!.expression
+          const expression = lowerTableCheck(
+            table,
+            constraint,
+            [],
+            catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            unitContext,
+          )!.expression
           expect(expression.kind, constraint.name).not.toBe('uncertain')
           return expression
         })(),
@@ -240,6 +261,7 @@ describe('temporal fields, hashes, truncation, bins and calendar age', () => {
           constraint: constraint.name,
         },
       })),
+      unitContext,
     )
     for (const [index, check] of group.checks.entries())
       expect(check.kind, constraints[index]!.name).toBe('supported')

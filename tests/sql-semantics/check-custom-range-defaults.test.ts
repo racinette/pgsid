@@ -63,6 +63,20 @@ it('executes captured constructor defaults, named omissions and variadic array d
         `CREATE TABLE ${form.table}(start_position int4,finish_position int4,flags text,expected text,bypass bool,CHECK(${form.sql}))`,
       )
     const catalog = await snapshotCatalog(pg)
+    // The server clips the unit of the date field a default extracts to its identifier byte
+    // limit; planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      arrayNulls: true,
+      maxIdentifierBytes: Number(
+        (
+          await pg.query<{ value: string }>(
+            "SELECT pg_catalog.current_setting('max_identifier_length') AS value",
+          )
+        ).rows[0]!.value,
+      ),
+    } as const
     const plans = forms.flatMap((form) => {
       const table = catalog.tables.find((table) => table.name === form.table)!
       return (['source', 'stored'] as const).map((origin) => ({
@@ -82,15 +96,14 @@ it('executes captured constructor defaults, named omissions and variadic array d
             catalog.domains,
             origin,
             catalog.rangeTypes,
+            undefined,
+            undefined,
+            context,
           )!.expression,
         ),
       }))
     })
-    const group = prepareCheckRustGroup(plans, {
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-      arrayNulls: true,
-    })
+    const group = prepareCheckRustGroup(plans, context)
     for (const [index, check] of group.checks.entries())
       expect(check.kind, plans[index]!.identity.owner + JSON.stringify(check).slice(0, 1500)).toBe(
         'supported',
@@ -142,9 +155,14 @@ it('executes captured constructor defaults, named omissions and variadic array d
                   : { kind: 'Error', value: { state: parseInt(code, 36) } }
             }
             inserts++
-            const deferred = ['callback', 'session', 'callback_eager', 'session_eager'].includes(
-              form.name,
-            )
+            // A default calling a database routine is computed while the server plans, whatever
+            // the row. A default reading the current date is left for execution, so a bypassed
+            // row never reads it. Where the eager form's later argument fails, the server fails
+            // whatever the date is, but the evaluator does not tell that the date's default
+            // cannot fail first, so it leaves that row unknown too.
+            const deferred =
+              ['callback', 'callback_eager'].includes(form.name) ||
+              (['session', 'session_eager'].includes(form.name) && !bypass)
             const outcome: Outcome = deferred ? { kind: 'Unknown' } : native
             const row: Row = {
               start_position: cell(sample.lo),

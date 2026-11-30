@@ -969,6 +969,26 @@ const withOmitted = (bound: Bound, node: OmittedNode): Bound =>
     ? { ...bound, value: { ...bound.value, omitted: [...(bound.value.omitted ?? []), node] } }
     : bound
 
+// The bound value under a CollateExpr of the collation, which the CollateExpr gives it; a literal
+// not yet given a type carries the node until it has a value.
+const underCollate = (inner: Bound, collation: BoundCollation): Bound => {
+  const fact = parseFacts ? identityFact(collation.identity) : null
+  // The parser rejects COLLATE on a type without collations, which this binder does not.
+  const omitted: OmittedNode | null =
+    fact === null
+      ? null
+      : typeCollatable(inner.type) === false
+        ? { form: 'unknown' }
+        : { form: 'collate', collation: fact }
+  if (omitted && !inner.value && inner.literal)
+    return {
+      ...inner,
+      pendingOmitted: [...(inner.pendingOmitted ?? []), omitted],
+      collation,
+    }
+  return { ...(omitted ? withOmitted(inner, omitted) : inner), collation }
+}
+
 // A column's type modifier and collation, recorded on its input where the catalog gives the
 // modifier. A column of a domain type also records the domain: its Var has the domain's type, and
 // the input has the base type. A parameter records that it is one, since the parser's node for it
@@ -5864,10 +5884,11 @@ function bindCatalogCheckTree(
     if (annotation) {
       const collation = storedCollation(annotation['collation'])
       if (!collation) return unbound()
-      return {
-        ...bind(annotation['arg']),
-        collation: { ...collation, ...(annotation['explicit'] === true ? { explicit: true } : {}) },
-      }
+      // An explicit collation is a CollateExpr the server stored; any other is the collation the
+      // annotated node holds.
+      if (annotation['explicit'] === true)
+        return underCollate(bind(annotation['arg']), { ...collation, explicit: true })
+      return { ...bind(annotation['arg']), collation }
     }
     const storedCoercion = fields(wrapper['PgsidStoredCoercion'])
     if (storedCoercion) {
@@ -9976,22 +9997,7 @@ function bindCatalogCheckTree(
                   : `explicit:${JSON.stringify(names)}`,
               explicit: true,
             }
-      const inner = bind(collate['arg'])
-      const fact = parseFacts ? identityFact(collation.identity) : null
-      // The parser rejects COLLATE on a type without collations, which this binder does not.
-      const omitted: OmittedNode | null =
-        fact === null
-          ? null
-          : typeCollatable(inner.type) === false
-            ? { form: 'unknown' }
-            : { form: 'collate', collation: fact }
-      if (omitted && !inner.value && inner.literal)
-        return {
-          ...inner,
-          pendingOmitted: [...(inner.pendingOmitted ?? []), omitted],
-          collation,
-        }
-      return { ...(omitted ? withOmitted(inner, omitted) : inner), collation }
+      return underCollate(bind(collate['arg']), collation)
     }
     const operator = fields(wrapper['A_Expr'])
     if (

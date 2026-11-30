@@ -138,6 +138,9 @@ describe('Rust CHECK text measurement, ordering, trimming and casing', () => {
     const table = catalog.tables.find((table) => table.name === 'text_function_checks')!
     const names = Object.keys(expressions)
     const fixtureNames = names.flatMap((name) => ['raw', 'stored'].map((form) => name + '_' + form))
+    // PGlite's server is built against musl, whose memcmp magnitude the C-collation comparators
+    // return.
+    const context = { mathLibrary: 'musl' } as const
     const group = prepareCheckRustGroup(
       names.flatMap((name) =>
         ['raw', 'stored'].map((form) => {
@@ -148,6 +151,11 @@ describe('Rust CHECK text measurement, ordering, trimming and casing', () => {
               : { name, type: 'check', definition: `CHECK (${expressions[name]})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
           )!
           expect(plan.expression.kind, name + '_' + form).not.toBe('uncertain')
           return {
@@ -161,6 +169,7 @@ describe('Rust CHECK text measurement, ordering, trimming and casing', () => {
           }
         }),
       ),
+      context,
     )
     for (const [index, check] of group.checks.entries())
       expect(

@@ -94,6 +94,17 @@ describe('calendar truncation CHECKs', () => {
       )
       const catalog = await snapshotCatalog(pg)
       const table = catalog.tables.find((table) => table.name === 'temporal_function_checks')!
+      // The server clips each unit to its identifier byte limit; planning computes constants under
+      // the settings the group runs under.
+      const unitContext = {
+        maxIdentifierBytes: Number(
+          (
+            await pg.query<{ value: string }>(
+              "SELECT pg_catalog.current_setting('max_identifier_length') AS value",
+            )
+          ).rows[0]!.value,
+        ),
+      } as const
       const prepared = Object.entries(expressions).flatMap(([name, sql]) =>
         ['raw', 'stored'].map((form) => {
           const plan = lowerTableCheck(
@@ -103,6 +114,11 @@ describe('calendar truncation CHECKs', () => {
               : { name, type: 'check', definition: `CHECK (${sql})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            unitContext,
           )!
           expect(plan.expression.kind, name + '_' + form).not.toBe('uncertain')
           return {
@@ -117,7 +133,7 @@ describe('calendar truncation CHECKs', () => {
         }),
       )
       expect(callables).toHaveLength(1)
-      const group = prepareCheckRustGroup(prepared)
+      const group = prepareCheckRustGroup(prepared, unitContext)
       for (const check of group.checks) expect(check.kind).toBe('supported')
       const tokens = /const TEMPORAL_UNIT_KEYS[^=]*= &\[([\s\S]*?)\];/u.exec(source)![1]!
       const keys = [...tokens.matchAll(/"([^"]*)"/gu)].map((match) => match[1]!)
