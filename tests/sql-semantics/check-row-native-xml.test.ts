@@ -150,6 +150,15 @@ it('preserves native XML operations, mapped names, coerced values and rendered r
       ALTER TYPE stage RENAME VALUE 'a' TO 'cold';
       CREATE FUNCTION public.lower(positive_span) RETURNS int4 LANGUAGE SQL IMMUTABLE STRICT AS 'SELECT 99';
       CREATE FUNCTION public.xmlconcat(xml,xml) RETURNS xml LANGUAGE SQL IMMUTABLE AS 'SELECT ''<shadow/>''::xml';`)
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      extraFloatDigits: 1,
+      clientEncoding: 'UTF8',
+      xmlOption: 'content',
+      xmlBinary: 'base64',
+    } as const
     const c = await snapshotCatalog(pg),
       plans = forms.flatMap((f) => {
         const t = c.tables.find((t) => t.name === 'evolving_' + f.name)!,
@@ -169,17 +178,11 @@ it('preserves native XML operations, mapped names, coerced values and rendered r
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${f.expression} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        extraFloatDigits: 1,
-        clientEncoding: 'UTF8',
-        xmlOption: 'content',
-        xmlBinary: 'base64',
-      }),
+      group = prepareCheckRustGroup(plans, context),
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       native: unknown[] = [],
       bypassExpected = new Map<string, Outcome>()

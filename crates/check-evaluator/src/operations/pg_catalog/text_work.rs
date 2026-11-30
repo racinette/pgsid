@@ -17,7 +17,8 @@ fn text_binary_hex(value: &str, trim_spaces: bool) -> String {
     output
 }
 
-fn text_binary_compare(left: TextValue, right: TextValue, trim_spaces: bool) -> Int4Value {
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn text_binary_compare(left: TextValue, right: TextValue, trim_spaces: bool, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = left { unresolved_flavor = 1; };
     if let TextValue::NonNull = left { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -41,7 +42,7 @@ fn text_binary_compare(left: TextValue, right: TextValue, trim_spaces: bool) -> 
         if let TextValue::Value(b) = right {
             let first = text_binary_hex(a.as_str(), trim_spaces);
             let second = text_binary_hex(b.as_str(), trim_spaces);
-            return bytea_compare(ByteaValue::Value(first), ByteaValue::Value(second));
+            return bytea_compare(ByteaValue::Value(first), ByteaValue::Value(second), musl);
         };
     };
     int4_unresolved(unresolved_flavor)

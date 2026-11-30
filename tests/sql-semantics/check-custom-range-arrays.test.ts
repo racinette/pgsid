@@ -107,6 +107,13 @@ for (const multi of [false, true])
           `CREATE TABLE ${f.table}(a ${f.domain},b ${f.raw}[],head ${f.raw},tail ${f.raw},expected int4,position int4,stop int4,source text,sources text[],typed ${f.cell}[],history ${f.domain}[],expected_pack ${f.profile.multirange},bypass bool,CONSTRAINT valid CHECK(${f.sql}))`,
         )
       catalog = await snapshotCatalog(pg)
+      // Planning computes constants under the settings the group runs under.
+      const context = {
+        defaultCollation: 'C',
+        serverEncoding: 'UTF8',
+        arrayNulls: true,
+        nativeByteOrder: 'little',
+      } as const
       const plans = forms.flatMap((f) => {
           const table = catalog.tables.find((t) => t.name === f.table)!
           return (['source', 'stored'] as const).map((origin) => {
@@ -119,6 +126,9 @@ for (const multi of [false, true])
               catalog.domains,
               origin,
               catalog.rangeTypes,
+              undefined,
+              undefined,
+              context,
             )!.expression
             expect(hasUncertain(expression), f.table + '/' + f.name + '/' + origin).toBe(false)
             return {
@@ -132,12 +142,7 @@ for (const multi of [false, true])
             }
           })
         }),
-        group = prepareCheckRustGroup(plans, {
-          defaultCollation: 'C',
-          serverEncoding: 'UTF8',
-          arrayNulls: true,
-          nativeByteOrder: 'little',
-        }),
+        group = prepareCheckRustGroup(plans, context),
         names = plans.map((p) => p.identity.owner + '_' + p.identity.constraint)
       for (const [i, c] of group.checks.entries())
         expect(c.kind, names[i] + (c.kind === 'unsupported' ? ': ' + c.reason : '')).toBe(

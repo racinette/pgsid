@@ -335,7 +335,10 @@ describe('time, timetz and interval CHECK values', () => {
     )
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((table) => table.name === 'clock_public')!
-    const ts = renderTypescriptSchemaCheckArtifacts([table], catalog.domains)
+    // date_trunc clips its unit to the server's identifier limit, which PGlite builds as 63 bytes.
+    const ts = renderTypescriptSchemaCheckArtifacts([table], catalog.domains, catalog.domains, {
+      executionContext: { maxIdentifierBytes: 63 },
+    })
     const folder = join(directory, 'public')
     await mkdir(folder)
     await writeFile(join(folder, 'package.json'), '{"type":"module"}')
@@ -521,7 +524,7 @@ describe('time, timetz and interval CHECK values', () => {
     const generated = renderGoSchemaArtifacts(
       { ...catalog, tables: [table] },
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
+        'schema: schema.sql\nsql:\n  codegen:\n    checks: { maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(folder, 'schema'),

@@ -330,6 +330,8 @@ it('preserves the C name comparator integer result for SQL-coerced Unicode names
     )
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((item) => item.name === 'name_comparisons')!
+    // PGlite's server is built against musl, whose strncmp result btnamecmp returns.
+    const context = { mathLibrary: 'musl' } as const
     const plan = lowerTableCheck(
       table,
       {
@@ -341,18 +343,25 @@ it('preserves the C name comparator integer result for SQL-coerced Unicode names
       [],
       [],
       'source',
+      [],
+      undefined,
+      undefined,
+      context,
     )!
-    const group = prepareCheckRustGroup([
-      {
-        identity: {
-          schema: 'public',
-          kind: 'table' as const,
-          owner: table.name,
-          constraint: 'name_order',
+    const group = prepareCheckRustGroup(
+      [
+        {
+          identity: {
+            schema: 'public',
+            kind: 'table' as const,
+            owner: table.name,
+            constraint: 'name_order',
+          },
+          expression: portableCheckAtoms(plan.expression),
         },
-        expression: portableCheckAtoms(plan.expression),
-      },
-    ])
+      ],
+      context,
+    )
     expect(group.checks[0]!.kind).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       references: unknown[] = []

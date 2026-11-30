@@ -76,6 +76,12 @@ it('separates numeric alias range input from explicit name lookup and defers cat
       )
       .join('\n')
     await pg.exec(tables)
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      nativeByteOrder: 'little',
+    } as const
     const catalog = await snapshotCatalog(pg),
       prepare = (c: typeof catalog) => {
         const plans = forms.flatMap((f) =>
@@ -98,6 +104,9 @@ it('separates numeric alias range input from explicit name lookup and defers cat
                   c.domains,
                   origin,
                   f.missing ? c.rangeTypes.map((p) => ({ ...p, comparator: null })) : c.rangeTypes,
+                  undefined,
+                  undefined,
+                  context,
                 )!.expression,
               ),
             }
@@ -105,11 +114,7 @@ it('separates numeric alias range input from explicit name lookup and defers cat
         )
         return {
           plans,
-          group: prepareCheckRustGroup(plans, {
-            defaultCollation: 'C',
-            serverEncoding: 'UTF8',
-            nativeByteOrder: 'little',
-          }),
+          group: prepareCheckRustGroup(plans, context),
         }
       },
       { plans, group } = prepare(catalog)

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { isTemporalCurrentAge } from '../../src/sql-semantics/temporal-casts.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -85,45 +86,51 @@ it('retains current-age NULL and infinite results without sampling a client cloc
       await pg.exec(`CREATE TABLE current_age_${form.name}(
         stamp ${form.profile.type},raw_stamp text,fallback interval,
         expected interval,expected_bool bool,bypass bool,CHECK(${form.expression}))`)
-    const catalog = await snapshotCatalog(pg),
-      plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
-    for (const form of forms)
-      for (const origin of ['source', 'stored'] as const) {
-        const table = catalog.tables.find((t) => t.name === 'current_age_' + form.name)!,
-          lowered = lowerTableCheck(
-            table,
-            table.constraints[0]!,
-            catalog.enums,
-            catalog.domains,
-            origin,
-            catalog.rangeTypes,
-            catalog.compositeTypeGraph,
-            origin === 'source' ? `CHECK(${form.expression})` : undefined,
-          )!
-        expect(
-          hasUncertain(lowered.expression),
-          form.name + origin + JSON.stringify(lowered.expression),
-        ).toBe(false)
-        expect(checkUnknownMessage(lowered.expression, undefined, { timeZone: 'UTC' })).toContain(
-          'transaction current local date',
-        )
-        plans.push({
-          identity: {
-            schema: 'public',
-            kind: 'table',
-            owner: table.name,
-            constraint: form.name + '_' + origin,
-          },
-          expression: portableCheckAtoms(lowered.expression),
-        })
-      }
+    const catalog = await snapshotCatalog(pg)
+    // Planning computes constants under the settings the group runs under.
+    const planned = (context: CheckExecutionContext) => {
+      const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
+      for (const form of forms)
+        for (const origin of ['source', 'stored'] as const) {
+          const table = catalog.tables.find((t) => t.name === 'current_age_' + form.name)!,
+            lowered = lowerTableCheck(
+              table,
+              table.constraints[0]!,
+              catalog.enums,
+              catalog.domains,
+              origin,
+              catalog.rangeTypes,
+              catalog.compositeTypeGraph,
+              origin === 'source' ? `CHECK(${form.expression})` : undefined,
+              context,
+            )!
+          expect(
+            hasUncertain(lowered.expression),
+            form.name + origin + JSON.stringify(lowered.expression),
+          ).toBe(false)
+          expect(checkUnknownMessage(lowered.expression, undefined, { timeZone: 'UTC' })).toContain(
+            'transaction current local date',
+          )
+          plans.push({
+            identity: {
+              schema: 'public',
+              kind: 'table',
+              owner: table.name,
+              constraint: form.name + '_' + origin,
+            },
+            expression: portableCheckAtoms(lowered.expression),
+          })
+        }
+      return plans
+    }
     const contexts = [
       { name: 'missing', context: {} },
       { name: 'utc', context: { timeZone: 'UTC' as const } },
     ]
+    const plans = planned({})
     const groups = contexts.map(({ name, context }) => ({
       name,
-      group: prepareCheckRustGroup(plans, context),
+      group: prepareCheckRustGroup(planned(context), context),
     }))
     for (const { group } of groups)
       for (const [index, check] of group.checks.entries())

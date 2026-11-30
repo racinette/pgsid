@@ -434,6 +434,8 @@ export type BodyParseFacts = {
   readonly nonStrict: boolean | null
   readonly uses: ReadonlyMap<string, number>
   readonly untold: string | null
+  // Whether a node reads the transaction's date or time, which contain_mutable_functions counts.
+  readonly readsSession: boolean
 }
 
 export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): BodyParseFacts {
@@ -442,6 +444,7 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
   const uses = new Map<string, number>()
   let nonStrict: boolean | null = false
   let untold: string | null = null
+  let readsSession = false
   const fail = (detail: string) => {
     untold ??= detail
   }
@@ -484,6 +487,9 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
       case 'certain':
       case 'array-text-literal':
       case 'interval-literal':
+        return
+      case 'session-value':
+        readsSession = true
         return
       case 'uncertain':
         return fail('an unbound node')
@@ -717,6 +723,7 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
     nonStrict: untold !== null && found !== true ? null : found,
     uses,
     untold,
+    readsSession,
   }
 }
 

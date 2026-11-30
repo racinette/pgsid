@@ -23,6 +23,34 @@ export function checkRustSourceFunctions(source: CheckRustSource): Set<string> {
   )
 }
 
+// The parameter names of a function the source defines, in order, read as its name is: the
+// identifier before each colon at the top level of its parameter list; none where it defines none.
+export function checkRustSourceParameters(source: CheckRustSource, name: string): string[] {
+  const opening = `fn ${name}(`
+  for (const module of source.modules)
+    for (const file of module.files) {
+      const start = file.source.indexOf(opening)
+      if (start < 0) continue
+      const names: string[] = []
+      let depth = 0
+      let segment = ''
+      for (let index = start + opening.length; index < file.source.length; index++) {
+        const character = file.source[index]!
+        if (depth === 0 && (character === ',' || character === ')')) {
+          const parameter = /^\s*(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:/u.exec(segment)
+          if (parameter) names.push(parameter[1]!)
+          segment = ''
+          if (character === ')') return names
+          continue
+        }
+        if ('(<['.includes(character)) depth++
+        else if (')>]'.includes(character)) depth--
+        segment += character
+      }
+    }
+  return []
+}
+
 function copySource(source: CheckRustSource): CheckRustSource {
   return {
     ...source,

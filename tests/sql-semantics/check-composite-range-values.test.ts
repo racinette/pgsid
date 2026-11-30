@@ -544,7 +544,7 @@ fn record_multirange_count(input:MultirangeValue,expected:i32)->BoolValue{
           await pg.query<{ value: number }>(`SELECT ${entry.sql} value`, [lower, upper])
         ).rows[0]!.value
         cases.push({
-          rust: `${int4eq}(sql__pg_catalog__range_cmp__8jgl(${entry.left},${entry.right}),make_int4_value(${value}))`,
+          rust: `${int4eq}(sql__pg_catalog__range_cmp__8jgl(${entry.left},${entry.right},false, false),make_int4_value(${value}))`,
           expected: { kind: 'True' },
           reference: { exactComparator: entry.sql, lower, upper, value },
         })

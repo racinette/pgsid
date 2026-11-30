@@ -142,6 +142,9 @@ describe('intrinsic text callable collation', () => {
         )
       }
       const catalog = await snapshotCatalog(pg)
+      // PGlite's server is built against musl, whose memcmp magnitude the pattern comparators
+      // return.
+      const context = { mathLibrary: 'musl' } as const
       const checks: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
       const fixtures: { name: string; row: Row; expected: Outcome }[] = []
       for (const [index, collation] of collations.entries()) {
@@ -156,6 +159,11 @@ describe('intrinsic text callable collation', () => {
                 : { name, type: 'check', definition: `CHECK (${sql})` },
               [],
               catalog.domains,
+              'stored',
+              [],
+              undefined,
+              undefined,
+              context,
             )!
             expect(plan.expression.kind, identity).not.toBe('uncertain')
             checks.push({
@@ -248,7 +256,7 @@ describe('intrinsic text callable collation', () => {
           ),
         ).rejects.toMatchObject({ code: '42P21' })
       }
-      const group = prepareCheckRustGroup(checks)
+      const group = prepareCheckRustGroup(checks, context)
       expect(group.checks.every((check) => check.kind === 'supported')).toBe(true)
       await runCheckParity(
         directory,

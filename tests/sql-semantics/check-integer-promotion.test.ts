@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
-import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import { lowerTableCheck, tableCheckPlanning } from '../../src/sql-semantics/catalog-checks.js'
 import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
 import { builtinCast, operatorMetadata } from '../../src/postgres/builtins/inventory.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
@@ -63,21 +63,22 @@ const base: Row = {
   flag: value(false),
 }
 
+// The operand as the binder resolves it, before the planner computes anything of it.
 function operand(
   table: TableInfo,
   sql: string,
   domains: CatalogSnapshot['domains'],
 ): EvalExpression {
-  const plan = lowerTableCheck(
+  const bound = tableCheckPlanning(
     table,
     { name: 'probe', type: 'check', definition: `CHECK ((${sql}) IS NULL)` },
     [],
     domains,
-  )!
-  expect(plan.expression.kind).toBe('eval-scalar')
-  if (plan.expression.kind !== 'eval-scalar' || plan.expression.expression.kind !== 'null-test')
+  )!.bound
+  expect(bound.kind).toBe('eval-scalar')
+  if (bound.kind !== 'eval-scalar' || bound.expression.kind !== 'null-test')
     throw new Error('Expected a scalar null test')
-  return plan.expression.expression.operand
+  return bound.expression.operand
 }
 
 describe('catalog integer CHECK promotion', () => {

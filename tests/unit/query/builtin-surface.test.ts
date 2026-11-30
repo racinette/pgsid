@@ -771,18 +771,14 @@ describe('builtin scalar surface, witnessed or classified', () => {
     // than killing the run, and the connection is revived if it died.
     const allExprs = [...new Set([...exprsBySig.values()].flat())]
     const verdicts = new Map<string, string>()
-    // The errordata overflow POISONS the backend past the statement: a
-    // plain SELECT still answers, but every later probe() batch re-fails —
-    // so liveness is tested with the probe itself, and a poisoned backend
-    // is rebuilt. Below the singleton threshold the culprit hunt goes
-    // expression-by-expression to bound the rebuild count.
-    const ensureAlive = async (): Promise<void> => {
-      try {
-        const r = await pg.query<{ v: string }>(`SELECT probe('1') AS v`)
-        if (r.rows[0]?.v === 'value') return
-      } catch {
-        // fall through to rebuild
-      }
+    // A failed statement can POISON the backend past itself, and no
+    // statement can test for that: after the errordata overflow a plain
+    // SELECT still answers while every later probe() batch re-fails, and
+    // after `convert_from` with an unknown source encoding name answers with
+    // no rows at all, the next statement never returns. So every failure
+    // rebuilds the backend. Below the singleton threshold the culprit hunt
+    // goes expression-by-expression to bound the rebuild count.
+    const rebuildBackend = async (): Promise<void> => {
       try {
         await pg.close()
       } catch {
@@ -826,11 +822,11 @@ describe('builtin scalar surface, witnessed or classified', () => {
         if (res.rows.length !== batch.length) throw new Error('short result')
         for (const row of res.rows) verdicts.set(row.e, row.v)
       } catch {
-        await ensureAlive()
+        await rebuildBackend()
         if (batch.length <= 32) {
           for (const e of batch) {
             // Two attempts: a failure can be a PREDECESSOR's poison, which
-            // ensureAlive clears — only an expression that fails on a fresh
+            // rebuildBackend clears — only an expression that fails on a fresh
             // backend records as its own error.
             let v: string | null = null
             for (let attempt = 0; attempt < 2 && v === null; attempt++) {
@@ -841,9 +837,9 @@ describe('builtin scalar surface, witnessed or classified', () => {
                   [argFor(e)],
                 )
                 v = r.rows[0]?.v ?? null
-                if (v === null) await ensureAlive()
+                if (v === null) await rebuildBackend()
               } catch {
-                await ensureAlive()
+                await rebuildBackend()
               }
             }
             verdicts.set(e, v ?? 'error')

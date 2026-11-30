@@ -2,6 +2,7 @@ import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import {
   irType,
+  parsedLiteral,
   simplifyExpression,
   type ComputedValue,
   type ConstantEngine,
@@ -65,6 +66,8 @@ const databaseDependent: EngineAnswer = { kind: 'not-computed', reason: 'databas
 const unresolved: Readonly<Record<string, number>> = {
   Unknown: 1,
   NonNull: 1,
+  // Bytes of a known length whose contents the platform decides, as those of a NaN.
+  Unspecified: 1,
   Unimplemented: 2,
   Error: 2,
 }
@@ -121,6 +124,8 @@ function presentWithout(
   settled: (part: EvalExpression) => Settled,
 ): boolean {
   if (settled(expression) === 'present') return true
+  // A type's output function returns a string for any value; it never returns NULL.
+  if (expression.kind === 'io-to-text') return presentWithout(expression.operand, present, settled)
   if (expression.kind === 'call' && expression.call.signature !== null) {
     let classification
     try {
@@ -143,12 +148,16 @@ function presentWithout(
 }
 
 // Whether the runtime's result is a value that is there, computed without failing, though not all
-// of it may be told: one some part of which is not told, text or XML known only to be there, or
-// an ACL item whose roles the catalog names.
+// of it may be told: one some part of which is not told, text or XML known only to be there, an
+// ACL item whose roles the catalog names, or bytes or a NaN whose bits the platform decides.
 function presentResult(result: EvaluatedResult | undefined): boolean {
   return (
     result !== undefined &&
-    (result.kind === 'NonNull' || result.kind === 'Catalog' || result.kind === 'Value') &&
+    (result.kind === 'NonNull' ||
+      result.kind === 'Catalog' ||
+      result.kind === 'Unspecified' ||
+      result.kind === 'UnspecifiedNan' ||
+      result.kind === 'Value') &&
     !holdsError(result.value)
   )
 }
@@ -190,7 +199,10 @@ function engineAnswer(
   // The server computes each part it simplifies to a constant before the node over it, so a node
   // whose own computation cannot fail over parts already computed without failing does not fail;
   // a boolean's truth is then not told, which the pass reads as no decision.
-  if (result.kind === 'Unknown' && cannotFail() && presentAnyway()) return present('database')
+  if (result.kind === 'Unknown' && cannotFail())
+    return presentAnyway()
+      ? present('database')
+      : { kind: 'not-computed', reason: 'database', noFailure: true }
   if (result.kind !== 'Value' && missing === 0) return unsupported
   if (missing > 0) return missing === 1 ? databaseDependent : unsupported
   const value: ComputedValue = {
@@ -296,7 +308,16 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     const answer = engineAnswer(
       question,
       results.get(key),
-      () => !rustExpressionCanFail(question.expression, validity, (part) => settled(part) !== null),
+      // A literal is a Const by the time the planner runs: the parser computed it first, or the
+      // catalog holds it; and a part the evaluator computes as present computed without failing.
+      // A literal asked of itself is the parser's computing it, which can fail.
+      () =>
+        !parsedLiteral(question.expression) &&
+        !rustExpressionCanFail(
+          question.expression,
+          validity,
+          (part) => settled(part) !== null || parsedLiteral(part) || present(part),
+        ),
       () => presentWithout(question.expression, present, settled),
     )
     answers.set(key, answer)
@@ -309,7 +330,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     const answer = answerOf(keyOf({ expression: part, type }))
     if (answer === undefined) return null
     if (answer.kind === 'value') return answer.value.isNull ? 'computed' : 'present'
-    return answer.kind === 'not-computed' && answer.present ? 'present' : null
+    if (answer.kind !== 'not-computed') return null
+    return answer.present ? 'present' : answer.noFailure ? 'computed' : null
   }
 
   const learn = (keyed: ReadonlyMap<string, Question>): void => {

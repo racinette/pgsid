@@ -68,6 +68,28 @@ pub fn network_address_byte(address: NetworkAddress, index: usize, high: bool) -
     word % 256
 }
 
+// bitncmp's memcmp over the whole bytes of the first `bits` bits.
+pub fn network_byte_difference(left: NetworkAddress, right: NetworkAddress, bits: i32) -> i32 {
+    let mut index: usize = 0;
+    let mut remaining = bits;
+    let mut high = true;
+    while remaining >= 8 {
+        let a = network_address_byte(left, index, high);
+        let b = network_address_byte(right, index, high);
+        if a != b {
+            return a - b;
+        }
+        remaining = remaining - 8;
+        if high {
+            high = false;
+        } else {
+            high = true;
+            index += 1;
+        };
+    }
+    0
+}
+
 pub fn network_prefix_compare(left: NetworkAddress, right: NetworkAddress, bits: i32) -> i32 {
     let mut index: usize = 0;
     let mut remaining = bits;

@@ -154,6 +154,19 @@ type EvalNode =
       expanded: boolean
     }
   | { kind: 'check'; type: 'pg_catalog.bool'; expression: EvalBoolExpression }
+  // A date or time of the current transaction (SQLValueFunction), read where the node runs: its
+  // value belongs to the session, and it is never computed while planning.
+  | {
+      kind: 'session-value'
+      type:
+        | 'pg_catalog.date'
+        | 'pg_catalog.timestamptz'
+        | 'pg_catalog."timestamp"'
+        | 'pg_catalog.timetz'
+        | 'pg_catalog."time"'
+      operation:
+        'current_date' | 'current_timestamp' | 'localtimestamp' | 'current_time' | 'localtime'
+    }
   | {
       kind: 'input'
       type: ScalarType
@@ -173,7 +186,15 @@ type EvalNode =
       // A literal the parser leaves of type unknown, passed to a parameter of type "any".
       untyped?: true
     }
-  | { kind: 'uncertain'; type: string; preparation?: 'constant'; reason?: 'context' }
+  | {
+      kind: 'uncertain'
+      type: string
+      preparation?: 'constant'
+      reason?: 'context'
+      // A non-NULL constant the server holds whose value the database decides: computing it
+      // cannot fail, and only where it is read is it not known.
+      literal?: true
+    }
   | {
       kind: 'domain-cast'
       type: ScalarType

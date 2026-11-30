@@ -1,11 +1,35 @@
 pub fn sql__pg_catalog__substring__qwhf(subject: TextValue, pattern: TextValue) -> TextValue {
-    regex_substring_value(
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__substring__qwhf(
+        subject,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+// The same function with the regular-expression character classes the server's ctype gives
+// characters past ASCII, as a captured profile states them. A SQL entry point takes only values
+// that cannot be mutated, so the profile's tables reach the runtime through this one.
+pub fn regex_profiled__pg_catalog__substring__qwhf(
+    subject: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
         subject,
         pattern,
         make_int4_value(1),
         make_int4_value(1),
         make_text_value(""),
         make_int4_value(1),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
     )
 }
 

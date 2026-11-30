@@ -78,12 +78,12 @@ fn multirange_directional_adjacent(left: RangeValue, right: RangeValue) -> BoolV
     bool_unresolved(unresolved_flavor)
 }
 
-fn multirange_payload_compare(left: &MultirangePayload, right: &MultirangePayload, exact: bool) -> Int4Value {
+fn multirange_payload_compare(left: &MultirangePayload, right: &MultirangePayload, exact: bool, musl: bool) -> Int4Value {
     let mut index: usize = 0;
     while index < left.ranges.len() && index < right.ranges.len() {
         let a = left.ranges[index].clone();
         let b = right.ranges[index].clone();
-        let compared = range_compare_mode(a, b,exact);
+        let compared = range_compare_mode(a, b,exact,musl);
         if compared != make_int4_value(0) {
             return compared;
         };
@@ -98,7 +98,7 @@ fn multirange_payload_compare(left: &MultirangePayload, right: &MultirangePayloa
     make_int4_value(0)
 }
 
-fn multirange_compare_mode(left: MultirangeValue, right: MultirangeValue, exact: bool) -> Int4Value {
+fn multirange_compare_mode(left: MultirangeValue, right: MultirangeValue, exact: bool, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let MultirangeValue::Unknown = left { unresolved_flavor = 1; };
     if let MultirangeValue::Unknown = right { unresolved_flavor = 1; };
@@ -119,7 +119,7 @@ fn multirange_compare_mode(left: MultirangeValue, right: MultirangeValue, exact:
     if let MultirangeValue::Value(a) = left {
         if let MultirangeValue::Value(b) = right {
             if multirange_same_family(&a, &b) {
-                return multirange_payload_compare(&a, &b,exact);
+                return multirange_payload_compare(&a, &b,exact,musl);
             };
         };
     };
@@ -127,11 +127,11 @@ fn multirange_compare_mode(left: MultirangeValue, right: MultirangeValue, exact:
 }
 
 fn multirange_compare(left: MultirangeValue, right: MultirangeValue) -> Int4Value {
-    multirange_compare_mode(left,right,false)
+    multirange_compare_mode(left,right,false,true)
 }
 
 pub fn multirange_order(left: MultirangeValue, right: MultirangeValue) -> Int4Value {
-    multirange_compare_mode(left,right,false)
+    multirange_compare_mode(left,right,false,true)
 }
 
 fn multirange_equal(left: MultirangeValue, right: MultirangeValue) -> BoolValue {
@@ -645,8 +645,10 @@ pub fn sql__pg_catalog__multirange_before_range__5v34(
 pub fn sql__pg_catalog__multirange_cmp__mafd(
     left: MultirangeValue,
     right: MultirangeValue,
+    memcmp_musl: bool,
+    sign_only: bool,
 ) -> Int4Value {
-    multirange_compare_mode(left,right,true)
+    multirange_compare_mode(left,right,sign_only == false,memcmp_musl)
 }
 
 pub fn sql__pg_catalog__multirange_contained_by_multirange__9c9u(

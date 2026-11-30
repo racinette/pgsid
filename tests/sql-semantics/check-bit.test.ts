@@ -98,6 +98,8 @@ describe('Rust CHECK bit and varbit values', () => {
     const table = catalog.tables.find((item) => item.name === 'bit_checks')!
     const names = Object.keys(expressions)
     const fixtureNames = names.flatMap((name) => ['raw', 'stored'].map((form) => name + '_' + form))
+    // PGlite's server is built against musl, whose memcmp magnitude bitcmp and varbitcmp return.
+    const context = { mathLibrary: 'musl' } as const
     const group = prepareCheckRustGroup(
       names.flatMap((name) =>
         ['raw', 'stored'].map((form) => ({
@@ -108,6 +110,11 @@ describe('Rust CHECK bit and varbit values', () => {
               : { name, type: 'check', definition: `CHECK (${expressions[name]})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
           identity: {
             schema: 'public',
@@ -117,6 +124,7 @@ describe('Rust CHECK bit and varbit values', () => {
           },
         })),
       ),
+      context,
     )
     for (const [index, check] of group.checks.entries())
       expect(

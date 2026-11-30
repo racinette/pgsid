@@ -11,8 +11,11 @@ export const undecidedOperationChecks: Readonly<Record<string, string>> = {
 }
 
 // Cases whose CHECK waits on a deployment fact no project declares, so the evaluator answers
-// Unknown where PostgreSQL decided: a word running into a date separator is a time zone name.
+// Unknown where PostgreSQL decided: a word running into a date separator is a time zone name, and
+// the magnitude of uuid_cmp over different values is memcmp's as the server's compiler built it.
 export const deploymentOperationChecks: Readonly<Record<string, string>> = {
   'time invalid 2': 'time zone data',
   'timetz invalid 0': 'time zone data',
+  'uuid cmp 1': 'server build',
+  'uuid cmp 2': 'server build',
 }

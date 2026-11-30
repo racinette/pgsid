@@ -69,6 +69,18 @@ profile, reached results stay uncertain; context-independent NULL results,
 domain and range errors, NaN and infinity cases, and skipped branches remain
 available.
 
+Some comparison functions return the C library's byte comparison result
+unchanged: those over byte strings, text and names under C ordering, bit
+strings, network addresses, text search vectors and JSONB, and ranges over
+them. Only the sign of that result is defined. Declaring the musl library
+declares its magnitude, the difference of the first differing bytes; without
+it a result the bytes decide stays uncertain, while equal inputs and ties the
+server breaks itself, such as by length, stay definite. A fixed-length
+identifier comparison may be expanded in place by the compiler, so no setting
+declares its magnitude and only equal values compare definitely. Ordering
+operators, and comparisons of arrays, rows and range bounds, read only the
+sign and need neither.
+
 Number templates for `to_char` over int4, int8, numeric, float4 and float8 follow PostgreSQL 18.6's
 template grammar, including fill mode, zero padding, signs, `PR`, Roman numerals,
 ordinal suffixes, `V` and `EEEE`. Templates using `D` or `G` read LC_NUMERIC and

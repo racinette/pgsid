@@ -37,7 +37,7 @@ pub fn range_core_state_probe() -> BoolValue {
  let right = range_core_state_span(ArrayElement::Int4(5), ArrayElement::Int4(8));
  let empty = range_from_text(make_text_value("empty"), "pg_catalog.int4range", "pg_catalog.int4", 2);
  let unbounded = range_from_text(make_text_value("(,)"), "pg_catalog.int4range", "pg_catalog.int4", 2);
- if sql__pg_catalog__range_cmp__8jgl(empty.clone(), partial.clone()) != make_int4_value(-1) { return BoolValue::Value(false); };
+ if sql__pg_catalog__range_cmp__8jgl(empty.clone(), partial.clone(), false, false) != make_int4_value(-1) { return BoolValue::Value(false); };
  if sql__pg_catalog__range_before__z0g8(partial.clone(), right.clone()) != BoolValue::Value(true) { return BoolValue::Value(false); };
  if sql__pg_catalog__range_after__5pak(partial.clone(), right.clone()) != BoolValue::Unknown { return BoolValue::Value(false); };
  if sql__pg_catalog__range_contains__ut37(partial.clone(), empty.clone()) != BoolValue::Value(true) { return BoolValue::Value(false); };

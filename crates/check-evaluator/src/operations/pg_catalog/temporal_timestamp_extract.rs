@@ -199,7 +199,27 @@ fn temporal_extract_timestamp_value(value: i64, unit: &str, projected: bool) -> 
     temporal_extract_date(day as i32, code)
 }
 
-pub fn sql__pg_catalog__extract__f4l3(units: TextValue, input: TimestampValue) -> NumericValue {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__extract__f4l3(
+    units: TextValue,
+    input: TimestampValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> NumericValue {
+    if let TextValue::Error(error) = units {
+        return NumericValue::Error(error);
+    };
+    if let TimestampValue::Error(error) = input {
+        return NumericValue::Error(error);
+    };
+    if input == TimestampValue::Null || units == TextValue::Null {
+        return NumericValue::Null;
+    };
+    timestamp_extract_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn timestamp_extract_units(units: TextValue, input: TimestampValue) -> NumericValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = units { unresolved_flavor = 1; };
     if let TextValue::NonNull = units { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };

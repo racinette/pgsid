@@ -238,6 +238,14 @@ it('keeps reached runtime reads unknown and skipped branches definite in raw and
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'runtime_checks')!
     const names: string[] = []
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      timeZone: 'UTC',
+      defaultCollation: 'C',
+      timeLocale: 'C',
+      serverEncoding: 'UTF8',
+      maxIdentifierBytes: 63,
+    } as const
     const checks = forms.flatMap((form) =>
       (['source', 'stored'] as const).map((origin) => {
         const name = form.name + '_' + origin
@@ -251,6 +259,7 @@ it('keeps reached runtime reads unknown and skipped branches definite in raw and
           catalog.rangeTypes,
           catalog.compositeTypeGraph,
           origin === 'source' ? `CHECK(${form.sql})` : undefined,
+          context,
         )!
         expect(hasUncertain(lowered.expression), name).toBe(false)
         const expression = portableCheckAtoms(lowered.expression)
@@ -266,13 +275,7 @@ it('keeps reached runtime reads unknown and skipped branches definite in raw and
         }
       }),
     )
-    const group = prepareCheckRustGroup(checks, {
-      timeZone: 'UTC',
-      defaultCollation: 'C',
-      timeLocale: 'C',
-      serverEncoding: 'UTF8',
-      maxIdentifierBytes: 63,
-    })
+    const group = prepareCheckRustGroup(checks, context)
     for (const [index, check] of group.checks.entries()) {
       expect(check.kind, names[index]).toBe('supported')
       if (check.kind === 'supported') {

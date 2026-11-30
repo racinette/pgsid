@@ -38,6 +38,7 @@ const checks: Readonly<Record<string, string>> = {
   case_array: 'CASE d WHEN ta::int[] THEN true ELSE false END',
   membership: 'i IN (1, 2, i)',
   quantifier: 'i = ANY (d)',
+  session_value: "i > 0 OR CURRENT_DATE > DATE '2000-01-01'",
   subscript: 'd[1] > 0',
   subscript_collate: 'width_bucket((ta)[1] COLLATE "C", ta) > 0',
   array_literal: "d <> '{1,2}'",
@@ -154,6 +155,7 @@ const unreached: Readonly<Partial<Record<EvalExpression['kind'], string>>> = {
 
 // Every kind of bound node, so that a kind added without a CHECK here fails to compile.
 const kinds: Readonly<Record<EvalExpression['kind'], true>> = {
+  'session-value': true,
   'range-constant': true,
   'multirange-constant': true,
   'xml-constructor': true,

@@ -83231,11 +83231,11 @@ export const scalarObservations: Readonly<Record<string, SqlObservation>> = {
   },
   'uuid cmp 1': {
     kind: 'value',
-    value: '-255',
+    value: '-1',
   },
   'uuid cmp 2': {
     kind: 'value',
-    value: '255',
+    value: '1',
   },
   'uuid cmp 3': {
     kind: 'null',

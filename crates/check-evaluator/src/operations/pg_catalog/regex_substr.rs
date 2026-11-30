@@ -1,3 +1,31 @@
+// The captures of a pattern under C ctype rules, or under the declared character profile of a
+// libc ctype other than C, which decides the classes and case mappings of characters past ASCII.
+fn regex_profiled_captures(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> CaptureListOutcome {
+    if profile_supplied == false {
+        return captures_all(pattern, subject, from, options);
+    };
+    let compilation = compile_profile(
+        pattern,
+        options,
+        make_regex_character_profile(profile_ranges, profile_cases),
+    );
+    if let CompileOutcome::InvalidPattern = compilation {
+        return CaptureListOutcome::InvalidPattern;
+    };
+    if let CompileOutcome::Compiled(program) = compilation {
+        return captures_all_compiled(&program, subject, from);
+    };
+    CaptureListOutcome::Uncertain
+}
+
 fn regex_substring_value(
     subject: TextValue,
     pattern: TextValue,
@@ -5,6 +33,32 @@ fn regex_substring_value(
     occurrence: Int4Value,
     flags: TextValue,
     subexpression: Int4Value,
+) -> TextValue {
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_substring_profiled(
+        subject,
+        pattern,
+        starting,
+        occurrence,
+        flags,
+        subexpression,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+fn regex_substring_profiled(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    occurrence: Int4Value,
+    flags: TextValue,
+    subexpression: Int4Value,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
 ) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -77,11 +131,14 @@ fn regex_substring_value(
                             let from: usize = usize::try_from(starting_value - 1).unwrap_or(0);
                             let mut subexpression_index: usize =
                                 usize::try_from(subexpression_value).unwrap_or(0);
-                            let result = captures_all(
+                            let result = regex_profiled_captures(
                                 pattern_value.as_str(),
                                 subject_value.as_str(),
                                 from,
                                 configuration.options,
+                                profile_supplied,
+                                profile_ranges,
+                                profile_cases,
                             );
                             if let CaptureListOutcome::InvalidPattern = result {
                                 return TextValue::Error(make_sql_error(SQLSTATE_INVALID_REGEX));

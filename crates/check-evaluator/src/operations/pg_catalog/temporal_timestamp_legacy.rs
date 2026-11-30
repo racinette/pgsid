@@ -50,8 +50,28 @@ fn temporal_timestamp_legacy_value(number: NumericValue, unit: &str, time: i64) 
     sql__pg_catalog__float8__bkfn(number)
 }
 
-pub fn sql__pg_catalog__date_part__nzwd(units: TextValue, input: TimestampValue) -> Float8Value {
-    let number = sql__pg_catalog__extract__f4l3(units.clone(), input);
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__date_part__nzwd(
+    units: TextValue,
+    input: TimestampValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> Float8Value {
+    if let TextValue::Error(error) = units {
+        return Float8Value::Error(error);
+    };
+    if let TimestampValue::Error(error) = input {
+        return Float8Value::Error(error);
+    };
+    if input == TimestampValue::Null || units == TextValue::Null {
+        return Float8Value::Null;
+    };
+    timestamp_date_part_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn timestamp_date_part_units(units: TextValue, input: TimestampValue) -> Float8Value {
+    let number = timestamp_extract_units(units.clone(), input);
     if let TextValue::Value(unit) = units {
         if let TimestampValue::Value(time) = input {
             return temporal_timestamp_legacy_value(number, unit.as_str(), time);

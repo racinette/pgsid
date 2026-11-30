@@ -1,4 +1,5 @@
-pub fn sql__pg_catalog__btnamecmp__9x5j(left: TextValue, right: TextValue) -> Int4Value {
+// The server compares names with strncmp, whose result past its sign is the C library's.
+pub fn sql__pg_catalog__btnamecmp__9x5j(left: TextValue, right: TextValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = left { unresolved_flavor = 1; };
     if let TextValue::NonNull = left { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -42,7 +43,7 @@ pub fn sql__pg_catalog__btnamecmp__9x5j(left: TextValue, right: TextValue) -> In
                         hex_digit(second[position]) * 16 + hex_digit(second[position + 1]);
                 };
                 if first_byte != second_byte {
-                    return Int4Value::Value(first_byte - second_byte);
+                    return memcmp_result(first_byte - second_byte, memcmp_musl || sign_only);
                 };
                 if first_byte == 0 {
                     return Int4Value::Value(0);

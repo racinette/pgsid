@@ -167,7 +167,12 @@ describe('portable Rust CHECK UUID values', () => {
           raw: input(a),
           spelling: input(a),
         }
-        for (const name of names) await oracle(name, row)
+        // The server returns memcmp over two different identifiers as its compiler built it, so
+        // only an equal pair's comparison is told.
+        for (const name of names)
+          if (name === 'cmp' && ref.step !== null && ref.step !== 0)
+            record(name, row, { kind: 'Unknown' })
+          else await oracle(name, row)
       }
     }
     const base: Row = {

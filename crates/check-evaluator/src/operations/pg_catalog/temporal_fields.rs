@@ -212,10 +212,27 @@ fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool) -> Timest
     temporal_truncate_result((truncated_julian - 2451545i64) * 86400000000i64, projected)
 }
 
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
 pub fn sql__pg_catalog__date_trunc__3i0u(
     units: TextValue,
     input: TimestampValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
 ) -> TimestampValue {
+    if let TextValue::Error(error) = units {
+        return TimestampValue::Error(error);
+    };
+    if let TimestampValue::Error(error) = input {
+        return TimestampValue::Error(error);
+    };
+    if input == TimestampValue::Null || units == TextValue::Null {
+        return TimestampValue::Null;
+    };
+    timestamp_trunc_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn timestamp_trunc_units(units: TextValue, input: TimestampValue) -> TimestampValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = units { unresolved_flavor = 1; };
     if let TextValue::NonNull = units { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };

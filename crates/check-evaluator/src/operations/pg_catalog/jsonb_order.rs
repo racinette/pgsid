@@ -40,7 +40,8 @@ fn jsonb_order_byte(code: i32, width: usize, index: usize) -> i32 {
     128 + code % 64
 }
 
-fn jsonb_order_span(
+// memcmp over the UTF-8 bytes both strings hold.
+fn jsonb_order_span_bytes(
     left: &JsonbPayload,
     right: &JsonbPayload,
     start_a: usize,
@@ -69,10 +70,27 @@ fn jsonb_order_span(
         a += 1;
         b += 1;
     }
-    if a < end_a {
+    0
+}
+
+fn jsonb_order_span(
+    left: &JsonbPayload,
+    right: &JsonbPayload,
+    start_a: usize,
+    end_a: usize,
+    start_b: usize,
+    end_b: usize,
+) -> i32 {
+    let bytes = jsonb_order_span_bytes(left, right, start_a, end_a, start_b, end_b);
+    if bytes != 0 {
+        return bytes;
+    };
+    let length_a = end_a - start_a;
+    let length_b = end_b - start_b;
+    if length_a > length_b {
         return 1;
     };
-    if b < end_b {
+    if length_a < length_b {
         return -1;
     };
     0
@@ -180,7 +198,8 @@ fn jsonb_order_rank(kind: i32) -> i32 {
     0
 }
 
-fn jsonb_order_walk(left: &JsonbPayload, right: &JsonbPayload) -> Int4Value {
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn jsonb_order_walk(left: &JsonbPayload, right: &JsonbPayload, musl: bool) -> Int4Value {
     let first = left.nodes[left.root];
     let second = right.nodes[right.root];
     if first.kind < 5 && second.kind == 5 {
@@ -195,7 +214,7 @@ fn jsonb_order_walk(left: &JsonbPayload, right: &JsonbPayload) -> Int4Value {
         };
         return Int4Value::Value(1);
     };
-    jsonb_order_walk_from(left, left.root, right, right.root)
+    jsonb_order_walk_from(left, left.root, right, right.root, musl)
 }
 
 fn jsonb_order_walk_from(
@@ -203,6 +222,7 @@ fn jsonb_order_walk_from(
     left_root: usize,
     right: &JsonbPayload,
     right_root: usize,
+    musl: bool,
 ) -> Int4Value {
     let mut frames: Vec<JsonbOrderFrame> = Vec::new();
     frames.push(JsonbOrderFrame {
@@ -217,6 +237,11 @@ fn jsonb_order_walk_from(
         let a = left.nodes[frame.left];
         let b = right.nodes[frame.right];
         if frame.key {
+            let bytes =
+                jsonb_order_span_bytes(left, right, a.key_start, a.key_end, b.key_start, b.key_end);
+            if bytes != 0 {
+                return memcmp_result(bytes, musl);
+            };
             let compared =
                 jsonb_order_span(left, right, a.key_start, a.key_end, b.key_start, b.key_end);
             if compared != 0 {
@@ -238,6 +263,11 @@ fn jsonb_order_walk_from(
                     jsonb_relation_number(right, b),
                 );
             } else if a.kind == 4 {
+                let bytes =
+                    jsonb_order_span_bytes(left, right, a.text_start, a.text_end, b.text_start, b.text_end);
+                if bytes != 0 {
+                    return memcmp_result(bytes, musl);
+                };
                 compared = Int4Value::Value(jsonb_order_span(
                     left,
                     right,
@@ -320,7 +350,7 @@ fn jsonb_order_rank_bound(shape: &JsonbPayload, index: usize, highest: bool) -> 
 
 // Ordering below the root over subtrees that may hold holes, in PostgreSQL's traversal order:
 // rank, then member count, then each key and value in key order. -2 means a hole decides.
-fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize) -> i32 {
+fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize, musl: bool) -> i32 {
     let left = a.nodes[ai];
     let right = b.nodes[bi];
     if left.kind == 7 || right.kind == 7 {
@@ -341,7 +371,7 @@ fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize) -
         return 1;
     };
     if left.kind < 5 || (jsonb_shape_exact(a, ai) && jsonb_shape_exact(b, bi)) {
-        let compared = jsonb_order_walk_from(a, ai, b, bi);
+        let compared = jsonb_order_walk_from(a, ai, b, bi, musl);
         if let Int4Value::Value(order) = compared {
             return order;
         };
@@ -364,6 +394,18 @@ fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize) -
         if left.kind == 6 {
             let first = a.nodes[child_a];
             let second = b.nodes[child_b];
+            let bytes = jsonb_order_span_bytes(
+                a,
+                b,
+                first.key_start,
+                first.key_end,
+                second.key_start,
+                second.key_end,
+            );
+            // A magnitude no declared library tells is not decided here.
+            if bytes != 0 && musl == false {
+                return -2;
+            };
             let keyed = jsonb_order_span(
                 a,
                 b,
@@ -376,7 +418,7 @@ fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize) -
                 return keyed;
             };
         };
-        let compared = jsonb_order_shape(a, child_a, b, child_b);
+        let compared = jsonb_order_shape(a, child_a, b, child_b, musl);
         if compared != 0 {
             return compared;
         };
@@ -387,7 +429,7 @@ fn jsonb_order_shape(a: &JsonbPayload, ai: usize, b: &JsonbPayload, bi: usize) -
 
 // The root keeps PostgreSQL's exception: a raw scalar sorts below a nonempty array and above
 // an empty one.
-fn jsonb_order_shape_root(a: &JsonbPayload, b: &JsonbPayload) -> i32 {
+fn jsonb_order_shape_root(a: &JsonbPayload, b: &JsonbPayload, musl: bool) -> i32 {
     let left = a.nodes[a.root];
     let right = b.nodes[b.root];
     let scalar_a = left.kind < 5
@@ -413,7 +455,7 @@ fn jsonb_order_shape_root(a: &JsonbPayload, b: &JsonbPayload) -> i32 {
     if (left.kind == 7 && scalar_a == false) || (right.kind == 7 && scalar_b == false) {
         return -2;
     };
-    jsonb_order_shape(a, a.root, b, b.root)
+    jsonb_order_shape(a, a.root, b, b.root, musl)
 }
 
 fn jsonb_order_partial(a: JsonbKnowledge, b: JsonbKnowledge) -> Int4Value {
@@ -471,7 +513,12 @@ fn jsonb_order_partial(a: JsonbKnowledge, b: JsonbKnowledge) -> Int4Value {
     int4_unresolved(resolution_context(unresolved_flavor))
 }
 
-pub fn sql__pg_catalog__jsonb_cmp__n2cx(left: JsonbValue, right: JsonbValue) -> Int4Value {
+pub fn sql__pg_catalog__jsonb_cmp__n2cx(left: JsonbValue, right: JsonbValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    jsonb_compare(left, right, memcmp_musl || sign_only)
+}
+
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn jsonb_compare(left: JsonbValue, right: JsonbValue, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let JsonbValue::Unknown = left { unresolved_flavor = 1; };
     if let JsonbValue::Unknown = right { unresolved_flavor = 1; };
@@ -526,7 +573,7 @@ pub fn sql__pg_catalog__jsonb_cmp__n2cx(left: JsonbValue, right: JsonbValue) -> 
             second = value;
         };
         if first.nodes.len() > 1 && second.nodes.len() > 1 {
-            let ordered = jsonb_order_shape_root(&first, &second);
+            let ordered = jsonb_order_shape_root(&first, &second, musl);
             if ordered != -2 {
                 return make_int4_value(ordered);
             };
@@ -537,24 +584,24 @@ pub fn sql__pg_catalog__jsonb_cmp__n2cx(left: JsonbValue, right: JsonbValue) -> 
     };
     if let JsonbValue::Value(a) = left {
         if let JsonbValue::Value(b) = right {
-            return jsonb_order_walk(&a, &b);
+            return jsonb_order_walk(&a, &b, musl);
         };
     };
     int4_unresolved(unresolved_flavor)
 }
 
 pub fn sql__pg_catalog__jsonb_lt__tn76(left: JsonbValue, right: JsonbValue) -> BoolValue {
-    value_order_finish(sql__pg_catalog__jsonb_cmp__n2cx(left, right), 2)
+    value_order_finish(jsonb_compare(left, right, true), 2)
 }
 
 pub fn sql__pg_catalog__jsonb_le__mrjw(left: JsonbValue, right: JsonbValue) -> BoolValue {
-    value_order_finish(sql__pg_catalog__jsonb_cmp__n2cx(left, right), 3)
+    value_order_finish(jsonb_compare(left, right, true), 3)
 }
 
 pub fn sql__pg_catalog__jsonb_gt__ogc1(left: JsonbValue, right: JsonbValue) -> BoolValue {
-    value_order_finish(sql__pg_catalog__jsonb_cmp__n2cx(left, right), 4)
+    value_order_finish(jsonb_compare(left, right, true), 4)
 }
 
 pub fn sql__pg_catalog__jsonb_ge__ymoh(left: JsonbValue, right: JsonbValue) -> BoolValue {
-    value_order_finish(sql__pg_catalog__jsonb_cmp__n2cx(left, right), 5)
+    value_order_finish(jsonb_compare(left, right, true), 5)
 }

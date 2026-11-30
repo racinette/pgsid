@@ -654,6 +654,8 @@ it.skipIf(!functions.some((f) => f.name === 'date_part'))(
             }
           }),
         ),
+        // The server clips each unit to its identifier byte limit, which PGlite builds as 63.
+        { maxIdentifierBytes: 63 },
       )
       expect(group.checks.every((c) => c.kind === 'supported')).toBe(true)
       const inputs = (

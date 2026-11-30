@@ -102,13 +102,26 @@ describe('timestamp field extraction CHECKs', () => {
           .join(',')})`)
       const catalog = await snapshotCatalog(pg)
       const table = catalog.tables.find((table) => table.name === 'timestamp_field_checks')!
+      // The server clips each unit to its identifier byte limit, which PGlite's build leaves at 63;
+      // planning computes constants under the settings the group runs under.
+      const unitContext = { maxIdentifierBytes: 63 } as const
       const prepared = Object.entries(expressions).flatMap(([name, sql]) =>
         ['raw', 'stored'].map((form) => {
           const constraint =
             form === 'raw'
               ? { name, type: 'check' as const, definition: `CHECK (${sql})` }
               : table.constraints.find((item) => item.name === name)!
-          const plan = lowerTableCheck(table, constraint, [], catalog.domains)!
+          const plan = lowerTableCheck(
+            table,
+            constraint,
+            [],
+            catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            unitContext,
+          )!
           expect(plan.expression.kind, name + '_' + form).not.toBe('uncertain')
           return {
             expression: plan.expression,
@@ -121,7 +134,7 @@ describe('timestamp field extraction CHECKs', () => {
           }
         }),
       )
-      const group = prepareCheckRustGroup(prepared)
+      const group = prepareCheckRustGroup(prepared, unitContext)
       expect(group.checks.every((check) => check.kind === 'supported')).toBe(true)
       const fixtures: { name: string; row: Row; expected: Outcome }[] = []
       const record = (

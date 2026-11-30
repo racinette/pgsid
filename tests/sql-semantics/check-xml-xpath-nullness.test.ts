@@ -51,6 +51,13 @@ it('retains XPath XML cell nullness independently of numeric formatting in all t
         `CREATE TABLE xpath_null_${name}(v xml,p text,i int,fallback text,gate bool,CONSTRAINT rule CHECK(${expression}))`,
       )
     const catalog = await snapshotCatalog(pg)
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      xmlOption: 'content',
+      xpathRecursionLimit: 5000,
+    } as const
     const group = prepareCheckRustGroup(
       entries.flatMap(([name, expression]) => {
         const table = catalog.tables.find((t) => t.name === 'xpath_null_' + name)!
@@ -70,15 +77,11 @@ it('retains XPath XML cell nullness independently of numeric formatting in all t
             [],
             undefined,
             origin === 'source' ? `CHECK(${expression})` : undefined,
+            context,
           )!.expression,
         }))
       }),
-      {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        xmlOption: 'content',
-        xpathRecursionLimit: 5000,
-      },
+      context,
     )
     expect(group.checks.flatMap((c) => (c.kind === 'unsupported' ? [c.reason] : []))).toEqual([])
     const names = entries.flatMap(([name]) =>

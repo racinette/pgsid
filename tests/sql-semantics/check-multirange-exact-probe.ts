@@ -3,7 +3,21 @@ import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.genera
 const equality = Object.values(PG18_RANGE_TYPES)
   .map((m) => {
     const prefix = m.subtype.slice('pg_catalog.'.length).replaceAll('"', '')
-    return `if kind==${({ 'pg_catalog.int4': 2, 'pg_catalog.int8': 3, 'pg_catalog.date': 7, 'pg_catalog."numeric"': 10, 'pg_catalog."timestamp"': 4, 'pg_catalog.timestamptz': 5 } as Record<string, number>)[m.subtype]} {return array_element_to_${prefix}(a)==array_element_to_${prefix}(b);};`
+    const kind = (
+      {
+        'pg_catalog.int4': 2,
+        'pg_catalog.int8': 3,
+        'pg_catalog.date': 7,
+        'pg_catalog."numeric"': 10,
+        'pg_catalog."timestamp"': 4,
+        'pg_catalog.timestamptz': 5,
+      } as Record<string, number>
+    )[m.subtype]
+    // A numeric value carries NumericVar digits, which have no equality; identity is the same
+    // state and, for a value, the same digits and display scale.
+    return prefix === 'numeric'
+      ? `if kind==${kind} {return numeric_value_identical(array_element_to_numeric(a),array_element_to_numeric(b));};`
+      : `if kind==${kind} {return array_element_to_${prefix}(a)==array_element_to_${prefix}(b);};`
   })
   .join('\n')
 

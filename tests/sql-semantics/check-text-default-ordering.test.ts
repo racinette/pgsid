@@ -71,8 +71,16 @@ it('preserves default ordering provenance, context, strict states and native INS
         .rows[0]!.value,
     )
     const names: string[] = []
-    const groups = [true, false].map((declared) =>
-      prepareCheckRustGroup(
+    const groups = [true, false].map((declared) => {
+      // PGlite's server is built against musl, whose memcmp magnitude the text comparators
+      // return; planning computes constants under the settings the group runs under.
+      const context = {
+        serverEncoding: 'UTF8',
+        maxIdentifierBytes,
+        mathLibrary: 'musl',
+        ...(declared ? { defaultCollation: 'C' as const } : {}),
+      } as const
+      return prepareCheckRustGroup(
         profiles.flatMap((p) =>
           ['source', 'stored'].map((origin) => {
             const constraint = table.constraints.find((c) => c.name === p.name)!
@@ -88,6 +96,7 @@ it('preserves default ordering provenance, context, strict states and native INS
                 origin === 'source'
                   ? `CHECK(CASE WHEN bypass THEN true ELSE ${p.sql} END)`
                   : undefined,
+                context,
               )!.expression,
             )
             expect(hasUncertain(expression), p.name + origin).toBe(false)
@@ -103,13 +112,9 @@ it('preserves default ordering provenance, context, strict states and native INS
             }
           }),
         ),
-        {
-          serverEncoding: 'UTF8',
-          maxIdentifierBytes,
-          ...(declared ? { defaultCollation: 'C' as const } : {}),
-        },
-      ),
-    )
+        context,
+      )
+    })
     for (const group of groups)
       for (const check of group.checks) expect(check.kind, JSON.stringify(check)).toBe('supported')
     for (const p of profiles) {

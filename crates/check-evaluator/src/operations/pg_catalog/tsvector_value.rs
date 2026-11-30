@@ -83,7 +83,9 @@ pub fn sql__pg_catalog__tsvector_to_array__rv21(input: TsvectorValue) -> ArrayVa
     array_unresolved(unresolved_flavor)
 }
 
-fn tsvector_compare(left: TsvectorValue, right: TsvectorValue, exact: bool) -> Int4Value {
+// `exact`: the server's own result rather than its sign; `musl`: whether memcmp's magnitude in it
+// is musl's.
+fn tsvector_compare(left: TsvectorValue, right: TsvectorValue, exact: bool, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let TsvectorValue::Unknown = left { unresolved_flavor = 1; };
     if let TsvectorValue::Unknown = right { unresolved_flavor = 1; };
@@ -116,7 +118,14 @@ fn tsvector_compare(left: TsvectorValue, right: TsvectorValue, exact: bool) -> I
                     let a_prefix = text_has_prefix(a.lexemes[i].text.as_str(),b.lexemes[i].text.as_str());
                     let b_prefix = text_has_prefix(b.lexemes[i].text.as_str(),a.lexemes[i].text.as_str());
                     // Without a prefix relation the exact result is the server memcmp magnitude.
-                    if exact && a_prefix == false && b_prefix == false { return int4_unresolved(resolution_context(unresolved_flavor)); };
+                    if exact && a_prefix == false && b_prefix == false {
+                        if musl {
+                            let first = ByteaValue::Value(text_binary_hex(a.lexemes[i].text.as_str(), false));
+                            let second = ByteaValue::Value(text_binary_hex(b.lexemes[i].text.as_str(), false));
+                            return bytea_compare(first, second, true);
+                        };
+                        return int4_unresolved(resolution_context(unresolved_flavor));
+                    };
                     return make_int4_value(order);
                 };
                 if ac > bc { return make_int4_value(-1); };
@@ -140,11 +149,11 @@ fn tsvector_compare(left: TsvectorValue, right: TsvectorValue, exact: bool) -> I
 }
 
 pub fn tsvector_order(left: TsvectorValue, right: TsvectorValue) -> Int4Value {
-    tsvector_compare(left,right,false)
+    tsvector_compare(left,right,false,true)
 }
 
-pub fn sql__pg_catalog__tsvector_cmp__xinv(left: TsvectorValue, right: TsvectorValue) -> Int4Value {
-    tsvector_compare(left,right,true)
+pub fn sql__pg_catalog__tsvector_cmp__xinv(left: TsvectorValue, right: TsvectorValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    tsvector_compare(left,right,true,memcmp_musl || sign_only)
 }
 fn tsvector_relation(left: TsvectorValue, right: TsvectorValue, mode: i32) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
@@ -152,7 +161,7 @@ fn tsvector_relation(left: TsvectorValue, right: TsvectorValue, mode: i32) -> Bo
     if let TsvectorValue::Unknown = right { unresolved_flavor = 1; };
     if let TsvectorValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TsvectorValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = tsvector_compare(left,right,false);
+    let order = tsvector_compare(left,right,false,true);
     if let Int4Value::Error(error) = order { return BoolValue::Error(error); };
     if let Int4Value::Null = order { return BoolValue::Null; };
     if let Int4Value::Value(value) = order {

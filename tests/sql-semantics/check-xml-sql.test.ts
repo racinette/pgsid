@@ -53,6 +53,13 @@ it('binds XML SQL values, captured literals, casts and explicit syntax with nati
    ${checks.map((c) => `CONSTRAINT "${c.name}" CHECK(${c.sql})`).join(',')});`)
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'xml_checks')!
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      clientEncoding: 'UTF8',
+      xmlOption: 'content',
+    } as const
     const plans = checks.flatMap((c) =>
       ['source', 'stored'].map((origin) => ({
         identity: {
@@ -70,15 +77,11 @@ it('binds XML SQL values, captured literals, casts and explicit syntax with nati
           [],
           undefined,
           origin === 'source' ? `CHECK(${c.sql})` : undefined,
+          context,
         )!.expression,
       })),
     )
-    const group = prepareCheckRustGroup(plans, {
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-      clientEncoding: 'UTF8',
-      xmlOption: 'content',
-    })
+    const group = prepareCheckRustGroup(plans, context)
     expect(
       group.checks.flatMap((c, i) =>
         c.kind === 'unsupported' ? [{ name: plans[i]!.identity.constraint, reason: c.reason }] : [],

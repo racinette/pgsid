@@ -1,6 +1,7 @@
 const SQLSTATE_INVALID_PARAMETER_VALUE: u32 = 3452619;
 
-fn network_compare(left: NetworkValue, right: NetworkValue) -> Int4Value {
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn network_compare(left: NetworkValue, right: NetworkValue, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let NetworkValue::Unknown = left { unresolved_flavor = 1; };
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
@@ -30,6 +31,10 @@ fn network_compare(left: NetworkValue, right: NetworkValue) -> Int4Value {
             if b.prefix < bits {
                 bits = b.prefix;
             }
+            let bytes = network_byte_difference(a, b, bits);
+            if bytes != 0 {
+                return memcmp_result(bytes, musl);
+            }
             let order = network_prefix_compare(a, b, bits);
             if order != 0 {
                 return Int4Value::Value(order);
@@ -41,6 +46,10 @@ fn network_compare(left: NetworkValue, right: NetworkValue) -> Int4Value {
             let mut width: i32 = 32;
             if a.family == 6 {
                 width = 128;
+            }
+            let full_bytes = network_byte_difference(a, b, width);
+            if full_bytes != 0 {
+                return memcmp_result(full_bytes, musl);
             }
             let full_order = network_prefix_compare(a, b, width);
             return Int4Value::Value(full_order);
@@ -55,7 +64,7 @@ pub fn sql__pg_catalog__network_eq__i7hn(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -77,7 +86,7 @@ pub fn sql__pg_catalog__network_ne__vmql(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -99,7 +108,7 @@ pub fn sql__pg_catalog__network_lt__0kbr(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -121,7 +130,7 @@ pub fn sql__pg_catalog__network_le__n61s(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -143,7 +152,7 @@ pub fn sql__pg_catalog__network_gt__i6x7(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -165,7 +174,7 @@ pub fn sql__pg_catalog__network_ge__q7pc(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -919,8 +928,13 @@ pub fn sql__pg_catalog__inetnot__8bow(input: NetworkValue) -> NetworkValue {
     network_unresolved(unresolved_flavor)
 }
 
-pub fn sql__pg_catalog__network_cmp__7dun(left: NetworkValue, right: NetworkValue) -> Int4Value {
-    network_compare(left, right)
+pub fn sql__pg_catalog__network_cmp__7dun(
+    left: NetworkValue,
+    right: NetworkValue,
+    memcmp_musl: bool,
+    sign_only: bool,
+) -> Int4Value {
+    network_compare(left, right, memcmp_musl || sign_only)
 }
 
 fn network_select(left: NetworkValue, right: NetworkValue, larger: bool) -> NetworkValue {
@@ -929,7 +943,7 @@ fn network_select(left: NetworkValue, right: NetworkValue, larger: bool) -> Netw
     if let NetworkValue::Unknown = right { unresolved_flavor = 1; };
     if let NetworkValue::Unimplemented = left { unresolved_flavor = 2; };
     if let NetworkValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = network_compare(left, right);
+    let result = network_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return NetworkValue::Error(error);
     }

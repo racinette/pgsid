@@ -116,6 +116,12 @@ it('matches float and logical JSONB hashes, native layouts, canonical traversal,
               : table.constraints.find((c) => c.name === name)!,
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            // Planning computes constants under the settings the group runs under.
+            context,
           )!.expression,
           identity: {
             schema: 'public',
@@ -374,12 +380,18 @@ it('retains uncertain typed-literal preparation before a skipped hash branch', a
     await pg.exec(`CREATE TABLE hash_literal_preparation(bypass boolean,CHECK(${sql}))`)
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'hash_literal_preparation')!
+    // Planning computes constants under the settings the group runs under.
+    const context = { nativeByteOrder: 'little' } as const
     const expression = lowerTableCheck(
       table,
       { name: 'literal', type: 'check', definition: `CHECK(${sql})` },
       [],
       catalog.domains,
       'source',
+      [],
+      undefined,
+      undefined,
+      context,
     )!.expression
     const group = prepareCheckRustGroup(
       [
@@ -388,7 +400,7 @@ it('retains uncertain typed-literal preparation before a skipped hash branch', a
           identity: { schema: 'public', kind: 'table', owner: table.name, constraint: 'literal' },
         },
       ],
-      { nativeByteOrder: 'little' },
+      context,
     )
     expect(group.checks[0]!.kind).toBe('supported')
     await runCheckParity(

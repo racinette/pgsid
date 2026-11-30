@@ -57,6 +57,13 @@ it('preserves padded text bounds, name input requirements, stored literals and c
       await pg.exec(
         `CREATE TABLE ${f.table}(v ${f.p.identity},w ${f.p.identity},payload text,expected text,bypass bool,CONSTRAINT matches CHECK(${f.sql}))`,
       )
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      nativeByteOrder: 'little',
+      arrayNulls: true,
+    } as const
     const catalog = await snapshotCatalog(pg),
       plans = forms.flatMap((f) =>
         [false, true].flatMap((missing) =>
@@ -81,18 +88,16 @@ it('preserves padded text bounds, name input requirements, stored literals and c
                   missing
                     ? catalog.rangeTypes.map((p) => ({ ...p, comparator: null }))
                     : catalog.rangeTypes,
+                  undefined,
+                  undefined,
+                  context,
                 )!.expression,
               ),
             }
           }),
         ),
       ),
-      group = prepareCheckRustGroup(plans, {
-        defaultCollation: 'C',
-        serverEncoding: 'UTF8',
-        nativeByteOrder: 'little',
-        arrayNulls: true,
-      })
+      group = prepareCheckRustGroup(plans, context)
     for (const [i, check] of group.checks.entries())
       expect(check.kind, plans[i]!.identity.owner + JSON.stringify(check)).toBe('supported')
     for (const p of profiles) {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,
@@ -116,8 +117,14 @@ it('connects scalar float text casts to shared rendering with explicit context, 
       )
     const catalog = await snapshotCatalog(pg),
       names: string[] = [],
-      groups = profiles.map((extra) =>
-        prepareCheckRustGroup(
+      groups = profiles.map((extra) => {
+        // Planning computes constants under the settings the group runs under.
+        const context: CheckExecutionContext = {
+          defaultCollation: 'C',
+          serverEncoding: 'UTF8',
+          ...(extra === undefined ? {} : { extraFloatDigits: extra }),
+        }
+        return prepareCheckRustGroup(
           forms.flatMap((form) => {
             const table = catalog.tables.find(
                 (t) => t.name === `cast_${form.type === 'float4' ? 'single' : 'double'}_values`,
@@ -144,17 +151,14 @@ it('connects scalar float text casts to shared rendering with explicit context, 
                   origin === 'source'
                     ? `CHECK(CASE WHEN bypass THEN true ELSE (${form.output}) COLLATE "C" IS NOT DISTINCT FROM expected END)`
                     : undefined,
+                  context,
                 )!.expression,
               }
             })
           }),
-          {
-            defaultCollation: 'C',
-            serverEncoding: 'UTF8',
-            ...(extra === undefined ? {} : { extraFloatDigits: extra }),
-          },
-        ),
-      ),
+          context,
+        )
+      }),
       evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
       group = {
         checks: groups.flatMap((g) => g.checks),

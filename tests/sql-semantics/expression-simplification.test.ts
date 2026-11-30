@@ -1026,11 +1026,11 @@ describe('against the planner', () => {
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
       statements: 567,
-      claimed: 436,
+      claimed: 437,
       valueDatabase: 0,
       valueUnsupported: 51,
       cantTell: 43,
-      notBindable: 41,
+      notBindable: 40,
       planningFailed: 26,
       laterRewritten: 11,
       innerHoles: 43,
@@ -1080,11 +1080,11 @@ describe("with the evaluator's constants", () => {
     console.log(JSON.stringify(counts))
     expect(counts).toEqual({
       statements: 567,
-      claimed: 522,
+      claimed: 523,
       valueDatabase: 2,
       valueUnsupported: 0,
       cantTell: 6,
-      notBindable: 41,
+      notBindable: 40,
       planningFailed: 24,
       laterRewritten: 11,
       planningFailedInSubquery: 2,

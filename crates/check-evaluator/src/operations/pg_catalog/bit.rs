@@ -1,4 +1,5 @@
-fn bit_compare_payload(left: &str, right: &str) -> i32 {
+// memcmp over the bytes both values fill, each padded with zero bits.
+fn bit_byte_difference(left: &str, right: &str) -> i32 {
     let a: Vec<char> = left.chars().collect();
     let b: Vec<char> = right.chars().collect();
     let mut index: usize = 0;
@@ -24,6 +25,16 @@ fn bit_compare_payload(left: &str, right: &str) -> i32 {
             return left_byte - right_byte;
         }
     }
+    0
+}
+
+fn bit_compare_payload(left: &str, right: &str) -> i32 {
+    let difference = bit_byte_difference(left, right);
+    if difference != 0 {
+        return difference;
+    }
+    let a: Vec<char> = left.chars().collect();
+    let b: Vec<char> = right.chars().collect();
     if a.len() < b.len() {
         return -1;
     }
@@ -33,7 +44,8 @@ fn bit_compare_payload(left: &str, right: &str) -> i32 {
     0
 }
 
-fn bit_compare(left: BitValue, right: BitValue) -> Int4Value {
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn bit_compare(left: BitValue, right: BitValue, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let BitValue::Unknown = left { unresolved_flavor = 1; };
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
@@ -55,6 +67,10 @@ fn bit_compare(left: BitValue, right: BitValue) -> Int4Value {
         if let BitValue::Value(b) = right {
             let borrowed_a = a.as_str();
             let borrowed_b = b.as_str();
+            let difference = bit_byte_difference(borrowed_a, borrowed_b);
+            if difference != 0 {
+                return memcmp_result(difference, musl);
+            }
             let result = bit_compare_payload(borrowed_a, borrowed_b);
             return Int4Value::Value(result);
         }
@@ -87,8 +103,8 @@ pub fn sql__pg_catalog__bit_length__e2i8(input: BitValue) -> Int4Value {
     bit_length(input)
 }
 
-pub fn sql__pg_catalog__bitcmp__2r1v(left: BitValue, right: BitValue) -> Int4Value {
-    bit_compare(left, right)
+pub fn sql__pg_catalog__bitcmp__2r1v(left: BitValue, right: BitValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    bit_compare(left, right, memcmp_musl || sign_only)
 }
 
 pub fn sql__pg_catalog__biteq__320u(left: BitValue, right: BitValue) -> BoolValue {
@@ -97,7 +113,7 @@ pub fn sql__pg_catalog__biteq__320u(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -119,7 +135,7 @@ pub fn sql__pg_catalog__bitge__py56(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -141,7 +157,7 @@ pub fn sql__pg_catalog__bitgt__2srl(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -163,7 +179,7 @@ pub fn sql__pg_catalog__bitle__y0d7(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -185,7 +201,7 @@ pub fn sql__pg_catalog__bitlt__6ybn(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -207,7 +223,7 @@ pub fn sql__pg_catalog__bitne__xjg3(left: BitValue, right: BitValue) -> BoolValu
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -239,8 +255,8 @@ pub fn sql__pg_catalog__octet_length__acdm(input: BitValue) -> Int4Value {
     length
 }
 
-pub fn sql__pg_catalog__varbitcmp__vqwo(left: BitValue, right: BitValue) -> Int4Value {
-    bit_compare(left, right)
+pub fn sql__pg_catalog__varbitcmp__vqwo(left: BitValue, right: BitValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    bit_compare(left, right, memcmp_musl || sign_only)
 }
 
 pub fn sql__pg_catalog__varbiteq__d8r9(left: BitValue, right: BitValue) -> BoolValue {
@@ -249,7 +265,7 @@ pub fn sql__pg_catalog__varbiteq__d8r9(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -271,7 +287,7 @@ pub fn sql__pg_catalog__varbitge__3izz(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -293,7 +309,7 @@ pub fn sql__pg_catalog__varbitgt__31v4(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -315,7 +331,7 @@ pub fn sql__pg_catalog__varbitle__42o0(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -337,7 +353,7 @@ pub fn sql__pg_catalog__varbitlt__xsv2(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -359,7 +375,7 @@ pub fn sql__pg_catalog__varbitne__sbck(left: BitValue, right: BitValue) -> BoolV
     if let BitValue::Unknown = right { unresolved_flavor = 1; };
     if let BitValue::Unimplemented = left { unresolved_flavor = 2; };
     if let BitValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = bit_compare(left, right);
+    let compared = bit_compare(left, right, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }

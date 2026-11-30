@@ -75,6 +75,11 @@ it('preserves exact tsquery constants, checked domains and preparation across so
                   [],
                   snapshot.domains,
                   origin,
+                  [],
+                  undefined,
+                  undefined,
+                  // Planning computes constants under the settings the group runs under.
+                  context,
                 )!.expression,
               ),
             }))

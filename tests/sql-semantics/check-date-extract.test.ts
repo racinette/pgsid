@@ -100,6 +100,9 @@ describe('date field extraction CHECKs', () => {
       )
       const catalog = await snapshotCatalog(pg)
       const table = catalog.tables.find((table) => table.name === 'temporal_function_checks')!
+      // The server clips each unit to its identifier byte limit, which PGlite's build leaves at 63;
+      // planning computes constants under the settings the group runs under.
+      const unitContext = { maxIdentifierBytes: 63 } as const
       const prepared = Object.entries(expressions).flatMap(([name, sql]) =>
         ['raw', 'stored'].map((form) => {
           const plan = lowerTableCheck(
@@ -109,6 +112,11 @@ describe('date field extraction CHECKs', () => {
               : { name, type: 'check', definition: `CHECK (${sql})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            unitContext,
           )!
           expect(plan.expression.kind, name + '_' + form).not.toBe('uncertain')
           return {
@@ -123,7 +131,7 @@ describe('date field extraction CHECKs', () => {
         }),
       )
       expect(callables).toHaveLength(1)
-      const group = prepareCheckRustGroup(prepared)
+      const group = prepareCheckRustGroup(prepared, unitContext)
       for (const check of group.checks) expect(check.kind).toBe('supported')
       const tokens = /const TEMPORAL_UNIT_KEYS[^=]*= &\[([\s\S]*?)\];/u.exec(unitsSource)![1]!
       const keys = [...tokens.matchAll(/"([^"]*)"/gu)].map((match) => match[1]!)

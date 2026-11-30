@@ -1,4 +1,24 @@
-pub fn sql__pg_catalog__date_trunc__d8uf(units: TextValue, input: IntervalValue) -> IntervalValue {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__date_trunc__d8uf(
+    units: TextValue,
+    input: IntervalValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> IntervalValue {
+    if let TextValue::Error(error) = units {
+        return IntervalValue::Error(error);
+    };
+    if let IntervalValue::Error(error) = input {
+        return IntervalValue::Error(error);
+    };
+    if input == IntervalValue::Null || units == TextValue::Null {
+        return IntervalValue::Null;
+    };
+    interval_trunc_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn interval_trunc_units(units: TextValue, input: IntervalValue) -> IntervalValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = units { unresolved_flavor = 1; };
     if let TextValue::NonNull = units { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };

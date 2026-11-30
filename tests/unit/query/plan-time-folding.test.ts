@@ -18,9 +18,13 @@ const statements = [
     sql: "SELECT CASE WHEN $1::int > 0 THEN 'a' WHEN EXISTS (VALUES (1), (1 / 0)) THEN 'b' END AS v",
     claim: 'notNull',
   },
+  // An IN over a subquery the server may hash reads every row before it compares, and a row
+  // after the match fails only then: folding leaves that open, so the walk claims nothing, while
+  // the rows the server returns still hold the value as written.
   {
     sql: "SELECT CASE WHEN $1::int > 0 THEN 'a' WHEN 1 IN (VALUES (1), (1 / 0)) THEN 'b' END AS v",
     claim: 'notNull',
+    open: true,
   },
   {
     sql: 'SELECT CASE WHEN $1::int > 0 THEN NULL ELSE (SELECT 1 / 0 WHERE false) END AS v',
@@ -42,12 +46,16 @@ afterAll(async () => {
 
 it('claims from an as-written subquery value only what every plan confirms or never returns', async () => {
   const evaluate = createExpressionEvaluator()
-  for (const [index, { sql, claim }] of statements.entries()) {
+  for (const [index, statement] of statements.entries()) {
+    const { sql, claim } = statement
     const contract = await inferQueryContract((await parseSql(sql)).stmts![0]!.stmt!, catalog, {
       evaluate,
     })
     const output = contract.outputs[0]!
-    expect([sql, claim === 'notNull' ? output.notNull : output.alwaysNull]).toEqual([sql, true])
+    if ('open' in statement)
+      expect([sql, output.notNull, output.alwaysNull === true]).toEqual([sql, false, false])
+    else
+      expect([sql, claim === 'notNull' ? output.notNull : output.alwaysNull]).toEqual([sql, true])
     for (const mode of ['force_custom_plan', 'force_generic_plan']) {
       await pg.exec(`SET plan_cache_mode = ${mode}`)
       const name = `plan_${index}_${mode}`

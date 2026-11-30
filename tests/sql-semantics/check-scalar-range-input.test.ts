@@ -132,6 +132,8 @@ it.each(scalarRangeBatchStarts)(
         await pg.exec(
           `CREATE TABLE ${form.table}(payload text,expected text,bypass bool${form.invalid ? '' : `,CONSTRAINT matches CHECK(${form.sql})`})`,
         )
+      // Planning computes constants under the settings the group runs under.
+      const context = { defaultCollation: 'C', serverEncoding: 'UTF8', arrayNulls: true } as const
       const catalog = await snapshotCatalog(pg),
         plans = forms.flatMap((form) => {
           const table = catalog.tables.find((t) => t.name === form.table)!
@@ -153,16 +155,15 @@ it.each(scalarRangeBatchStarts)(
                   catalog.domains,
                   origin,
                   catalog.rangeTypes,
+                  undefined,
+                  undefined,
+                  context,
                 )!.expression,
               ),
             }),
           )
         }),
-        group = prepareCheckRustGroup(plans, {
-          defaultCollation: 'C',
-          serverEncoding: 'UTF8',
-          arrayNulls: true,
-        })
+        group = prepareCheckRustGroup(plans, context)
       for (const [index, check] of group.checks.entries())
         expect(
           check.kind,

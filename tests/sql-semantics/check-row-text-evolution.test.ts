@@ -63,6 +63,8 @@ CREATE TYPE crow AS(n int4,old char);CREATE TYPE brow AS(n int4,old bool);`)
     }
     await pg.exec(`ALTER TYPE trow DROP ATTRIBUTE old;ALTER TYPE irow DROP ATTRIBUTE old;
 ALTER TYPE vrow DROP ATTRIBUTE old;ALTER TYPE crow DROP ATTRIBUTE old;ALTER TYPE brow DROP ATTRIBUTE old;`)
+    // Planning computes constants under the settings the group runs under.
+    const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const catalog = await snapshotCatalog(pg),
       plans = Object.entries(forms).flatMap(([name, expression]) => {
         const table = catalog.tables.find((t) => t.name === 'evolving_' + name)!,
@@ -83,10 +85,11 @@ ALTER TYPE vrow DROP ATTRIBUTE old;ALTER TYPE crow DROP ATTRIBUTE old;ALTER TYPE
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${expression} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, { defaultCollation: 'C', serverEncoding: 'UTF8' })
+      group = prepareCheckRustGroup(plans, context)
     await mkdir(artifact, { recursive: true })
     await writeFile(
       join(artifact, 'plans.json'),

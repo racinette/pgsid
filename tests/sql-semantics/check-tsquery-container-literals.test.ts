@@ -107,6 +107,9 @@ it('preserves full captured query trees through stored arrays, domains and neste
               origin,
               catalog.rangeTypes,
               catalog.compositeTypeGraph,
+              undefined,
+              // Planning computes constants under the settings the group runs under.
+              context,
             )!.expression,
           ),
         }))
@@ -213,6 +216,9 @@ it('keeps document-size and query-tree capture plans independent inside mixed st
           origin,
           catalog.rangeTypes,
           catalog.compositeTypeGraph,
+          undefined,
+          // Planning computes constants under the settings the group runs under.
+          context,
         )!.expression,
       ),
     }))

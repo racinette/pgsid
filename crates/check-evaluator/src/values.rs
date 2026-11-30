@@ -3708,6 +3708,14 @@ pub fn int4_unresolved(flavor: i32) -> Int4Value {
     Int4Value::Unimplemented
 }
 
+// A comparison the server returns from the C library's memcmp or strncmp as it is: only its sign
+// is defined, and musl's, when the deployment declares it, is the difference of the first
+// differing bytes as unsigned chars.
+pub fn memcmp_result(difference: i32, musl: bool) -> Int4Value {
+    if difference == 0 || musl { return Int4Value::Value(difference); };
+    Int4Value::Unknown
+}
+
 pub fn int8_unresolved(flavor: i32) -> Int8Value {
     if flavor == 1 { return Int8Value::Unknown; };
     Int8Value::Unimplemented

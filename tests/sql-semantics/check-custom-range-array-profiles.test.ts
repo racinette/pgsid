@@ -40,7 +40,7 @@ fn profiled_array_same_range(left: RangeValue, right: RangeValue) -> bool {
     if a.element_kind==4 && array_element_to_timestamp(x.clone())!=array_element_to_timestamp(y.clone()){return false;};
     if a.element_kind==5 && array_element_to_timestamptz(x.clone())!=array_element_to_timestamptz(y.clone()){return false;};
     if a.element_kind==7 && array_element_to_date(x.clone())!=array_element_to_date(y.clone()){return false;};
-    if a.element_kind==10 && array_element_to_numeric(x)!=array_element_to_numeric(y){return false;};
+    if a.element_kind==10 && numeric_value_identical(array_element_to_numeric(x),array_element_to_numeric(y))==false{return false;};
     index+=1;
    };
    return true;

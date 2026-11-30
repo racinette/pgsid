@@ -80,6 +80,8 @@ ${after}`,
       'public',
     )
     await pg.exec(`CREATE TABLE oracle(${columns})`)
+    // Planning computes constants under the settings the group runs under.
+    const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const catalog = await snapshotCatalog(pg),
       plans = Object.entries(forms).flatMap(([name, form]) => {
         const table = catalog.tables.find((t) => t.name === 'gate_' + name)!,
@@ -98,10 +100,11 @@ ${after}`,
             origin === 'source'
               ? `CHECK(CASE WHEN bypass THEN true ELSE ${form.sql} END)`
               : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, { defaultCollation: 'C', serverEncoding: 'UTF8' }),
+      group = prepareCheckRustGroup(plans, context),
       rootCheck = group.checks.find(
         (c) => c.kind === 'supported' && c.inputs.some((i) => i.name === 'p'),
       )!
@@ -153,9 +156,6 @@ ${after}`,
         sample.pick,
       ])
       const payload = await readCompositeFixture(pg, 'SELECT p FROM oracle', 'p', type),
-        fieldFalse =
-          (await pg.query<{ value: boolean | null }>('SELECT (p).n>=1 value FROM oracle')).rows[0]!
-            .value === false,
         row: Row = {
           p: payload ? { kind: 'Value', value: payload } : known(null),
           n: known(sample.n),
@@ -183,10 +183,10 @@ ${after}`,
                 : bypass
                   ? { kind: 'True' }
                   : { kind: output === null ? 'Null' : output ? 'True' : 'False' },
-            expected: Outcome =
-              form.deferred && !bypass
-                ? { kind: name === 'mixed' && fieldFalse ? 'False' : 'Unknown' }
-                : native,
+            // A call of the deployment's own routine is expanded into its body while the server
+            // plans, and a constant in that body computed there can fail for every row, so the
+            // rows the CASE bypasses wait on the routine too.
+            expected: Outcome = form.deferred ? { kind: 'Unknown' } : native,
             code = native.kind === 'Error' ? error : native.kind === 'False' ? '23514' : undefined,
             insert = pg.query(
               `INSERT INTO gate_${name} SELECT p,n,label,tag,divisor,pick,$1 FROM oracle`,

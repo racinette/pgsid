@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { checkRustRuntimeParameters } from '../../src/codegen/shared/check-trigonometry-context.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -14,6 +15,14 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { multirangeComparisonCallables } from './check-multirange-comparison-fixtures.js'
+
+// The context a comparator's runtime takes past its SQL arguments: a glibc build, and the whole
+// value rather than only its sign.
+const runtimeContext = (c: { rustName: string }): string =>
+  checkRustRuntimeParameters(c.rustName)
+    .filter((parameter) => parameter === 'memcmp_musl' || parameter === 'sign_only')
+    .map(() => ',false')
+    .join('')
 
 it('preserves strict state precedence for all multirange predicates and retains decisions independent of partial bounds', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-multirange-comparison-state-'))
@@ -49,7 +58,7 @@ it('preserves strict state precedence for all multirange predicates and retains 
       entries.push(`pub fn ${entryName}(a:MultirangeValue,b:MultirangeValue,span:RangeValue,element:Int4Value,bypass:BoolValue)->CheckOutcome {
  let guard=check_from_bool(bypass);let mut result:CheckOutcome=check_unknown();
  if case_guard_stops(guard) {result=guard;} else {if case_guard_takes(guard) {result=guard;} else {
- ${fields.includes('element') ? 'let cell=array_element_from_int4(element);' : ''}let actual=${c.rustName}(${args});
+ ${fields.includes('element') ? 'let cell=array_element_from_int4(element);' : ''}let actual=${c.rustName}(${args}${runtimeContext(c)});
  ${c.result === 'pg_catalog.int4' ? 'let boolean=multirange_state_cmp(actual);result=check_from_bool(boolean);' : 'result=check_from_bool(actual);'}
  };};result
 }`)
@@ -141,7 +150,7 @@ pub fn multirange_partial_probe(mode:Int4Value)->BoolValue {
   let partial=multirange_partial_pack(a,RangeValue::Null,false);
   let known=multirange_partial_pack(b.clone(),c.clone(),true);
   if selected==0 {return sql__pg_catalog__multirange_eq__9xy5(partial,known);};
-  if selected==1 {let compared=sql__pg_catalog__multirange_cmp__mafd(partial,known);return multirange_state_cmp(compared);};
+  if selected==1 {let compared=sql__pg_catalog__multirange_cmp__mafd(partial,known,false, false);return multirange_state_cmp(compared);};
   if selected==2 {let one=multirange_partial_pack(c,RangeValue::Null,false);return sql__pg_catalog__multirange_before_multirange__8hjl(partial,one);};
   if selected==3 {let one=multirange_partial_pack(c,RangeValue::Null,false);return sql__pg_catalog__multirange_overleft_multirange__lj1m(partial,one);};
   if selected==4 {let one=multirange_partial_pack(c,RangeValue::Null,false);return sql__pg_catalog__multirange_overright_multirange__20d6(partial,one);};

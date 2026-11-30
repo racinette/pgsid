@@ -288,8 +288,14 @@ it('preserves SQL-coerced range shapes, exact bounds, owned snapshots and struct
         const cell = fixture.bounds[i]!
         const prefix =
           cell.kind === 'Unknown' || cell.kind === 'Null' ? 'int8' : cell.kind.toLowerCase()
+        const actual = `array_element_to_${prefix}(${boundFunctions[i]}(${rustRange(fixture.input)}))`
+        const expected = `array_element_to_${prefix}(${rustCell(cell)})`
+        // NumericVar digits have no equality; a numeric bound is identical in state, digits and
+        // display scale.
         rustAssertions.push(
-          `assert!(array_element_to_${prefix}(${boundFunctions[i]}(${rustRange(fixture.input)})) == array_element_to_${prefix}(${rustCell(cell)}));`,
+          prefix === 'numeric'
+            ? `assert!(numeric_value_identical(${actual}, ${expected}));`
+            : `assert!(${actual} == ${expected});`,
         )
       }
     await writeFile(
@@ -299,7 +305,7 @@ let mut bounds=vec![ArrayElement::Numeric("1.00".to_owned()),ArrayElement::Numer
 let payload=RangePayload{bound_profile:empty_range_bound_context(),enum_labels:String::new(),enum_count:-1,type_name:"pg_catalog.numrange".to_owned(),element_type:"pg_catalog.\\\"numeric\\\"".to_owned(),element_kind:10,support:range_unknown_support(),empty:false,lower_inclusive:true,upper_inclusive:false,bounds:bounds.clone()};
 let value=make_coerced_range_value(payload.clone());bounds[0]=ArrayElement::Numeric("99".to_owned());
 let saved=range_require_type(value.clone(),"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",10);
-assert!(array_element_to_numeric(range_bound(saved.clone(),false))==make_numeric_value("1.00"));
+assert!(numeric_value_identical(array_element_to_numeric(range_bound(saved.clone(),false)),make_numeric_value("1.00")));
 assert!(matches!(range_require_type(saved.clone(),"other","pg_catalog.\\\"numeric\\\"",10),RangeValue::Unimplemented));
 assert!(matches!(range_require_type(saved.clone(),"pg_catalog.numrange","other",10),RangeValue::Unimplemented));
 assert!(matches!(range_require_type(saved,"pg_catalog.numrange","pg_catalog.\\\"numeric\\\"",2),RangeValue::Unimplemented));

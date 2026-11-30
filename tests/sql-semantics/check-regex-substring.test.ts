@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { captureRegexCharacterProfile } from '../../tools/check-rust/regex-profile.js'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -82,6 +83,15 @@ describe('Rust CHECK regular-expression substring overloads', () => {
       const fixtureNames = Object.keys(expressions).flatMap((name) =>
         ['raw', 'stored'].map((form) => name + '_' + form),
       )
+      // The three-argument form runs its SQL body, whose regex call has the database's default
+      // collation, so the collation and ctype PGlite's database has are declared with the
+      // character profile captured from its server, and planning computes constants under them
+      // as the group runs.
+      const context = {
+        defaultCollation: 'C',
+        defaultCtype: 'C.UTF-8',
+        regexCharacterProfile: await captureRegexCharacterProfile(pg),
+      } as const
       const checks = Object.entries(expressions).flatMap(([name, sql]) =>
         ['raw', 'stored'].map((form) => {
           const plan = lowerTableCheck(
@@ -95,6 +105,11 @@ describe('Rust CHECK regular-expression substring overloads', () => {
               : table.constraints.find((check) => check.name === name)!,
             catalog.enums,
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
           )!
           expect(containsUncertain(plan.expression), name + '_' + form).toBe(false)
           return {
@@ -108,7 +123,7 @@ describe('Rust CHECK regular-expression substring overloads', () => {
           }
         }),
       )
-      const group = prepareCheckRustGroup(checks)
+      const group = prepareCheckRustGroup(checks, context)
       for (const [i, check] of group.checks.entries())
         expect(
           check.kind,

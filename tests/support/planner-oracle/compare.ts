@@ -33,6 +33,19 @@ export type ShapeFacts = {
 // they call by catalog identity, result types where the bound tree has them, each node's type
 // modifier and collation, constants with their nullness and, for booleans, integers and text,
 // their values, and columns by name.
+// SQLValueFunctionOp in its declaration order (primnodes.h), the forms with a precision included.
+const sessionOperations: readonly string[] = [
+  'current_date',
+  'current_time',
+  'current_time_n',
+  'current_timestamp',
+  'current_timestamp_n',
+  'localtime',
+  'localtime_n',
+  'localtimestamp',
+  'localtimestamp_n',
+]
+
 export type Shape = ShapeNode & { readonly facts?: ShapeFacts }
 
 type ShapeNode =
@@ -53,6 +66,8 @@ type ShapeNode =
   // A node the simplifier cannot tell: any subtree matches it.
   | { readonly k: 'hole'; readonly reason: string }
   | { readonly k: 'var'; readonly name: string }
+  // A SQLValueFunction by its operation, as the SQLValueFunctionOp enum numbers it.
+  | { readonly k: 'session'; readonly op: number }
   // A statement's parameter by its number; null for a value a subquery supplies.
   | { readonly k: 'param'; readonly number: number | null }
   | { readonly k: 'case-test' }
@@ -155,8 +170,12 @@ function shapeNode(node: Simplified, collations: CollationOids): ShapeNode {
     }
     case 'unknown':
       return { k: 'hole', reason: `${node.reason}: ${node.detail}` }
-    case 'var':
+    case 'var': {
+      const origin = node.origins.find((item) => item.kind === 'session-value')
+      if (origin?.kind === 'session-value')
+        return { k: 'session', op: sessionOperations.indexOf(origin.operation) }
       return { k: 'var', name: node.name }
+    }
     case 'param': {
       const number = /^\$([1-9][0-9]*)$/u.exec(node.name)
       return { k: 'param', number: number === null ? null : Number(number[1]) }
@@ -786,6 +805,8 @@ function pgType(node: PgNode): number | null {
   switch (node.name) {
     case 'VAR':
       return field('vartype')
+    case 'SQLVALUEFUNCTION':
+      return field('type')
     case 'CONST':
       return field('consttype')
     case 'PARAM':
@@ -852,6 +873,9 @@ function pgFacts(node: PgNode): {
   switch (node.name) {
     case 'VAR':
       return { typmod: field('vartypmod'), collation: field('varcollid') }
+    // Every SQLValueFunction returns a type without collations.
+    case 'SQLVALUEFUNCTION':
+      return { typmod: field('typmod'), collation: 0 }
     case 'CONST':
       return { typmod: field('consttypmod'), collation: field('constcollid') }
     case 'PARAM':
@@ -965,6 +989,8 @@ function pgShapeNode(
     }
     case 'VAR':
       return { k: 'var', name: columnName(node) }
+    case 'SQLVALUEFUNCTION':
+      return { k: 'session', op: intField(node, 'op') }
     case 'PARAM':
       // PARAM_EXTERN, a statement's parameter.
       return {
@@ -1203,6 +1229,10 @@ export function compareShapes(simplified: Shape, actual: Shape): Comparison {
       case 'var':
         if (ours.name !== (theirs as typeof ours).name)
           mismatches.push(`${path}: column ${ours.name} vs ${(theirs as typeof ours).name}`)
+        return
+      case 'session':
+        if (ours.op !== (theirs as typeof ours).op)
+          mismatches.push(`${path}: value function ${ours.op} vs ${(theirs as typeof ours).op}`)
         return
       case 'param':
         if (ours.number !== (theirs as typeof ours).number)

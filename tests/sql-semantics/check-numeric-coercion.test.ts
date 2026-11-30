@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
-import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import { lowerTableCheck, tableCheckPlanning } from '../../src/sql-semantics/catalog-checks.js'
 import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
 import { builtinMetadata, builtinCast } from '../../src/postgres/builtins/inventory.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
@@ -87,12 +87,18 @@ function lower(sql: string) {
     catalog.domains,
   )!
 }
+// The operand as the binder resolves it, before the planner computes anything of it.
 function operand(sql: string): EvalExpression {
-  const plan = lower(`(${sql}) IS NULL`)
-  expect(plan.expression.kind, sql).toBe('eval-scalar')
-  if (plan.expression.kind !== 'eval-scalar' || plan.expression.expression.kind !== 'null-test')
+  const bound = tableCheckPlanning(
+    table,
+    { name: 'probe', type: 'check', definition: `CHECK ((${sql}) IS NULL)` },
+    [],
+    catalog.domains,
+  )!.bound
+  expect(bound.kind, sql).toBe('eval-scalar')
+  if (bound.kind !== 'eval-scalar' || bound.expression.kind !== 'null-test')
     throw new Error(`Expected a bound scalar: ${sql}`)
-  return plan.expression.expression.operand
+  return bound.expression.operand
 }
 it('selects PostgreSQL numeric overloads before inserting catalog-declared implicit conversions', async () => {
   for (const sql of Object.values(scalars)) {

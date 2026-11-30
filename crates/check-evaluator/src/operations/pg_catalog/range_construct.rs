@@ -167,6 +167,8 @@ fn range_typed_compare(lower: ArrayElement, upper: ArrayElement, comparison: i32
     range_builtin_compare(lower, upper, comparison)
 }
 
+// The subtype's comparison, read for its sign: a comparator returning memcmp's result computes
+// musl's magnitude, which an exact comparison replaces with the declared one.
 fn range_builtin_compare(lower: ArrayElement, upper: ArrayElement, kind: i32) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayElement::Unknown = lower { unresolved_flavor = 1; };
@@ -217,17 +219,17 @@ fn range_builtin_compare(lower: ArrayElement, upper: ArrayElement, kind: i32) ->
     if kind == 108 {
         let left = array_element_to_text(lower);
         let right = array_element_to_text(upper);
-        return sql__pg_catalog__bpcharcmp__b8vl(left, right);
+        return sql__pg_catalog__bpcharcmp__b8vl(left, right, false, true);
     };
     if kind == 208 {
         let left = array_element_to_text(lower);
         let right = array_element_to_text(upper);
-        return sql__pg_catalog__btnamecmp__9x5j(left, right);
+        return sql__pg_catalog__btnamecmp__9x5j(left, right, false, true);
     };
     if kind == 8 {
         let left = array_element_to_text(lower);
         let right = array_element_to_text(upper);
-        return sql__pg_catalog__bttextcmp__puxw(left, right);
+        return sql__pg_catalog__bttextcmp__puxw(left, right, false, true);
     };
     if kind == 1 {
         let left = array_element_to_int2(lower);
@@ -242,22 +244,22 @@ fn range_builtin_compare(lower: ArrayElement, upper: ArrayElement, kind: i32) ->
     if kind == 12 {
         let left = array_element_to_jsonb(lower);
         let right = array_element_to_jsonb(upper);
-        return sql__pg_catalog__jsonb_cmp__n2cx(left, right);
+        return sql__pg_catalog__jsonb_cmp__n2cx(left, right, false, true);
     };
     if kind == 13 || kind == 113 {
         let left = array_element_to_network(lower);
         let right = array_element_to_network(upper);
-        return sql__pg_catalog__network_cmp__7dun(left, right);
+        return sql__pg_catalog__network_cmp__7dun(left, right, false, true);
     };
     if kind == 14 {
         let left = array_element_to_bit(lower);
         let right = array_element_to_bit(upper);
-        return sql__pg_catalog__bitcmp__2r1v(left, right);
+        return sql__pg_catalog__bitcmp__2r1v(left, right, false, true);
     };
     if kind == 15 {
         let left = array_element_to_bytea(lower);
         let right = array_element_to_bytea(upper);
-        return sql__pg_catalog__byteacmp__2x4q(left, right);
+        return sql__pg_catalog__byteacmp__2x4q(left, right, false, true);
     };
     if kind == 16 {
         let left = array_element_to_macaddr(lower);
@@ -272,7 +274,7 @@ fn range_builtin_compare(lower: ArrayElement, upper: ArrayElement, kind: i32) ->
     if kind == 18 {
         let left = array_element_to_uuid(lower);
         let right = array_element_to_uuid(upper);
-        return sql__pg_catalog__uuid_cmp__6t9k(left, right);
+        return uuid_compare(left, right);
     };
     if kind == 19 {
         let left = array_element_to_float4(lower);

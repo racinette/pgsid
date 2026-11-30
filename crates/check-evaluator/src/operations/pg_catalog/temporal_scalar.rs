@@ -27,7 +27,7 @@ pub fn sql__pg_catalog__date_part__g4hw(
         return float8_unresolved(condition_flavor_25_4);
     };
     let clipped = name_from_text_context(units, limit, utf8);
-    sql__pg_catalog__date_part__nzwd(clipped, timestamp)
+    timestamp_date_part_units(clipped, timestamp)
 }
 
 pub fn sql__pg_catalog__to_timestamp__kymq(input: Float8Value) -> TimestamptzValue {

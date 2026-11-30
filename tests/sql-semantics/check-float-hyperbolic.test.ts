@@ -143,8 +143,20 @@ describe('float8 hyperbolic functions under the declared musl math library', () 
         { ...stored, name: name + '_stored' },
       ]
     })
+    const context = { mathLibrary: 'musl' } as const
     const checks = constraints.map((constraint) => {
-      const expression = lowerTableCheck(table, constraint, [], catalog.domains)!.expression
+      // Planning computes constants under the settings the group runs under.
+      const expression = lowerTableCheck(
+        table,
+        constraint,
+        [],
+        catalog.domains,
+        'stored',
+        [],
+        undefined,
+        undefined,
+        context,
+      )!.expression
       expect(expression.kind, constraint.name).not.toBe('uncertain')
       return {
         expression,
@@ -156,7 +168,7 @@ describe('float8 hyperbolic functions under the declared musl math library', () 
         },
       }
     })
-    const group = prepareCheckRustGroup(checks, { mathLibrary: 'musl' })
+    const group = prepareCheckRustGroup(checks, context)
     expect(prepareCheckRustGroup(checks).evaluatorSource).toMatch(
       /sql__pg_catalog__sinh__q8zj\([^()]*, false\)/u,
     )

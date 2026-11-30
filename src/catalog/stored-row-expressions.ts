@@ -852,6 +852,10 @@ export function storedRowExpression(value: Value, input: StoredRowExpressionInpu
         resultCollation: special
           ? null
           : collation(node.kind === 'FUNCEXPR' ? 'funccollid' : 'opcollid'),
+        // A call the parser built as a cast, which exprTypmod reads as a length coercion.
+        ...(node.kind === 'FUNCEXPR' && ['1', '2'].includes(scalar(node, 'funcformat') ?? '')
+          ? { castForm: true }
+          : {}),
         ...(!special && result !== callable.result ? { result: outputType } : {}),
       },
     }

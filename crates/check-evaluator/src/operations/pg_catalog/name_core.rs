@@ -42,7 +42,7 @@ fn name_relation(left: TextValue, right: TextValue, mode: i32) -> BoolValue {
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let order = text_binary_compare(left, right, false);
+    let order = text_binary_compare(left, right, false, true);
     if let Int4Value::Error(error) = order { return BoolValue::Error(error); };
     if order == Int4Value::Null { return BoolValue::Null; };
     if let Int4Value::Value(value) = order {

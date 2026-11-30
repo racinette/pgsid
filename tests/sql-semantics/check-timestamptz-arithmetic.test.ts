@@ -273,10 +273,10 @@ it('applies calendar months and days in the declared session zone before elapsed
           v: { kind: 'Error', value: { state: parseInt('22012', 36) } },
           span: { kind: 'Error', value: { state: parseInt('22003', 36) } },
         },
-        expected: {
-          kind: 'Error',
-          value: { state: parseInt(name.includes('_reversed_') ? '22003' : '22012', 36) },
-        },
+        // interval + timestamptz is a SQL function whose body adds its second argument to its
+        // first, and the server expands it into that body, so the instant is computed first in
+        // either spelling.
+        expected: { kind: 'Error', value: { state: parseInt('22012', 36) } },
       })
     }
     await mkdir(packet, { recursive: true })

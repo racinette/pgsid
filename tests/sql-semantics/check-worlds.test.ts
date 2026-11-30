@@ -167,6 +167,12 @@ const catalogDependentChecks = new Set([
   'world_014_shipment_defaults.shipment_stage_decisions.stage_selected_hash',
   'world_014_shipment_defaults.shipment_stage_decisions.stage_selected_seeded_hash',
 ])
+// Checks reading uuid_cmp of two different identifiers, a memcmp result whose magnitude the
+// server's build decides, which no setting declares: every row comparing different identifiers
+// waits on it.
+const buildDependentChecks = new Set([
+  'world_016_device_identifiers.device_identifiers.identifier_comparison',
+])
 const platformDependentCases = new Map<string, string>([
   [
     '025_sensor_measurements/magnitude_nan_root/calibrated_magnitude_wire',
@@ -2199,6 +2205,7 @@ describe('world CHECK INSERT parity', () => {
         expect(
           check.result.certain ||
             catalogDependentChecks.has(`${item.schema}.${table.name}.${check.constraint}`) ||
+            buildDependentChecks.has(`${item.schema}.${table.name}.${check.constraint}`) ||
             binaryContextCases.has(`${item.name}/${check.constraint}`) ||
             declaredValueContextCases.has(`${item.name}/${check.constraint}`) ||
             xmlOptionCases.has(`${item.name}/${check.constraint}`),
@@ -3078,7 +3085,11 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        // uuid_cmp of two different identifiers is memcmp's result, whose magnitude the server's
+        // build decides.
+        if (name === 'identifier_comparison')
+          expect(measured.unknown, identity).toBeGreaterThan(binaryDeferrals(identity))
+        else expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
       }
       for (const name of [
         'import_parsed',

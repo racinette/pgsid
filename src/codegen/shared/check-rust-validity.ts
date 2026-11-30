@@ -513,6 +513,11 @@ export function rustScalarOwnCanFail(node: EvalExpression, context: ValidityCont
       )
     case 'captured-range-call':
       return true
+    // Reading the transaction's date or time cannot fail, nor can a constant the server holds.
+    case 'session-value':
+      return false
+    case 'uncertain':
+      return node.literal !== true
     case 'array-domain-coerce':
       return true
     case 'domain-cast':

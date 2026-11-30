@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,
@@ -81,8 +82,15 @@ CREATE TYPE nested_span AS RANGE(subtype=numbers[],multirange_type_name=nested_s
         { name: 'big', order: 'big' as const },
         { name: 'unspecified', order: undefined },
       ],
-      groups = contexts.map((c) =>
-        prepareCheckRustGroup(
+      groups = contexts.map((c) => {
+        // Planning computes constants under the settings the group runs under.
+        const context: CheckExecutionContext = {
+          serverEncoding: 'UTF8',
+          defaultCollation: 'C',
+          arrayNulls: true,
+          ...(c.order ? { nativeByteOrder: c.order } : {}),
+        }
+        return prepareCheckRustGroup(
           forms.flatMap((f) => {
             const table = catalog.tables.find((t) => t.name === f.table)!
             return (['source', 'stored'] as const).map((origin) => ({
@@ -101,17 +109,15 @@ CREATE TYPE nested_span AS RANGE(subtype=numbers[],multirange_type_name=nested_s
                 catalog.domains,
                 origin,
                 catalog.rangeTypes,
+                undefined,
+                undefined,
+                context,
               )!.expression,
             }))
           }),
-          {
-            serverEncoding: 'UTF8',
-            defaultCollation: 'C',
-            arrayNulls: true,
-            ...(c.order ? { nativeByteOrder: c.order } : {}),
-          },
-        ),
-      )
+          context,
+        )
+      })
     for (const g of groups) expect(g.checks.filter((c) => c.kind !== 'supported')).toEqual([])
     const evaluatorSource = groups.map((g) => g.evaluatorSource).join('\n'),
       group = {

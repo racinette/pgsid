@@ -86,6 +86,8 @@ it('evaluates all builtin range subtype distances with cast-before-subtraction p
         `CREATE TABLE ${form.table}(first_value ${form.range.subtype},second_value ${form.range.subtype},payload ${form.range.identity},expected float8,expected_wire text,choose boolean,bypass boolean,CHECK(${form.sql}))`,
       )
     const catalog = await snapshotCatalog(pg)
+    // Planning computes constants under the settings the group runs under.
+    const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const plans = forms.flatMap((form) => {
       const table = catalog.tables.find((t) => t.name === form.table)!
       return (['source', 'stored'] as const).map((origin) => ({
@@ -104,11 +106,15 @@ it('evaluates all builtin range subtype distances with cast-before-subtraction p
             catalog.enums,
             catalog.domains,
             origin,
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
         ),
       }))
     })
-    const group = prepareCheckRustGroup(plans, { defaultCollation: 'C', serverEncoding: 'UTF8' })
+    const group = prepareCheckRustGroup(plans, context)
     for (const check of group.checks)
       expect(check.kind, JSON.stringify(check).slice(0, 1600)).toBe('supported')
     const samples: Record<string, (string | null)[]> = {
@@ -453,6 +459,8 @@ it('preserves strict partial states, constant preparation and lazy runtime dista
         `CREATE TABLE ${form.table}(expected float8,amount numeric,divisor integer,bypass boolean,CHECK(${form.sql}))`,
       )
     const catalog = await snapshotCatalog(pg)
+    // Planning computes constants under the settings the group runs under.
+    const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const plans = [...forms, ...numeric].flatMap((form) => {
       const table = catalog.tables.find((t) => t.name === form.table)!
       return (['source', 'stored'] as const).map((origin) => ({
@@ -471,11 +479,15 @@ it('preserves strict partial states, constant preparation and lazy runtime dista
             catalog.enums,
             catalog.domains,
             origin,
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
         ),
       }))
     })
-    const group = prepareCheckRustGroup(plans, { defaultCollation: 'C', serverEncoding: 'UTF8' })
+    const group = prepareCheckRustGroup(plans, context)
     for (const check of group.checks)
       expect(check.kind, JSON.stringify(check).slice(0, 1000)).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],

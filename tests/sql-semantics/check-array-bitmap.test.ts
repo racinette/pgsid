@@ -95,7 +95,7 @@ fn bitmap_sort(input:ArrayValue,textual:bool)->ArrayValue {
     let mut compared=array_sort_cell_pair(&plan,left.clone(),right.clone());
     if array_pair_requires_scalar(compared) {
      compared=${name('btint4cmp', 2)}(array_element_to_int4(left.clone()),array_element_to_int4(right.clone()));
-     if textual {compared=${name('bttextcmp', 2)}(array_element_to_text(left),array_element_to_text(right));};
+     if textual {compared=${name('bttextcmp', 2)}(array_element_to_text(left),array_element_to_text(right),true,true);};
     };
     result=compared;index=array_text_next_index(index);
    }

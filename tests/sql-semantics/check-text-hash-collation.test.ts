@@ -78,6 +78,12 @@ describe('text hash and index comparator collations', () => {
           ${functions.map((fn) => `CONSTRAINT ${fn.rustName} CHECK (${expressionFor(fn)})`).join(',')})`)
       }
       const catalog = await snapshotCatalog(pg)
+      // PGlite's server is built against musl, whose memcmp magnitude the GIN comparators return.
+      const context = {
+        nativeByteOrder: 'little',
+        serverEncoding: 'UTF8',
+        mathLibrary: 'musl',
+      } as const
       const checks: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
       const fixtures: { name: string; row: Row; expected: Outcome }[] = []
       for (const [index, collation] of collations.entries()) {
@@ -93,6 +99,11 @@ describe('text hash and index comparator collations', () => {
                 : table.constraints.find((item) => item.name === fn.rustName)!,
               [],
               catalog.domains,
+              'stored',
+              [],
+              undefined,
+              undefined,
+              context,
             )!
             expect(plan.expression.kind, name).toBe('eval-scalar')
             checks.push({
@@ -162,10 +173,7 @@ describe('text hash and index comparator collations', () => {
           ),
         ).rejects.toMatchObject({ code: '42P21' })
       }
-      const group = prepareCheckRustGroup(checks, {
-        nativeByteOrder: 'little',
-        serverEncoding: 'UTF8',
-      })
+      const group = prepareCheckRustGroup(checks, context)
       expect(group.checks.every((check) => check.kind === 'supported')).toBe(true)
       await runCheckParity(
         directory,

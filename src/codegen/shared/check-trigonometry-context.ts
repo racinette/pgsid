@@ -1,4 +1,6 @@
 import type { BuiltinCallable } from '../../postgres/builtins/taxonomy.js'
+import { checkRustAsset } from './check-rust-assets.js'
+import { checkRustSourceParameters, createCheckRustSourceCache } from './check-rust-source-cache.js'
 
 export function circlePolygonTrigonometry(item: BuiltinCallable): boolean {
   return (
@@ -109,5 +111,45 @@ export function numericMathLibrary(item: BuiltinCallable): boolean {
     textRanks.has(item.name) &&
     item.result === 'pg_catalog.float4' &&
     item.args.includes('pg_catalog.int4')
+  )
+}
+
+// The runtime declares what a comparator returning memcmp's result needs by its parameters: one
+// named `memcmp_musl` takes whether the library is declared as musl, whose memcmp returns the
+// difference of the first differing bytes, and one named `sign_only` takes whether the caller
+// reads only the sign, which a btree comparison does and which no library changes.
+const maintained = createCheckRustSourceCache(() => checkRustAsset('check-rust-sources.json'))
+const runtimeParameters = new Map<string, readonly string[]>()
+
+// The parameter names of the runtime function, read from its definition the way the runtime's
+// function names are.
+export function checkRustRuntimeParameters(name: string): readonly string[] {
+  let known = runtimeParameters.get(name)
+  if (known === undefined) {
+    known = checkRustSourceParameters(maintained.source(), name)
+    runtimeParameters.set(name, known)
+  }
+  return known
+}
+
+export function memcmpMagnitude(item: BuiltinCallable): boolean {
+  return (
+    item.kind === 'function' && checkRustRuntimeParameters(item.rustName).includes('memcmp_musl')
+  )
+}
+
+// A comparator whose value past its sign no declared setting tells: only its sign is computed.
+export function buildDependentComparator(item: BuiltinCallable): boolean {
+  if (item.kind !== 'function') return false
+  const parameters = checkRustRuntimeParameters(item.rustName)
+  return parameters.includes('sign_only') && !parameters.includes('memcmp_musl')
+}
+
+// A temporal field function whose unit the server clips to its identifier byte limit, as the
+// runtime declares by taking that limit.
+export function clipsIdentifier(item: BuiltinCallable): boolean {
+  return (
+    item.kind === 'function' &&
+    checkRustRuntimeParameters(item.rustName).includes('identifier_limit')
   )
 }

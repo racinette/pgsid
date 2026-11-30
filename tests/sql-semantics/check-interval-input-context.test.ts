@@ -115,6 +115,9 @@ it('uses interval input context across precision, domains and containers while p
             defaultCollation: 'C',
             serverEncoding: 'UTF8',
             arrayNulls: true,
+            // The domain's extract clips its unit to the server's identifier limit, which PGlite
+            // builds as 63 bytes.
+            maxIdentifierBytes: 63,
             ...(intervalStyle ? { intervalStyle } : {}),
           },
         ),

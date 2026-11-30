@@ -4,7 +4,7 @@ import { parseTree } from '../../../src/catalog/expression-tree.js'
 import { storedRowExpression } from '../../../src/catalog/stored-row-expressions.js'
 import { bindCatalogCheck } from '../../../src/sql-semantics/catalog-check-binder.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
-import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
+import { lowerTableCheck, tableCheckPlanning } from '../../../src/sql-semantics/catalog-checks.js'
 
 it('preserves every IEEE bit through native Datum widths, reference storage, explicit endian and shifted identities', () => {
   for (const [type, patterns] of [
@@ -164,7 +164,7 @@ it('matches native float sends and captures hidden narrowing constants independe
     expect(before.constraints[0]!.rowCoercionContext).toEqual(
       after.constraints[0]!.rowCoercionContext,
     )
-    const plan = lowerTableCheck(
+    const source = [
       after,
       after.constraints[0]!,
       second.enums,
@@ -173,12 +173,26 @@ it('matches native float sends and captures hidden narrowing constants independe
       second.rangeTypes,
       second.compositeTypeGraph,
       "CHECK(ROW(n,'1.00000006'::float8)::integer_reading IS DISTINCT FROM ROW(n,'1.00000006'::float8)::double_reading)",
-    )!
+    ] as const
+    const plan = lowerTableCheck(...source)!
     expect(JSON.stringify(plan.expression)).not.toContain('uncertain')
     const bits = (
       await pg.query<{ bits: string }>("SELECT encode(float8send('1.00000006'::float8),'hex') bits")
     ).rows[0]!.bits
-    expect(JSON.stringify(plan.expression)).toContain(bits)
+    // The binding holds the narrowed constant's bits; the planner then computes the narrowed field
+    // against the wider one and folds the whole comparison.
+    expect(JSON.stringify(tableCheckPlanning(...source)!.bound)).toContain(bits)
+    expect(plan.expression).toEqual({
+      kind: 'eval-scalar',
+      expression: {
+        kind: 'check',
+        type: 'pg_catalog.bool',
+        expression: {
+          kind: 'certain',
+          expression: { kind: 'boolean', type: 'pg_catalog.bool', value: true },
+        },
+      },
+    })
     expect(native).toHaveLength(12)
     await pg.exec('INSERT INTO changing VALUES(1)')
   } finally {

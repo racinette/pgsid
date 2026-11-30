@@ -394,7 +394,13 @@ export class Lowering {
         )
       }
       case 'not-computed':
-        if (node.from === undefined) throw new Unlowerable('a constant not computed')
+        if (node.from === undefined) {
+          // A constant the server holds whose value only the database has stays as it is bound.
+          const held = node.origins[0]
+          if (held?.kind === 'uncertain' && 'literal' in held && held.literal === true)
+            return relabelled(this.plain(held), type)
+          throw new Unlowerable('a constant not computed')
+        }
         // Over constants alone, the execution the constant stands for.
         return relabelled(
           this.closed ? this.closedRoot(node.from) : this.lower(node.from, slot, 'scalar'),
@@ -419,6 +425,7 @@ export class Lowering {
       case 'param':
         // A whole row the table's Var stands for is bound as a row of its columns.
         if (own?.kind === 'composite-constructor' && own.wholeRow) return this.plain(own)
+        if (own?.kind === 'session-value') return this.plain(own)
         if (own?.kind !== 'input') throw new Unlowerable('a column without its bound node')
         return this.plain(own)
       case 'sublink':
@@ -1424,6 +1431,7 @@ export function plannedExpression(
         (evaluation) =>
           evaluation.answer.kind === 'not-computed' &&
           !evaluation.answer.present &&
+          !evaluation.answer.noFailure &&
           !subsumed.has(evaluation.node),
       )
       .map((evaluation) => lowering.closedRoot(evaluation.node))

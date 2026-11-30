@@ -11,10 +11,13 @@ import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.j
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import {
   floatMathLibrary,
+  buildDependentComparator,
+  clipsIdentifier,
+  memcmpMagnitude,
   numericMathLibrary,
   trigonometryContext,
 } from './check-trigonometry-context.js'
-import { builtinCallables } from '../../postgres/builtins/inventory.js'
+import { builtinCallables, builtinMetadata } from '../../postgres/builtins/inventory.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import {
   isCollationMetadataCallable,
@@ -84,9 +87,6 @@ const temporalExplicitZones = new Set(
     )
     .map(callableIdentity),
 )
-const temporalDateParts = new Set(
-  builtinCallables().filter(isTemporalDatePart).map(callableIdentity),
-)
 const temporalSessionUnits = new Set(
   builtinCallables()
     .filter((item) => isTemporalSessionTruncation(item) || isTemporalSessionExtraction(item))
@@ -130,6 +130,13 @@ const clockTimezoneCasts = new Set(
     .filter((item) => isTemporalContextCast(item) && item.args[0] === 'pg_catalog."time"')
     .map(callableIdentity),
 )
+// Whether the expression reads the transaction's date or time.
+function readsSessionValue(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  if ((value as { kind?: unknown }).kind === 'session-value') return true
+  return Object.values(value).some(readsSessionValue)
+}
+
 function containsSignature(value: unknown, signatures: ReadonlySet<string>): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(
@@ -161,6 +168,30 @@ function needsMathLibrary(value: unknown): boolean {
       needsMathLibrary(item),
   )
 }
+// Whether a call in the expression is of a builtin whose runtime function the predicate selects.
+function containsRuntimeCall(
+  value: unknown,
+  selects: (item: ReturnType<typeof builtinMetadata>) => boolean,
+): boolean {
+  if (!value || typeof value !== 'object') return false
+  return Object.entries(value).some(([key, item]) => {
+    if (key === 'signature' && typeof item === 'string') {
+      let metadata
+      try {
+        metadata = builtinMetadata(item)
+      } catch {
+        metadata = null
+      }
+      if (metadata !== null && selects(metadata)) return true
+    }
+    return containsRuntimeCall(item, selects)
+  })
+}
+const needsMemcmpLibrary = (value: unknown): boolean => containsRuntimeCall(value, memcmpMagnitude)
+const needsBuildComparison = (value: unknown): boolean =>
+  containsRuntimeCall(value, buildDependentComparator)
+const needsUnitLimit = (value: unknown): boolean =>
+  containsRuntimeCall(value, (item) => isTemporalDatePart(item) || clipsIdentifier(item))
 function needsNumericLibrary(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(
@@ -396,6 +427,9 @@ export function checkUnknownMessage(
   if (containsSignature(expression, catalogMetadata))
     message +=
       ' Metadata name rendering can require the deployment catalog and search path; captured type and collation facts do not supply deployment names.'
+  if (readsSessionValue(expression))
+    message +=
+      ' The current date and time read the transaction current local date, start instant and session timezone, which a generated check does not have.'
   if (containsSignature(expression, temporalCurrentAge))
     message +=
       ' Finite one-argument calendar age requires the transaction current local date and session timezone; static timezone settings alone do not supply that date.'
@@ -455,11 +489,10 @@ export function checkUnknownMessage(
       ' Non-ASCII constructor timezone names can require sql.codegen.checks.serverEncoding.'
   if (
     context.maxIdentifierBytes === undefined &&
-    (containsSignature(expression, temporalSessionUnits) ||
-      containsSignature(expression, temporalDateParts))
+    (containsSignature(expression, temporalSessionUnits) || needsUnitLimit(expression))
   )
     message += ' Temporal unit decoding can require sql.codegen.checks.maxIdentifierBytes.'
-  if (context.serverEncoding === undefined && containsSignature(expression, temporalDateParts))
+  if (context.serverEncoding === undefined && needsUnitLimit(expression))
     message += ' Non-ASCII temporal unit clipping can require sql.codegen.checks.serverEncoding.'
   if (containsSignature(expression, clockZoneLookups))
     message +=
@@ -480,6 +513,12 @@ export function checkUnknownMessage(
   if (context.mathLibrary !== 'musl' && needsMathLibrary(expression))
     message +=
       ' Float8 exponentials, logarithms, roots, powers, hyperbolic, error and gamma functions also require sql.codegen.checks.mathLibrary: musl.'
+  if (context.mathLibrary !== 'musl' && needsMemcmpLibrary(expression))
+    message +=
+      ' A binary, text, bit, network, text search, JSONB or range comparison function result beyond its sign comes from the C library and also requires sql.codegen.checks.mathLibrary: musl.'
+  if (needsBuildComparison(expression))
+    message +=
+      ' A fixed-length identifier comparison result beyond its sign depends on how the server was compiled, which no setting declares.'
   if (context.mathLibrary !== 'musl' && needsNumericLibrary(expression))
     message +=
       ' A numeric logarithm or power whose precision estimate falls on a rounding boundary, and a text search rank normalised by document length, also require sql.codegen.checks.mathLibrary: musl.'

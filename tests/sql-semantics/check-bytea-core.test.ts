@@ -76,6 +76,8 @@ describe('Rust CHECK bytea inspection and ordering', () => {
     const table = catalog.tables.find((table) => table.name === 'payload_checks')!
     const names = Object.keys(expressions)
     const fixtureNames = names.flatMap((name) => ['raw', 'stored'].map((form) => name + '_' + form))
+    // PGlite's server is built against musl, whose memcmp magnitude byteacmp returns.
+    const context = { mathLibrary: 'musl' } as const
     const group = prepareCheckRustGroup(
       names.flatMap((name) =>
         ['raw', 'stored'].map((form) => ({
@@ -86,6 +88,11 @@ describe('Rust CHECK bytea inspection and ordering', () => {
               : { name, type: 'check', definition: `CHECK (${expressions[name]})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
           identity: {
             schema: 'public',
@@ -95,6 +102,7 @@ describe('Rust CHECK bytea inspection and ordering', () => {
           },
         })),
       ),
+      context,
     )
     for (const [index, check] of group.checks.entries())
       expect(

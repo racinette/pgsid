@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { parseSync } from 'libpg-query'
 import { expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
+import { builtinCallables, builtinSqlFunction } from '../../src/postgres/builtins/inventory.js'
 import { callableIdentity, type FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import {
   runCheckParity,
@@ -202,9 +203,28 @@ it('matches path containment and intersection, ray boundaries, closing-edge orde
           add(name, { ...row, expected_value: known(!result) }, { kind: 'False' })
       }
     }
+    // The parameters in the order the call computes them: a function written in SQL is expanded
+    // into its body, which computes them in the order it reads them.
+    const evaluationOrder = (fn: FunctionMetadata, args: readonly string[]): string[] => {
+      const body = builtinSqlFunction(callableIdentity(fn))
+      if (body === null) return [...args]
+      const read: number[] = []
+      const walk = (node: unknown): void => {
+        if (node === null || typeof node !== 'object') return
+        if (Array.isArray(node)) return node.forEach(walk)
+        const param = (node as { ParamRef?: { number: number } }).ParamRef
+        if (param && !read.includes(param.number)) read.push(param.number)
+        Object.values(node).forEach(walk)
+      }
+      walk(parseSync(body.definition))
+      expect([...read].sort((left, right) => left - right)).toEqual(
+        args.map((_, index) => index + 1),
+      )
+      return read.map((number) => args[number - 1]!)
+    }
     for (const fn of functions) {
       const call = calls.get(fn.rustName)!,
-        [first, second] = call.args
+        [first, second] = evaluationOrder(fn, call.args)
       for (const state of [{ kind: 'Null' }, { kind: 'Unknown' }, failure('22012')] as Input[]) {
         add(fn.rustName, { ...base, [first!]: state }, state as Outcome)
         add(

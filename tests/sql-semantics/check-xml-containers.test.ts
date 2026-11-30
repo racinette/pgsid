@@ -62,6 +62,14 @@ it('preserves XML storage and output facets through owned arrays, records and JS
       CREATE DOMAIN xml_value AS xml;CREATE DOMAIN xml_list AS xml_value[];
       CREATE TABLE xml_containers(x xml,xs xml[],r xml_pair,s text,selector integer,expected text,bypass boolean,${checks.map((c) => `CONSTRAINT "${c.name}" CHECK(${c.sql})`).join(',')});
       CREATE TEMP TABLE xml_oracle(x xml,xs xml[],r xml_pair,s text);`)
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      defaultCollation: 'C',
+      serverEncoding: 'UTF8',
+      clientEncoding: 'UTF8',
+      xmlOption: 'content',
+      arrayNulls: true,
+    } as const
     const catalog = await snapshotCatalog(pg),
       table = catalog.tables.find((t) => t.name === 'xml_containers')!,
       recordType = catalogCompositeType(
@@ -86,16 +94,11 @@ it('preserves XML storage and output facets through owned arrays, records and JS
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
             origin === 'source' ? `CHECK(${c.sql})` : undefined,
+            context,
           )!.expression,
         })),
       )
-    const group = prepareCheckRustGroup(plans, {
-      defaultCollation: 'C',
-      serverEncoding: 'UTF8',
-      clientEncoding: 'UTF8',
-      xmlOption: 'content',
-      arrayNulls: true,
-    })
+    const group = prepareCheckRustGroup(plans, context)
     expect(
       group.checks.flatMap((c, i) =>
         c.kind === 'unsupported' ? [{ name: plans[i]!.identity.constraint, reason: c.reason }] : [],

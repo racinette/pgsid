@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
+import { builtinCallables, builtinSqlFunction } from '../../src/postgres/builtins/inventory.js'
 import {
   callableIdentity,
   type FunctionMetadata,
@@ -269,10 +269,27 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
         { ...stored, name: name + '_stored' },
       ]
     })
+    // Planning computes constants under the settings the group runs under.
+    const context = {
+      timeZone: 'UTC',
+      timeZoneAbbreviations: 'Default',
+      maxIdentifierBytes: 63,
+      serverEncoding: 'UTF8',
+    } as const
     const group = prepareCheckRustGroup(
       constraints.map((constraint) => ({
         expression: (() => {
-          const expression = lowerTableCheck(table, constraint, [], catalog.domains)!.expression
+          const expression = lowerTableCheck(
+            table,
+            constraint,
+            [],
+            catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
+          )!.expression
           expect(expression.kind, constraint.name).not.toBe('uncertain')
           return expression
         })(),
@@ -283,12 +300,7 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
           constraint: constraint.name,
         },
       })),
-      {
-        timeZone: 'UTC',
-        timeZoneAbbreviations: 'Default',
-        maxIdentifierBytes: 63,
-        serverEncoding: 'UTF8',
-      },
+      context,
     )
     for (const [index, check] of group.checks.entries())
       expect(check.kind, constraints[index]!.name).toBe('supported')
@@ -393,6 +405,14 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
         for (const other of [{ kind: 'Unknown' }, { kind: 'Null' }] as Input[])
           if (fn.args.length > 1) {
             const next = (index + 1) % fn.args.length
+            // A function written in SQL is expanded into its body, which adds an interval argument
+            // to the instant before it ahead of the arguments after it; that sum may fail, so an
+            // Unknown interval leaves a later argument's failure not reached for certain.
+            const summedFirst =
+              other.kind === 'Unknown' &&
+              type === 'pg_catalog."interval"' &&
+              next > index &&
+              builtinSqlFunction(callableIdentity(fn)) !== null
             add(
               fn.rustName,
               {
@@ -400,7 +420,7 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
                 [argument(type, index)]: other,
                 [argument(fn.args[next]!, next)]: error('22003'),
               },
-              error('22003'),
+              summedFirst ? { kind: 'Unknown' } : error('22003'),
             )
           }
       }

@@ -8076,7 +8076,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_12 = or_finish(strict_call_null_12, strict_argument_state_17);
     let mut strict_call_19: Int4Value = int4_null();
     if case_guard_takes(strict_call_null_12) == false {
-        let value_18 = sql__pg_catalog__uuid_cmp__6t9k(value_5, value_9);
+        let value_18 = sql__pg_catalog__uuid_cmp__6t9k(value_5, value_9, false);
         strict_call_19 = value_18;
     };
     let prepared_value_nullness_20 = int4_is_null(strict_call_19);
@@ -8093,7 +8093,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_argument_nullness_28 = text_is_null(constant_argument_27.clone());
     let constant_argument_state_29 = check_from_bool(constant_argument_nullness_28);
     constant_operand_null_2 = or_finish(constant_operand_null_2, constant_argument_state_29);
-    let value_30 = make_text_value("255");
+    let value_30 = make_text_value("1");
     let prepared_value_nullness_31 = text_is_null(value_30.clone());
     let prepared_value_state_32 = array_value_validity(prepared_value_nullness_31, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_32);
@@ -13858,7 +13858,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_14 = or_finish(strict_call_null_14, strict_argument_state_19);
     let mut strict_call_21: Int4Value = int4_null();
     if case_guard_takes(strict_call_null_14) == false {
-        let value_20 = sql__pg_catalog__jsonb_cmp__n2cx(jsonb_literal_8.clone(), jsonb_literal_13.clone());
+        let value_20 = sql__pg_catalog__jsonb_cmp__n2cx(jsonb_literal_8.clone(), jsonb_literal_13.clone(), true, false);
         strict_call_21 = value_20;
     };
     let prepared_value_nullness_22 = int4_is_null(strict_call_21);
@@ -15860,7 +15860,7 @@ pub fn evaluate_check() -> CheckOutcome {
     strict_call_null_16 = or_finish(strict_call_null_16, strict_argument_state_21);
     let mut strict_call_23: Int4Value = int4_null();
     if case_guard_takes(strict_call_null_16) == false {
-        let value_22 = sql__pg_catalog__byteacmp__2x4q(value_7.clone(), value_13.clone());
+        let value_22 = sql__pg_catalog__byteacmp__2x4q(value_7.clone(), value_13.clone(), true, false);
         strict_call_23 = value_22;
     };
     let prepared_value_nullness_24 = int4_is_null(strict_call_23);
@@ -21871,7 +21871,7 @@ pub fn evaluate_check() -> CheckOutcome {
                 strict_call_null_59 = or_finish(strict_call_null_59, strict_argument_state_64);
                 let mut strict_call_66: Int4Value = int4_null();
                 if case_guard_takes(strict_call_null_59) == false {
-                    let value_65 = sql__pg_catalog__bttextcmp__puxw(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone());
+                    let value_65 = sql__pg_catalog__bttextcmp__puxw(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone(), true, true);
                     strict_call_66 = value_65;
                 };
                 array_comparison_result_52 = array_order_step(strict_call_66);
@@ -22190,7 +22190,7 @@ pub fn evaluate_check() -> CheckOutcome {
                 strict_call_null_59 = or_finish(strict_call_null_59, strict_argument_state_64);
                 let mut strict_call_66: Int4Value = int4_null();
                 if case_guard_takes(strict_call_null_59) == false {
-                    let value_65 = sql__pg_catalog__bttextcmp__puxw(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone());
+                    let value_65 = sql__pg_catalog__bttextcmp__puxw(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone(), true, true);
                     strict_call_66 = value_65;
                 };
                 array_comparison_result_52 = array_order_step(strict_call_66);
@@ -22512,7 +22512,7 @@ pub fn evaluate_check() -> CheckOutcome {
                 strict_call_null_59 = or_finish(strict_call_null_59, strict_argument_state_64);
                 let mut strict_call_66: Int4Value = int4_null();
                 if case_guard_takes(strict_call_null_59) == false {
-                    let value_65 = sql__pg_catalog__bpcharcmp__b8vl(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone());
+                    let value_65 = sql__pg_catalog__bpcharcmp__b8vl(array_comparison_scalar_57.clone(), array_comparison_scalar_58.clone(), true, true);
                     strict_call_66 = value_65;
                 };
                 array_comparison_result_52 = array_order_step(strict_call_66);
@@ -22871,7 +22871,7 @@ pub fn evaluate_check() -> CheckOutcome {
                 strict_call_null_63 = or_finish(strict_call_null_63, strict_argument_state_68);
                 let mut strict_call_70: Int4Value = int4_null();
                 if case_guard_takes(strict_call_null_63) == false {
-                    let value_69 = sql__pg_catalog__uuid_cmp__6t9k(array_comparison_scalar_61, array_comparison_scalar_62);
+                    let value_69 = sql__pg_catalog__uuid_cmp__6t9k(array_comparison_scalar_61, array_comparison_scalar_62, true);
                     strict_call_70 = value_69;
                 };
                 array_comparison_result_56 = array_order_step(strict_call_70);

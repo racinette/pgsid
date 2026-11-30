@@ -79,6 +79,8 @@ it('coerces typed-table rows through captured OF identities with common rows, ar
         `CREATE TABLE gate_${name}(${columns},CONSTRAINT valid CHECK(CASE WHEN bypass THEN true ELSE ${f.sql} END));`,
       )
     await pg.exec(`CREATE TABLE oracle(${columns})`)
+    // Planning computes constants under the settings the group runs under.
+    const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
     const catalog = await snapshotCatalog(pg),
       plans = Object.entries(forms).flatMap(([name, f]) => {
         const t = catalog.tables.find((t) => t.name === 'gate_' + name)!,
@@ -95,10 +97,11 @@ it('coerces typed-table rows through captured OF identities with common rows, ar
             catalog.rangeTypes,
             catalog.compositeTypeGraph,
             origin === 'source' ? `CHECK(CASE WHEN bypass THEN true ELSE ${f.sql} END)` : undefined,
+            context,
           )!.expression,
         }))
       }),
-      group = prepareCheckRustGroup(plans, { defaultCollation: 'C', serverEncoding: 'UTF8' })
+      group = prepareCheckRustGroup(plans, context)
     for (const [i, p] of plans.entries()) {
       expect(uncertain(p.expression), p.name).toBe(false)
       expect(group.checks[i]!.kind, p.name).toBe('supported')
@@ -383,10 +386,14 @@ it('preserves selected catalog row-cast deferrals and implicit inheritance fallb
                 d: d ? { kind: 'Value', value: d } : { kind: 'Null' },
                 bypass: { kind: 'Value', value: bypass },
               },
-              expected: bypass
-                ? { kind: 'True' }
-                : name === 'common' || name === 'io'
-                  ? native
+              // A cast through the deployment's own function is expanded into its body while the
+              // server plans, and a constant in that body computed there can fail for every row,
+              // so the rows the CASE bypasses wait on the function too.
+              expected:
+                name === 'common' || name === 'io'
+                  ? bypass
+                    ? { kind: 'True' }
+                    : native
                   : { kind: 'Unknown' },
             })
           reference.push({ name, missing, bypass, native })

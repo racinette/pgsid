@@ -103,9 +103,20 @@ it('matches JSONB literals, catalog text/JSON I/O casts, eager input errors and 
       bindProbe('source::pg_catalog.jsonb(2) IS NOT NULL', [{ name: 'source', typeName: 'text' }])
         .fullyBound,
     ).toBe(false)
+    // No table holds a CHECK whose literal the parser rejects, so each is bound as written: the
+    // parser computes its literals before anything is planned.
+    const unstorable = new Set(eager.map((item) => item.name))
     const group = prepareCheckRustGroup(
       constraints.map((c) => ({
-        expression: portableCheckAtoms(lowerTableCheck(table, c, [], catalog.domains)!.expression),
+        expression: portableCheckAtoms(
+          lowerTableCheck(
+            table,
+            c,
+            [],
+            catalog.domains,
+            unstorable.has(c.name) ? 'source' : 'stored',
+          )!.expression,
+        ),
         identity: {
           schema: 'public',
           kind: 'table' as const,

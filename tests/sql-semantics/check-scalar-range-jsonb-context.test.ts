@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,
@@ -63,6 +64,12 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
       const selected = forms.filter(
         (f) => variant === 'full' || variant === 'missing' || f.name === 'equality',
       )
+      // Planning computes constants under the settings the group runs under.
+      const context: CheckExecutionContext = {
+        ...(variant === 'no_c' ? {} : { defaultCollation: 'C' as const }),
+        ...(variant === 'no_encoding' ? {} : { serverEncoding: 'UTF8' as const }),
+        nativeByteOrder: 'little',
+      }
       const plans = selected.flatMap((f) =>
         (['source', 'stored'] as const).map((origin) => {
           const table = catalog.tables.find((t) => t.name === f.table)!
@@ -85,6 +92,9 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
                 variant === 'missing'
                   ? catalog.rangeTypes.map((p) => ({ ...p, comparator: null }))
                   : catalog.rangeTypes,
+                undefined,
+                undefined,
+                context,
               )!.expression,
             ),
           }
@@ -94,11 +104,7 @@ it('uses captured C/UTF8 JSONB range ordering while retaining Unicode output, ca
         variant,
         selected,
         plans,
-        group: prepareCheckRustGroup(plans, {
-          ...(variant === 'no_c' ? {} : { defaultCollation: 'C' as const }),
-          ...(variant === 'no_encoding' ? {} : { serverEncoding: 'UTF8' as const }),
-          nativeByteOrder: 'little',
-        }),
+        group: prepareCheckRustGroup(plans, context),
       }
     })
     for (const part of parts)

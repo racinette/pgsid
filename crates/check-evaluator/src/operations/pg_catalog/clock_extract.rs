@@ -288,13 +288,73 @@ fn clock_fields_legacy(units: TextValue, input: ClockFieldInput) -> Float8Value 
     };
     sql__pg_catalog__float8__bkfn(number)
 }
-pub fn sql__pg_catalog__extract__5l0q(units: TextValue, input: TimeValue) -> NumericValue {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__extract__5l0q(
+    units: TextValue,
+    input: TimeValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> NumericValue {
+    if let TextValue::Error(error) = units {
+        return NumericValue::Error(error);
+    };
+    if let TimeValue::Error(error) = input {
+        return NumericValue::Error(error);
+    };
+    if input == TimeValue::Null || units == TextValue::Null {
+        return NumericValue::Null;
+    };
+    time_extract_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn time_extract_units(units: TextValue, input: TimeValue) -> NumericValue {
     clock_fields_numeric(units, clock_fields_time(input))
 }
-pub fn sql__pg_catalog__extract__o3bx(units: TextValue, input: TimetzValue) -> NumericValue {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__extract__o3bx(
+    units: TextValue,
+    input: TimetzValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> NumericValue {
+    if let TextValue::Error(error) = units {
+        return NumericValue::Error(error);
+    };
+    if let TimetzValue::Error(error) = input {
+        return NumericValue::Error(error);
+    };
+    if input == TimetzValue::Null || units == TextValue::Null {
+        return NumericValue::Null;
+    };
+    timetz_extract_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn timetz_extract_units(units: TextValue, input: TimetzValue) -> NumericValue {
     clock_fields_numeric(units, clock_fields_timetz(input))
 }
-pub fn sql__pg_catalog__extract__xn2y(units: TextValue, input: IntervalValue) -> NumericValue {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__extract__xn2y(
+    units: TextValue,
+    input: IntervalValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> NumericValue {
+    if let TextValue::Error(error) = units {
+        return NumericValue::Error(error);
+    };
+    if let IntervalValue::Error(error) = input {
+        return NumericValue::Error(error);
+    };
+    if input == IntervalValue::Null || units == TextValue::Null {
+        return NumericValue::Null;
+    };
+    interval_extract_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn interval_extract_units(units: TextValue, input: IntervalValue) -> NumericValue {
     clock_fields_numeric(
         units,
         ClockFieldInput {
@@ -304,13 +364,73 @@ pub fn sql__pg_catalog__extract__xn2y(units: TextValue, input: IntervalValue) ->
         },
     )
 }
-pub fn sql__pg_catalog__date_part__jht9(units: TextValue, input: TimeValue) -> Float8Value {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__date_part__jht9(
+    units: TextValue,
+    input: TimeValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> Float8Value {
+    if let TextValue::Error(error) = units {
+        return Float8Value::Error(error);
+    };
+    if let TimeValue::Error(error) = input {
+        return Float8Value::Error(error);
+    };
+    if input == TimeValue::Null || units == TextValue::Null {
+        return Float8Value::Null;
+    };
+    time_date_part_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn time_date_part_units(units: TextValue, input: TimeValue) -> Float8Value {
     clock_fields_legacy(units, clock_fields_time(input))
 }
-pub fn sql__pg_catalog__date_part__yjvq(units: TextValue, input: TimetzValue) -> Float8Value {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__date_part__yjvq(
+    units: TextValue,
+    input: TimetzValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> Float8Value {
+    if let TextValue::Error(error) = units {
+        return Float8Value::Error(error);
+    };
+    if let TimetzValue::Error(error) = input {
+        return Float8Value::Error(error);
+    };
+    if input == TimetzValue::Null || units == TextValue::Null {
+        return Float8Value::Null;
+    };
+    timetz_date_part_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn timetz_date_part_units(units: TextValue, input: TimetzValue) -> Float8Value {
     clock_fields_legacy(units, clock_fields_timetz(input))
 }
-pub fn sql__pg_catalog__date_part__fb3a(units: TextValue, input: IntervalValue) -> Float8Value {
+// The server reads the unit through downcase_truncate_identifier, which clips it to the declared
+// identifier byte limit in the server's encoding; NULL and failing arguments answer first.
+pub fn sql__pg_catalog__date_part__fb3a(
+    units: TextValue,
+    input: IntervalValue,
+    identifier_limit: i32,
+    identifier_utf8: bool,
+) -> Float8Value {
+    if let TextValue::Error(error) = units {
+        return Float8Value::Error(error);
+    };
+    if let IntervalValue::Error(error) = input {
+        return Float8Value::Error(error);
+    };
+    if input == IntervalValue::Null || units == TextValue::Null {
+        return Float8Value::Null;
+    };
+    interval_date_part_units(name_from_text_context(units, identifier_limit, identifier_utf8), input)
+}
+
+fn interval_date_part_units(units: TextValue, input: IntervalValue) -> Float8Value {
     clock_fields_legacy(
         units,
         ClockFieldInput {

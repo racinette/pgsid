@@ -66,6 +66,8 @@ describe('portable Rust CHECK network ordering functions', () => {
   it('matches exact PGlite comparison results and selected addresses in Rust and both targets', async () => {
     const names = Object.keys(expressions)
     const fixtureNames = names.flatMap((name) => ['raw', 'stored'].map((form) => name + '_' + form))
+    // PGlite's server is built against musl, whose memcmp magnitude network_cmp returns.
+    const context = { mathLibrary: 'musl' } as const
     const group = prepareCheckRustGroup(
       names.flatMap((name) =>
         ['raw', 'stored'].map((form) => ({
@@ -76,6 +78,11 @@ describe('portable Rust CHECK network ordering functions', () => {
               : { name, type: 'check', definition: `CHECK (${expressions[name]})` },
             [],
             catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
           )!.expression,
           identity: {
             schema: 'public',
@@ -85,6 +92,7 @@ describe('portable Rust CHECK network ordering functions', () => {
           },
         })),
       ),
+      context,
     )
     for (const [index, check] of group.checks.entries())
       expect(check.kind, fixtureNames[index]).toBe('supported')

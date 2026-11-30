@@ -575,6 +575,8 @@ CREATE TABLE duration_inputs(payload text,bypass bool,CONSTRAINT valid CHECK(CAS
       defaultCollation: 'C',
       serverEncoding: 'UTF8',
       arrayNulls: true,
+      // extract clips its unit to the server's identifier limit, which PGlite builds as 63 bytes.
+      maxIdentifierBytes: 63,
     })
     for (const [i, c] of group.checks.entries())
       expect(c.kind, targets[i]!.name + ': ' + JSON.stringify(c)).toBe('supported')

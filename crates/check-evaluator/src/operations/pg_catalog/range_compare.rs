@@ -11,6 +11,7 @@ fn range_endpoint_compare_mode(
     right: &RangePayload,
     right_upper: bool,
     exact: bool,
+    musl: bool,
 ) -> Int4Value {
     let unresolved_flavor: i32 = 0;
     let mut li: usize = 0;
@@ -55,7 +56,7 @@ fn range_endpoint_compare_mode(
     };
     let left_profile = left.bound_profile.clone();
     let right_profile = right.bound_profile.clone();
-    let comparison = range_typed_compare_mode(a, b, left.support.comparison, &left_profile, &right_profile,exact);
+    let comparison = range_typed_compare_mode(a, b, left.support.comparison, &left_profile, &right_profile,exact,musl);
     if let Int4Value::Value(order) = comparison {
         if order != 0 {
             return comparison;
@@ -80,25 +81,35 @@ fn range_endpoint_compare_mode(
 }
 
 fn range_endpoint_compare(left: &RangePayload, left_upper: bool, right: &RangePayload, right_upper: bool) -> Int4Value {
-    range_endpoint_compare_mode(left,left_upper,right,right_upper,false)
+    range_endpoint_compare_mode(left,left_upper,right,right_upper,false,true)
 }
 
-fn range_typed_compare_mode(lower: ArrayElement, upper: ArrayElement, kind: i32, left_profile: &RangeBoundContext, right_profile: &RangeBoundContext, exact: bool) -> Int4Value {
+// `exact`: the subtype comparator's own result rather than its sign, which for one returning memcmp's
+// result is musl's magnitude where `musl` declares it.
+fn range_typed_compare_mode(lower: ArrayElement, upper: ArrayElement, kind: i32, left_profile: &RangeBoundContext, right_profile: &RangeBoundContext, exact: bool, musl: bool) -> Int4Value {
     let portable = range_typed_compare(lower.clone(),upper.clone(),kind,left_profile,right_profile);
     if exact {
         if let Int4Value::Value(order) = portable {
             if order != 0 {
                 if kind == 48 || kind == 148 { return tsquery_compare(array_element_to_tsquery(lower),array_element_to_tsquery(upper),kind == 148,true); };
-                if kind == 47 { return sql__pg_catalog__tsvector_cmp__xinv(array_element_to_tsvector(lower),array_element_to_tsvector(upper)); };
-                if kind == 42 { return sql__pg_catalog__range_cmp__8jgl(array_element_to_range(lower),array_element_to_range(upper)); };
-                if kind == 43 { return sql__pg_catalog__multirange_cmp__mafd(array_element_to_multirange(lower),array_element_to_multirange(upper)); };
+                if kind == 47 { return sql__pg_catalog__tsvector_cmp__xinv(array_element_to_tsvector(lower),array_element_to_tsvector(upper),musl,false); };
+                if kind == 42 { return sql__pg_catalog__range_cmp__8jgl(array_element_to_range(lower),array_element_to_range(upper),musl,false); };
+                if kind == 43 { return sql__pg_catalog__multirange_cmp__mafd(array_element_to_multirange(lower),array_element_to_multirange(upper),musl,false); };
+                if kind == 8 { return sql__pg_catalog__bttextcmp__puxw(array_element_to_text(lower),array_element_to_text(upper),musl,false); };
+                if kind == 108 { return sql__pg_catalog__bpcharcmp__b8vl(array_element_to_text(lower),array_element_to_text(upper),musl,false); };
+                if kind == 208 { return sql__pg_catalog__btnamecmp__9x5j(array_element_to_text(lower),array_element_to_text(upper),musl,false); };
+                if kind == 12 { return sql__pg_catalog__jsonb_cmp__n2cx(array_element_to_jsonb(lower),array_element_to_jsonb(upper),musl,false); };
+                if kind == 13 || kind == 113 { return sql__pg_catalog__network_cmp__7dun(array_element_to_network(lower),array_element_to_network(upper),musl,false); };
+                if kind == 14 { return sql__pg_catalog__bitcmp__2r1v(array_element_to_bit(lower),array_element_to_bit(upper),musl,false); };
+                if kind == 15 { return sql__pg_catalog__byteacmp__2x4q(array_element_to_bytea(lower),array_element_to_bytea(upper),musl,false); };
+                if kind == 18 { return sql__pg_catalog__uuid_cmp__6t9k(array_element_to_uuid(lower),array_element_to_uuid(upper),false); };
             };
         };
     };
     portable
 }
 
-fn range_payload_compare_mode(left: &RangePayload, right: &RangePayload, exact: bool) -> Int4Value {
+fn range_payload_compare_mode(left: &RangePayload, right: &RangePayload, exact: bool, musl: bool) -> Int4Value {
     if left.empty && right.empty {
         return make_int4_value(0);
     };
@@ -108,16 +119,16 @@ fn range_payload_compare_mode(left: &RangePayload, right: &RangePayload, exact: 
     if right.empty {
         return make_int4_value(1);
     };
-    let lower = range_endpoint_compare_mode(left, false, right, false,exact);
+    let lower = range_endpoint_compare_mode(left, false, right, false,exact,musl);
     if let Int4Value::Value(order) = lower {
         if order == 0 {
-            return range_endpoint_compare_mode(left, true, right, true,exact);
+            return range_endpoint_compare_mode(left, true, right, true,exact,musl);
         };
     };
     lower
 }
 
-fn range_compare_mode(left: RangeValue, right: RangeValue, exact: bool) -> Int4Value {
+fn range_compare_mode(left: RangeValue, right: RangeValue, exact: bool, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let RangeValue::Unknown = left { unresolved_flavor = 1; };
     if let RangeValue::Unknown = right { unresolved_flavor = 1; };
@@ -138,7 +149,7 @@ fn range_compare_mode(left: RangeValue, right: RangeValue, exact: bool) -> Int4V
     if let RangeValue::Value(a) = left {
         if let RangeValue::Value(b) = right {
             if range_same_family(&a, &b) {
-                return range_payload_compare_mode(&a, &b,exact);
+                return range_payload_compare_mode(&a, &b,exact,musl);
             };
         };
     };
@@ -146,11 +157,11 @@ fn range_compare_mode(left: RangeValue, right: RangeValue, exact: bool) -> Int4V
 }
 
 pub fn range_order(left: RangeValue, right: RangeValue) -> Int4Value {
-    range_compare_mode(left,right,false)
+    range_compare_mode(left,right,false,true)
 }
 
-pub fn sql__pg_catalog__range_cmp__8jgl(left: RangeValue, right: RangeValue) -> Int4Value {
-    range_compare_mode(left,right,true)
+pub fn sql__pg_catalog__range_cmp__8jgl(left: RangeValue, right: RangeValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    range_compare_mode(left,right,sign_only == false,memcmp_musl)
 }
 
 fn range_order_boolean(input: Int4Value, strategy: i32) -> BoolValue {

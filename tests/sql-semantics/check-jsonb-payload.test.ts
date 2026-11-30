@@ -146,7 +146,11 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ],
       catalog.domains,
       catalog.domains,
-      { enums: catalog.enums, executionContext: { defaultCollation: 'C', serverEncoding: 'UTF8' } },
+      // PGlite's server is built against musl, whose memcmp magnitude jsonb_cmp returns for strings.
+      {
+        enums: catalog.enums,
+        executionContext: { defaultCollation: 'C', serverEncoding: 'UTF8', mathLibrary: 'musl' },
+      },
     )
     const deferred = renderTypescriptSchemaCheckArtifacts(
       [relationTable],

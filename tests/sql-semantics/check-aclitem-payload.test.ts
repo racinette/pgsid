@@ -574,7 +574,10 @@ it('preserves captured ACL literal facts across role recreation while deferring 
       ),
       group = prepareCheckRustGroup(checks)
     group.checks.forEach((c, i) => expect(c.kind, checks[i]!.identity.constraint).toBe('supported'))
-    expect(checkUnknownMessage(checks[0]!.expression)).toContain('deployment role catalog')
+    // A literal of a stored CHECK is a constant the server holds, so the planner folds a NULL test
+    // of it, and only a value computed from its role OIDs waits on the deployment's roles.
+    const hashStored = checks.find((c) => c.identity.constraint === 'hash_stored')!
+    expect(checkUnknownMessage(hashStored.expression)).toContain('deployment role catalog')
     const fixtures = checks.flatMap((c) =>
       [false, true].map((bypass) => ({
         name: c.identity.constraint,
@@ -585,10 +588,8 @@ it('preserves captured ACL literal facts across role recreation while deferring 
         expected: {
           kind:
             c.identity.constraint.startsWith('absent') ||
-            c.identity.constraint === 'present_stored' ||
-            (bypass &&
-              (c.identity.constraint.startsWith('present') ||
-                c.identity.constraint.endsWith('_stored')))
+            c.identity.constraint.startsWith('present') ||
+            (bypass && c.identity.constraint.endsWith('_stored'))
               ? 'True'
               : 'Unknown',
         } as Outcome,

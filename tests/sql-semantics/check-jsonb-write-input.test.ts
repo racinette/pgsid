@@ -86,7 +86,7 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { defaultCollation: C, serverEncoding: UTF8 }
+    checks: { defaultCollation: C, serverEncoding: UTF8, mathLibrary: musl }
     go:
       driver: pgx
       schema: { outDir: generated/schema }

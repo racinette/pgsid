@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { hasUncertain } from '../../scripts/check-measurements/probes.js'
@@ -113,36 +114,44 @@ it('binds JSONPath execution identities, defaults and expression composition in 
         { ...stored, name: name + '_stored' },
       ]
     })
-    const plans = checks.map((constraint) => ({
-      expression: portableCheckAtoms(
-        lowerTableCheck(
-          table,
-          constraint,
-          catalog.enums,
-          catalog.domains,
-          constraint.name.endsWith('_raw') ? 'source' : 'stored',
-        )!.expression,
-      ),
-      identity: {
-        schema: 'public',
-        kind: 'table' as const,
-        owner: table.name,
-        constraint: constraint.name,
-      },
-    }))
-    for (const [index, plan] of plans.entries())
-      expect(hasUncertain(plan.expression), checks[index]!.name).toBe(false)
-    const group = prepareCheckRustGroup(plans, {
+    // Planning computes constants under the settings the group runs under.
+    const lowered = (context: CheckExecutionContext) =>
+      checks.map((constraint) => ({
+        expression: portableCheckAtoms(
+          lowerTableCheck(
+            table,
+            constraint,
+            catalog.enums,
+            catalog.domains,
+            constraint.name.endsWith('_raw') ? 'source' : 'stored',
+            [],
+            undefined,
+            undefined,
+            context,
+          )!.expression,
+        ),
+        identity: {
+          schema: 'public',
+          kind: 'table' as const,
+          owner: table.name,
+          constraint: constraint.name,
+        },
+      }))
+    const context = {
       defaultCollation: 'C',
       defaultCtype: 'C.UTF-8',
       serverEncoding: 'UTF8',
-    })
+    } as const
+    const plans = lowered(context)
+    for (const [index, plan] of plans.entries())
+      expect(hasUncertain(plan.expression), checks[index]!.name).toBe(false)
+    const group = prepareCheckRustGroup(plans, context)
     for (const [index, check] of group.checks.entries())
       expect(check.kind, checks[index]!.name + ('reason' in check ? ': ' + check.reason : '')).toBe(
         'supported',
       )
     expect(group.evaluatorSource).toContain('jsonpath_exists_context(')
-    const defaultContext = prepareCheckRustGroup(plans)
+    const defaultContext = prepareCheckRustGroup(lowered({}))
     expect(defaultContext.evaluatorSource).toContain('jsonpath_exists_context(')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     const references: unknown[] = []

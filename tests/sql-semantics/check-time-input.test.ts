@@ -147,9 +147,11 @@ describe('clock text input', () => {
       name,
       definition: `CHECK (${sql})`,
     }))
+    // No table holds these CHECKs, some of which the parser rejects, so each is bound as written:
+    // the parser computes its literals before anything is planned.
     const group = prepareCheckRustGroup(
       constraints.map((constraint) => ({
-        expression: lowerTableCheck(table, constraint)!.expression,
+        expression: lowerTableCheck(table, constraint, [], [], 'source')!.expression,
         identity: {
           schema: 'public',
           kind: 'table' as const,

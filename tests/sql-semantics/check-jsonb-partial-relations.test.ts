@@ -68,7 +68,7 @@ pub fn jsonb_root_probe_contains(${signature})->CheckOutcome {
 pub fn jsonb_root_probe_compare(${signature})->CheckOutcome {
  let left=jsonb_root_probe_value(lhs,left_mode);
  let right=jsonb_root_probe_value(rhs,right_mode);
- let result=sql__pg_catalog__jsonb_cmp__n2cx(left,right);
+ let result=sql__pg_catalog__jsonb_cmp__n2cx(left,right,false, false);
  let equal=sql__pg_catalog__int4eq__lrxe(result,expected);
  check_from_bool(equal)
 }`

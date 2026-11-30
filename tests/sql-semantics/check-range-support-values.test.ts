@@ -181,7 +181,7 @@ fn support_owned_snapshots()->BoolValue {
 }
 fn support_mismatch()->BoolValue {
  let first=support_construct("public.continuous",1,1,2,"[]");let second=support_construct("public.continuous",2,1,2,"[]");
- if sql__pg_catalog__range_cmp__8jgl(first.clone(),second.clone())!=Int4Value::Unimplemented {return BoolValue::Value(false);};
+ if sql__pg_catalog__range_cmp__8jgl(first.clone(),second.clone(),false, false)!=Int4Value::Unimplemented {return BoolValue::Value(false);};
  if range_is_null(range_require_support(first,RangeSupport {comparison:2,canonical:2}))!=BoolValue::Unimplemented {return BoolValue::Value(false);};
  let mut ranges:Vec<RangeValue>=Vec::new();ranges.push(second);
  let mixed=multirange_from_profiled_ranges("public.multi","public.continuous","pg_catalog.int4",2,ranges,RangeSupport {comparison:2,canonical:1});
@@ -196,14 +196,14 @@ fn support_missing_comparison()->BoolValue {
  let stored=support_stored(0,1);let empty=support_empty("public.unavailable",0,1);
  if range_is_null(stored.clone())!=BoolValue::Value(false) {return BoolValue::Value(false);};
  if array_element_to_int4(range_bound(stored.clone(),true))!=make_int4_value(3) {return BoolValue::Value(false);};
- if sql__pg_catalog__range_cmp__8jgl(stored.clone(),stored.clone())!=Int4Value::Unknown {return BoolValue::Value(false);};
- if sql__pg_catalog__range_cmp__8jgl(empty.clone(),stored.clone())!=make_int4_value(-1) {return BoolValue::Value(false);};
+ if sql__pg_catalog__range_cmp__8jgl(stored.clone(),stored.clone(),false, false)!=Int4Value::Unknown {return BoolValue::Value(false);};
+ if sql__pg_catalog__range_cmp__8jgl(empty.clone(),stored.clone(),false, false)!=make_int4_value(-1) {return BoolValue::Value(false);};
  let selected=sql__pg_catalog__range_union__8koj(empty,stored);
  BoolValue::Value(array_element_to_int4(range_bound(selected,true))==make_int4_value(3))
 }
 fn support_missing_canonical()->BoolValue {
  let stored=support_stored(2,0);let empty=support_empty("public.unavailable",2,0);
- if sql__pg_catalog__range_cmp__8jgl(stored.clone(),stored.clone())!=make_int4_value(0) {return BoolValue::Value(false);};
+ if sql__pg_catalog__range_cmp__8jgl(stored.clone(),stored.clone(),false, false)!=make_int4_value(0) {return BoolValue::Value(false);};
  let selected=sql__pg_catalog__range_union__8koj(empty.clone(),stored.clone());
  if array_element_to_int4(range_bound(selected,true))!=make_int4_value(3) {return BoolValue::Value(false);};
  if range_empty_state(sql__pg_catalog__range_intersect__4pce(empty,stored.clone()))!=BoolValue::Value(true) {return BoolValue::Value(false);};
@@ -242,7 +242,7 @@ fn support_builtin_array_defaults()->BoolValue {
  let restored_inner=array_element_to_array(array_flat_element(outer,make_int4_value(0)));
  let span=array_element_to_range(array_flat_element(restored_inner,make_int4_value(0)));
  if range_is_null(range_require_support(span.clone(),RangeSupport {comparison:2,canonical:2}))!=BoolValue::Value(false) {return BoolValue::Value(false);};
- BoolValue::Value(sql__pg_catalog__range_cmp__8jgl(span,multirange_boundary(restored_multi,false))==make_int4_value(0))
+ BoolValue::Value(sql__pg_catalog__range_cmp__8jgl(span,multirange_boundary(restored_multi,false),false, false)==make_int4_value(0))
 }
 pub fn support_values_probe(mode:Int4Value)->BoolValue {
  if let Int4Value::Value(selected)=mode {

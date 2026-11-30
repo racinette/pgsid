@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkUnknownMessage } from '../../src/codegen/shared/check-diagnostics.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { circlePolygonTrigonometry } from '../../src/codegen/shared/check-trigonometry-context.js'
@@ -104,15 +105,27 @@ it('matches circle polygonization, native error order, casts and recursive array
           { ...c, name: name + '_stored' },
         ]
       }),
-      plans = constraints.map((c) => ({
-        expression: lowerTableCheck(table, c, [], catalog.domains)!.expression,
-        identity: {
-          schema: 'public',
-          kind: 'table' as const,
-          owner: table.name,
-          constraint: c.name,
-        },
-      }))
+      // Planning computes constants under the settings the group runs under.
+      plans = (context: CheckExecutionContext) =>
+        constraints.map((c) => ({
+          expression: lowerTableCheck(
+            table,
+            c,
+            [],
+            catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            context,
+          )!.expression,
+          identity: {
+            schema: 'public',
+            kind: 'table' as const,
+            owner: table.name,
+            constraint: c.name,
+          },
+        }))
     const functions = builtinCallables().filter(circlePolygonTrigonometry)
     expect(functions).toHaveLength(2)
     for (const fn of functions) {
@@ -126,10 +139,11 @@ it('matches circle polygonization, native error order, casts and recursive array
         ).categories,
       ).toContain('platform-setting:trigonometry')
     }
-    expect(checkUnknownMessage(plans[0]!.expression)).toContain('trigonometry: fdlibm')
-    expect(
-      checkUnknownMessage(plans[0]!.expression, undefined, { trigonometry: 'fdlibm' }),
-    ).not.toContain('trigonometry: fdlibm')
+    const unprofiled = plans({})[0]!.expression
+    expect(checkUnknownMessage(unprofiled)).toContain('trigonometry: fdlibm')
+    expect(checkUnknownMessage(unprofiled, undefined, { trigonometry: 'fdlibm' })).not.toContain(
+      'trigonometry: fdlibm',
+    )
     const fixtures: { name: string; row: Row; expected: Outcome; withoutProfile: Outcome }[] = []
     const add = (name: string, row: Row, expected: Outcome, withoutProfile: Outcome) => {
       for (const suffix of ['raw', 'stored'])
@@ -259,7 +273,8 @@ it('matches circle polygonization, native error order, casts and recursive array
     )
     add('counted', { ...base, expected: failure('22012') }, failure('22012'), { kind: 'Unknown' })
     for (const profile of [true, false]) {
-      const group = prepareCheckRustGroup(plans, profile ? { trigonometry: 'fdlibm' } : {})
+      const context: CheckExecutionContext = profile ? { trigonometry: 'fdlibm' } : {}
+      const group = prepareCheckRustGroup(plans(context), context)
       for (const check of group.checks)
         expect(check.kind, check.kind === 'unsupported' ? check.reason : '').toBe('supported')
       const directory = join(root, profile ? 'fdlibm' : 'unspecified')

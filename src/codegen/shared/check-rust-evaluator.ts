@@ -118,6 +118,7 @@ import {
 import { characterEncodingContext } from './check-character-context.js'
 import {
   floatMathLibrary,
+  checkRustRuntimeParameters,
   numericMathLibrary,
   trigonometryContext,
 } from './check-trigonometry-context.js'
@@ -1146,6 +1147,38 @@ const computesPerRow = (set: RowSet): boolean =>
         !!set.order?.extras.length ||
         set.targets.some((target) => target.kind !== 'input') ||
         (set.source.kind === 'rows' ? set.source.rows.length > 1 : !!set.expand))
+
+// A SQL entry point takes only values that cannot be mutated, so the runtime gives a function
+// that classifies characters by a captured regex profile a second entry point taking the
+// profile's tables, named after the first.
+function regexProfiledName(rustName: string): string {
+  return rustName.replace(/^sql__/u, 'regex_profiled__')
+}
+
+// The one-argument age() whose body a call of the two-argument form is: the first argument the
+// transaction's current date converted to the second's type.
+function currentDateAge(node: Extract<EvalExpression, { kind: 'call' }>): string | null {
+  if (node.call.kind !== 'function' || node.call.signature === null || node.operands.length !== 2)
+    return null
+  const metadata = builtinMetadata(node.call.signature)
+  if (metadata.kind !== 'function' || metadata.schema !== 'pg_catalog' || metadata.name !== 'age')
+    return null
+  let first = node.operands[0]!
+  while (first.kind === 'call' && first.parsed?.form === 'none') first = first.operands[0]!
+  if (
+    first.kind !== 'call' ||
+    first.call.signature === null ||
+    first.call.signature !== builtinCast('pg_catalog.date', metadata.args[0]!)?.implementation ||
+    first.operands.length !== 1 ||
+    first.operands[0]!.kind !== 'session-value' ||
+    first.operands[0]!.operation !== 'current_date'
+  )
+    return null
+  const single = builtinCallables().find(
+    (item) => isTemporalCurrentAge(item) && item.args[0] === metadata.args[1],
+  )
+  return single ? callableIdentity(single) : null
+}
 
 export function emitCheckRustEvaluator(
   expression: EvalBoolExpression,
@@ -3665,6 +3698,13 @@ export function emitCheckRustEvaluator(
       finishPreparation(guard, scope.preparation, diagnostics.reference(guard))
       return { name, type }
     }
+    // A comparator called as the expression's own call is read for its value; one an array,
+    // record, row or range comparison calls is read for its sign alone.
+    const valueCalls = new WeakSet<object>()
+    const valueCall = <T extends object>(call: T): T => {
+      valueCalls.add(call)
+      return call
+    }
     const emitCall = (
       scope: LoweringScope,
       call: Extract<EvalExpression, { kind: 'call' }>['call'],
@@ -4444,9 +4484,20 @@ export function emitCheckRustEvaluator(
         isTextOrderingCallable(call.signature)
       const defaultTextCtype =
         call.kind !== 'cast' && call.collationDefault === true && isCtypeCallable(call.signature)
+      // Under a libc ctype other than C, regular expressions classify characters past ASCII as the
+      // server's library does, which a declared character profile captures where the runtime
+      // takes one.
+      const profiledCtype =
+        defaultTextCtype &&
+        executionContext.defaultCtype === 'C.UTF-8' &&
+        executionContext.regexCharacterProfile !== undefined &&
+        checkRustRuntimeParameters(regexProfiledName(implementation.rustName)).includes(
+          'regex_profile_supplied',
+        )
       const textCollation =
         (defaultTextOrdering && executionContext.defaultCollation === 'C') ||
-        (defaultTextCtype && executionContext.defaultCtype === 'C')
+        (defaultTextCtype && executionContext.defaultCtype === 'C') ||
+        profiledCtype
           ? 'C'
           : call.kind === 'cast'
             ? undefined
@@ -7279,7 +7330,9 @@ export function emitCheckRustEvaluator(
                         executionContext.regexCharacterProfile === undefined
                           ? '_context'
                           : '_session')
-                      : implementation.rustName
+                      : profiledCtype
+                        ? regexProfiledName(implementation.rustName)
+                        : implementation.rustName
       if (characterContext) arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (identifierQuote)
         arguments_.push(
@@ -7302,6 +7355,23 @@ export function emitCheckRustEvaluator(
         )
       if (floatMathLibrary(implementation) || numericMathLibrary(implementation))
         arguments_.push(bool(executionContext.mathLibrary === 'musl'))
+      for (const parameter of checkRustRuntimeParameters(implementation.rustName))
+        if (parameter === 'memcmp_musl')
+          arguments_.push(bool(executionContext.mathLibrary === 'musl'))
+        else if (parameter === 'sign_only') arguments_.push(bool(!valueCalls.has(call)))
+        else if (parameter === 'identifier_limit')
+          arguments_.push(int(executionContext.maxIdentifierBytes ?? -1))
+        else if (parameter === 'identifier_utf8')
+          arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+      if (profiledCtype && executionContext.regexCharacterProfile !== undefined) {
+        const ranges = fresh('regex_profile_ranges'),
+          cases = fresh('regex_profile_cases')
+        const declaration = regexCharacterProfileDeclaration(executionContext.regexCharacterProfile)
+        sharedDeclarations.set(declaration.name, declaration)
+        destination.let(ranges, invoke(`${declaration.name}_ranges`))
+        destination.let(cases, invoke(`${declaration.name}_cases`))
+        arguments_.push(bool(true), ranges, cases)
+      }
       if (jsonbTextRenderingContext(implementation))
         arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
       if (
@@ -7851,6 +7921,12 @@ export function emitCheckRustEvaluator(
       for (const input of outcome.inputs) used.add(input)
       return { name: bindValue(invoke('bool_from_check', outcome.name)), type: 'pg_catalog.bool' }
     }
+    // A transaction's date or time is a value the database has where the node runs.
+    if (node.kind === 'session-value')
+      return {
+        name: bindValue(invoke(`${rustValuePrefix(rustType(node.type))}_unknown`)),
+        type: node.type,
+      }
     if (node.kind === 'input') {
       const item = input(node.name, node.type, false, node.enum)
       used.add(item.name)
@@ -8018,14 +8094,14 @@ export function emitCheckRustEvaluator(
     }
     if (node.kind === 'uncertain') {
       const flavor = node.reason === 'context' ? 1 : 2
-      if (node.preparation === 'constant') {
+      if (node.preparation === 'constant' && node.literal !== true) {
         const status = scope.preparation.bind(
           'unavailable_constant',
           invoke('check_unresolved', int(flavor)),
         )
         finishPreparation(status, scope.preparation)
       }
-      prepareOpaque(scope, flavor)
+      if (node.literal !== true) prepareOpaque(scope, flavor)
       const kind = rustType(node.type)
       return {
         name: bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor))),
@@ -10752,12 +10828,21 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'call') {
+      // age() of an instant against the transaction's current date, as the one-argument form's
+      // body reads it: that date is finite, which the one-argument form's runtime answers from.
+      const currentAge = currentDateAge(node)
+      if (currentAge)
+        return emitCall(
+          scope,
+          valueCall({ kind: 'function', signature: currentAge, type: node.call.type }),
+          [emitScalar(scope, node.operands[1]!, bindings, used)],
+        )
       const preparation = strictNullPreparation(node)
       if (preparation) {
         const folded = emitConstantNull(scope, node.call.type, preparation)
         return emitCall(
           scope,
-          node.call,
+          valueCall(node.call),
           node.operands.map((operand) => ({
             name: 'constant_operand',
             type: scalarType(operand),
@@ -10841,7 +10926,7 @@ export function emitCheckRustEvaluator(
           }
           return { name, type: value.type }
         })
-        const value = emitCall(scope, node.call, operands, selected)
+        const value = emitCall(scope, valueCall(node.call), operands, selected)
         const kind = rustType(value.type)
         const prefix = rustValuePrefix(kind)
         const name = fresh('prepared_call')
@@ -10858,7 +10943,7 @@ export function emitCheckRustEvaluator(
       }
       return emitCall(
         scope,
-        node.call,
+        valueCall(node.call),
         node.operands.map((operand) =>
           scalarType(operand).startsWith('array:')
             ? emitPreparedOperand(scope, operand, bindings, used)

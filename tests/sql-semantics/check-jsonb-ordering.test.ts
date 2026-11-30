@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
@@ -19,7 +20,8 @@ import {
 it('matches C/UTF8 JSONB ordering, exact comparator values, container counts, Unicode key order and composition in every target, and leaves only the ordering Unknown without them', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-jsonb-order-'))
-  const context = { defaultCollation: 'C', serverEncoding: 'UTF8' } as const
+  // PGlite's server is built against musl, whose memcmp magnitude jsonb_cmp returns for strings.
+  const context = { defaultCollation: 'C', serverEncoding: 'UTF8', mathLibrary: 'musl' } as const
   const known = (value: string | number | boolean | null): Input =>
     value === null ? { kind: 'Null' } : { kind: 'Value', value }
   const error = (state: string): Input & Outcome => ({
@@ -72,16 +74,35 @@ it('matches C/UTF8 JSONB ordering, exact comparator values, container counts, Un
         { ...stored, name: name + '_stored' },
       ]
     })
-    const plans = constraints.map((c) => ({
-      expression: portableCheckAtoms(lowerTableCheck(table, c, [], catalog.domains)!.expression),
-      identity: { schema: 'public', kind: 'table' as const, owner: table.name, constraint: c.name },
-    }))
+    // Planning computes constants under the settings the group runs under.
+    const plans = (settings: CheckExecutionContext) =>
+      constraints.map((c) => ({
+        expression: portableCheckAtoms(
+          lowerTableCheck(
+            table,
+            c,
+            [],
+            catalog.domains,
+            'stored',
+            [],
+            undefined,
+            undefined,
+            settings,
+          )!.expression,
+        ),
+        identity: {
+          schema: 'public',
+          kind: 'table' as const,
+          owner: table.name,
+          constraint: c.name,
+        },
+      }))
     // Without the declared collation and encoding only the ordering itself is Unknown.
-    const undeclared = prepareCheckRustGroup(plans, {})
+    const undeclared = prepareCheckRustGroup(plans({}), {})
     for (const missing of [{ defaultCollation: 'C' } as const, { serverEncoding: 'UTF8' } as const])
-      for (const [index, check] of prepareCheckRustGroup(plans, missing).checks.entries())
+      for (const [index, check] of prepareCheckRustGroup(plans(missing), missing).checks.entries())
         expect(check.kind, constraints[index]!.name).toBe('supported')
-    const group = prepareCheckRustGroup(plans, context)
+    const group = prepareCheckRustGroup(plans(context), context)
     for (const [index, check] of group.checks.entries())
       expect(
         check.kind,

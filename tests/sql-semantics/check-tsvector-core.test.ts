@@ -382,7 +382,7 @@ it('retains tsvector ownership, validates logical payloads and separates compara
       ],
       parameters = inputs.map((i) => i.name + ':' + i.rustType).join(','),
       evaluatorSource =
-        `pub fn ${entries[0]!.entryName}(${parameters})->CheckOutcome {let left=tsvector_from_text_context(source,true);let right=tsvector_from_text_context(other,true);let actual=sql__pg_catalog__tsvector_cmp__xinv(left,right);let value=tsvector_test_number(actual,expected_number);check_from_bool(value)}\npub fn ${entries[1]!.entryName}()->CheckOutcome {let value=tsvector_test_ownership();check_from_bool(value)}\n` +
+        `pub fn ${entries[0]!.entryName}(${parameters})->CheckOutcome {let left=tsvector_from_text_context(source,true);let right=tsvector_from_text_context(other,true);let actual=sql__pg_catalog__tsvector_cmp__xinv(left,right,false, false);let value=tsvector_test_number(actual,expected_number);check_from_bool(value)}\npub fn ${entries[1]!.entryName}()->CheckOutcome {let value=tsvector_test_ownership();check_from_bool(value)}\n` +
         entries
           .slice(2)
           .map(
@@ -441,7 +441,7 @@ pub fn tsvector_test_model(mode:i32)->BoolValue {
   if failed==false {return make_bool_value(false);};
   let stored=tsvector_from_stored_text_context(input,true);
   if sql__pg_catalog__length__grcw(stored.clone())!=make_int4_value(1) {return make_bool_value(false);};
-  let order=sql__pg_catalog__tsvector_cmp__xinv(stored.clone(),stored.clone());
+  let order=sql__pg_catalog__tsvector_cmp__xinv(stored.clone(),stored.clone(),false, false);
   if order!=Int4Value::Unknown {return make_bool_value(false);};
   let output=tsvector_to_text(stored);
   return make_bool_value(sql__pg_catalog__length__ehpe(output)==make_int4_value(2049));

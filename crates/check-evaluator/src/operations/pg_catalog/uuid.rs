@@ -36,8 +36,20 @@ fn uuid_compare(left: UuidValue, right: UuidValue) -> Int4Value {
     int4_unresolved(unresolved_flavor)
 }
 
-pub fn sql__pg_catalog__uuid_cmp__6t9k(left: UuidValue, right: UuidValue) -> Int4Value {
-    uuid_compare(left, right)
+// The server returns memcmp over the sixteen bytes as it is, which a compiler may expand in place:
+// a musl build returns only the sign, so no declared library tells the magnitude. A caller that
+// reads only the sign, as a btree comparison does, has it whatever computed it.
+pub fn sql__pg_catalog__uuid_cmp__6t9k(left: UuidValue, right: UuidValue, sign_only: bool) -> Int4Value {
+    let order = uuid_compare(left, right);
+    if sign_only {
+        return order;
+    };
+    if let Int4Value::Value(difference) = order {
+        if difference != 0 {
+            return Int4Value::Unknown;
+        };
+    };
+    order
 }
 
 pub fn sql__pg_catalog__uuid_eq__6czo(left: UuidValue, right: UuidValue) -> BoolValue {

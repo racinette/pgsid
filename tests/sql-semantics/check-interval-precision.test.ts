@@ -100,9 +100,17 @@ describe('interval precision binding and typed literal preparation', () => {
     }
     for (const [name, sql] of Object.entries(invalid))
       constraints.push({ ...table.constraints[0]!, name, definition: `CHECK (${sql})` })
+    // No table holds a CHECK the parser rejects, so each is bound as written: the parser computes
+    // its literals before anything is planned.
     const group = prepareCheckRustGroup(
       constraints.map((constraint) => ({
-        expression: lowerTableCheck(table, constraint)!.expression,
+        expression: lowerTableCheck(
+          table,
+          constraint,
+          [],
+          [],
+          constraint.name in invalid ? 'source' : 'stored',
+        )!.expression,
         identity: {
           schema: 'public',
           kind: 'table' as const,

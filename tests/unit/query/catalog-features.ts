@@ -641,13 +641,18 @@ export const FEATURES: Record<string, Feature> = {
   },
   'identity-column': {
     category: 'conservative',
-    unread: 'identity',
+    unread: null,
+    unreadNote:
+      'the token `identity` stopped discriminating: the walk now keys routines and CHECK ' +
+      'constraints by their identity, while no branch reads ColumnInfo.identity; an identity ' +
+      'column is an ordinary NOT NULL column to the walk',
     why: "ColumnInfo.identity is captured and nothing under src/query reads it; an identity column's non-nullness reaches the walk through attnotnull like any other",
     detect: (s) => anyColumn(s, (c) => c.identity !== null),
   },
   'identity-always': {
     category: 'conservative',
-    unread: 'identity',
+    unread: null,
+    unreadNote: "the 'a' spelling of the field identity-column records as unread",
     why: "the 'a' spelling of the same unread field",
     detect: (s) => anyColumn(s, (c) => c.identity === 'always'),
   },

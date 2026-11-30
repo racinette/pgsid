@@ -1,4 +1,5 @@
-fn bytea_compare(left: ByteaValue, right: ByteaValue) -> Int4Value {
+// `musl`: whether memcmp's magnitude is musl's; a caller that reads only the sign passes true.
+fn bytea_compare(left: ByteaValue, right: ByteaValue, musl: bool) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let ByteaValue::Unknown = left { unresolved_flavor = 1; };
     if let ByteaValue::Unspecified(_width) = left { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -31,7 +32,7 @@ fn bytea_compare(left: ByteaValue, right: ByteaValue) -> Int4Value {
                 let a_byte = high_a * 16 + low_a;
                 let b_byte = high_b * 16 + low_b;
                 if a_byte != b_byte {
-                    return Int4Value::Value(a_byte - b_byte);
+                    return memcmp_result(a_byte - b_byte, musl);
                 }
                 index = index + 2;
             }
@@ -47,8 +48,13 @@ fn bytea_compare(left: ByteaValue, right: ByteaValue) -> Int4Value {
     int4_unresolved(unresolved_flavor)
 }
 
-pub fn sql__pg_catalog__byteacmp__2x4q(left: ByteaValue, right: ByteaValue) -> Int4Value {
-    bytea_compare(left, right)
+pub fn sql__pg_catalog__byteacmp__2x4q(
+    left: ByteaValue,
+    right: ByteaValue,
+    memcmp_musl: bool,
+    sign_only: bool,
+) -> Int4Value {
+    bytea_compare(left, right, memcmp_musl || sign_only)
 }
 
 pub fn sql__pg_catalog__bytealt__be6e(left: ByteaValue, right: ByteaValue) -> BoolValue {
@@ -59,7 +65,7 @@ pub fn sql__pg_catalog__bytealt__be6e(left: ByteaValue, right: ByteaValue) -> Bo
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left, right);
+    let result = bytea_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -83,7 +89,7 @@ pub fn sql__pg_catalog__byteale__vi7d(left: ByteaValue, right: ByteaValue) -> Bo
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left, right);
+    let result = bytea_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -107,7 +113,7 @@ pub fn sql__pg_catalog__byteagt__221r(left: ByteaValue, right: ByteaValue) -> Bo
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left, right);
+    let result = bytea_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -131,7 +137,7 @@ pub fn sql__pg_catalog__byteage__paor(left: ByteaValue, right: ByteaValue) -> Bo
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left, right);
+    let result = bytea_compare(left, right, true);
     if let Int4Value::Error(error) = result {
         return BoolValue::Error(error);
     }
@@ -155,7 +161,7 @@ pub fn sql__pg_catalog__bytea_larger__iqg1(left: ByteaValue, right: ByteaValue) 
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left.clone(), right.clone());
+    let result = bytea_compare(left.clone(), right.clone(), true);
     if let Int4Value::Error(error) = result {
         return ByteaValue::Error(error);
     }
@@ -182,7 +188,7 @@ pub fn sql__pg_catalog__bytea_smaller__iook(left: ByteaValue, right: ByteaValue)
     if let ByteaValue::Unspecified(_width) = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let ByteaValue::Unimplemented = left { unresolved_flavor = 2; };
     if let ByteaValue::Unimplemented = right { unresolved_flavor = 2; };
-    let result = bytea_compare(left.clone(), right.clone());
+    let result = bytea_compare(left.clone(), right.clone(), true);
     if let Int4Value::Error(error) = result {
         return ByteaValue::Error(error);
     }

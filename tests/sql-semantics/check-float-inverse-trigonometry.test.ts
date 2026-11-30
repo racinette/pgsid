@@ -143,8 +143,20 @@ describe('float8 inverse trigonometry in radians and degrees under the declared 
         { ...stored, name: name + '_stored' },
       ]
     })
+    const context = { trigonometry: 'fdlibm' } as const
     const checks = constraints.map((constraint) => {
-      const expression = lowerTableCheck(table, constraint, [], catalog.domains)!.expression
+      // Planning computes constants under the settings the group runs under.
+      const expression = lowerTableCheck(
+        table,
+        constraint,
+        [],
+        catalog.domains,
+        'stored',
+        [],
+        undefined,
+        undefined,
+        context,
+      )!.expression
       expect(expression.kind, constraint.name).not.toBe('uncertain')
       return {
         expression,
@@ -156,7 +168,7 @@ describe('float8 inverse trigonometry in radians and degrees under the declared 
         },
       }
     })
-    const group = prepareCheckRustGroup(checks, { trigonometry: 'fdlibm' })
+    const group = prepareCheckRustGroup(checks, context)
     expect(prepareCheckRustGroup(checks).evaluatorSource).toMatch(
       /sql__pg_catalog__asin__texy\([^()]*, false\)/u,
     )

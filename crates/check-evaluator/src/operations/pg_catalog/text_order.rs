@@ -6,7 +6,7 @@ pub fn sql__pg_catalog__bpchar_larger__clri(left: TextValue, right: TextValue) -
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left.clone(), right.clone(), true);
+    let compared = text_binary_compare(left.clone(), right.clone(), true, true);
     if let Int4Value::Error(error) = compared {
         return TextValue::Error(error);
     }
@@ -33,7 +33,7 @@ pub fn sql__pg_catalog__bpchar_pattern_ge__dv6p(left: TextValue, right: TextValu
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, true);
+    let compared = text_binary_compare(left, right, true, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -57,7 +57,7 @@ pub fn sql__pg_catalog__bpchar_pattern_gt__tnmi(left: TextValue, right: TextValu
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, true);
+    let compared = text_binary_compare(left, right, true, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -81,7 +81,7 @@ pub fn sql__pg_catalog__bpchar_pattern_le__5vh3(left: TextValue, right: TextValu
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, true);
+    let compared = text_binary_compare(left, right, true, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -105,7 +105,7 @@ pub fn sql__pg_catalog__bpchar_pattern_lt__5798(left: TextValue, right: TextValu
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, true);
+    let compared = text_binary_compare(left, right, true, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -129,7 +129,7 @@ pub fn sql__pg_catalog__bpchar_smaller__0mnx(left: TextValue, right: TextValue) 
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left.clone(), right.clone(), true);
+    let compared = text_binary_compare(left.clone(), right.clone(), true, true);
     if let Int4Value::Error(error) = compared {
         return TextValue::Error(error);
     }
@@ -148,20 +148,20 @@ pub fn sql__pg_catalog__bpchar_smaller__0mnx(left: TextValue, right: TextValue) 
     text_unresolved(unresolved_flavor)
 }
 
-pub fn sql__pg_catalog__bpcharcmp__b8vl(left: TextValue, right: TextValue) -> Int4Value {
-    text_binary_compare(left, right, true)
+pub fn sql__pg_catalog__bpcharcmp__b8vl(left: TextValue, right: TextValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    text_binary_compare(left, right, true, memcmp_musl || sign_only)
 }
 
-pub fn sql__pg_catalog__btbpchar_pattern_cmp__jjb6(left: TextValue, right: TextValue) -> Int4Value {
-    text_binary_compare(left, right, true)
+pub fn sql__pg_catalog__btbpchar_pattern_cmp__jjb6(left: TextValue, right: TextValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    text_binary_compare(left, right, true, memcmp_musl || sign_only)
 }
 
-pub fn sql__pg_catalog__bttext_pattern_cmp__jgxm(left: TextValue, right: TextValue) -> Int4Value {
-    text_binary_compare(left, right, false)
+pub fn sql__pg_catalog__bttext_pattern_cmp__jgxm(left: TextValue, right: TextValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    text_binary_compare(left, right, false, memcmp_musl || sign_only)
 }
 
-pub fn sql__pg_catalog__bttextcmp__puxw(left: TextValue, right: TextValue) -> Int4Value {
-    text_binary_compare(left, right, false)
+pub fn sql__pg_catalog__bttextcmp__puxw(left: TextValue, right: TextValue, memcmp_musl: bool, sign_only: bool) -> Int4Value {
+    text_binary_compare(left, right, false, memcmp_musl || sign_only)
 }
 
 pub fn sql__pg_catalog__text_larger__ssmm(left: TextValue, right: TextValue) -> TextValue {
@@ -172,7 +172,7 @@ pub fn sql__pg_catalog__text_larger__ssmm(left: TextValue, right: TextValue) -> 
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left.clone(), right.clone(), false);
+    let compared = text_binary_compare(left.clone(), right.clone(), false, true);
     if let Int4Value::Error(error) = compared {
         return TextValue::Error(error);
     }
@@ -199,7 +199,7 @@ pub fn sql__pg_catalog__text_pattern_ge__v6bi(left: TextValue, right: TextValue)
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, false);
+    let compared = text_binary_compare(left, right, false, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -223,7 +223,7 @@ pub fn sql__pg_catalog__text_pattern_gt__99dz(left: TextValue, right: TextValue)
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, false);
+    let compared = text_binary_compare(left, right, false, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -247,7 +247,7 @@ pub fn sql__pg_catalog__text_pattern_le__dpvx(left: TextValue, right: TextValue)
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, false);
+    let compared = text_binary_compare(left, right, false, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -271,7 +271,7 @@ pub fn sql__pg_catalog__text_pattern_lt__qftf(left: TextValue, right: TextValue)
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left, right, false);
+    let compared = text_binary_compare(left, right, false, true);
     if let Int4Value::Error(error) = compared {
         return BoolValue::Error(error);
     }
@@ -295,7 +295,7 @@ pub fn sql__pg_catalog__text_smaller__t2nd(left: TextValue, right: TextValue) ->
     if let TextValue::NonNull = right { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let TextValue::Unimplemented = left { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = right { unresolved_flavor = 2; };
-    let compared = text_binary_compare(left.clone(), right.clone(), false);
+    let compared = text_binary_compare(left.clone(), right.clone(), false, true);
     if let Int4Value::Error(error) = compared {
         return TextValue::Error(error);
     }

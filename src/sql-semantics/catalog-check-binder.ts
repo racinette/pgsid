@@ -2982,6 +2982,12 @@ function bindCatalogCheckTree(
           (item) => item.schema === sourceDomain.schema && item.name === sourceDomain.name,
         )
       : undefined
+    // The element the parser converts is a CaseTestExpr with the source array's modifier, which
+    // decides whether a length coercion follows; a domain over the array would give its own.
+    const sourceTypmod =
+      operand.value.kind === 'input' && operand.value.nominalType !== undefined
+        ? null
+        : parsedTypmod(operand.value)
     const converted = bindCatalogCheck(
       [
         {
@@ -2998,6 +3004,7 @@ function bindCatalogCheckTree(
               ? arrayElementBaseType(sourceElementType)
               : sourceNames.map((name) => '"' + name.replaceAll('"', '""') + '"').join('.'),
           ...(sourceDefinition ? { typeOid: sourceDefinition.oid } : {}),
+          ...(sourceTypmod !== null ? { typeMod: sourceTypmod } : {}),
           collationIsC: true,
           isRowType: false,
         },
@@ -3669,6 +3676,8 @@ function bindCatalogCheckTree(
     )
   }
   const activeCoercions = new Set<unknown>()
+  // Stored constants bound as written to learn their type, where the capture cannot express them.
+  const opaqueConstants = new Set<unknown>()
   const storedType = (name: unknown): Omit<Bound, 'value'> | null => {
     if (typeof name !== 'string') return null
     const builtin = catalogScalarType(name)
@@ -5026,9 +5035,38 @@ function bindCatalogCheckTree(
         activeCoercions.delete(node)
       }
     }
-    if (selected?.kind === 'scalar') {
+    if (selected?.kind === 'scalar' && !opaqueConstants.has(node)) {
       // The capture leaves out a scalar it cannot express, such as one holding deployment OIDs,
-      // while an ambiguous alignment is left undefined.
+      // while an ambiguous alignment is left undefined. What it leaves out is a constant of the
+      // stored tree: one written as a non-NULL literal of a type the binding tells is a Const of
+      // that type whose value only the database has.
+      if (selected.expression === null) {
+        opaqueConstants.add(node)
+        let shape: Bound
+        try {
+          shape = bind(node, expectedType, implicitDomainInput, rowSite)
+        } finally {
+          opaqueConstants.delete(node)
+        }
+        const written = fields(fields(node)?.['TypeCast'])
+        if (
+          shape.type &&
+          written &&
+          fields(written['arg'])?.['A_Const'] !== undefined &&
+          shape.literal?.kind !== 'null'
+        )
+          return {
+            type: shape.type,
+            ...(shape.collation ? { collation: shape.collation } : {}),
+            value: {
+              kind: 'uncertain',
+              type: shape.type,
+              preparation: 'constant',
+              reason: 'context',
+              literal: true,
+            },
+          }
+      }
       if (selected.expression === null || selected.expression === undefined) {
         const result = selected.expression === null ? unboundContext() : unbound()
         // Callers see an unbound child, so they pass its obstacle on instead of adding their own.
@@ -5160,8 +5198,25 @@ function bindCatalogCheckTree(
   ): Bound => {
     const wrapper = fields(node)
     if (!wrapper) return unbound()
-    // Current date, time and user values belong to the transaction and session.
-    if (fields(wrapper['SQLValueFunction'])) return unboundContext()
+    // Current date and time values belong to the transaction, which the server reads where the
+    // node runs; a precision or a user name is left to the database.
+    const sessionValue = fields(wrapper['SQLValueFunction'])
+    if (sessionValue) {
+      const read = (
+        {
+          SVFOP_CURRENT_DATE: { type: 'pg_catalog.date', operation: 'current_date' },
+          SVFOP_CURRENT_TIMESTAMP: {
+            type: 'pg_catalog.timestamptz',
+            operation: 'current_timestamp',
+          },
+          SVFOP_LOCALTIMESTAMP: { type: 'pg_catalog."timestamp"', operation: 'localtimestamp' },
+          SVFOP_CURRENT_TIME: { type: 'pg_catalog.timetz', operation: 'current_time' },
+          SVFOP_LOCALTIME: { type: 'pg_catalog."time"', operation: 'localtime' },
+        } as const
+      )[String(sessionValue['op']) as 'SVFOP_CURRENT_DATE']
+      if (read === undefined) return unboundContext()
+      return { type: read.type, value: { kind: 'session-value', ...read } }
+    }
     if (fields(wrapper['PgsidStoredCaseTest'])) return storedCaseTest ?? unbound()
     const storedConstructor = fields(wrapper['PgsidStoredRow'])
     if (storedConstructor) {
@@ -6085,6 +6140,16 @@ function bindCatalogCheckTree(
           ? quoteTextArgument(nodes[0], args[0]!)
           : undefined
       if (quoteArgument && !quoteArgument.value) return unbound()
+      // A length coercion the parser built as a cast has the modifier its second argument gives.
+      const modifier = args[1]?.value
+      const lengthTypmod =
+        storedCall['castForm'] === true &&
+        type !== undefined &&
+        builtinCast(type, type)?.implementation === selected.signature &&
+        modifier?.kind === 'certain' &&
+        modifier.expression.kind === 'integer'
+          ? Number(modifier.expression.value)
+          : null
       const result: Bound = {
         ...carrier!,
         type,
@@ -6122,6 +6187,9 @@ function bindCatalogCheckTree(
           },
           operands: quoteArgument ? [quoteArgument.value!] : args.map((arg) => arg.value!),
           ...(parseFacts && quoteArgument ? { parsedOperands: [args[0]!.value!] } : {}),
+          ...(parseFacts && lengthTypmod !== null
+            ? { parsed: { form: 'length' as const, typmod: lengthTypmod } }
+            : {}),
         },
       }
       if (isJsonPopulateCallable(selected.item)) return jsonPopulateDomainResult(result, args[0])
