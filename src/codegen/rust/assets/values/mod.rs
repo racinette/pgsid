@@ -14,11 +14,11 @@ mod range;
 mod temporal;
 
 pub use bits::BitString;
-pub use check::{validate_checks, CheckError, CheckEvaluation, CheckResult, CheckValue};
+pub use check::{validate_checks, CheckError, CheckEvaluation, CheckFailure, CheckValue, SqlError};
 pub use clock::{Time, Timetz};
 pub use dims::{DimensionError, D2, D3, D4, D5, D6};
 pub use error::QueryError;
-pub use expression::{ExpressionError, Undecided};
+pub use expression::ExpressionError;
 pub use geometry::{Circle, Line, Lseg, Path, PgBox, Point, Polygon};
 pub use identifiers::{Char, Cid, Money, OidAlias, PgLsn, Refcursor, Snapshot, Tid, Uuid, Xid, Xid8};
 pub use json::Json;

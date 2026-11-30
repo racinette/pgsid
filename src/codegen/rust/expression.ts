@@ -66,7 +66,7 @@ const supportSource = `fn expression_type(oid: u32, name: &str, schema: &str, ki
 
 fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::ByteaValue, ExpressionError> {
     if !matches!(value.encode_format(ty), postgres_types::Format::Binary) {
-        return Err(ExpressionError::Undecided(Undecided::Unsupported));
+        return Err(ExpressionError::Unsupported { reason: "The evaluator reads this parameter only in binary.".to_owned() });
     }
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
@@ -79,7 +79,7 @@ fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_ty
 
 fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::TextValue, ExpressionError> {
     if !matches!(value.encode_format(ty), postgres_types::Format::Text) {
-        return Err(ExpressionError::Undecided(Undecided::Unsupported));
+        return Err(ExpressionError::Unsupported { reason: "The evaluator reads this parameter only as text.".to_owned() });
     }
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
@@ -106,12 +106,17 @@ fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, 
                 state /= 36;
             }
             let message = evaluator::checkruntime::sql_error_message(error).message.to_owned();
-            return Err(ExpressionError::Sql { code, message });
+            return Err(ExpressionError::Sql(SqlError::new(code, message)));
         }
         evaluator::checkruntime::ByteaValue::Unimplemented => {
-            return Err(ExpressionError::Undecided(Undecided::Unsupported))
+            return Err(ExpressionError::Unsupported { reason: "The evaluator does not implement the behaviour the value needs.".to_owned() })
         }
-        _ => return Err(ExpressionError::Undecided(Undecided::Database)),
+        _ => {
+            return Err(ExpressionError::Database {
+                waits: Vec::new(),
+                reason: "The value depends on the database or the session.".to_owned(),
+            })
+        }
     };
     V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
 }
@@ -233,7 +238,7 @@ export function renderRustExpressionModule(
   const roots = new Set<string>(supportRoots)
   const items: RustItem[] = [
     { kind: 'use', path: [...root, 'pgsid', 'ExpressionError'].join('::') },
-    { kind: 'use', path: [...root, 'pgsid', 'Undecided'].join('::') },
+    { kind: 'use', path: [...root, 'pgsid', 'SqlError'].join('::') },
     {
       kind: 'mod',
       name: 'evaluator',

@@ -130,7 +130,7 @@ async fn main() {
     let mut failures = 0;
     for (name, row) in cases {
         let evaluations = ItemsCheckInput::from(&row).evaluate();
-        if let Some(undecided) = evaluations.iter().find(|evaluation| matches!(evaluation.result, CheckResult::Undecided { .. })) {
+        if let Some(undecided) = evaluations.iter().find(|evaluation| matches!(evaluation.result, Err(CheckFailure::Database { .. } | CheckFailure::Unsupported { .. }))) {
             eprintln!("{name}: {undecided:?}");
             failures += 1;
             continue;
@@ -191,7 +191,7 @@ async fn main() {
     ];
     for (name, row) in containers {
         let evaluations = BoxesCheckInput::from(&row).evaluate();
-        if let Some(undecided) = evaluations.iter().find(|evaluation| matches!(evaluation.result, CheckResult::Undecided { .. })) {
+        if let Some(undecided) = evaluations.iter().find(|evaluation| matches!(evaluation.result, Err(CheckFailure::Database { .. } | CheckFailure::Unsupported { .. }))) {
             eprintln!("{name}: {undecided:?}");
             failures += 1;
             continue;
@@ -209,11 +209,13 @@ async fn main() {
             failures += 1;
         }
     }
-    // A column not given leaves undecided only the checks that read it.
+    // A column not given leaves undecided only the checks that read it, for the database to decide.
     let partial = ItemsCheckInput { big: CheckValue::Value(200), ..Default::default() }.evaluate();
     let big = partial.iter().find(|evaluation| evaluation.constraint == "items_big_check").map(|evaluation| &evaluation.result);
     let price = partial.iter().find(|evaluation| evaluation.constraint == "items_price_check").map(|evaluation| &evaluation.result);
-    if big != Some(&CheckResult::False) || !matches!(price, Some(CheckResult::Undecided { .. })) {
+    if big != Some(&Ok(Some(false)))
+        || !matches!(price, Some(Err(CheckFailure::Database { reason, .. })) if reason == "The check reads the omitted input price.")
+    {
         eprintln!("partial input evaluated as {partial:?}");
         failures += 1;
     }

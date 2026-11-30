@@ -34,6 +34,11 @@ CREATE TABLE kinds (
   CONSTRAINT n_positive CHECK (n > 0)
 );
 CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
+CREATE TABLE thirds (
+  n integer,
+  CONSTRAINT planned_third CHECK (n IS NULL OR (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333'),
+  CONSTRAINT row_third CHECK ((xpath('1 div ' || n, '<r/>'::xml))[1]::text = '0.333')
+);
 `
 
 const unsupported = { certain: false, unimplemented: true }
@@ -204,37 +209,47 @@ func TestKinds(t *testing.T) {
 const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
 const cargoAvailable = spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status === 0
 
-// Rust reports an undecided check by its reason alone.
+// Each check's result: its value, or undecided for the database, with what it waits on and why,
+// or unsupported, with why.
 const main = `mod db;
 
 use db::pgsid::*;
 use db::public::*;
 
-fn main() {
-    let given = KindsCheckInput {
-        codes: CheckValue::Value(vec![Some(Code("ab".to_owned()))]),
-        moods: CheckValue::Value(vec![Some(Mood::Calm)]),
-        n: CheckValue::Unknown,
-    };
-    for evaluation in given.evaluate() {
+fn show(evaluations: Vec<CheckEvaluation>) {
+    for evaluation in evaluations {
         let shown = match evaluation.result {
-            CheckResult::Undecided { reason } => reason,
-            result => format!("{result:?}"),
+            Ok(value) => format!("{value:?}"),
+            Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
+            Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
+            Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
         };
         println!("{} {}", evaluation.constraint, shown);
     }
 }
+
+fn main() {
+    show(
+        KindsCheckInput {
+            codes: CheckValue::Value(vec![Some(Code("ab".to_owned()))]),
+            moods: CheckValue::Value(vec![Some(Mood::Calm)]),
+            n: CheckValue::Omitted,
+        }
+        .evaluate(),
+    );
+    show(ThirdsCheckInput { n: CheckValue::Value(3) }.evaluate());
+}
 `
 
 it.skipIf(!cargoAvailable)(
-  'tells an unsupported read from one the database decides in Rust',
+  'tells an unsupported read from one the database decides in Rust, with what it waits on',
   async () => {
     const root = await temporary('pgsid-undecided-kinds-rust-')
     await writeRustCrate(root, 'pgsid-undecided-kinds')
     await writeFile(join(root, 'schema.sql'), schema)
     await writeFile(
       join(root, 'pgsid.yaml'),
-      'schema: schema.sql\nsql:\n  codegen:\n    rust:\n      schema: { outDir: src/db }\n',
+      'schema: schema.sql\nsql:\n  codegen:\n    checks: { serverEncoding: UTF8 }\n    rust:\n      schema: { outDir: src/db }\n',
     )
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
@@ -247,10 +262,14 @@ it.skipIf(!cargoAvailable)(
     }).catch((error: { stdout?: string; stderr?: string }) => {
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
+    // A number's XPath text follows the session's extra_float_digits, which the project does not
+    // declare, whether the server computes it while planning or for the row.
     expect(result.stdout.trim().split('\n')).toEqual([
-      'codes_present Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
-      'moods_present True',
-      'n_positive A required input is unavailable, or a value depends on the database or the session.',
+      'codes_present unsupported Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
+      'moods_present Some(true)',
+      'n_positive database [] The check reads the omitted input n.',
+      'planned_third database ["sql.codegen.checks.extraFloatDigits"] XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
+      'row_third database ["sql.codegen.checks.extraFloatDigits"] XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session.',
     ])
   },
   1_000_000,

@@ -3,12 +3,12 @@
 use std::error::Error;
 use std::fmt;
 
-/// A value a CHECK evaluation reads: unknown, which leaves undecided each check that reaches it,
+/// A value a CHECK evaluation reads: omitted, which leaves undecided each check that reaches it,
 /// SQL NULL, or a value.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum CheckValue<T> {
     #[default]
-    Unknown,
+    Omitted,
     Null,
     Value(T),
 }
@@ -16,14 +16,14 @@ pub enum CheckValue<T> {
 impl<T> CheckValue<T> {
     pub fn as_ref(&self) -> CheckValue<&T> {
         match self {
-            Self::Unknown => CheckValue::Unknown,
+            Self::Omitted => CheckValue::Omitted,
             Self::Null => CheckValue::Null,
             Self::Value(value) => CheckValue::Value(value),
         }
     }
     pub fn map<U>(self, map: impl FnOnce(T) -> U) -> CheckValue<U> {
         match self {
-            Self::Unknown => CheckValue::Unknown,
+            Self::Omitted => CheckValue::Omitted,
             Self::Null => CheckValue::Null,
             Self::Value(value) => CheckValue::Value(map(value)),
         }
@@ -37,24 +37,72 @@ impl<T> From<Option<T>> for CheckValue<T> {
     }
 }
 
-/// What a CHECK constraint evaluates to. A row passes a check that is true or NULL; an error is
-/// the one the server raises evaluating it; an undecided check depends on what the evaluation
-/// does not know, such as an unknown value or the server's settings.
+/// An error the server raises: its SQLSTATE and message.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckResult {
-    True,
-    False,
-    Null,
-    Error { state: String, message: String },
-    Undecided { reason: String },
+pub struct SqlError {
+    code: String,
+    message: String,
 }
 
-/// One CHECK constraint's result, named by the table or domain that owns it.
+impl SqlError {
+    // Only the generated evaluation raises one, and a tree without CHECKs or expressions has none.
+    #[allow(dead_code)]
+    pub(crate) fn new(code: String, message: String) -> Self {
+        Self { code, message }
+    }
+    /// The five-character SQLSTATE.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for SqlError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} (SQLSTATE {})", self.message, self.code)
+    }
+}
+impl Error for SqlError {}
+
+/// Why a CHECK has no value here: the error the server raises evaluating it; undecided because
+/// only the database decides it, saying why and naming the declarable settings it waits on, if
+/// any; or undecided because the evaluator does not support what the check reaches, saying what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckFailure {
+    Sql(SqlError),
+    Database { waits: Vec<String>, reason: String },
+    Unsupported { reason: String },
+}
+
+impl fmt::Display for CheckFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sql(error) => error.fmt(formatter),
+            Self::Database { waits, reason } if waits.is_empty() => write!(formatter, "pgsid: {reason}"),
+            Self::Database { waits, reason } => write!(formatter, "pgsid: {reason} (waits on {})", waits.join(", ")),
+            Self::Unsupported { reason } => write!(formatter, "pgsid: {reason}"),
+        }
+    }
+}
+impl Error for CheckFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Sql(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL
+/// as the server evaluates it, or why it has no value here. A row passes a check that is true or
+/// NULL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckEvaluation {
     pub owner: &'static str,
     pub constraint: &'static str,
-    pub result: CheckResult,
+    pub result: Result<Option<bool>, CheckFailure>,
 }
 
 /// The error the server would raise for a row: a check that is false, or one whose evaluation
@@ -62,14 +110,14 @@ pub struct CheckEvaluation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
     Violation { owner: &'static str, constraint: &'static str },
-    Evaluation { owner: &'static str, constraint: &'static str, state: String, message: String },
+    Evaluation { owner: &'static str, constraint: &'static str, error: SqlError },
 }
 
 impl CheckError {
     pub fn sqlstate(&self) -> &str {
         match self {
             Self::Violation { .. } => "23514",
-            Self::Evaluation { state, .. } => state,
+            Self::Evaluation { error, .. } => error.code(),
         }
     }
 }
@@ -80,23 +128,31 @@ impl fmt::Display for CheckError {
             Self::Violation { owner, constraint } => {
                 write!(formatter, "new row for {owner} violates check constraint \"{constraint}\"")
             }
-            Self::Evaluation { constraint, state, message, .. } => {
-                write!(formatter, "check constraint \"{constraint}\" fails to evaluate: {message} (SQLSTATE {state})")
+            Self::Evaluation { constraint, error, .. } => {
+                write!(formatter, "check constraint \"{constraint}\" fails to evaluate: {error}")
             }
         }
     }
 }
-impl Error for CheckError {}
+impl Error for CheckError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Evaluation { error, .. } => Some(error),
+            Self::Violation { .. } => None,
+        }
+    }
+}
 
-/// The first check a row fails, in order; undecided checks pass, since the server decides them.
+/// The first check a row fails, in order, as the server would reject the row. A check undecided
+/// here passes, since the server decides it.
 pub fn validate_checks(evaluations: impl IntoIterator<Item = CheckEvaluation>) -> Result<(), CheckError> {
     for evaluation in evaluations {
         match evaluation.result {
-            CheckResult::False => {
+            Ok(Some(false)) => {
                 return Err(CheckError::Violation { owner: evaluation.owner, constraint: evaluation.constraint })
             }
-            CheckResult::Error { state, message } => {
-                return Err(CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, state, message })
+            Err(CheckFailure::Sql(error)) => {
+                return Err(CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error })
             }
             _ => {}
         }

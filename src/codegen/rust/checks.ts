@@ -480,7 +480,7 @@ export function rustCheckItems(
       )
     if (check.prepared.kind === 'unsupported') return evaluated(undecided(check.prepared.reason))
     const statements: RustStatement[] = []
-    const faults: RustExpression[] = []
+    const reads: RustExpression[] = []
     for (const input of check.prepared.inputs) {
       const valueType = input.nullness
         ? checkRustValueType(
@@ -503,17 +503,18 @@ export function rustCheckItems(
             : value,
         ),
       )
-      faults.push(
+      reads.push(
         rust.call(
           valueExpression('evaluator', 'checks', 'supplied'),
           field(input.name),
+          rust.string(input.name),
           fault(valueType, input.nullness ? value : rust.ident(input.rustName)),
         ),
       )
     }
     const entry = check.prepared.diagnosticEntryName ?? check.prepared.entryName
     statements.push(
-      rust.let('faults', { kind: 'array', items: faults }),
+      rust.let('reads', { kind: 'array', items: reads }),
       rust.return(
         rust.call(
           valueExpression(
@@ -521,7 +522,7 @@ export function rustCheckItems(
             'checks',
             check.prepared.diagnosticEntryName ? 'decide_diagnosed' : 'decide',
           ),
-          rust.ref_(rust.ident('faults')),
+          rust.ref_(rust.ident('reads')),
           {
             kind: 'closure',
             move: true,
@@ -587,7 +588,7 @@ export function rustCheckItems(
             kind: 'fn',
             name: 'check_value',
             visibility: 'pub',
-            doc: `Evaluates the CHECKs of ${owner.domain.schema}.${owner.domain.name} on a value, which may be NULL or unknown.`,
+            doc: `Evaluates the CHECKs of ${owner.domain.schema}.${owner.domain.name} on a value, which may be NULL or omitted.`,
             parameters: [valueParameter],
             result: rust.vec(evaluationType),
             body: [
@@ -640,7 +641,7 @@ export function rustCheckItems(
       name,
       visibility: 'pub',
       attributes: [rust.derive('Debug', 'Clone', 'PartialEq', 'Default')],
-      doc: `The columns of ${table.schema}.${table.name} its CHECKs read, each unknown until given.`,
+      doc: `The columns of ${table.schema}.${table.name} its CHECKs read, each omitted until given.`,
       fields: {
         kind: 'struct',
         items: columns.map((column) => ({

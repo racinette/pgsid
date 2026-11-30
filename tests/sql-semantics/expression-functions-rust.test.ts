@@ -367,7 +367,7 @@ mod queries {
     pub mod values;
 }
 
-use db::pgsid::{ExpressionError, Undecided};
+use db::pgsid::ExpressionError;
 use expressions::values as e;
 use postgres_types::{FromSqlOwned, ToSql};
 use queries::values as q;
@@ -398,11 +398,10 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
                 expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
             }
         }
-        (Err(ExpressionError::Sql { code, message }), Err(error))
-            if error.code().map(|state| state.code()) == Some(code.as_str()) =>
+        (Err(ExpressionError::Sql(ours)), Err(error))
+            if error.code().map(|state| state.code()) == Some(ours.code()) =>
         {
             outcomes[1] += 1;
-            let _ = message;
         }
         // A value its Rust type cannot hold fails as reading the server's value into that type fails.
         (Err(ExpressionError::Conversion(error)), Ok(row))
@@ -427,9 +426,9 @@ async fn main() {
     let mut failures = Vec::new();
     let mut outcomes = [0u32; 3];
 ${cases.map(([name, parameters]) => block(name, parameters, 'compare(&client, NAME, SQL, &[SENT], CALL, &mut failures, &mut outcomes).await;')).join('\n')}
-${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Database))) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
-${unsupported.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Undecided(Undecided::Unsupported))) { failures.push(format!("{}: computed", NAME)); }')).join('\n')}
-${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql { ref code, .. }) if code == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
+${undecided.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Database { .. })) { failures.push(format!("{}: decided", NAME)); }')).join('\n')}
+${unsupported.map(([name, parameters]) => block(name, parameters, 'if !matches!(CALL, Err(ExpressionError::Unsupported { .. })) { failures.push(format!("{}: computed", NAME)); }')).join('\n')}
+${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!(CALL, Err(ExpressionError::Sql(ref error)) if error.code() == ${rustString(code)}) { failures.push(format!("{}: not the chosen plan's answer", NAME)); }`)).join('\n')}
     for failure in &failures {
         eprintln!("{failure}");
     }

@@ -9,8 +9,8 @@ table's row, so a row can be checked before it is written.
 
 ## Values given to an evaluation
 
-Every input is unknown, SQL NULL or a value, and unknown until given. An
-unknown input leaves undecided each check that reaches it and nothing else: a
+Every input is omitted, SQL NULL or a value, and omitted until given. An
+omitted input leaves undecided each check that reaches it and nothing else: a
 check that is decided without the input, such as one whose other operand
 settles it, is still decided. A value is converted to the evaluator's value of
 its column's type as the server reads a parameter of that type, through the
@@ -42,16 +42,31 @@ explicit cast would cut it.
 
 ## Results
 
-A check is true, false, NULL, an error with its SQLSTATE and message, or
-undecided with the reason. The row passes a check that is true or NULL, as the
-server's does. A table's evaluation lists its columns' domain checks first, in
-column order, then its own checks, which is the order the server meets them;
-validation reports the first false or failing one as the error the server
+A check's result is its value, true, false or NULL, or a failure: the error
+the server raises evaluating it, with its SQLSTATE and message; undecided
+because only the database decides it, saying why; or undecided because the
+evaluator does not support what the check reaches, saying what. A check the
+database decides names the declarable settings it waits on, where declaring
+them would decide it: a setting the evaluation found it needs, whether the
+server would compute that part for the row or while it plans. One that waits on
+an omitted input, on a value whose reading the session decides, or on anything
+no setting declares, names none. Its reason names the omitted inputs the check
+reads, or the input whose reading the session decides, or what the evaluation
+reached where the evaluation says.
+
+Each check's result is strict: undecided is a failure, so a caller reading one
+check learns that it is not known. Validating the row is not: it reports the
+first check that is false, or that fails with an error, as the error the server
 would raise, and passes the undecided ones, which only the server decides. A
-domain's checks run on a NULL value too, since a domain CHECK can refuse NULL.
+caller that wants exactly the rejections the server would make validates the
+row rather than treating every failed check as one. The row passes a check that
+is true or NULL, as the server's does. A table's evaluation lists its columns'
+domain checks first, in column order, then its own checks, which is the order
+the server meets them. A domain's checks run on a NULL value too, since a
+domain CHECK can refuse NULL.
 
 A check whose expression the evaluator cannot evaluate, or that reads a value
-of a type the Rust inputs do not convert, is undecided, saying so; so is a
+of a type the Rust inputs do not convert, is unsupported, saying so; so is a
 container holding such a type.
 
 ## The evaluator

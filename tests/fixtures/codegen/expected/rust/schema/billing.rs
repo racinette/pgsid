@@ -63,7 +63,7 @@ impl Events {
     }
 }
 
-/// The columns of billing.events its CHECKs read, each unknown until given.
+/// The columns of billing.events its CHECKs read, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
     pub source_id: super::pgsid::CheckValue<super::public::EventId>,

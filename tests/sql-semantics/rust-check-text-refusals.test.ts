@@ -36,9 +36,10 @@ async fn main() {
         let local = evaluations
             .iter()
             .map(|evaluation| match &evaluation.result {
-                CheckResult::Error { state, .. } => state.clone(),
-                CheckResult::Undecided { .. } => "undecided".to_owned(),
-                result => format!("{result:?}"),
+                Err(CheckFailure::Sql(error)) => error.code().to_owned(),
+                Err(CheckFailure::Database { .. }) => "database".to_owned(),
+                Err(CheckFailure::Unsupported { .. }) => "unsupported".to_owned(),
+                Ok(value) => format!("{value:?}"),
             })
             .collect::<Vec<_>>()
             .join(",");
@@ -107,13 +108,13 @@ it.skipIf(!cargoAvailable)(
   async () => {
     expect(await evaluate('', 1)).toEqual([
       'ascii 22021,22021 22021',
-      'wide undecided,undecided 22021',
-      'plain True,True stored',
+      'wide database,database 22021',
+      'plain Some(true),Some(true) stored',
     ])
     expect(await evaluate('    checks: { serverEncoding: UTF8 }\n', 11)).toEqual([
       'ascii 22021,22021 22021',
       'wide 22021,22021 22021',
-      'plain True,True stored',
+      'plain Some(true),Some(true) stored',
     ])
   },
   1_000_000,

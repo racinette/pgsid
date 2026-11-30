@@ -50,17 +50,17 @@ impl DefaultEventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
         vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0.0));
-            let faults = [super::pgsid::evaluator::checks::supplied(&value, match &input_value {
+            let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             })];
-            super::pgsid::evaluator::checks::decide(&faults, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
+            super::pgsid::evaluator::checks::decide(&reads, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
         }))
     }
 
-    /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or unknown.
+    /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or omitted.
     pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
         super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
@@ -106,17 +106,17 @@ impl EventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
         vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0));
-            let faults = [super::pgsid::evaluator::checks::supplied(&value, match &input_value {
+            let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unknown => Some(super::pgsid::evaluator::checks::Fault::Database),
                 super::pgsid::evaluator::checkruntime::Int8Value::Unimplemented => Some(super::pgsid::evaluator::checks::Fault::Unsupported),
                 _ => None,
             })];
-            super::pgsid::evaluator::checks::decide(&faults, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
+            super::pgsid::evaluator::checks::decide(&reads, move || super::pgsid::evaluator::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
         }))
     }
 
-    /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or unknown.
+    /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or omitted.
     pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
         super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
@@ -182,7 +182,7 @@ impl Events {
     }
 }
 
-/// The columns of public.events its CHECKs read, each unknown until given.
+/// The columns of public.events its CHECKs read, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
     pub id: super::pgsid::CheckValue<EventId>,
