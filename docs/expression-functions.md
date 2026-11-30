@@ -119,9 +119,14 @@ error in the expression.
 ## Results
 
 The function returns the three outcomes as a value: a result in TypeScript,
-the value and an error in Go, and a result in Rust whose error also carries a
-parameter or value its Rust type cannot hold, failing as the driver would. A computed value may be
+the value and an error in Go, and a result in Rust. A computed value may be
 NULL where the expression can be; the nullability analysis of the expression
 types it, as it types a query's column. A SQL error carries the SQLSTATE and
 message the server would raise. An undecided result says whether the database
-or an unimplemented behaviour stopped the evaluator.
+or an unimplemented behaviour stopped the evaluator, and why; one the database
+decides also names the declarable settings it waits on, which no expression
+function names yet. In TypeScript and Rust a fourth failure is a value the
+target type cannot hold, failing as reading the server's value into that type
+would: in TypeScript, a NULL where the value cannot be NULL or a text its
+reader refuses, with the reader's own error as the cause; in Rust also a
+parameter its Rust type cannot send.

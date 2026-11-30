@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -401,13 +401,16 @@ describe('expression functions in TypeScript', () => {
       `import { discounted } from './generated/expressions/runtime/values/Discounted.js'
 import { positional } from './generated/expressions/runtime/values/Positional.js'
 import { label } from './generated/expressions/runtime/values/Label.js'
+import { picked } from './generated/expressions/runtime/values/Picked.js'
 import { numeric, type PgsidNumeric } from './generated/expressions/runtime/values/pgsid/numeric.js'
 import type { ExpressionError, Result } from './generated/expressions/runtime/values/pgsid/queryable.js'
 declare function expectType<T>(value: T): void
 declare const price: PgsidNumeric
 const result = discounted({ price, rate: null })
 expectType<Result<PgsidNumeric | null, ExpressionError>>(result)
-if (!result.ok) expectType<'sql' | 'undecided'>(result.error.kind)
+if (!result.ok) expectType<'sql' | 'database' | 'unsupported' | 'conversion'>(result.error.kind)
+if (!result.ok && result.error.kind === 'database') expectType<readonly string[]>(result.error.waits)
+expectType<Result<string, ExpressionError>>(picked({ n: 1 }))
 expectType<Result<number | null, ExpressionError>>(positional(5, 7))
 expectType<Result<'calm' | 'loud' | null, ExpressionError>>(label({ mood: 'calm' }))
 // @ts-expect-error a numeric is the numeric module's value, not its text
@@ -509,7 +512,7 @@ void numeric
     ])
   })
 
-  it('leaves a value that depends on the database undecided', async () => {
+  it('leaves a value that depends on the database undecided, for the database', async () => {
     // Under this database's collation planning fails; under another the value is computed.
     expect(await expected('Collated', [{ n: 1 }])).toEqual(
       shown({ ok: false, error: { kind: 'sql', code: '22012' } }),
@@ -522,7 +525,7 @@ void numeric
     ] as const)
       expect({ name, result: actual(name, [...args]) }).toEqual({
         name,
-        result: shown({ ok: false, error: { kind: 'undecided' } }),
+        result: shown({ ok: false, error: { kind: 'database' } }),
       })
   })
   it('leaves undecided what turns on a WHERE equality it does not model', () => {
@@ -530,13 +533,47 @@ void numeric
     // the second row fails.
     const result = expressionsModule['pinned']!({ items: [1, 0] }) as {
       ok: boolean
-      error?: { kind: string; reason?: string }
+      error?: { kind: string; message: string }
     }
-    expect({ ok: result.ok, kind: result.error?.kind, reason: result.error?.reason }).toEqual({
+    expect({ ok: result.ok, kind: result.error?.kind }).toEqual({ ok: false, kind: 'unsupported' })
+    expect(result.error?.message).not.toBe('')
+  })
+  // The evaluator's text handed over in place of what it computes, as one that computed it would.
+  const fed = async (name: string, text: string) => {
+    const generated = await readFile(
+      join(root, `generated/expressions/runtime/values/${name}.ts`),
+      'utf8',
+    )
+    const replaced = generated.replace(
+      /const text = expressionText\(_checkRust\.\w+\(.*\)\);/u,
+      `const text = expressionText(${text});`,
+    )
+    expect(replaced).not.toBe(generated)
+    const path = join(root, `generated/expressions/runtime/values/${name}Fed${fedCount++}.ts`)
+    await writeFile(path, replaced)
+    return (await import(path)) as Record<string, (...args: unknown[]) => Outcome>
+  }
+  let fedCount = 0
+  it('fails as reading into the value type fails, for a NULL its type cannot hold', async () => {
+    // The value is text that is never NULL, so a NULL is no value of its type.
+    const picked = (await fed('Picked', "{ kind: 'Null' }"))['picked']!({ n: 1 }) as {
+      ok: boolean
+      error?: { kind: string; message: string }
+    }
+    expect({ ok: picked.ok, kind: picked.error?.kind, message: picked.error?.message }).toEqual({
       ok: false,
-      kind: 'undecided',
-      reason: 'unsupported',
+      kind: 'conversion',
+      message: 'The value is NULL, which its type cannot hold',
     })
+  })
+  it('fails as reading into the value type fails, for a text its codec cannot read', async () => {
+    const stamp = (await fed('Stamp', "{ kind: 'Value', value: 'not a timestamp' }"))['stamp']!({
+      at: { localMicroseconds: 0n },
+    }) as { ok: boolean; error?: { kind: string; message: string; cause?: unknown } }
+    expect({ ok: stamp.ok, kind: stamp.error?.kind }).toEqual({ ok: false, kind: 'conversion' })
+    // The codec's own error is kept as the cause, its message as the failure's.
+    expect(stamp.error?.cause).toBeInstanceOf(Error)
+    expect(stamp.error?.message).toBe((stamp.error?.cause as Error).message)
   })
   it('takes one of the answers the plans cost picks between', () => {
     // The server keeps the first row by a LIMIT 1 or hashes every row, raising on the second;

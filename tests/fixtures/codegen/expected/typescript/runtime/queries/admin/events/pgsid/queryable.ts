@@ -68,14 +68,28 @@ export class DriverError extends Error {
     }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError;
-export class UndecidedError extends Error {
-    readonly kind = "undecided";
-    constructor(readonly reason: "database" | "unsupported") {
-        super(reason === "database" ? "The value depends on the database or the session" : "The evaluator does not implement this value");
-        this.name = "UndecidedError";
+export class UndecidedDatabaseError extends Error {
+    readonly kind = "database";
+    constructor(reason: string, readonly waits: readonly string[] = []) {
+        super(reason);
+        this.name = "UndecidedDatabaseError";
     }
 }
-export type ExpressionError = SqlError | UndecidedError;
+export class UnsupportedError extends Error {
+    readonly kind = "unsupported";
+    constructor(reason: string) {
+        super(reason);
+        this.name = "UnsupportedError";
+    }
+}
+export class ConversionError extends Error {
+    readonly kind = "conversion";
+    constructor(message: string, readonly cause?: unknown) {
+        super(message);
+        this.name = "ConversionError";
+    }
+}
+export type ExpressionError = SqlError | UndecidedDatabaseError | UnsupportedError | ConversionError;
 export async function queryResult(db: Queryable, sql: string, values: readonly (string | null)[]): Promise<Result<QueryText, SqlError | DriverError>> {
     try {
         return { ok: true, value: await db.queryText(sql, values) };

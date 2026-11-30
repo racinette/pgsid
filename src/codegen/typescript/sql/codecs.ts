@@ -966,17 +966,34 @@ export class DriverError extends Error {
   }
 }
 export type QueryError = QueryValidationError | SqlError | DriverError
-// An expression the generated code cannot decide: its value depends on the database or the
-// session, such as the collation's order of texts, or on behaviour the evaluator does not
-// implement. Only the database can then compute it.
-export class UndecidedError extends Error {
-  readonly kind = 'undecided'
-  constructor(readonly reason: 'database' | 'unsupported') {
-    super(reason === 'database' ? 'The value depends on the database or the session' : 'The evaluator does not implement this value')
-    this.name = 'UndecidedError'
+// A value only the database can compute, because it depends on the database or the session, such
+// as the collation's order of texts: why, as the message, and the declarable settings it waits on.
+export class UndecidedDatabaseError extends Error {
+  readonly kind = 'database'
+  constructor(reason: string, readonly waits: readonly string[] = []) {
+    super(reason)
+    this.name = 'UndecidedDatabaseError'
   }
 }
-export type ExpressionError = SqlError | UndecidedError
+// A value the evaluator does not support computing, saying what as the message. Only the database
+// can then compute it.
+export class UnsupportedError extends Error {
+  readonly kind = 'unsupported'
+  constructor(reason: string) {
+    super(reason)
+    this.name = 'UnsupportedError'
+  }
+}
+// A value the generated code cannot read into its type, failing as reading the server's value into
+// that type would, with the reader's own error as the cause where it raised one.
+export class ConversionError extends Error {
+  readonly kind = 'conversion'
+  constructor(message: string, readonly cause?: unknown) {
+    super(message)
+    this.name = 'ConversionError'
+  }
+}
+export type ExpressionError = SqlError | UndecidedDatabaseError | UnsupportedError | ConversionError
 export async function queryResult(db: Queryable, sql: string, values: readonly (string | null)[]): Promise<Result<QueryText, SqlError | DriverError>> {
   try {
     return { ok: true, value: await db.queryText(sql, values) }

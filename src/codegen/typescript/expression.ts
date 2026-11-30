@@ -59,9 +59,23 @@ function expressionText(value: _checkRust.TextValue): pgsid.Result<string | null
     case 'Value': return { ok: true, value: value.value }
     case 'Null': return { ok: true, value: null }
     case 'Error': return { ok: false, error: new pgsid.SqlError(value.value.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(value.value).message) }
-    case 'Unimplemented': return { ok: false, error: new pgsid.UndecidedError('unsupported') }
-    default: return { ok: false, error: new pgsid.UndecidedError('database') }
+    case 'Unimplemented': return { ok: false, error: new pgsid.UnsupportedError('The evaluator does not implement the behaviour the value needs.') }
+    default: return { ok: false, error: new pgsid.UndecidedDatabaseError('The value depends on the database or the session.') }
   }
+}
+// The value read from the text the server would send, by the value's codec, as a query reads a
+// column: a text the codec cannot read, or a NULL the value's type cannot hold, fails as reading the
+// server's value into that type would.
+function expressionValue<T>(text: string | null, decode: (text: string | null) => unknown, nullness: 'value' | 'nullable' | 'null'): pgsid.Result<T, pgsid.ExpressionError> {
+  let value: unknown
+  try {
+    value = decode(text)
+  } catch (error) {
+    return { ok: false, error: new pgsid.ConversionError(error instanceof Error ? error.message : String(error), error) }
+  }
+  if (value === null && nullness === 'value') return { ok: false, error: new pgsid.ConversionError('The value is NULL, which its type cannot hold') }
+  if (value !== null && nullness === 'null') return { ok: false, error: new pgsid.ConversionError('The value is not NULL, which its type cannot hold') }
+  return { ok: true, value: value as T }
 }`
 
 export function renderTypescriptExpressionArtifacts(
@@ -263,9 +277,24 @@ export function renderTypescriptExpressionArtifacts(
       ),
     ],
   )
-  const decoded = decodeExpression(
-    valueCodec,
-    factory.createPropertyAccessExpression(text, 'value'),
+  const decodedText = factory.createIdentifier('value')
+  const decoded = factory.createCallExpression(
+    factory.createIdentifier('expressionValue'),
+    [factory.createTypeReferenceNode(typeNames[1]!)],
+    [
+      factory.createPropertyAccessExpression(text, 'value'),
+      factory.createArrowFunction(
+        undefined,
+        undefined,
+        [factory.createParameterDeclaration(undefined, undefined, decodedText)],
+        undefined,
+        factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+        decodeExpression(valueCodec, decodedText),
+      ),
+      factory.createStringLiteral(
+        claim?.alwaysNull ? 'null' : (claim?.notNull ?? false) ? 'value' : 'nullable',
+      ),
+    ],
   )
   const wrapper = factory.createFunctionDeclaration(
     [exportModifier],
@@ -287,15 +316,7 @@ export function renderTypescriptExpressionArtifacts(
         ...(reading ? [constant(read, textOf(reading.entryName, bindArgs)), failedWith(read)] : []),
         constant(text, textOf(entry.entryName, args)),
         failedWith(text),
-        factory.createReturnStatement(
-          factory.createObjectLiteralExpression([
-            factory.createPropertyAssignment('ok', factory.createTrue()),
-            factory.createPropertyAssignment(
-              'value',
-              factory.createAsExpression(decoded, factory.createTypeReferenceNode(typeNames[1]!)),
-            ),
-          ]),
-        ),
+        factory.createReturnStatement(decoded),
       ],
       true,
     ),

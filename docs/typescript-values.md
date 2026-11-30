@@ -100,10 +100,13 @@ constraint where the server names them, whether the server raised it or the
 generated code raised it first by evaluating a CHECK locally; `validation`
 names the query and column whose value a JSON Schema rejected; `driver` holds
 what the driver threw without a SQLSTATE, such as a lost connection. An
-expression function's error is `sql` or `undecided`, the latter when the value
-depends on the database or the session, or on behaviour the evaluator does not
-implement. A thrown exception is a defect: an argument of the wrong shape, or
-server output the generated decoder cannot read.
+expression function's error is `sql`; `database`, when the value depends on
+the database or the session, saying why and naming the declarable settings it
+waits on; `unsupported`, when it depends on behaviour the evaluator does not
+implement, saying what; or `conversion`, when the computed value is not one of
+the value's type, such as a NULL where the value cannot be NULL. A thrown
+exception is a defect: an argument of the wrong shape, or server output a
+query's decoder cannot read.
 
 ## CHECK inputs
 
