@@ -55,6 +55,7 @@ const supportSource = (
 ) => `package ${packageName}
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -84,17 +85,25 @@ func expressionPlainSlice(kind reflect.Type) reflect.Type {
 	return reflect.SliceOf(expressionPlainSlice(kind.Elem()))
 }
 
-func expressionInput(oid uint32, value any) (checkruntime.TextValue, error) {
+// A parameter its Go value cannot be sent as fails as a query sending it would, with pgx's error.
+func expressionInput(oid uint32, value any) (checkruntime.TextValue, pgsid.ExpressionFailure) {
 	text, err := expressionTypes.Encode(oid, pgtype.TextFormatCode, value, []byte{})
 	if err != nil {
-		return checkruntime.TextValue{}, err
+		return checkruntime.TextValue{}, pgsid.NewConversionError(err)
 	}
 	if text == nil {
 		return checkruntime.TextNull(), nil
 	}
 	return checkruntime.MakeTextValue(string(text)), nil
 }
-func expressionText(value checkruntime.TextValue) (*string, error) {
+// An array parameter its declared dimensions refuse fails as a query sending it would.
+func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
+	if err != nil {
+		return nil, pgsid.NewConversionError(err)
+	}
+	return value, nil
+}
+func expressionText(value checkruntime.TextValue) (*string, pgsid.ExpressionFailure) {
 	switch value.Kind {
 	case checkruntime.TextValueValue:
 		return &value.Value, nil
@@ -105,16 +114,23 @@ func expressionText(value checkruntime.TextValue) (*string, error) {
 		for len(code) < 5 {
 			code = "0" + code
 		}
-		return nil, &pgsid.SQLError{Code: code, Message: checkruntime.SqlErrorMessage(value.Error).Message}
+		return nil, pgsid.NewSQLError(code, checkruntime.SqlErrorMessage(value.Error).Message)
 	case checkruntime.TextValueUnimplemented:
-		return nil, &pgsid.UndecidedError{Reason: pgsid.UndecidedUnsupported}
+		return nil, pgsid.NewUnsupported("The evaluator does not implement the behaviour the value needs.")
 	}
-	return nil, &pgsid.UndecidedError{Reason: pgsid.UndecidedDatabase}
+	return nil, pgsid.NewUndecidedDatabase("The value depends on the database or the session.", nil)
+}
+// A NULL where the analysis proves the value present is no value of the value's type.
+func expressionNull() pgsid.ExpressionFailure {
+	return pgsid.NewConversionError(errors.New("pgsid: The value is NULL, which its type cannot hold"))
 }
 // A value its Go type cannot hold, such as an array with a NULL element read into a slice of
 // values, fails as a query reading it would: with pgx's scan error.
-func expressionScan(oid uint32, text string, target any) error {
-	return expressionTypes.Scan(oid, pgtype.TextFormatCode, []byte(text), target)
+func expressionScan(oid uint32, text string, target any) pgsid.ExpressionFailure {
+	if err := expressionTypes.Scan(oid, pgtype.TextFormatCode, []byte(text), target); err != nil {
+		return pgsid.NewConversionError(err)
+	}
+	return nil
 }
 func expressionType(m *pgtype.Map, oid uint32) *pgtype.Type {
 	t, ok := m.TypeForOID(oid)
@@ -150,7 +166,13 @@ func expressionMultirange(m *pgtype.Map, name string, oid, rangeType uint32) {
 }`
 
 // The value package types the support source names.
-const supportValues = ['SQLError', 'UndecidedError', 'UndecidedUnsupported', 'UndecidedDatabase']
+const supportValues = [
+  'ExpressionFailure',
+  'NewConversionError',
+  'NewSQLError',
+  'NewUnsupported',
+  'NewUndecidedDatabase',
+]
 
 const id = go.ident
 
@@ -358,6 +380,7 @@ export function renderGoExpressionPackage(
         called.inputs.map((input) => id(variables.get(input.name)!)),
       )
     const text = id('text')
+    const reader = `read${name}`
     const scan = (target: GoExpression): GoStatement =>
       go.assign(
         [id('err')],
@@ -377,13 +400,15 @@ export function renderGoExpressionPackage(
                 go.assign(
                   [checked, id('err')],
                   [
-                    go.call(go.index(id('ValidateArrayInput'), field.array.element), [
-                      value,
-                      declared(field.array.dimensions),
-                      go.string(field.array.setting),
-                      go.string(analysis.query.name),
-                      go.string(field.source),
-                      id(field.array.nullable ? 'true' : 'false'),
+                    go.call(id('expressionArrayInput'), [
+                      go.call(go.index(id('ValidateArrayInput'), field.array.element), [
+                        value,
+                        declared(field.array.dimensions),
+                        go.string(field.array.setting),
+                        go.string(analysis.query.name),
+                        go.string(field.source),
+                        id(field.array.nullable ? 'true' : 'false'),
+                      ]),
                     ]),
                   ],
                 ),
@@ -415,7 +440,15 @@ export function renderGoExpressionPackage(
         : []),
       go.assign([text, id('err')], [go.call(id('expressionText'), [entryCall(entry)])]),
       go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
-      go.if(go.equal(text, id('nil')), [go.return()]),
+      go.return(go.call(id(reader), [text])),
+    ]
+    // The value read from the text the server would send, as a query reads its column; a NULL is
+    // a failure where the analysis that types the value proves it present.
+    const read: GoStatement[] = [
+      go.if(go.equal(text, id('nil')), [
+        ...(notNull ? [go.assign([id('err')], [go.call(id('expressionNull'))], '=')] : []),
+        go.return(),
+      ]),
       // A value the analysis proves present, or one whose type is nil when NULL, is read in place;
       // otherwise it is read into the null wrapper or a new pointer.
       // An array of declared dimensions is read through their check, as a query's column is.
@@ -477,9 +510,18 @@ export function renderGoExpressionPackage(
         [{ names: ['params'], type: id(`${name}Params`) }],
         [
           { names: ['value'], type: result },
-          { names: ['err'], type: id('error') },
+          { names: ['err'], type: go.selector(id('pgsid'), 'ExpressionFailure') },
         ],
         body,
+      ),
+      go.function(
+        reader,
+        [{ names: ['text'], type: go.pointer(id('string')) }],
+        [
+          { names: ['value'], type: result },
+          { names: ['err'], type: go.selector(id('pgsid'), 'ExpressionFailure') },
+        ],
+        read,
       ),
     ]
     for (const value of goValueNames(declarations)) values.add(value)
@@ -489,6 +531,7 @@ export function renderGoExpressionPackage(
         package: options.packageName,
         imports: normalizeGoImports([
           ...imports,
+          { path: options.valueImportPath, as: 'pgsid' },
           { path: `${options.importPath}/checkrust`, as: 'checkrust' },
         ]),
         declarations,

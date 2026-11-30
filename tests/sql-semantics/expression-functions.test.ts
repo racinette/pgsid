@@ -768,6 +768,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -800,6 +801,28 @@ func unionTarget(name string, target any) any {
 }
 
 var unionParameters = map[string]int{"Either": 0}
+
+// The one kind a failure is, or every kind it passes for when it is not exactly one.
+func kind(err error) string {
+	var kinds []string
+	var sqlError *pgsid.SQLError
+	var database *pgsid.UndecidedDatabase
+	var unsupported *pgsid.Unsupported
+	var conversion *pgsid.ConversionError
+	if errors.As(err, &sqlError) {
+		kinds = append(kinds, "sql")
+	}
+	if errors.As(err, &database) {
+		kinds = append(kinds, "database")
+	}
+	if errors.As(err, &unsupported) {
+		kinds = append(kinds, "unsupported")
+	}
+	if errors.As(err, &conversion) {
+		kinds = append(kinds, "conversion")
+	}
+	return strings.Join(kinds, " and ")
+}
 
 func texts(values []*string) []any {
 	shown := make([]any, len(values))
@@ -842,24 +865,23 @@ func TestExpressions(t *testing.T) {
 		err, _ := results[1].Interface().(error)
 		switch {
 		case c.Unrepresentable:
-			var sqlError *pgsid.SQLError
-			var undecided *pgsid.UndecidedError
-			if err == nil || errors.As(err, &sqlError) || errors.As(err, &undecided) {
+			var conversion *pgsid.ConversionError
+			if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil {
 				t.Errorf("%s %v: got %v, %v; want the scan error", c.Name, texts(c.Params), value, err)
 			}
 		case c.Undecided:
-			var undecided *pgsid.UndecidedError
-			if !errors.As(err, &undecided) || undecided.Reason != pgsid.UndecidedDatabase {
+			var database *pgsid.UndecidedDatabase
+			if kind(err) != "database" || !errors.As(err, &database) || database.Reason() == "" || len(database.Waits()) != 0 || err.Error() != "pgsid: "+database.Reason() {
 				t.Errorf("%s %v: got %v, %v; want undecided", c.Name, texts(c.Params), value, err)
 			}
 		case c.Unsupported:
-			var undecided *pgsid.UndecidedError
-			if !errors.As(err, &undecided) || undecided.Reason != pgsid.UndecidedUnsupported {
+			var unsupported *pgsid.Unsupported
+			if kind(err) != "unsupported" || !errors.As(err, &unsupported) || unsupported.Reason() == "" || err.Error() != "pgsid: "+unsupported.Reason() {
 				t.Errorf("%s %v: got %v, %v; want not computed", c.Name, texts(c.Params), value, err)
 			}
 		case c.Code != "":
 			var sqlError *pgsid.SQLError
-			if !errors.As(err, &sqlError) || sqlError.Code != c.Code {
+			if kind(err) != "sql" || !errors.As(err, &sqlError) || sqlError.SQLState() != c.Code || err.Error() != sqlError.Message()+" (SQLSTATE "+c.Code+")" {
 				t.Errorf("%s %v: got %v, %v; want SQLSTATE %s", c.Name, texts(c.Params), value, err, c.Code)
 			}
 		default:
@@ -877,6 +899,84 @@ func TestExpressions(t *testing.T) {
 				t.Errorf("%s %v: got %#v; the server gave %v", c.Name, texts(c.Params), value, texts([]*string{c.Text}))
 			}
 		}
+	}
+}
+
+// A success's failure is an untyped nil, so it compares equal to nil as any error does.
+func TestSuccessIsNil(t *testing.T) {
+	one := int32(1)
+	value, err := Picked(PickedParams{N: &one})
+	if err != nil || value != "positive" {
+		t.Errorf("Picked(1) = %q, %v", value, err)
+	}
+	var asError error = err
+	if asError != nil {
+		t.Errorf("Picked(1) fails with %#v", asError)
+	}
+	if value, err := readPositive(nil); err != nil || value != nil {
+		t.Errorf("a NULL where the value may be NULL: %v, %v", value, err)
+	}
+}
+
+// The server's text read into the value's type fails as reading it into that type would.
+func TestConversion(t *testing.T) {
+	var conversion *pgsid.ConversionError
+	// The value is text that is never NULL, so a NULL is no value of its type.
+	if _, err := readPicked(nil); kind(err) != "conversion" || err.Error() != "pgsid: The value is NULL, which its type cannot hold" {
+		t.Errorf("a NULL where the value cannot be NULL: %v", err)
+	}
+	unreadable := "not a timestamp"
+	_, err := readStamp(&unreadable)
+	if kind(err) != "conversion" || !errors.As(err, &conversion) || conversion.Unwrap() == nil || err.Error() != conversion.Unwrap().Error() {
+		t.Errorf("an unreadable timestamp: %v", err)
+	}
+	// The value declares two dimensions, so an array of one fails as a query's column does.
+	flat := "{1,2}"
+	var dimensions *ArrayDimensionError
+	if _, err := readGrid(&flat); kind(err) != "conversion" || !errors.As(err, &dimensions) || dimensions.Actual != 1 {
+		t.Errorf("an array of one dimension where two are declared: %v", err)
+	}
+	// A parameter its declared dimensions refuse is never sent.
+	if _, err := Extended(ExtendedParams{Grid: [][]int32{{1, 2}, {3}}}); kind(err) != "conversion" {
+		t.Errorf("a ragged array parameter: %v", err)
+	}
+}
+
+func panics(run func()) (panicked bool) {
+	defer func() { panicked = recover() != nil }()
+	run()
+	return false
+}
+
+func TestFailureValues(t *testing.T) {
+	waits := []string{"extraFloatDigits"}
+	database := pgsid.NewUndecidedDatabase("The value depends on a setting.", waits)
+	waits[0] = "changed"
+	database.Waits()[0] = "changed"
+	if got := database.Waits(); len(got) != 1 || got[0] != "extraFloatDigits" {
+		t.Errorf("waits: %v", got)
+	}
+	if database.Error() != "pgsid: The value depends on a setting. (waits on extraFloatDigits)" {
+		t.Errorf("database: %q", database.Error())
+	}
+	sqlError := pgsid.NewSQLError("22012", "division by zero")
+	if sqlError.Error() != "division by zero (SQLSTATE 22012)" || sqlError.SQLState() != "22012" || sqlError.Message() != "division by zero" {
+		t.Errorf("sql: %q", sqlError.Error())
+	}
+	for name, run := range map[string]func(){
+		"a code of four characters":  func() { pgsid.NewSQLError("2201", "division by zero") },
+		"a lower-case code":          func() { pgsid.NewSQLError("2201a", "division by zero") },
+		"a database without reason":  func() { pgsid.NewUndecidedDatabase("", nil) },
+		"an unsupported without one": func() { pgsid.NewUnsupported("") },
+		"a conversion without cause": func() { pgsid.NewConversionError(nil) },
+	} {
+		if !panics(run) {
+			t.Errorf("%s did not panic", name)
+		}
+	}
+	var check pgsid.CheckFailure = sqlError
+	if _, ok := check.(pgsid.ExpressionFailure); !ok {
+		t.Error("a SQL error is no expression failure")
 	}
 }
 `,

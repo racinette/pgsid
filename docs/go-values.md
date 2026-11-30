@@ -139,6 +139,24 @@ and an empty array of any count is sent as the empty array rather than as
 NULL. The empty array reads back as the array of the lowest declared count.
 The lower bounds PostgreSQL keeps for each dimension are not part of the value.
 
+## Expression failures
+
+An expression function returns its value and a failure, which is nil, and
+compares equal to nil, when the value is computed. A failure is one of four
+kinds, each a type of its own that a type assertion or unwrapping tells apart,
+and no type outside the package can be one: the SQL error the server raises,
+with its SQLSTATE and message; a value only the database can compute, saying
+why and naming the declarable settings it waits on; a value the evaluator does
+not support, saying what; or a conversion failure, wrapping the error that
+refused the value. A conversion fails as pgx would: a NULL where the analysis
+proves the value present, a text pgx cannot read into the value's type, an
+array whose number of dimensions its declaration does not allow, a ragged
+array parameter, or a parameter pgx cannot send. A failure's fields are unexported and set only by
+its constructor, which panics on a value that would mean nothing, such as a
+SQLSTATE that is not five digits or capital letters or an undecided value
+without a reason; the settings it waits on are copied in and out, so a failure
+does not change once made.
+
 ## Null wrappers
 
 The null wrappers that JSON Schema types and rows share live in a package of

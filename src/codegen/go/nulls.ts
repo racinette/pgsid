@@ -73,11 +73,16 @@ const goValueFiles = [
   {
     name: 'expression.go',
     types: [
+      'CheckFailure',
+      'ExpressionFailure',
       'SQLError',
-      'UndecidedError',
-      'UndecidedReason',
+      'NewSQLError',
       'UndecidedDatabase',
-      'UndecidedUnsupported',
+      'NewUndecidedDatabase',
+      'Unsupported',
+      'NewUnsupported',
+      'ConversionError',
+      'NewConversionError',
     ],
   },
 ] as const

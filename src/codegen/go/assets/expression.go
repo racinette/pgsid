@@ -1,28 +1,97 @@
 package pgsid
 
-// SQLError is the error PostgreSQL would raise computing an expression, such as division by zero.
-type SQLError struct{ Code, Message string }
+import "strings"
 
-func (e *SQLError) Error() string    { return e.Message + " (SQLSTATE " + e.Code + ")" }
-func (e *SQLError) SQLState() string { return e.Code }
-
-// UndecidedReason says what kept the generated code from computing a value.
-type UndecidedReason string
-
-const (
-	// UndecidedDatabase: the value depends on the database or the session, such as the
-	// collation's order of texts.
-	UndecidedDatabase UndecidedReason = "database"
-	// UndecidedUnsupported: the evaluator does not implement the behaviour the value needs.
-	UndecidedUnsupported UndecidedReason = "unsupported"
-)
-
-// UndecidedError reports an expression only the database can compute.
-type UndecidedError struct{ Reason UndecidedReason }
-
-func (e *UndecidedError) Error() string {
-	if e.Reason == UndecidedDatabase {
-		return "pgsid: the value depends on the database or the session"
-	}
-	return "pgsid: the evaluator does not implement this value"
+// CheckFailure is why a CHECK has no value here: *SQLError, *UndecidedDatabase or *Unsupported.
+type CheckFailure interface {
+	error
+	isCheckFailure()
 }
+
+// ExpressionFailure is why an expression function has no value: *SQLError, *UndecidedDatabase,
+// *Unsupported or *ConversionError.
+type ExpressionFailure interface {
+	error
+	isExpressionFailure()
+}
+
+// SQLError is the error PostgreSQL would raise, such as division by zero: its SQLSTATE and
+// message.
+type SQLError struct{ code, message string }
+
+// NewSQLError panics unless code is a SQLSTATE, five digits or upper-case letters, since only a
+// defect produces another.
+func NewSQLError(code, message string) *SQLError {
+	if len(code) != 5 || strings.Trim(code, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+		panic("pgsid: not a SQLSTATE: " + code)
+	}
+	return &SQLError{code: code, message: message}
+}
+
+func (e *SQLError) Error() string        { return e.message + " (SQLSTATE " + e.code + ")" }
+func (e *SQLError) SQLState() string     { return e.code }
+func (e *SQLError) Message() string      { return e.message }
+func (e *SQLError) isCheckFailure()      {}
+func (e *SQLError) isExpressionFailure() {}
+
+// UndecidedDatabase is a value only the database can compute, because it depends on the database
+// or the session, such as the collation's order of texts: why, and the declarable settings it
+// waits on, if any.
+type UndecidedDatabase struct {
+	reason string
+	waits  []string
+}
+
+// NewUndecidedDatabase panics on an empty reason, since every such value says why.
+func NewUndecidedDatabase(reason string, waits []string) *UndecidedDatabase {
+	if reason == "" {
+		panic("pgsid: an undecided value without a reason")
+	}
+	return &UndecidedDatabase{reason: reason, waits: append([]string(nil), waits...)}
+}
+
+func (e *UndecidedDatabase) Error() string {
+	if len(e.waits) == 0 {
+		return "pgsid: " + e.reason
+	}
+	return "pgsid: " + e.reason + " (waits on " + strings.Join(e.waits, ", ") + ")"
+}
+func (e *UndecidedDatabase) Reason() string { return e.reason }
+
+// Waits returns a copy, so a caller cannot change the failure it was given.
+func (e *UndecidedDatabase) Waits() []string      { return append([]string(nil), e.waits...) }
+func (e *UndecidedDatabase) isCheckFailure()      {}
+func (e *UndecidedDatabase) isExpressionFailure() {}
+
+// Unsupported is a value the evaluator does not support computing, saying what. Only the
+// database can then compute it.
+type Unsupported struct{ reason string }
+
+// NewUnsupported panics on an empty reason, since every such value says what.
+func NewUnsupported(reason string) *Unsupported {
+	if reason == "" {
+		panic("pgsid: an unsupported value without a reason")
+	}
+	return &Unsupported{reason: reason}
+}
+
+func (e *Unsupported) Error() string        { return "pgsid: " + e.reason }
+func (e *Unsupported) Reason() string       { return e.reason }
+func (e *Unsupported) isCheckFailure()      {}
+func (e *Unsupported) isExpressionFailure() {}
+
+// ConversionError is a parameter or value its Go type cannot carry, failing as pgx would fail
+// it, with the error that refused it.
+type ConversionError struct{ err error }
+
+// NewConversionError panics on a nil error, since a conversion fails only by one.
+func NewConversionError(err error) *ConversionError {
+	if err == nil {
+		panic("pgsid: a conversion error without its cause")
+	}
+	return &ConversionError{err: err}
+}
+
+func (e *ConversionError) Error() string        { return e.err.Error() }
+func (e *ConversionError) Unwrap() error        { return e.err }
+func (e *ConversionError) isExpressionFailure() {}
