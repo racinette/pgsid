@@ -69,7 +69,9 @@ Everything here is in scope for the first release except section 2, a developmen
       written where the error is made (a parser that stores a pending code in a number, with 0 for
       none; a function that maps one error to another code), and refactor each into a small set of
       failures, each turned into its fixed code where the error is raised. Afterwards every code is
-      found the same way: follow the calls, read the fixed codes.
+      found the same way: follow the calls, read the fixed codes. In the same change, an espalier
+      rule over the transpiler's syntax tree rejects any SQL error made with a code that is not a
+      fixed, named one, so the property holds for code written later.
 - [ ] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
       can produce, derived from the evaluator's own code. Measure how many functions lose an arm, and
       record each function's list of error codes: how many lists are closed (every code proven).
