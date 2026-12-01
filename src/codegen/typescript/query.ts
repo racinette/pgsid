@@ -13,10 +13,15 @@ import {
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import { checkInputCases, planCheckInputs, type CheckInputPlan } from '../shared/check-inputs.js'
+import {
+  checkInputCases,
+  domainChecked,
+  planCheckInputs,
+  type CheckInputPlan,
+} from '../shared/check-inputs.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
-import { domainChecked, renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
+import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import { queryZodSchema } from './query-zod.js'
 import type { OutputLiterals } from '../../query/check-cases.js'

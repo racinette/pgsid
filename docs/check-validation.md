@@ -26,6 +26,28 @@ when text input would reject them. Binary operations, comparisons and nullness
 can remain available while a calendar conversion raises a native range error.
 Input admission and each reached operation apply their own PostgreSQL rules.
 
+## The first rejection
+
+Validation reports what the server would answer: nothing, or the first check
+that rejects the input, a false check as a violation and a check whose
+evaluation raises as that error. A check that is NULL, that only the database
+decides, or that the evaluator does not support passes, since the server
+decides it. The server checks a value against its domain as it reads or
+computes it, before the row meets the table's own checks, so a table's
+validation meets the checks of each column of a domain first, in column order,
+and of each domain its base domains' first.
+
+Generated queries validate before sending the statement: each parameter
+assigned to a column of a domain with CHECKs against that domain, in column
+order, then the candidate row against the table's validation. The server reads
+such a parameter through the domain's input when it binds it, so a false check
+there fails with SQLSTATE 23514 and a message naming the column's own domain,
+however deep the domain declaring the check lies. The message qualifies the
+name with its schema, where the server prints it bare when the session's search
+path makes the domain visible. A check whose evaluation raises fails with the
+error it raised, and a table check's violation keeps the message each target
+gives it.
+
 ## Execution assumptions
 
 The CHECK settings describe the target PostgreSQL deployment. They do not inspect

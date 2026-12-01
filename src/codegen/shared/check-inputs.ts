@@ -7,7 +7,7 @@ import {
 } from '../../query/check-cases.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import type { Node } from 'libpg-query'
-import type { CatalogSnapshot, ColumnInfo, TableInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { WriteValueLineage } from '../../query/value-lineage.js'
 import { catalogCheckGroups } from '../../sql-semantics/catalog-checks.js'
 import {
@@ -65,6 +65,20 @@ export interface CheckInputPlan {
   table: TableInfo
   operation: 'insert' | 'update'
   columns: readonly { name: string; parameter: number }[]
+}
+
+// Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
+export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {
+  const seen = new Set<number>()
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !seen.has(layer.oid);
+    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+  ) {
+    seen.add(layer.oid)
+    if (layer.checks.length) return true
+  }
+  return false
 }
 
 const hasDefault = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {

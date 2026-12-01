@@ -73,9 +73,9 @@ func TestRawParametersReachDatabase(t *testing.T) {
 func TestCoercedNameInputs(t *testing.T) {
  position:="ascii_name";domainPosition:=schema.NestedNameEdge(position);wire:=[]byte(position)
  input:=pgsid.PublicNameWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicNameWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicNameWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte("wrong");input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicNameWritesChecks);err==nil {t.Fatal("wrong name bytes accepted")}
+ if err:=pgsid.ValidatePublicNameWritesChecks(input);err==nil {t.Fatal("wrong name bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  position="é😀"
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && checkResultDecided(check) {t.Fatal("session-dependent name wire became definite")}}

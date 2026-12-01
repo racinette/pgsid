@@ -75,6 +75,7 @@ import {
 } from '../../../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
+import { domainChecked } from '../../shared/check-inputs.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
@@ -186,20 +187,6 @@ const checkRustReadTypes: ReadonlySet<string> = new Set([
   'TextValue',
   'BoolValue',
 ])
-
-// Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
-export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {
-  const seen = new Set<number>()
-  for (
-    let layer: DomainInfo | undefined = domain;
-    layer && !seen.has(layer.oid);
-    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
-  ) {
-    seen.add(layer.oid)
-    if (layer.checks.length) return true
-  }
-  return false
-}
 
 export function renderTypescriptSchemaCheckArtifacts(
   tables: readonly TableInfo[],

@@ -114,9 +114,9 @@ func TestPublicAliases(t *testing.T) {
  ${names.map((name) => `Position${capital(name)}:pgsid.KnownCheckValue(&numeric),DomainPosition${capital(name)}:pgsid.KnownCheckValue(&domainPosition${capital(name)}),`).join('\n')}
  Expected:pgsid.KnownCheckValue(&wire),
  }
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicAliasWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicAliasWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicAliasWritesChecks);err==nil {t.Fatal("wrong bytes accepted")}
+ if err:=pgsid.ValidatePublicAliasWritesChecks(input);err==nil {t.Fatal("wrong bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  ${names
    .map(
@@ -150,9 +150,9 @@ func TestPortableAliases(t *testing.T) {
  ${names.map((name) => `Position${capital(name)}:KnownCheckValue(checkruntime.MakeOidValue(125)),DomainPosition${capital(name)}:KnownCheckValue(checkruntime.MakeOidValue(125)),`).join('\n')}
  Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicAliasWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicAliasWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicAliasWritesChecks);err==nil {t.Fatal("wrong bytes accepted")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicAliasWritesChecks(input) }});err==nil {t.Fatal("wrong bytes accepted")}
  input.Expected=KnownCheckValue(&wire)
  ${names
    .map(

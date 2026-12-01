@@ -263,35 +263,29 @@ func checkInputRecover(at *string, results *[]CheckEvaluation, err *error) {
 	*err = pgsid.NewConversionError(&CheckInputError{Input: *at})
 }
 
-type CheckViolationError struct{ Owner, Constraint string }
-
-func (e *CheckViolationError) Error() string {
-	return "new row violates check constraint " + e.Constraint
-}
-func (e *CheckViolationError) SQLState() string {
-	return "23514"
+type checkStage struct {
+	domain   string
+	evaluate func() ([]CheckEvaluation, error)
 }
 
-type CheckEvaluationError struct{ Owner, Constraint, State, Message string }
-
-func (e *CheckEvaluationError) Error() string {
-	return "check constraint " + e.Constraint + " evaluation failed: " + e.Message + " (SQLSTATE " + e.State + ")"
-}
-func (e *CheckEvaluationError) SQLState() string {
-	return e.State
-}
-func ValidateCheckInputs[T any](input T, evaluate func(T) ([]CheckEvaluation, error)) error {
-	checks, err := evaluate(input)
-	if err != nil {
-		return err
-	}
-	for _, check := range checks {
-		value, failure := check.Result()
-		if sql, ok := failure.(*pgsid.SQLError); ok {
-			return &CheckEvaluationError{Owner: check.owner, Constraint: check.constraint, State: sql.SQLState(), Message: sql.Message()}
+func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
+	for _, stage := range stages {
+		checks, err := stage.evaluate()
+		if err != nil {
+			return err.(*pgsid.ConversionError)
 		}
-		if failure == nil && value.Valid && !value.V {
-			return &CheckViolationError{Owner: check.owner, Constraint: check.constraint}
+		for _, check := range checks {
+			value, failure := check.Result()
+			if sql, ok := failure.(*pgsid.SQLError); ok {
+				return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
+			}
+			if failure == nil && value.Valid && !value.V {
+				message := "new row violates check constraint " + check.constraint
+				if stage.domain != "" {
+					message = "value for domain " + stage.domain + " violates check constraint \"" + check.constraint + "\""
+				}
+				return pgsid.NewCheckViolation(check.owner, check.constraint, message)
+			}
 		}
 	}
 	return nil
@@ -373,4 +367,14 @@ func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) (results []C
 	return []CheckEvaluation{checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() checkruntime.CheckOutcome {
 		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustReadInt8Value(row.eager && row.Value.set, "value", checkRustInt8(checkInputAt(&at, "value", row.Value))))
 	})}, nil
+}
+func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
+	return checkFirstFailure(checkStage{domain: "public.default_event_id", evaluate: func() ([]CheckEvaluation, error) {
+		return EvaluatePublicDefaultEventIdDomainChecks(input)
+	}})
+}
+func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
+	return checkFirstFailure(checkStage{domain: "public.event_id", evaluate: func() ([]CheckEvaluation, error) {
+		return EvaluatePublicEventIdDomainChecks(input)
+	}})
 }

@@ -54,8 +54,8 @@ func TestCustomWrites(t *testing.T){
  if db.calls!=1||len(db.args)!=4||db.args[0]!=params.V||db.args[1]!=params.W||db.args[2]!=params.M||db.args[3]!=params.Expected{t.Fatal("raw parameters changed")}
  db.failure=errors.New("database custom range conversion failure");if err:=queries.InsertWindow(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database error lost",err)}
  input:=pgsid.PublicCustomWritesCheckInput{V:pgsid.KnownCheckValue(&v),W:pgsid.KnownCheckValue(&w),M:pgsid.KnownCheckValue(&m),Expected:pgsid.KnownCheckValue(&expected)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCustomWritesChecks);err!=nil{t.Fatal("SQL-coerced custom values",err)}
- expected=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCustomWritesChecks);err==nil{t.Fatal("wrong shape accepted")}
+ if err:=pgsid.ValidatePublicCustomWritesChecks(input);err!=nil{t.Fatal("SQL-coerced custom values",err)}
+ expected=true;if err:=pgsid.ValidatePublicCustomWritesChecks(input);err==nil{t.Fatal("wrong shape accepted")}
 }
 `,
     )

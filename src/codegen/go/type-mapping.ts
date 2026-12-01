@@ -426,6 +426,21 @@ export const nullableGoType = (
         ? type
         : go.pointer(type)
 
+// A value of a type as the value of that type made nullable, as nullableGoType makes it.
+export const nullableGoValue = (
+  value: GoExpression,
+  type: GoExpression,
+  config?: Config,
+): GoExpression =>
+  config?.sql.codegen?.go?.nulls === 'structs'
+    ? go.composite(nullStruct('Null', type), [
+        go.keyValue('V', value),
+        go.keyValue('Valid', go.ident('true')),
+      ])
+    : isNilable(type)
+      ? value
+      : go.address(value)
+
 export const storedGoColumnNotNull = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {
   if (column.notNull) return true
   let oid = column.typeOid
@@ -594,6 +609,13 @@ const namedType = (
     ],
   }
 }
+
+// The struct a table's or view's rows are, as the schema package declares it.
+export const resolveGoRelationType = (
+  schema: string,
+  name: string,
+  context: GoTypeContext,
+): ResolvedGoType => namedType(name, schema, context)
 
 export const createGoTypeContext = (
   importPath: string,

@@ -90,17 +90,17 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:="FFFFFFFF/FFFFFFFF"
  domainPosition:=schema.NestedEdge("ffffffff/ffffffff")
  input:=pgsid.PublicWalLocationWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicWalLocationWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicWalLocationWritesChecks);err==nil {t.Fatal("public WAL-location CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("public WAL-location CHECK did not reject wrong wire bytes")}
  changed:="0/7E"
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicWalLocationWritesChecks);err==nil {t.Fatal("changed WAL location kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("changed WAL location kept the old wire bytes")}
  malformed:="FFFFFFFF"
  input.Position=pgsid.KnownCheckValue(&malformed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicWalLocationWritesChecks);err==nil {t.Fatal("malformed WAL location was accepted")}
+ if err:=pgsid.ValidatePublicWalLocationWritesChecks(input);err==nil {t.Fatal("malformed WAL location was accepted")}
 }
 `,
       )
@@ -122,10 +122,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakePgLsnBits(-1)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicWalLocationWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicWalLocationWritesChecks);err==nil {t.Fatal("portable WAL-location CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicWalLocationWritesChecks(input) }});err==nil {t.Fatal("portable WAL-location CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.PgLsnValue{}
  wireChecks:=0

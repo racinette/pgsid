@@ -6,7 +6,7 @@ Everything here is in scope for the first release except section 2, a developmen
 
 ## 1. Finish the outcome-reporting batch
 
-- [ ] Go row validators, and Go checking domain parameters before sending (in progress).
+- [x] Go row validators, and Go checking domain parameters before sending.
 - [ ] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
 - [ ] One full run over the batch (ask first).
 
@@ -31,6 +31,9 @@ Everything here is in scope for the first release except section 2, a developmen
 - [ ] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
 - [ ] Expression functions report the settings their database-dependent results wait on.
 - [ ] TypeScript checks the elements inside a returned value, not only the top level.
+- [ ] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
+      another type, and when no schema output is generated (believed skipped there today; untested).
+      Check whether TypeScript has the same gaps.
 - [ ] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
 
 ## 5. Precision gaps (correct today, but less decided than possible)

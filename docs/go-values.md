@@ -171,6 +171,33 @@ what. A supplied value its Go type holds but no server input reads, such as a
 polygon without points, fails the whole evaluation instead: the evaluation
 returns no results and a conversion failure whose cause names the input.
 
+## CHECK validation
+
+Validating a table's or a domain's input returns nil or one failure of three
+kinds: a violation naming the false check's owner and constraint, with
+SQLSTATE 23514; an evaluation failure naming them and wrapping the SQL error
+evaluating the check raised, which it unwraps to; or the evaluation's
+conversion failure, for a supplied value its Go type holds but the server
+cannot read. Success is a nil interface, which also compares equal to nil once
+held as an error. A failure's fields are unexported and set only by its
+constructor, which panics on an empty owner, constraint or message or a missing
+error. A table's validation takes the columns given, leaving an omitted one to
+the database, or, where the schema package declares the table's struct, a
+complete row of it.
+
+A violation carries its message. A check on a value read as a domain, whether
+the domain's own validation, a table's domain column or a query's domain
+parameter, reports the server's message naming that domain, schema-qualified;
+a table's own check reports the row violating the constraint. The owner stays
+the table or domain declaring the check, so one failure type catches a
+rejection wherever it comes from, and query prevalidation returns the failure
+as the validation gives it.
+
+A NOT NULL column of a nullable domain gives its value to the domain's checks
+in the domain's nullable type. A column mapped to a Go type that is neither its
+domain's nor that type's non-null form meets only the table's checks, and its
+parameter only the row's.
+
 ## Null wrappers
 
 The null wrappers that JSON Schema types and rows share live in a package of

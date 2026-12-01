@@ -91,14 +91,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:=values.Line{A:1,B:-1}
  domainPosition:=schema.NestedAxis(position)
  input:=pgsid.PublicLineWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicLineWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicLineWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicLineWritesChecks);err==nil {t.Fatal("public line CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("public line CHECK did not reject wrong wire bytes")}
  degenerate:=values.Line{C:1}
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&degenerate)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicLineWritesChecks);err==nil {t.Fatal("line with zero A and B was accepted")}
+ if err:=pgsid.ValidatePublicLineWritesChecks(input);err==nil {t.Fatal("line with zero A and B was accepted")}
 }
 `,
     )
@@ -120,10 +120,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeLineBits(0x3ff0000000000000,-4616189618054758400,0)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicLineWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicLineWritesChecks);err==nil {t.Fatal("portable line CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicLineWritesChecks(input) }});err==nil {t.Fatal("portable line CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0

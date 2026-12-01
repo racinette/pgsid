@@ -87,18 +87,18 @@ func TestPublicSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
  position:="1:9:3,5";domainPosition:=schema.NestedSnapshotEdge("1:9:3,3,5")
  input:=pgsid.PublicSnapshotWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSnapshotWritesChecks);err!=nil{t.Fatal(err)}
+ if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err!=nil{t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("wrong snapshot bytes accepted")}
+ if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("wrong snapshot bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  for _,bad:=range []string{"1:9:5,3","1:9:9","9:1:","invalid"}{
   input.Position=pgsid.KnownCheckValue(&bad)
-  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
+  if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("snapshot input rejected by the server was accepted",bad)}
  }
  input.Position=pgsid.NullCheckValue[*string]()
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("NULL snapshot passed required presence")}
+ if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("NULL snapshot passed required presence")}
  input.Position=pgsid.KnownCheckValue[*string](nil)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("nil snapshot passed required presence")}
+ if err:=pgsid.ValidatePublicSnapshotWritesChecks(input);err==nil{t.Fatal("nil snapshot passed required presence")}
 }
 `,
       )
@@ -120,9 +120,9 @@ func TestCoercedSnapshotInputs(t *testing.T){
  value:=checkruntime.MakeSnapshotValue(checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:words})
  words[0].Bits=7
  input:=publicSnapshotWritesCheckInput{Position:KnownCheckValue(value),DomainPosition:KnownCheckValue(value),Expected:KnownCheckValue(&wire)}
- if err:=ValidateCheckInputs(input,evaluatePublicSnapshotWritesChecks);err!=nil{t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal(err)}
  wrong:=[]byte{0};input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("wrong snapshot bytes accepted")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("wrong snapshot bytes accepted")}
  input.Expected=KnownCheckValue(&wire)
  for _,bad:=range []checkruntime.SnapshotValue{
   {},{Kind:checkruntime.SnapshotValueValue},
@@ -132,13 +132,13 @@ func TestCoercedSnapshotInputs(t *testing.T){
   for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {return nil}; return r}(){if (check.Constraint()=="position_wire" || check.Constraint()=="position_present") && resultDecided(check){t.Fatal("invalid snapshot became definite",check)}}
  }
  input.Position=NullCheckValue[checkruntime.SnapshotValue]()
- if err:=ValidateCheckInputs(input,evaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("NULL snapshot passed required presence")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err==nil{t.Fatal("NULL snapshot passed required presence")}
  input.Position=KnownCheckValue(checkruntime.SnapshotValue{Kind:checkruntime.SnapshotValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="position_wire" && (!resultDecided(check) || resultCode(check)!="22003"){t.Fatal("snapshot error lost",check)}}
  binaryWire,err:=hex.DecodeString("00000001000000000000000100000000000000090000000000000009");if err!=nil{t.Fatal(err)}
  binaryValue:=checkruntime.MakeSnapshotValue(checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:[]checkruntime.SnapshotXid{{Bits:9}}})
  input.Position=KnownCheckValue(binaryValue);input.DomainPosition=KnownCheckValue(binaryValue);input.Expected=KnownCheckValue(&binaryWire)
- if err:=ValidateCheckInputs(input,evaluatePublicSnapshotWritesChecks);err!=nil{t.Fatal("SQL-coerced binary endpoint snapshot rejected",err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal("SQL-coerced binary endpoint snapshot rejected",err)}
 }
 `,
       )

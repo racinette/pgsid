@@ -92,14 +92,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  var position ${type === 'xid8' ? 'uint64' : 'uint32'}=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
  var domainPosition schema.NestedEdge=${type === 'xid8' ? '18446744073709551615' : '4294967295'}
  input:=pgsid.PublicIdentifierWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicIdentifierWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicIdentifierWritesChecks);err==nil {t.Fatal("public identifier CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("public identifier CHECK did not reject wrong wire bytes")}
  var changed ${type === 'xid8' ? 'uint64' : 'uint32'}=126
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicIdentifierWritesChecks);err==nil {t.Fatal("changed identifier kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicIdentifierWritesChecks(input);err==nil {t.Fatal("changed identifier kept the old wire bytes")}
 }
 `,
       )
@@ -121,10 +121,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.${type === 'xid8' ? 'MakeXid8Bits(-1)' : type === 'xid' ? 'MakeXidValue(4294967295)' : 'MakeCidValue(4294967295)'}),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicIdentifierWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicIdentifierWritesChecks);err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicIdentifierWritesChecks(input) }});err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.${type === 'xid8' ? 'Xid8' : type === 'xid' ? 'Xid' : 'Cid'}Value{}
  wireChecks:=0

@@ -74,9 +74,9 @@ func resultDecided(check pgsid.CheckEvaluation) bool {
 func TestCoercedCursorInputs(t *testing.T) {
  position:="ascii_name";domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
  input:=pgsid.PublicCursorWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCursorWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicCursorWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte("wrong");input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCursorWritesChecks);err==nil {t.Fatal("wrong cursor bytes accepted")}
+ if err:=pgsid.ValidatePublicCursorWritesChecks(input);err==nil {t.Fatal("wrong cursor bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  position="é😀"
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("session-dependent cursor wire became definite")}}

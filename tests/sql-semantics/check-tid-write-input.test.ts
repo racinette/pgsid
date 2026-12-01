@@ -90,20 +90,20 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:="(4294967295,65535)"
  domainPosition:=schema.NestedEdge("( 4294967295, 65535)")
  input:=pgsid.PublicHeapPointerWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("public tuple-pointer CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("public tuple-pointer CHECK did not reject wrong wire bytes")}
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
   if _,failure:=check.Result(); check.Constraint()=="latest_pointer" {if _,sql:=failure.(interface{ SQLState() string }); failure==nil||sql {t.Fatal("heap lookup became definite without relation state")}}
  }
  changed:="(0,126)"
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("changed tuple pointer kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("changed tuple pointer kept the old wire bytes")}
  outOfRange:="(4294967296,1)"
  input.Position=pgsid.KnownCheckValue(&outOfRange)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
+ if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
 }
 `,
       )
@@ -125,10 +125,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeTidValue(281474976710655)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicHeapPointerWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("portable tuple-pointer CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicHeapPointerWritesChecks(input) }});err==nil {t.Fatal("portable tuple-pointer CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.TidValue{}
  wireChecks:=0

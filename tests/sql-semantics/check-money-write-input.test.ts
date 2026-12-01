@@ -90,10 +90,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
  var position string=" 00 "
  var domainPosition schema.NestedEdge="0"
  input:=pgsid.PublicMoneyWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicMoneyWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicMoneyWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicMoneyWritesChecks);err==nil {t.Fatal("public money CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicMoneyWritesChecks(input);err==nil {t.Fatal("public money CHECK did not reject wrong wire bytes")}
  var amount string="1.25"
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&amount)
@@ -122,10 +122,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeMoneyValue(125)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicMoneyWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicMoneyWritesChecks);err==nil {t.Fatal("portable money CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicMoneyWritesChecks(input) }});err==nil {t.Fatal("portable money CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.MoneyValue{}
  wireChecks:=0

@@ -72,13 +72,16 @@ import { goName } from '../names.js'
 import {
   addGoNullImport,
   nullableGoType,
+  nullableGoValue,
   resolveGoColumnType,
+  resolveGoRelationType,
   localGoTypeContext,
   resolveGoPgType,
   storedGoColumnNotNull,
   storedGoDomainNotNull,
   type GoTypeContext,
 } from '../type-mapping.js'
+import { domainChecked } from '../../shared/check-inputs.js'
 import { goCheckInputSource } from './check-inputs.js'
 import {
   goCheckBaseOid,
@@ -260,6 +263,65 @@ export function renderGoSchemaCheckArtifacts(
     catalog.functions,
   )
   if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
+  // A checked table's columns of a domain with CHECKs, in column order, each with its domain's
+  // group. The server checks such a value against its domain as it reads or computes it, before
+  // the row reaches the table's CHECKs. A domain without a group here gets one on a second pass.
+  const columnDomains = new Map(
+    groups.flatMap((group) => {
+      if (group.kind !== 'table') return []
+      const table = tables.find(
+        (item) => item.schema === group.source.schema && item.name === group.source.name,
+      )
+      return [
+        [
+          group.name,
+          (table?.columns ?? []).flatMap((column) => {
+            const domain = domains.find((item) => item.oid === column.typeOid)
+            const checked =
+              domain &&
+              groups.find(
+                (item) =>
+                  item.kind === 'domain' &&
+                  item.source.schema === domain.schema &&
+                  item.source.name === domain.name,
+              )
+            return checked ? [{ column: column.name, group: checked }] : []
+          }),
+        ] as const,
+      ]
+    }),
+  )
+  const reachedByColumns = new Set(
+    tables.flatMap((table) =>
+      groups.some(
+        (group) =>
+          group.kind === 'table' &&
+          group.source.schema === table.schema &&
+          group.source.name === table.name,
+      )
+        ? table.columns.flatMap((column) => {
+            const domain = domains.find((item) => item.oid === column.typeOid)
+            return domain && !selectedDomains.includes(domain) && domainChecked(domain, domains)
+              ? [domain]
+              : []
+          })
+        : [],
+    ),
+  )
+  if (reachedByColumns.size)
+    return renderGoSchemaCheckArtifacts(
+      tables,
+      packageName,
+      domains,
+      [...selectedDomains, ...reachedByColumns],
+      catalog,
+      config,
+      context,
+      rustImportPath,
+      regex,
+      callables,
+      valueImportPath,
+    )
   const rustGroup = prepareCheckRustGroup(
     groups.flatMap((group) =>
       group.checks.map(({ plan, source }) => ({
@@ -1142,12 +1204,135 @@ export function renderGoSchemaCheckArtifacts(
       ],
     )
   })
+  // Each group's validator: the first check that rejects the input, in the order the server checks
+  // them; a table's after its domain columns', which the server checks first. A domain column is
+  // given to its domain's checks in the domain's Go type: the column's own, or that made nullable
+  // where only the column is NOT NULL; a column mapped to another type is not.
+  const failureType = go.selector(go.ident('pgsid'), 'CheckValidationFailure')
+  // One evaluation the validator walks, with the domain a value it checks is read as, which a
+  // violation names; none for a row's own checks.
+  const evaluation = (
+    call: GoExpression,
+    domain?: { schema: string; name: string },
+  ): GoExpression =>
+    go.composite(go.ident('checkStage'), [
+      ...(domain ? [go.keyValue('domain', go.string(`${domain.schema}.${domain.name}`))] : []),
+      go.keyValue('evaluate', {
+        kind: 'function-literal',
+        parameters: [],
+        results: [{ type: go.slice(resultType) }, { type: go.ident('error') }],
+        body: [go.return(call)],
+      }),
+    ])
+  const optionalType = (field: GoCheckInputField | undefined): GoExpression | undefined =>
+    field?.exposed.type.kind === 'index' ? field.exposed.type.right : undefined
+  let columnConversions = false
+  const validatorDeclarations: GoDeclaration[] = groupInputs.flatMap((group) => {
+    const suffix = group.kind === 'domain' ? 'DomainChecks' : 'Checks'
+    const input = go.ident('input')
+    const domainEvaluations = (columnDomains.get(group.name) ?? []).flatMap(
+      ({ column, group: checked }) => {
+        const domain = groupInputs.find((item) => item.name === checked.name)
+        const from = optionalType(group.fields.find((field) => field.name === column))
+        const to = optionalType(domain?.fields[0])
+        if (!domain || !from || !to) return []
+        const value = go.selector(input, goName(column))
+        let given: GoExpression
+        if (JSON.stringify(from) === JSON.stringify(to)) given = value
+        else if (JSON.stringify(nullableGoType(from, false, config)) === JSON.stringify(to)) {
+          columnConversions = true
+          given = go.call(go.ident('checkPublic'), [
+            value,
+            {
+              kind: 'function-literal',
+              parameters: [{ names: ['value'], type: from }],
+              results: [{ type: to }],
+              body: [go.return(nullableGoValue(go.ident('value'), from, config))],
+            },
+          ])
+        } else return []
+        return [
+          evaluation(
+            go.call(go.ident(`Evaluate${goName(domain.name)}DomainChecks`), [
+              go.composite(go.ident(domain.inputType), [
+                go.keyValue(goName(domain.fields[0]!.name), given),
+              ]),
+            ]),
+            checked.source,
+          ),
+        ]
+      },
+    )
+    const validate = `Validate${goName(group.name)}${suffix}`
+    const declarations: GoDeclaration[] = [
+      go.function(
+        validate,
+        [{ names: ['input'], type: go.ident(group.inputType) }],
+        [{ type: failureType }],
+        [
+          go.return(
+            go.call(go.ident('checkFirstFailure'), [
+              ...domainEvaluations,
+              evaluation(
+                go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
+                group.kind === 'domain' ? group.source : undefined,
+              ),
+            ]),
+          ),
+        ],
+      ),
+    ]
+    // A complete row is the schema's struct of the table, each column given as its value or NULL.
+    const table =
+      group.kind === 'table'
+        ? tables.find(
+            (item) => item.schema === group.source.schema && item.name === group.source.name,
+          )
+        : undefined
+    if (!table || !schemaTypes || !context) return declarations
+    const complete = table.columns.every((column) => {
+      const field = group.fields.find((item) => item.name === column.name)
+      const type = nullableGoType(
+        resolveGoColumnType(table.schema, table.name, column, catalog, config, context).type,
+        storedGoColumnNotNull(column, catalog),
+        config,
+      )
+      return JSON.stringify(optionalType(field)) === JSON.stringify(type)
+    })
+    if (!complete) return declarations
+    const relation = resolveGoRelationType(table.schema, table.name, context)
+    imports.push(...relation.imports)
+    return [
+      ...declarations,
+      go.function(
+        `Validate${goName(group.name)}Row`,
+        [{ names: ['row'], type: relation.type }],
+        [{ type: failureType }],
+        [
+          go.return(
+            go.call(go.ident(validate), [
+              go.composite(
+                go.ident(group.inputType),
+                table.columns.map((column) =>
+                  go.keyValue(
+                    goName(column.name),
+                    go.call(go.ident('KnownCheckValue'), [go.selector(row, goName(column.name))]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ],
+      ),
+    ]
+  })
   const conversions = emitted.flatMap(({ fields }) =>
     fields.flatMap((field) => (field.conversion ? [field] : [])),
   )
   const publicConverters = new Set(conversions.flatMap((field) => field.conversion!.converters))
   if (conversions.length)
     for (const name of ['checkPublic', 'checkPublicAt']) publicConverters.add(name)
+  if (columnConversions) publicConverters.add('checkPublic')
   if (conversions.some((field) => field.type!.kind === 'pointer'))
     publicConverters.add('checkPublicPointer')
   if (config.sql.codegen?.go?.nulls === 'structs' && conversions.some((field) => !field.notNull))
@@ -1311,6 +1496,7 @@ export function renderGoSchemaCheckArtifacts(
         ],
       ),
     ),
+    ...validatorDeclarations,
   ]
   return {
     checks: printGoFile({
@@ -1486,29 +1672,27 @@ func checkInputRecover(at *string, results *[]CheckEvaluation, err *error) {
 }
 `
 
-// The server rejects a row on a check that is false or whose evaluation raises an error; a NULL or
-// undecided check does not reject it here.
-const goCheckValidationSource = `type CheckViolationError struct { Owner, Constraint string }
-func (e *CheckViolationError) Error() string {
-  return "new row violates check constraint " + e.Constraint
+// The server stops at the first check that rejects, in the order it checks them: one that is false,
+// or one whose evaluation raises an error. A NULL or undecided check does not reject here: the
+// server decides it. An evaluation refusing a supplied input no server input reads ends the
+// validation with that conversion error. A value read as a domain is reported naming that domain,
+// however deep the domain declaring the check lies; a row's own checks, as Go has reported them.
+const goCheckValidationSource = `type checkStage struct {
+  domain string
+  evaluate func() ([]CheckEvaluation, error)
 }
-func (e *CheckViolationError) SQLState() string { return "23514" }
-type CheckEvaluationError struct { Owner, Constraint, State, Message string }
-func (e *CheckEvaluationError) Error() string {
-  return "check constraint " + e.Constraint + " evaluation failed: " + e.Message + " (SQLSTATE " + e.State + ")"
-}
-func (e *CheckEvaluationError) SQLState() string { return e.State }
-
-func ValidateCheckInputs[T any](input T, evaluate func(T) ([]CheckEvaluation, error)) error {
-  checks, err := evaluate(input)
-  if err != nil { return err }
-  for _, check := range checks {
-    value, failure := check.Result()
-    if sql, ok := failure.(*pgsid.SQLError); ok {
-      return &CheckEvaluationError{Owner: check.owner, Constraint: check.constraint, State: sql.SQLState(), Message: sql.Message()}
-    }
-    if failure == nil && value.Valid && !value.V {
-      return &CheckViolationError{Owner: check.owner, Constraint: check.constraint}
+func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
+  for _, stage := range stages {
+    checks, err := stage.evaluate()
+    if err != nil { return err.(*pgsid.ConversionError) }
+    for _, check := range checks {
+      value, failure := check.Result()
+      if sql, ok := failure.(*pgsid.SQLError); ok { return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
+      if failure == nil && value.Valid && !value.V {
+        message := "new row violates check constraint " + check.constraint
+        if stage.domain != "" { message = "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"" }
+        return pgsid.NewCheckViolation(check.owner, check.constraint, message)
+      }
     }
   }
   return nil

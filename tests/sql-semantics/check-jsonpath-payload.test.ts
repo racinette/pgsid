@@ -307,9 +307,9 @@ func TestJsonpathPayload(t *testing.T) {
  makeValue := func(source string) runtime.JsonpathValue { return operations.JsonpathFromCoercedSourceUtf8(runtime.MakeTextValue(source)) }
  value := makeValue("$.a")
  input := publicPathPayloadsCheckInput{Path: KnownCheckValue(value),Expected: KnownCheckValue(&expected),Bypass: KnownCheckValue(&bypass)}
- if err := ValidateCheckInputs(input,evaluatePublicPathPayloadsChecks); err != nil { t.Fatal(err) }
+ if err := checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPathPayloadsChecks(input) }}); err != nil { t.Fatal(err) }
  stored:=operations.JsonpathFromStoredText(runtime.MakeTextValue(expected));input.Path=KnownCheckValue(stored)
- if err:=ValidateCheckInputs(input,evaluatePublicPathPayloadsChecks);err!=nil{t.Fatal("stored text lost",err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPathPayloadsChecks(input) }});err!=nil{t.Fatal("stored text lost",err)}
 
  for _,mutate := range []func(*runtime.JsonpathPayload){
   func(p *runtime.JsonpathPayload){p.Root=-1},func(p *runtime.JsonpathPayload){p.Root=len(p.Nodes)},func(p *runtime.JsonpathPayload){p.Nodes=nil},
@@ -324,7 +324,7 @@ func TestJsonpathPayload(t *testing.T) {
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPathPayloadsChecks(input); if e != nil {return nil}; return r}(){if resultDecided(check){t.Fatal("unfolded numeric node became definite",check)}}
  input.Path=KnownCheckValue(runtime.JsonpathValue{Kind:runtime.JsonpathValueError,Error:runtime.MakeSqlError(${parseInt('22012', 36)})})
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22012"{t.Fatal("incoming error lost",check)}}
- input.Path=NullCheckValue[runtime.JsonpathValue]();if err:=ValidateCheckInputs(input,evaluatePublicPathPayloadsChecks);err==nil{t.Fatal("null passed required value")}
+ input.Path=NullCheckValue[runtime.JsonpathValue]();if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPathPayloadsChecks(input) }});err==nil{t.Fatal("null passed required value")}
 }
 `,
     )

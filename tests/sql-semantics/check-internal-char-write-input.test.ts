@@ -90,14 +90,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  var position string="\\\\377"
  var domainPosition schema.NestedEdge="\\\\377"
  input:=pgsid.PublicSingleByteWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSingleByteWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSingleByteWritesChecks);err==nil {t.Fatal("public single-byte CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("public single-byte CHECK did not reject wrong wire bytes")}
  var changed string="~"
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicSingleByteWritesChecks);err==nil {t.Fatal("changed single-byte value kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicSingleByteWritesChecks(input);err==nil {t.Fatal("changed single-byte value kept the old wire bytes")}
 }
 `,
       )
@@ -119,10 +119,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeInternalCharValue(255)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicSingleByteWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicSingleByteWritesChecks);err==nil {t.Fatal("portable single-byte CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSingleByteWritesChecks(input) }});err==nil {t.Fatal("portable single-byte CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.InternalCharValue{}
  wireChecks:=0

@@ -899,7 +899,7 @@ func main() {
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
   failures := []bool{}
   for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}} {
-    failures = append(failures, ValidateCheckInputs(input, EvaluatePublicRegulatedChecks) != nil)
+    failures = append(failures, ValidatePublicRegulatedChecks(input) != nil)
   }
   if err := json.NewEncoder(os.Stdout).Encode(failures); err != nil { panic(err) }
 }
@@ -994,12 +994,12 @@ import (
   pgsid "example.com/typed/pgsid"
 )
 func TestPartialCheckInputs(t *testing.T) {
-  evaluate := EvaluatePublicRegulatedChecks
-  if err := ValidateCheckInputs(PublicRegulatedCheckInput{}, evaluate); err != nil { t.Fatal(err) }
+  validate := ValidatePublicRegulatedChecks
+  if err := validate(PublicRegulatedCheckInput{}); err != nil { t.Fatal(err) }
   nullEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{})}
-  if err := ValidateCheckInputs(nullEmail, evaluate); err != nil { t.Fatal(err) }
+  if err := validate(nullEmail); err != nil { t.Fatal(err) }
   badEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{V: "b", Valid: true})}
-  if err := ValidateCheckInputs(badEmail, evaluate); err == nil { t.Fatal("expected CHECK failure") }
+  if err := validate(badEmail); err == nil { t.Fatal("expected CHECK failure") }
 }
 `,
       )
@@ -1228,8 +1228,7 @@ func TestPartialCheckInputs(t *testing.T) {
       helperImportPath: 'example.com/checks/pgsid/pgx',
     })
     expect(goQuery.diagnostics).toEqual([])
-    expect(goQuery.types).toContain('pgsidpgx.ValidateCheckInputs')
-    expect(goQuery.types).toContain('pgsidpgx.EvaluatePublicRegulatedChecks')
+    expect(goQuery.types).toContain('pgsidpgx.ValidatePublicRegulatedChecks')
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-query-check-'))
     try {
       const helperDir = join(directory, 'pgsid', 'pgx')
@@ -1277,7 +1276,7 @@ func TestPartialCheckInputs(t *testing.T) {
 import (
   "context"
   "testing"
-  helper "example.com/checks/pgsid/pgx"
+  pgsid "example.com/checks/pgsid/pgx/pgsid"
 )
 type fakeDB struct { calls int }
 func (db *fakeDB) Exec(context.Context, string, ...any) (struct{}, error) {
@@ -1292,7 +1291,7 @@ func TestCheckBeforeExec(t *testing.T) {
   positive := int32(1)
   err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &bad, Amount: &positive})
   if err == nil || db.calls != 0 { t.Fatalf("bad: %v, calls: %d", err, db.calls) }
-  if check, ok := err.(*helper.CheckViolationError); !ok || check.SQLState() != "23514" {
+  if check, ok := err.(*pgsid.CheckViolation); !ok || check.SQLState() != "23514" {
     t.Fatalf("unexpected error: %T %v", err, err)
   }
   good := "a"

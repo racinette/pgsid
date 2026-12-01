@@ -52,8 +52,8 @@ func TestMultirangeWrites(t *testing.T){
  if db.calls!=1||len(db.args)!=3||db.args[0]!=params.Span||db.args[1]!=params.DomainSpan||db.args[2]!=params.Expected{t.Fatal("raw parameters changed")}
  db.failure=errors.New("database range input failure");if err:=queries.InsertWindow(context.Background(),params);!errors.Is(err,db.failure){t.Fatal("database error lost",err)}
  input:=pgsid.PublicMultirangeWritesCheckInput{Span:pgsid.KnownCheckValue(&span),DomainSpan:pgsid.KnownCheckValue(&domain),Expected:pgsid.KnownCheckValue(&expected)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicMultirangeWritesChecks);err!=nil{t.Fatal("typed range",err)}
- expected=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicMultirangeWritesChecks);err==nil{t.Fatal("wrong range shape was accepted")}
+ if err:=pgsid.ValidatePublicMultirangeWritesChecks(input);err!=nil{t.Fatal("typed range",err)}
+ expected=true;if err:=pgsid.ValidatePublicMultirangeWritesChecks(input);err==nil{t.Fatal("wrong range shape was accepted")}
 }
 `,
     )

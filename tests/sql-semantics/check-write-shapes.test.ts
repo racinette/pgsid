@@ -305,6 +305,7 @@ import (
  "errors"
  "testing"
  pgsid "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx"
+ values "example.com/pgsid-fixture/generated/go/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
 type recordingDB struct {
@@ -317,8 +318,8 @@ func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag,
 }
 func expectRejected(t *testing.T, name, constraint string, run func(*Queries) error) {
  db := &recordingDB{}
- var violation *pgsid.CheckViolationError
- if err := run(New(db)); !errors.As(err, &violation) || violation.Constraint != constraint || db.calls != 0 {
+ var violation *values.CheckViolation
+ if err := run(New(db)); !errors.As(err, &violation) || violation.Constraint() != constraint || db.calls != 0 {
   t.Fatalf("%s: got %v after %d calls, want %s before executing", name, err, db.calls, constraint)
  }
 }

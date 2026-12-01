@@ -92,6 +92,64 @@ func NewConversionError(err error) *ConversionError {
 	return &ConversionError{err: err}
 }
 
-func (e *ConversionError) Error() string        { return e.err.Error() }
-func (e *ConversionError) Unwrap() error        { return e.err }
-func (e *ConversionError) isExpressionFailure() {}
+func (e *ConversionError) Error() string             { return e.err.Error() }
+func (e *ConversionError) Unwrap() error             { return e.err }
+func (e *ConversionError) isExpressionFailure()      {}
+func (e *ConversionError) isCheckValidationFailure() {}
+
+// CheckValidationFailure is why the server rejects a value or a row before storing it:
+// *CheckViolation, *CheckEvaluationFailure, or *ConversionError for a value its Go type holds but
+// PostgreSQL cannot.
+type CheckValidationFailure interface {
+	error
+	isCheckValidationFailure()
+}
+
+// CheckViolation is a CHECK that is false: the table or domain that owns it, its name, and the
+// message reporting it, which for a value read as a domain names that domain.
+type CheckViolation struct{ owner, constraint, message string }
+
+// NewCheckViolation panics on an empty owner, constraint or message, since every CHECK has the
+// first two and the server reports each violation with a message.
+func NewCheckViolation(owner, constraint, message string) *CheckViolation {
+	if owner == "" || constraint == "" || message == "" {
+		panic("pgsid: a check violation without its owner, constraint or message")
+	}
+	return &CheckViolation{owner: owner, constraint: constraint, message: message}
+}
+
+func (e *CheckViolation) Error() string             { return e.message }
+func (e *CheckViolation) SQLState() string          { return "23514" }
+func (e *CheckViolation) Owner() string             { return e.owner }
+func (e *CheckViolation) Constraint() string        { return e.constraint }
+func (e *CheckViolation) isCheckValidationFailure() {}
+
+// CheckEvaluationFailure is a CHECK whose evaluation raises an error: the table or domain that
+// owns it, its name, and the error.
+type CheckEvaluationFailure struct {
+	owner, constraint string
+	err               *SQLError
+}
+
+// NewCheckEvaluationFailure panics on an empty owner or constraint or a nil error, since every
+// CHECK has both and such a failure is its error.
+func NewCheckEvaluationFailure(owner, constraint string, err *SQLError) *CheckEvaluationFailure {
+	if owner == "" || constraint == "" {
+		panic("pgsid: a check evaluation failure without its owner or constraint")
+	}
+	if err == nil {
+		panic("pgsid: a check evaluation failure without its error")
+	}
+	return &CheckEvaluationFailure{owner: owner, constraint: constraint, err: err}
+}
+
+func (e *CheckEvaluationFailure) Error() string {
+	return "check constraint " + e.constraint + " evaluation failed: " + e.err.message + " (SQLSTATE " + e.err.code + ")"
+}
+func (e *CheckEvaluationFailure) SQLState() string   { return e.err.code }
+func (e *CheckEvaluationFailure) Owner() string      { return e.owner }
+func (e *CheckEvaluationFailure) Constraint() string { return e.constraint }
+
+// Unwrap returns the *SQLError the evaluation raised.
+func (e *CheckEvaluationFailure) Unwrap() error             { return e.err }
+func (e *CheckEvaluationFailure) isCheckValidationFailure() {}

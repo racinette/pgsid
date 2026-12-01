@@ -91,14 +91,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:=values.Polygon{Points:[]values.Point{{},{X:3,Y:4}}}
  domainPosition:=schema.NestedEdge(position)
  input:=pgsid.PublicPolygonWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicPolygonWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicPolygonWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicPolygonWritesChecks);err==nil {t.Fatal("public polygon CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicPolygonWritesChecks(input);err==nil {t.Fatal("public polygon CHECK did not reject wrong wire bytes")}
  moved:=values.Polygon{Points:[]values.Point{{X:1},{X:3,Y:4}}}
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&moved)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicPolygonWritesChecks);err==nil {t.Fatal("changed polygon coordinate kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicPolygonWritesChecks(input);err==nil {t.Fatal("changed polygon coordinate kept the old wire bytes")}
 }
 `,
     )
@@ -120,10 +120,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakePolygonValue(checkruntime.PolygonPayload{Points:[]checkruntime.PointPayload{{X:0,Y:0,WireKnown:true},{X:0x4008000000000000,Y:0x4010000000000000,WireKnown:true}}})),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicPolygonWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPolygonWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicPolygonWritesChecks);err==nil {t.Fatal("portable polygon CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPolygonWritesChecks(input) }});err==nil {t.Fatal("portable polygon CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value.Value.Points[0].WireKnown=false
  wireChecks:=0

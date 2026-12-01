@@ -91,14 +91,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:=values.Circle{Radius:3}
  domainPosition:=schema.NestedEdge(position)
  input:=pgsid.PublicCircleWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCircleWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicCircleWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCircleWritesChecks);err==nil {t.Fatal("public circle CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("public circle CHECK did not reject wrong wire bytes")}
  negative:=values.Circle{Radius:-1.5}
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&negative)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCircleWritesChecks);err==nil {t.Fatal("circle with a negative radius was accepted")}
+ if err:=pgsid.ValidatePublicCircleWritesChecks(input);err==nil {t.Fatal("circle with a negative radius was accepted")}
 }
 `,
     )
@@ -120,10 +120,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeCircleBits(0,0,0x4008000000000000)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicCircleWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicCircleWritesChecks);err==nil {t.Fatal("portable circle CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicCircleWritesChecks(input) }});err==nil {t.Fatal("portable circle CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0

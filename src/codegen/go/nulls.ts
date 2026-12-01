@@ -83,6 +83,11 @@ const goValueFiles = [
       'NewUnsupported',
       'ConversionError',
       'NewConversionError',
+      'CheckValidationFailure',
+      'CheckViolation',
+      'NewCheckViolation',
+      'CheckEvaluationFailure',
+      'NewCheckEvaluationFailure',
     ],
   },
 ] as const

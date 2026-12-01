@@ -1,9 +1,9 @@
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { goValidationContract, goValidationSchema } from './json-schema-validation.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import { planCheckInputs } from '../shared/check-inputs.js'
+import { domainChecked, planCheckInputs } from '../shared/check-inputs.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
-import { goExecutorDeclaration } from './executor.js'
+import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
 import type { GoTypeContext } from './type-mapping.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
@@ -32,10 +32,12 @@ import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './na
 import {
   addGoNullImport,
   nullableGoType,
+  nullableGoValue,
   resolveGoColumnType,
   resolveGoPgType,
   resolveGoValueType,
   storedGoColumnNotNull,
+  storedGoDomainNotNull,
 } from './type-mapping.js'
 
 export interface GoQueryArtifacts {
@@ -181,7 +183,7 @@ const renderQuery = (
     config.sql.codegen?.go?.mappings.column ?? {},
     catalog,
   )
-  let checkInputs = executor
+  const checkInputs = executor
     ? planCheckInputs(
         analysis.query.definition.stmt,
         analysis.writeLineage ?? [],
@@ -321,7 +323,7 @@ const renderQuery = (
   })
   assertUniqueFields(parameterFields, analysis.query.name, 'parameter')
   declarations.push(go.type(`${queryName}Params`, go.struct(parameterFields)))
-  checkInputs = checkInputs.flatMap((plan) => {
+  const checkPlans: GoCheckInputPlan[] = checkInputs.flatMap((plan) => {
     const columns = plan.columns.filter(({ name, parameter }) => {
       const column = plan.table.columns.find((item) => item.name === name)
       const parameterType = parameterFields[parameter - 1]?.type
@@ -341,10 +343,40 @@ const renderQuery = (
       )
       return JSON.stringify(inputType) === JSON.stringify(parameterType)
     })
-    return columns.length ? [{ ...plan, columns }] : []
+    if (!columns.length || !checkCatalog) return []
+    // Each parameter of a column whose domain has CHECKs, in column order, as the domain's checks
+    // take it: the parameter's own type, or that made nullable where only the column is NOT NULL.
+    // A parameter of a column mapped to another type is not given to them.
+    const domains = plan.table.columns.flatMap((column) => {
+      const parameter = columns.find((item) => item.name === column.name)?.parameter
+      const domain = checkCatalog.domains.find((item) => item.oid === column.typeOid)
+      const target = parameter === undefined ? undefined : parameterFields[parameter - 1]
+      if (!target?.names?.[0] || !domain || !domainChecked(domain, checkCatalog.domains)) return []
+      const resolved = resolveGoPgType(
+        `${domain.schema}.${domain.name}`,
+        config,
+        checkCatalog,
+        domain.schema,
+        domain.oid,
+        context,
+      )
+      const domainType = nullableGoType(
+        resolved.type,
+        storedGoDomainNotNull(domain, checkCatalog),
+        config,
+      )
+      const parameterValue = go.selector(go.ident('params'), target.names[0])
+      if (JSON.stringify(domainType) === JSON.stringify(target.type))
+        return [{ domain, value: parameterValue }]
+      if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(domainType))
+        return []
+      addGoNullImport(imports, config, context, domainType)
+      return [{ domain, value: nullableGoValue(parameterValue, target.type, config) }]
+    })
+    return [{ ...plan, columns, domains }]
   })
   for (const message of new Set(
-    checkInputs.map((plan) => checkTriggerWarning(plan.table, plan.operation)),
+    checkPlans.map((plan) => checkTriggerWarning(plan.table, plan.operation)),
   )) {
     if (message)
       diagnostics.push({
@@ -354,7 +386,7 @@ const renderQuery = (
         message,
       })
   }
-  if (checkInputs.length) {
+  if (checkPlans.length) {
     if (!helperImportPath)
       throw new Error('Go CHECK input validation requires a helper import path')
     imports.push({ path: helperImportPath, as: 'pgsidpgx' })
@@ -374,7 +406,7 @@ const renderQuery = (
           parameterFields,
           [],
           config.sql.codegen?.go?.nulls === 'structs',
-          checkInputs,
+          checkPlans,
         ),
       )
     return

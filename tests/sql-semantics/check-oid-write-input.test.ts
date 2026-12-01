@@ -90,14 +90,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  var position uint32=125
  var domainPosition schema.NestedEdge=125
  input:=pgsid.PublicOidWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicOidWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicOidWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicOidWritesChecks);err==nil {t.Fatal("public oid CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicOidWritesChecks(input);err==nil {t.Fatal("public oid CHECK did not reject wrong wire bytes")}
  var changed uint32=126
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicOidWritesChecks);err==nil {t.Fatal("changed oid value kept the old wire bytes")}
+ if err:=pgsid.ValidatePublicOidWritesChecks(input);err==nil {t.Fatal("changed oid value kept the old wire bytes")}
 }
 `,
     )
@@ -119,10 +119,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeOidValue(125)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicOidWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicOidWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicOidWritesChecks);err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicOidWritesChecks(input) }});err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value=checkruntime.OidValue{}
  wireChecks:=0

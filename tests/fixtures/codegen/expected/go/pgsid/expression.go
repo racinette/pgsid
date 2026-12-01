@@ -95,3 +95,64 @@ func (e *ConversionError) Unwrap() error {
 }
 func (e *ConversionError) isExpressionFailure() {
 }
+func (e *ConversionError) isCheckValidationFailure() {
+}
+
+type CheckValidationFailure interface {
+	error
+	isCheckValidationFailure()
+}
+type CheckViolation struct{ owner, constraint, message string }
+
+func NewCheckViolation(owner, constraint, message string) *CheckViolation {
+	if owner == "" || constraint == "" || message == "" {
+		panic("pgsid: a check violation without its owner, constraint or message")
+	}
+	return &CheckViolation{owner: owner, constraint: constraint, message: message}
+}
+func (e *CheckViolation) Error() string {
+	return e.message
+}
+func (e *CheckViolation) SQLState() string {
+	return "23514"
+}
+func (e *CheckViolation) Owner() string {
+	return e.owner
+}
+func (e *CheckViolation) Constraint() string {
+	return e.constraint
+}
+func (e *CheckViolation) isCheckValidationFailure() {
+}
+
+type CheckEvaluationFailure struct {
+	owner, constraint string
+	err               *SQLError
+}
+
+func NewCheckEvaluationFailure(owner, constraint string, err *SQLError) *CheckEvaluationFailure {
+	if owner == "" || constraint == "" {
+		panic("pgsid: a check evaluation failure without its owner or constraint")
+	}
+	if err == nil {
+		panic("pgsid: a check evaluation failure without its error")
+	}
+	return &CheckEvaluationFailure{owner: owner, constraint: constraint, err: err}
+}
+func (e *CheckEvaluationFailure) Error() string {
+	return "check constraint " + e.constraint + " evaluation failed: " + e.err.message + " (SQLSTATE " + e.err.code + ")"
+}
+func (e *CheckEvaluationFailure) SQLState() string {
+	return e.err.code
+}
+func (e *CheckEvaluationFailure) Owner() string {
+	return e.owner
+}
+func (e *CheckEvaluationFailure) Constraint() string {
+	return e.constraint
+}
+func (e *CheckEvaluationFailure) Unwrap() error {
+	return e.err
+}
+func (e *CheckEvaluationFailure) isCheckValidationFailure() {
+}

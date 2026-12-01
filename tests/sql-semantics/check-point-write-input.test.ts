@@ -87,10 +87,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
  position:=values.Point{X:1,Y:2}
  input:=pgsid.PublicPointWritesCheckInput{Position:pgsid.KnownCheckValue(&position),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicPointWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicPointWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicPointWritesChecks);err==nil {t.Fatal("public point CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicPointWritesChecks(input);err==nil {t.Fatal("public point CHECK did not reject wrong wire bytes")}
 }
 `,
     )
@@ -107,10 +107,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   Position:KnownCheckValue(checkruntime.MakePointBits(0x3ff0000000000000,0x4000000000000000)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicPointWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicPointWritesChecks);err==nil {t.Fatal("portable point CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err==nil {t.Fatal("portable point CHECK did not reject wrong wire bytes")}
 }
 `,
     )

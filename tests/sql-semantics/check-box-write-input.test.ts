@@ -91,14 +91,14 @@ func TestPublicValuesStillValidate(t *testing.T) {
  position:=values.Box{High:values.Point{X:3,Y:4}}
  domainPosition:=schema.NestedEdge(position)
  input:=pgsid.PublicBoxWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicBoxWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=pgsid.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=pgsid.KnownCheckValue(&wrong)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicBoxWritesChecks);err==nil {t.Fatal("public box CHECK did not reject wrong wire bytes")}
+ if err:=pgsid.ValidatePublicBoxWritesChecks(input);err==nil {t.Fatal("public box CHECK did not reject wrong wire bytes")}
  swapped:=values.Box{Low:values.Point{X:3,Y:4}}
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&swapped)
- if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicBoxWritesChecks);err!=nil {t.Fatal("box with swapped corners lost its canonical wire form",err)}
+ if err:=pgsid.ValidatePublicBoxWritesChecks(input);err!=nil {t.Fatal("box with swapped corners lost its canonical wire form",err)}
 }
 `,
     )
@@ -120,10 +120,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
   DomainPosition:KnownCheckValue(checkruntime.MakeBoxBits(0x4008000000000000,0x4010000000000000,0,0)),
   Expected:KnownCheckValue(&wire),
  }
- if err:=ValidateCheckInputs(input,evaluatePublicBoxWritesChecks);err!=nil {t.Fatal(err)}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err!=nil {t.Fatal(err)}
  wrong:=[]byte{0}
  input.Expected=KnownCheckValue(&wrong)
- if err:=ValidateCheckInputs(input,evaluatePublicBoxWritesChecks);err==nil {t.Fatal("portable box CHECK did not reject wrong wire bytes")}
+ if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicBoxWritesChecks(input) }});err==nil {t.Fatal("portable box CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
  input.Position.value.Value.WireKnown=false
  wireChecks:=0
