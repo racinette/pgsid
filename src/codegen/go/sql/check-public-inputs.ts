@@ -26,27 +26,27 @@ const converters: Record<
     dependencies: [],
     source: `// checkPublic converts an input's value, keeping an unset input unset and NULL NULL.
 func checkPublic[P, R any](field CheckOptional[P], convert func(P) R) CheckOptional[R] {
-  if !field.Set { return CheckOptional[R]{} }
-  if field.Null { return CheckOptional[R]{Set: true, Null: true} }
-  return KnownCheckValue(convert(field.V))
+  if !field.set { return CheckOptional[R]{} }
+  if field.null { return CheckOptional[R]{set: true, null: true} }
+  return KnownCheckValue(convert(field.value))
 }`,
   },
   checkPublicPointer: {
     dependencies: [],
     source: `// A nullable column's value is a pointer, nil for NULL.
 func checkPublicPointer[P any](field CheckOptional[*P]) CheckOptional[P] {
-  if !field.Set { return CheckOptional[P]{} }
-  if field.Null || field.V == nil { return CheckOptional[P]{Set: true, Null: true} }
-  return KnownCheckValue(*field.V)
+  if !field.set { return CheckOptional[P]{} }
+  if field.null || field.value == nil { return CheckOptional[P]{set: true, null: true} }
+  return KnownCheckValue(*field.value)
 }`,
   },
   checkPublicNull: {
     dependencies: [],
     source: `// A null wrapper's value, NULL where it is not valid.
 func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P] {
-  if !field.Set { return CheckOptional[P]{} }
-  if field.Null || !field.V.Valid { return CheckOptional[P]{Set: true, Null: true} }
-  return KnownCheckValue(field.V.V)
+  if !field.set { return CheckOptional[P]{} }
+  if field.null || !field.value.Valid { return CheckOptional[P]{set: true, null: true} }
+  return KnownCheckValue(field.value.V)
 }`,
   },
   checkPublicNilable: {
@@ -54,12 +54,12 @@ func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P]
     packages: ['reflect'],
     source: `// A nil slice, map or interface is NULL, as pgx sends it.
 func checkPublicNilable[P any](field CheckOptional[P]) CheckOptional[P] {
-  if !field.Set || field.Null { return field }
-  native := reflect.ValueOf(any(field.V))
-  if !native.IsValid() { return CheckOptional[P]{Set: true, Null: true} }
+  if !field.set || field.null { return field }
+  native := reflect.ValueOf(any(field.value))
+  if !native.IsValid() { return CheckOptional[P]{set: true, null: true} }
   switch native.Kind() {
   case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
-    if native.IsNil() { return CheckOptional[P]{Set: true, Null: true} }
+    if native.IsNil() { return CheckOptional[P]{set: true, null: true} }
   }
   return field
 }`,
@@ -496,15 +496,16 @@ func checkPublicDomainCell(value any, notNull bool, base func(any) checkruntime.
   // A domain whose checks take no public value is one the evaluator does not read.
   if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented} }
   for _, index := range order {
-    result := results[index].Result
-    if !result.Certain && result.Unimplemented { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented} }
-    if !result.Certain { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown} }
-    if result.Value.Error != "" {
-      state, ok := checkRustState(result.Value.Error)
+    value, failure := results[index].Result()
+    switch failure := failure.(type) {
+    case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}
+    case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}
+    case *pgsid.SQLError:
+      state, ok := checkRustState(failure.SQLState())
       if !ok { panic("invalid Rust CHECK outcome") }
       return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}
     }
-    if result.Value.Valid && !result.Value.Value {
+    if value.Valid && !value.V {
       return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}
     }
   }

@@ -13,6 +13,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('exposes precise reached XPath requirements through the stable public Go and TypeScript result shape', async () => {
   const pg = await PGlite.create(),
@@ -239,6 +240,10 @@ it('exposes precise reached XPath requirements through the stable public Go and 
         ),
       )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/xpath_reason_test.go'),
       `package public
 import("testing";"strings";runtime "xpathreason/schema/public/checkrust/checkruntime")
@@ -255,8 +260,8 @@ func TestXPathReasons(t *testing.T){
   case "rendered_storage":path="/";input.V=KnownCheckValue(runtime.XmlValue{Kind:runtime.XmlValueRenderedText,RenderedText:"<?xml version=\\"a\\"b\\"?><r/>"});wanted=map[string]string{"matches":"original XML storage","shape":"original XML storage","shape_flag":"original XML storage","present":"original XML storage"}
   case "bypass":bypass=true;wanted=map[string]string{}
   }
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathReasonPayloadsChecks(input); if e != nil {panic(e)}; return r}(){text,unknown:=wanted[check.Constraint]
-   if unknown {if check.Result.Certain||check.Message==""{t.Fatal(sample,check)};if text!=""&&!strings.Contains(check.Message,text){t.Fatal(sample,check)};if text==""&&(strings.Contains(check.Message,"extraFloatDigits")||strings.Contains(check.Message,"xpathPowerOfTenBits")||strings.Contains(check.Message,"original XML storage")){t.Fatal("spurious reason",sample,check)}}else if !check.Result.Certain||!check.Result.Value.Value||check.Message!=""{t.Fatal(sample,check)}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathReasonPayloadsChecks(input); if e != nil {panic(e)}; return r}(){text,unknown:=wanted[check.Constraint()]
+   if unknown {if resultDecided(check)||resultReason(check)==""{t.Fatal(sample,check)};if text!=""&&!strings.Contains(resultReason(check),text){t.Fatal(sample,check)};if text==""&&(strings.Contains(resultReason(check),"extraFloatDigits")||strings.Contains(resultReason(check),"xpathPowerOfTenBits")||strings.Contains(resultReason(check),"original XML storage")){t.Fatal("spurious reason",sample,check)}}else if !resultDecided(check)||!resultTrue(check)||resultReason(check)!=""{t.Fatal(sample,check)}
   }
  }
 }
@@ -270,14 +275,14 @@ func TestPreparedXPath(t *testing.T){
   case "document":gate=false;input.Gate=KnownCheckValue(&gate);input.Source=KnownCheckValue(runtime.MakeXmlValue("plain"))
   case "null":input.Gate=KnownCheckValue[*bool](nil);input.Source=KnownCheckValue(runtime.XmlNull())
   }
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPreparedPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check.Result
-   if check.Constraint=="prepared_path" {if !r.Certain||r.Value.Error!="10608"{t.Fatal(sample,check)}}else{
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPreparedPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
+   if check.Constraint()=="prepared_path" {if !resultDecided(r)||resultCode(r)!="10608"{t.Fatal(sample,check)}}else{
     switch sample{
-    case "missing":if r.Certain {t.Fatal(sample,check)}
-    case "bypass":if !r.Certain||!r.Value.Valid||!r.Value.Value||r.Value.Error!=""{t.Fatal(sample,check)}
-    case "reached":if !r.Certain||r.Value.Error!="10608"{t.Fatal(sample,check)}
-    case "document":if !r.Certain||r.Value.Error!="2200M"{t.Fatal(sample,check)}
-    case "null":if !r.Certain||r.Value.Valid||r.Value.Error!=""{t.Fatal(sample,check)}
+    case "missing":if resultDecided(r) {t.Fatal(sample,check)}
+    case "bypass":if !resultDecided(r)||!resultValid(r)||!resultTrue(r)||resultCode(r)!=""{t.Fatal(sample,check)}
+    case "reached":if !resultDecided(r)||resultCode(r)!="10608"{t.Fatal(sample,check)}
+    case "document":if !resultDecided(r)||resultCode(r)!="2200M"{t.Fatal(sample,check)}
+    case "null":if !resultDecided(r)||resultValid(r)||resultCode(r)!=""{t.Fatal(sample,check)}
     }
    }
   }

@@ -13,6 +13,7 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -484,6 +485,8 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
     await mkdir(goRoot)
     await writeFile(join(goRoot, 'go.mod'), 'module tsquery-public\n\ngo 1.25\n')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
+    await writeGoCheckValues(goRoot, 'tsquery-public', goBundle.values)
+    await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
     for (const [name, source] of Object.entries(goBundle.rustFiles!)) {
       if (!source) continue
       const path = join(
@@ -535,7 +538,7 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
     const assertions = publicCases.flatMap((c, i) =>
       Object.entries(c.expected).map(
         ([name, outcome]) =>
-          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'r.Certain' : outcome.kind === 'Error' ? `!r.Certain || r.Value.Error != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? '!r.Certain || r.Value.Valid' : `!r.Certain || !r.Value.Valid || r.Value.Value != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'resultDecided(r)' : outcome.kind === 'Error' ? `!resultDecided(r) || resultCode(r) != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? 'resultKind(r) != "value" || resultValid(r)' : `resultKind(r) != "value" || !resultValid(r) || resultTrue(r) != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
       ),
     )
     await writeFile(
@@ -543,7 +546,7 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
       `package checks
 import("testing";checkruntime "tsquery-public/checkrust/checkruntime")
 func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicQueryRowsCheckInput{${goRows.join(',')}};results:=[]map[string]EvalBool{};for _,row:=range rows{values:=map[string]EvalBool{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint]=check.Result};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicQueryRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 
 base:=rows[12];for _,v:=range []checkruntime.TsqueryValue{
@@ -553,7 +556,7 @@ base:=rows[12];for _,v:=range []checkruntime.TsqueryValue{
  {Kind:checkruntime.TsqueryValueValue,Value:checkruntime.TsqueryPayload{NativeBytes:-1,Nodes:[]checkruntime.TsqueryNode{{Text:"a",Weight:16}}}},
  {Kind:checkruntime.TsqueryValueValue,Value:checkruntime.TsqueryPayload{NativeBytes:-1,Nodes:[]checkruntime.TsqueryNode{{Kind:1}}}},
  {Kind:checkruntime.TsqueryValueKind(99)},
-}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint=="rendered"||c.Constraint=="presence")&&c.Result.Certain{t.Fatal("malformed query became certain",c)}}}
+}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicQueryRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="rendered"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed query became certain",c)}}}
 
 
 }`,

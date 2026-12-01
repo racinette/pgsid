@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const roots: string[] = []
@@ -102,6 +103,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
     )
     await writeFile(
+      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+      goCheckResultHelpers('pgsidpgx'),
+    )
+    await writeFile(
       join(root, 'generated/queries/pgsid/pgx/polygon_payload_test.go'),
       `package pgsidpgx
 import (
@@ -120,21 +125,21 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicPolygonWritesChecks);err==nil {t.Fatal("portable polygon CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V.Value.Points[0].WireKnown=false
+ input.Position.value.Value.Points[0].WireKnown=false
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPolygonWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("unavailable polygon wire precision was treated as known")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable polygon wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing polygon wire constraint")}
- input.Position.V.Value.Points[0].WireKnown=true
- input.Position.V.Value.Points[0].X=0x3ff0000000000000
+ input.Position.value.Value.Points[0].WireKnown=true
+ input.Position.value.Value.Points[0].X=0x3ff0000000000000
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPolygonWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("inconsistent cached bounds were accepted")}
+  if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("inconsistent cached bounds were accepted")}
  }
- input.Position.V.Value.Bounds=checkruntime.BoxUnknown()
+ input.Position.value.Value.Bounds=checkruntime.BoxUnknown()
  wireChecks=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicPolygonWritesChecks(input); if e != nil {panic(e)}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if !check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value {t.Fatal("changed polygon coordinate did not produce its definite wire comparison")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if !resultDecided(check) || !resultValid(check) || resultTrue(check) {t.Fatal("changed polygon coordinate did not produce its definite wire comparison")}}
  }
  if wireChecks!=1 {t.Fatal("missing polygon wire constraint")}
 

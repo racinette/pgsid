@@ -1,6 +1,7 @@
 package events
 
 import (
+	"errors"
 	"example.com/pgsid-fixture/generated/go/jsonschemas"
 	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
 	"example.com/pgsid-fixture/generated/go/schema/public"
@@ -40,12 +41,18 @@ func TestNamedSchemaIdentity(t *testing.T) {
 }
 
 func TestCheckCandidateDistinguishesUnknownAndNull(t *testing.T) {
+	// The zero value of an input is an omitted one, which only the database decides.
 	missing, err := public.EvaluatePublicEventIdDomainChecks(public.PublicEventIdCheckInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if missing[0].Result.Certain {
-		t.Fatal("missing column must remain unknown")
+	value, failure := missing[0].Result()
+	var database *pgsid.UndecidedDatabase
+	if value.Valid || !errors.As(failure, &database) {
+		t.Fatalf("missing column must remain undecided by the database: %v %v", value, failure)
+	}
+	if database.Reason() != "The check reads the omitted input value." || len(database.Waits()) != 0 {
+		t.Fatalf("missing column gave %q waiting on %v", database.Reason(), database.Waits())
 	}
 	explicit, err := public.EvaluatePublicEventIdDomainChecks(public.PublicEventIdCheckInput{
 		Value: public.NullCheckValue[public.EventId](),
@@ -53,8 +60,16 @@ func TestCheckCandidateDistinguishesUnknownAndNull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	null := explicit[0].Result
-	if !null.Certain || null.Value.Valid {
-		t.Fatalf("explicit SQL NULL must evaluate to known NULL: %+v", null)
+	if explicit[0].Owner() != "public.event_id" || explicit[0].Constraint() != "event_id_check" {
+		t.Fatalf("check named %s.%s", explicit[0].Owner(), explicit[0].Constraint())
+	}
+	null, failure := explicit[0].Result()
+	if failure != nil || null.Valid {
+		t.Fatalf("explicit SQL NULL must evaluate to known NULL: %+v %v", null, failure)
+	}
+	// A decided check's failure is an untyped nil, so it compares equal to nil as an error too.
+	var asError error = failure
+	if asError != nil {
+		t.Fatalf("a decided check's failure is not nil: %#v", asError)
 	}
 }

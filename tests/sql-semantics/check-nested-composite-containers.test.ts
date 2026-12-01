@@ -26,6 +26,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const schema = `CREATE TYPE leaf AS(n int2,label varchar(3) COLLATE "C");
 CREATE DOMAIN approved AS leaf CHECK((VALUE).n>0);
@@ -481,6 +482,10 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
       equal: { kind: 'True' },
     })
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/nested_test.go'),
       `package public
 import("testing";"reflect";r "nestedcompositepublic/schema/public/checkrust/checkruntime")
@@ -490,16 +495,17 @@ func TestNestedPayloads(t *testing.T){
  evaluate:=func(v r.ArrayValue)[]CheckEvaluation{return func() []CheckEvaluation {r, e := evaluatePublicBundlesChecks(publicBundlesCheckInput{A:KnownCheckValue(v),Bypass:KnownCheckValue(false)}); if e != nil {return nil}; return r}()}
  before:=r.CopyArrayValue(value)
  if len(evaluate(value))==0{t.Fatal("valid input rejected")}
- for _,c:=range evaluate(value){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal(c)}}
+ for _,c:=range evaluate(value){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal(c)}}
  if !reflect.DeepEqual(value,before){t.Fatal("input mutated")}
- for i:=0;i<4;i++{v:=r.CopyArrayValue(value);switch i{case 0:v.Value.ElementType="public.batch";case 1:v.Value.Elements[0].Array.ElementType="public.leaf";case 2:v.Value.Elements[0].Array.Elements[0].Composite.TypeName="public.approved";case 3:v.Value.Elements[0].Array.Elements[0].Composite.Fields[0].Int2=40000};for _,c:=range evaluate(v){if c.Result.Certain{t.Fatal(i,c)}}}
+ for i:=0;i<4;i++{v:=r.CopyArrayValue(value);switch i{case 0:v.Value.ElementType="public.batch";case 1:v.Value.Elements[0].Array.ElementType="public.leaf";case 2:v.Value.Elements[0].Array.Elements[0].Composite.TypeName="public.approved";case 3:v.Value.Elements[0].Array.Elements[0].Composite.Fields[0].Int2=40000};for _,c:=range evaluate(v){if resultDecided(c){t.Fatal(i,c)}}}
  v:=r.CopyArrayValue(value);v.Value.Elements[0].Array.Elements[0].Composite.Fields[0].Int2=-1
  if len(evaluate(v))==0{t.Fatal("coerced value rejected")}
- for _,c:=range evaluate(v){if !c.Result.Certain{t.Fatal("coerced value deferred",c)};if c.Constraint=="score"&&(!c.Result.Value.Valid||c.Result.Value.Value){t.Fatal(c)}}
+ for _,c:=range evaluate(v){if !resultDecided(c){t.Fatal("coerced value deferred",c)};if c.Constraint()=="score"&&(!resultValid(c)||resultTrue(c)){t.Fatal(c)}}
 }
 `,
     )
-    await writeFile(join(root, 'schema/go.mod'), 'module nestedcompositepublic/schema\n\ngo 1.23\n')
+    // The module holds the schema's packages and, beside them, the value package they import.
+    await writeFile(join(root, 'go.mod'), 'module nestedcompositepublic\n\ngo 1.23\n')
     await run('go', ['test', './...'], { cwd: join(root, 'schema') }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

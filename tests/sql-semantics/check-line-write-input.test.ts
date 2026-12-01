@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const roots: string[] = []
@@ -102,6 +103,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
     )
     await writeFile(
+      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+      goCheckResultHelpers('pgsidpgx'),
+    )
+    await writeFile(
       join(root, 'generated/queries/pgsid/pgx/line_payload_test.go'),
       `package pgsidpgx
 import (
@@ -120,18 +125,18 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicLineWritesChecks);err==nil {t.Fatal("portable line CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V.Value.WireKnown=false
+ input.Position.value.Value.WireKnown=false
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicLineWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("unavailable line wire precision was treated as known")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("unavailable line wire precision was treated as known")}}
  }
  if wireChecks!=1 {t.Fatal("missing line wire constraint")}
  wireChecks=0
- input.Position.V.Value.WireKnown=true
- input.Position.V.Value.A=0
- input.Position.V.Value.B=0
+ input.Position.value.Value.WireKnown=true
+ input.Position.value.Value.A=0
+ input.Position.value.Value.B=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicLineWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("invalid line coefficient pair was treated as a known payload")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("invalid line coefficient pair was treated as a known payload")}}
  }
  if wireChecks!=1 {t.Fatal("missing line wire constraint")}
 }

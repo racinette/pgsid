@@ -35,6 +35,7 @@ import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-c
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 
 it('preserves ACL arrays, generic equality and hashing, privilege containment, shape errors and obsolete update behavior in every target', async () => {
   const pg = await PGlite.create(),
@@ -585,6 +586,8 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     await mkdir(goRoot)
     await writeFile(join(goRoot, 'go.mod'), 'module acl-owned\n\ngo 1.25\n')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
+    await writeGoCheckValues(goRoot, 'acl-owned', goBundle.values)
+    await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
     for (const [name, source] of Object.entries(goBundle.rustFiles!)) {
       if (!source) continue
       const path = join(
@@ -614,17 +617,17 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
       assertions = cases.flatMap((c, i) =>
         Object.entries(c.expected).map(
           ([name, r]) =>
-            `if r:=results[${i}]["${name}"]; ${resultCode(r) ? `!r.Certain||r.Value.Error!="${resultCode(r)}"` : resultValue(r) === null ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${resultValue(r)}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+            `if r:=results[${i}]["${name}"]; ${resultCode(r) ? `resultCode(r)!="${resultCode(r)}"` : resultValue(r) === null ? 'resultKind(r)!="value"||resultValid(r)' : `resultKind(r)!="value"||!resultValid(r)||resultTrue(r)!=${resultValue(r)}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
         ),
       )
     await writeFile(
       join(goRoot, 'checks_test.go'),
       `package checks
 import("testing";checkruntime "acl-owned/checkrust/checkruntime")
-func TestArrays(t *testing.T){rows:=[]publicOwnedAclsCheckInput{${rows.join(',')}};results:=[]map[string]EvalBool{};for _,row:=range rows{values:=map[string]EvalBool{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint]=c.Result};results=append(results,values)}
+func TestArrays(t *testing.T){rows:=[]publicOwnedAclsCheckInput{${rows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
-base:=rows[0];bad:=base.Items.V;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);bad.Value.Elements[0].Aclitem.Privileges=-1;base.Items=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if(c.Constraint=="covers"||c.Constraint=="same")&&c.Result.Certain{t.Fatal("malformed ACL array accepted",c)}}
-base=rows[0];missing:=base.Items.V;missing.Value.NullBitmap=checkruntime.BoolValue{};base.Items=KnownCheckValue(missing);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if c.Constraint=="covers"&&c.Result.Certain{t.Fatal("unknown bitmap became definite",c)}}
+base:=rows[0];bad:=base.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);bad.Value.Elements[0].Aclitem.Privileges=-1;base.Items=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if(c.Constraint()=="covers"||c.Constraint()=="same")&&resultDecided(c){t.Fatal("malformed ACL array accepted",c)}}
+base=rows[0];missing:=base.Items.value;missing.Value.NullBitmap=checkruntime.BoolValue{};base.Items=KnownCheckValue(missing);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedAclsChecks(base); if e != nil {return nil}; return r}(){if c.Constraint()=="covers"&&resultDecided(c){t.Fatal("unknown bitmap became definite",c)}}
 }`,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: goRoot }).catch(

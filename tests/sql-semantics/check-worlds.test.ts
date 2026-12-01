@@ -2017,6 +2017,7 @@ describe('world CHECK INSERT parity', () => {
       await writeFile(
         join(directory, 'schema', schema, 'checks_test.go'),
         renderGoCheckTests(schema, schemaCases, {
+          values: 'worldchecks/pgsid',
           dateRuntime: `worldchecks/schema/${schema}/checkrust/checkruntime`,
         }),
       )

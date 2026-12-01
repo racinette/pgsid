@@ -2,8 +2,8 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   checkInputNullness: {
     dependencies: ['checkNullRaw'],
     source: `func checkInputNullness[T any](field CheckOptional[T]) EvalValue[SqlBoolean] {
-  if !field.Set { return EvalValue[SqlBoolean]{} }
-  return EvalValue[SqlBoolean]{Certain: true, Value: SqlBoolean{Value: field.Null || checkNullRaw(any(field.V)), Valid: true}}
+  if !field.set { return EvalValue[SqlBoolean]{} }
+  return EvalValue[SqlBoolean]{Certain: true, Value: SqlBoolean{Value: field.null || checkNullRaw(any(field.value)), Valid: true}}
 }`,
   },
   checkNullRaw: {
@@ -73,17 +73,17 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   checkTextKnown: {
     dependencies: ['checkTextRaw'],
     source: `func checkTextKnown[T any](field CheckOptional[T]) bool {
-  if !field.Set { return false }
-  if field.Null { return true }
-  _, known := checkTextRaw(any(field.V))
+  if !field.set { return false }
+  if field.null { return true }
+  _, known := checkTextRaw(any(field.value))
   return known
 }`,
   },
   checkTextValue: {
     dependencies: ['checkTextRaw'],
     source: `func checkTextValue[T any](field CheckOptional[T]) SqlText {
-  value, _ := checkTextRaw(any(field.V))
-  if field.Null { return SqlText{} }
+  value, _ := checkTextRaw(any(field.value))
+  if field.null { return SqlText{} }
   return value
 }`,
   },
@@ -132,9 +132,9 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   checkInputInteger: {
     dependencies: ['checkIntegerRaw'],
     source: `func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
-  if !field.Set { return EvalValue[SqlInteger]{} }
-  if field.Null { return EvalValue[SqlInteger]{Certain: true} }
-  value, known := checkIntegerRaw(any(field.V))
+  if !field.set { return EvalValue[SqlInteger]{} }
+  if field.null { return EvalValue[SqlInteger]{Certain: true} }
+  value, known := checkIntegerRaw(any(field.value))
   return EvalValue[SqlInteger]{Certain: known, Value: value}
 }`,
   },
@@ -164,9 +164,9 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   checkInputBoolean: {
     dependencies: ['checkBooleanRaw'],
     source: `func checkInputBoolean[T any](field CheckOptional[T]) EvalValue[SqlBoolean] {
-  if !field.Set { return EvalValue[SqlBoolean]{} }
-  if field.Null { return EvalValue[SqlBoolean]{Certain: true} }
-  value, known := checkBooleanRaw(any(field.V))
+  if !field.set { return EvalValue[SqlBoolean]{} }
+  if field.null { return EvalValue[SqlBoolean]{Certain: true} }
+  value, known := checkBooleanRaw(any(field.value))
   return EvalValue[SqlBoolean]{Certain: known, Value: value}
 }`,
   },
@@ -200,9 +200,9 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   checkInputFloat: {
     dependencies: ['checkFloatRaw'],
     source: `func checkInputFloat[T any](field CheckOptional[T]) EvalValue[SqlFloat] {
-  if !field.Set { return EvalValue[SqlFloat]{} }
-  if field.Null { return EvalValue[SqlFloat]{Certain: true} }
-  value, known := checkFloatRaw(any(field.V))
+  if !field.set { return EvalValue[SqlFloat]{} }
+  if field.null { return EvalValue[SqlFloat]{Certain: true} }
+  value, known := checkFloatRaw(any(field.value))
   return EvalValue[SqlFloat]{Certain: known, Value: value}
 }`,
   },
@@ -228,6 +228,7 @@ export function goCheckInputSource(required: ReadonlySet<string>): {
     source: source.join('\n'),
     reflect: included.has('checkPrimitive') || included.has('checkNullRaw'),
     runtime: [
+      ...([...included].some((name) => name.startsWith('checkInput')) ? ['EvalValue'] : []),
       ...(included.has('checkTextRaw') ? ['SqlText'] : []),
       ...(included.has('checkIntegerRaw') ? ['SqlInteger'] : []),
       ...(included.has('checkBooleanRaw') || included.has('checkInputNullness')

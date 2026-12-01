@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
   'preserves raw %s query parameters and validates SQL-coerced Go snapshot wrappers',
@@ -102,6 +103,10 @@ func TestPublicSnapshotInputs(t *testing.T){
 `,
       )
       await writeFile(
+        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+        goCheckResultHelpers('pgsidpgx'),
+      )
+      await writeFile(
         join(root, 'generated/queries/pgsid/pgx/snapshot_payload_test.go'),
         `package pgsidpgx
 import (
@@ -124,12 +129,12 @@ func TestCoercedSnapshotInputs(t *testing.T){
   {Kind:checkruntime.SnapshotValueValue,Value:checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:[]checkruntime.SnapshotXid{{Bits:5},{Bits:3}}}},
  }{
   input.Position=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {return nil}; return r}(){if (check.Constraint=="position_wire" || check.Constraint=="position_present") && check.Result.Certain{t.Fatal("invalid snapshot became definite",check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {return nil}; return r}(){if (check.Constraint()=="position_wire" || check.Constraint()=="position_present") && resultDecided(check){t.Fatal("invalid snapshot became definite",check)}}
  }
  input.Position=NullCheckValue[checkruntime.SnapshotValue]()
  if err:=ValidateCheckInputs(input,evaluatePublicSnapshotWritesChecks);err==nil{t.Fatal("NULL snapshot passed required presence")}
  input.Position=KnownCheckValue(checkruntime.SnapshotValue{Kind:checkruntime.SnapshotValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="position_wire" && (!check.Result.Certain || check.Result.Value.Error!="22003"){t.Fatal("snapshot error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSnapshotWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="position_wire" && (!resultDecided(check) || resultCode(check)!="22003"){t.Fatal("snapshot error lost",check)}}
  binaryWire,err:=hex.DecodeString("00000001000000000000000100000000000000090000000000000009");if err!=nil{t.Fatal(err)}
  binaryValue:=checkruntime.MakeSnapshotValue(checkruntime.SnapshotPayload{Xmin:1,Xmax:9,Xip:[]checkruntime.SnapshotXid{{Bits:9}}})
  input.Position=KnownCheckValue(binaryValue);input.DomainPosition=KnownCheckValue(binaryValue);input.Expected=KnownCheckValue(&binaryWire)

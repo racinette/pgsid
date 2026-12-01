@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { PGlite } from '@electric-sql/pglite'
 
 it('validates SQL-coerced Go JSONB graphs and forwards raw JSONB query parameters unchanged', async () => {
@@ -103,18 +104,33 @@ sql:
     const built = await buildProject({ baseDirectory: root })
     expect(built.state.diagnostics).toEqual([])
     await writeFile(
+      join(root, 'generated/queries/documents/check_evaluation_test.go'),
+      'package documents\nimport pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"\ntype CheckEvaluation = pgsid.CheckEvaluation\n',
+    )
+    await writeFile(
+      join(root, 'generated/queries/documents/check_results_test.go'),
+      goCheckResultHelpers('documents'),
+    )
+    await writeFile(
       join(root, 'generated/queries/documents/jsonb_input_test.go'),
       `package documents
 import (
  "context"
  "encoding/json"
  "errors"
+ "reflect"
  "testing"
+ "unsafe"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
+func inputJSON(input any) []byte {
+ row:=reflect.New(reflect.TypeOf(input)).Elem();row.Set(reflect.ValueOf(input));fields:=map[string]any{}
+ for i:=0;i<row.NumField();i++{optional:=row.Field(i);state:=map[string]any{};for j:=0;j<optional.NumField();j++{part:=optional.Field(j);state[optional.Type().Field(j).Name]=reflect.NewAt(part.Type(),unsafe.Pointer(part.UnsafeAddr())).Elem().Interface()};fields[row.Type().Field(i).Name]=state}
+ out,err:=json.Marshal(fields);if err!=nil{panic(err)};return out
+}
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
 func jsonbDocument(t *testing.T,text string) *values.JSON[any]{document:=documentText(t,text);return &document}
 func numericText(text string) *values.Numeric{value,err:=values.NumericOf(text);if err!=nil{panic(err)};return &value}
@@ -136,7 +152,7 @@ func TestCoercedJSONBValues(t *testing.T){
  kind="array";if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbWritesChecks);err==nil{t.Fatal("wrong JSONB kind accepted")};kind="object"
  input.Document=pgsid.NullCheckValue[*values.JSON[any]]();if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbWritesChecks);err==nil{t.Fatal("SQL NULL passed presence")}
  input.Document=pgsid.KnownCheckValue(jsonbDocument(t,"null"));kind="null";source="null"
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint!="domain_shape"&&(!check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value){t.Fatal("JSON null became SQL NULL",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()!="domain_shape"&&(!resultDecided(check)||!resultValid(check)||!resultTrue(check)){t.Fatal("JSON null became SQL NULL",check)}}
 }
 func TestJSONBTextCasts(t *testing.T){
  db:=&recordingJSONBDB{};queries:=New(db);source:=${JSON.stringify('{"a":1,"a":2}')};expected:=${JSON.stringify('{"a": 2}')};bypass:=false
@@ -145,8 +161,8 @@ func TestJSONBTextCasts(t *testing.T){
  for _,c:=range []struct{source,state string}{{"[1,]","22P02"},{"1e131072","22003"},{${JSON.stringify('"\\u0000"')},"22P05"}}{
   source=c.source
   input:=pgsid.PublicJsonbTextWritesCheckInput{SourceText:pgsid.KnownCheckValue(&source),ExpectedSource:pgsid.KnownCheckValue(&expected),Bypass:pgsid.KnownCheckValue(&bypass)}
-  result:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbTextWritesChecks(input); if e != nil {panic(e)}; return r}()[0].Result
-  if !result.Certain||result.Value.Error!=c.state{t.Fatal("JSONB input error lost",c,result)}
+  result:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbTextWritesChecks(input); if e != nil {panic(e)}; return r}()[0]
+  if !resultDecided(result)||resultCode(result)!=c.state{t.Fatal("JSONB input error lost",c,result)}
   before:=db.calls;if err:=queries.InsertDocumentText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("invalid JSONB text reached database",err)}
   bypass=true;if err:=queries.InsertDocumentText(context.Background(),params);err!=nil||db.calls!=before+1{t.Fatal("skipped JSONB cast failed",err)};bypass=false
  }
@@ -171,18 +187,18 @@ func TestJSONBFieldWrites(t *testing.T){
 func TestJSONBCustomConversionBoundary(t *testing.T){
  bypass:=false;label:=schema.ConversionLabel("plain")
  input:=pgsid.PublicJsonbConversionBoundariesCheckInput{Label:pgsid.KnownCheckValue(&label),Expected:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"custom"')})),Bypass:pgsid.KnownCheckValue(&bypass)}
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {return nil}; return r}(){if check.Result.Certain{t.Fatal("custom conversion guessed",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {return nil}; return r}(){if resultDecided(check){t.Fatal("custom conversion guessed",check)}}
  input.Label=pgsid.NullCheckValue[*schema.ConversionLabel]();input.Expected=pgsid.NullCheckValue[*values.JSON[any]]()
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value{t.Fatal("custom conversion SQL NULL lost",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||!resultValid(check)||!resultTrue(check){t.Fatal("custom conversion SQL NULL lost",check)}}
  input.Label=pgsid.KnownCheckValue(&label)
  bypass=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbConversionBoundariesChecks);err!=nil{t.Fatal("skipped custom conversion failed",err)}
 }
 func TestJSONBConversionWrites(t *testing.T){
  text:="[1,null]";flag:=true;integer:=int64(9223372036854775807);bypass:=false
  input:=pgsid.PublicJsonbConversionWritesCheckInput{SourceText:pgsid.KnownCheckValue(&text),SourceNumber:pgsid.KnownCheckValue(numericText("9007199254740993.12300")),SourceFlag:pgsid.KnownCheckValue(&flag),SourceInteger:pgsid.KnownCheckValue(&integer),SourceJson:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"a":1,"a":2}')})),SourceStored:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})),ExpectedText:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"[1,null]"')})),ExpectedNumber:pgsid.KnownCheckValue(jsonbDocument(t,"9007199254740993.12300")),ExpectedFlag:pgsid.KnownCheckValue(jsonbDocument(t,"true")),ExpectedInteger:pgsid.KnownCheckValue(jsonbDocument(t,"9223372036854775807")),ExpectedJson:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"a":2}')})),ExpectedStored:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})),Bypass:pgsid.KnownCheckValue(&bypass)}
- before,_:=json.Marshal(input)
+ before:=inputJSON(input)
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbConversionWritesChecks);err!=nil{t.Fatal(err)}
- after,_:=json.Marshal(input);if string(before)!=string(after){t.Fatal("conversion mutated input")}
+ after:=inputJSON(input);if string(before)!=string(after){t.Fatal("conversion mutated input")}
  input.ExpectedText=pgsid.KnownCheckValue(jsonbDocument(t,"false"))
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbConversionWritesChecks);err==nil{t.Fatal("string category lost")}
  input.SourceText=pgsid.NullCheckValue[*string]();input.ExpectedText=pgsid.NullCheckValue[*values.JSON[any]]()
@@ -190,7 +206,7 @@ func TestJSONBConversionWrites(t *testing.T){
  input.SourceNumber=pgsid.KnownCheckValue(numericText("NaN"));input.ExpectedNumber=pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"NaN"')}))
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbConversionWritesChecks);err!=nil{t.Fatal("NaN category lost",err)}
  input.SourceJson=pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"\\u0000"')}))
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="converted_json"&&(!check.Result.Certain||check.Result.Value.Error!="22P05"){t.Fatal("JSON decoding error lost",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="converted_json"&&(!resultDecided(check)||resultCode(check)!="22P05"){t.Fatal("JSON decoding error lost",check)}}
  bypass=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbConversionWritesChecks);err!=nil{t.Fatal("skipped conversion failed",err)}
  db:=&recordingJSONBDB{};queries:=New(db);bypass=false
  raw:=documentText(t,${JSON.stringify('{"a":1}')});expectedText:=documentText(t,${JSON.stringify('"[1,null]"')});expectedFlag:=documentText(t,"true");expectedInteger:=documentText(t,"9223372036854775807")
@@ -234,9 +250,9 @@ func TestJSONBScalarWrites(t *testing.T){
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal(err)}
  count=1;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbScalarWritesChecks);err==nil{t.Fatal("wrong rounded count accepted")};count=2
  input.NumericDocument=pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"1"')}));input.BooleanDocument=pgsid.KnownCheckValue(jsonbDocument(t,"1"))
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22023"{t.Fatal("wrong scalar kind lost",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22023"{t.Fatal("wrong scalar kind lost",check)}}
  input.NumericDocument=pgsid.KnownCheckValue(jsonbDocument(t,"2147483647.5"))
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="rounded_count"&&(!check.Result.Certain||check.Result.Value.Error!="22003"){t.Fatal("rounding overflow lost",check)}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="rounded_count"&&(!resultDecided(check)||resultCode(check)!="22003"){t.Fatal("rounding overflow lost",check)}}
  bypass=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal("skipped casts failed",err)};bypass=false
  input.NumericDocument=pgsid.KnownCheckValue(jsonbDocument(t,"null"));input.BooleanDocument=pgsid.KnownCheckValue(jsonbDocument(t,"null"));input.ExpectedCount=pgsid.NullCheckValue[*int32]();input.ExpectedFlag=pgsid.NullCheckValue[*bool]();input.ExpectedNumeric=pgsid.NullCheckValue[*string]()
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal("JSON null cast was not SQL NULL",err)}
@@ -253,7 +269,7 @@ func TestJSONBRelationWrites(t *testing.T){
  equal=true;order=1;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbRelationWritesChecks);err==nil{t.Fatal("wrong JSONB comparator accepted")};order=0
  for _,c:=range []struct{a,b string;order int32}{{"[]","null",-1},{"[null]","[[]]",-1},{${JSON.stringify('"é"')},${JSON.stringify('"z"')},73},{${JSON.stringify('{"aa":1,"é":9}')},${JSON.stringify('{"aa":2,"é":0}')},-1}}{
   input.Lhs=pgsid.KnownCheckValue(jsonbDocument(t,c.a));input.Rhs=pgsid.KnownCheckValue(jsonbDocument(t,c.b));order=c.order
-  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="compared_value"&&(!check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value){t.Fatal("C UTF8 JSONB comparison failed",c,check)}}
+  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="compared_value"&&(!resultDecided(check)||!resultValid(check)||!resultTrue(check)){t.Fatal("C UTF8 JSONB comparison failed",c,check)}}
  }
 
  bypass=true;if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonbRelationWritesChecks);err!=nil{t.Fatal("skipped JSONB relation failed",err)}
@@ -265,6 +281,10 @@ func TestJSONBRelationWrites(t *testing.T){
 `,
     )
     await writeFile(
+      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+      goCheckResultHelpers('pgsidpgx'),
+    )
+    await writeFile(
       join(root, 'generated/queries/pgsid/pgx/jsonb_payload_test.go'),
       `package pgsidpgx
 import (
@@ -273,6 +293,7 @@ import (
  checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
+func (o CheckOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}
 func TestCoercedJSONBValues(t *testing.T){
  kind:="object";source:=${JSON.stringify('{"a": 9007199254740993.00}')};value:=checkruntime.MakeJsonbValue(source)
  input:=publicJsonbWritesCheckInput{Document:KnownCheckValue(value),DomainDocument:KnownCheckValue(value),ExpectedKind:KnownCheckValue(&kind),ExpectedSource:KnownCheckValue(&source)}
@@ -280,7 +301,7 @@ func TestCoercedJSONBValues(t *testing.T){
  kind="array";if err:=ValidateCheckInputs(input,evaluatePublicJsonbWritesChecks);err==nil{t.Fatal("wrong JSONB kind accepted")};kind="object"
  input.Document=NullCheckValue[checkruntime.JsonbValue]();if err:=ValidateCheckInputs(input,evaluatePublicJsonbWritesChecks);err==nil{t.Fatal("SQL NULL passed presence")}
  input.Document=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint!="domain_shape"&&(!check.Result.Certain||check.Result.Value.Error!="22003"){t.Fatal("JSONB error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()!="domain_shape"&&(!resultDecided(check)||resultCode(check)!="22003"){t.Fatal("JSONB error lost",check)}}
  for _,mutate:=range []func(*checkruntime.JsonbPayload){
   func(p *checkruntime.JsonbPayload){p.Root=0},func(p *checkruntime.JsonbPayload){p.Root=999},func(p *checkruntime.JsonbPayload){p.Root=-1},
   func(p *checkruntime.JsonbPayload){p.Nodes[1].Kind=7},func(p *checkruntime.JsonbPayload){p.Nodes[1].Child=1},func(p *checkruntime.JsonbPayload){p.Nodes[1].Child=999},
@@ -290,14 +311,14 @@ func TestCoercedJSONBValues(t *testing.T){
   func(p *checkruntime.JsonbPayload){p.Characters[p.Nodes[2].TextStart]=0},func(p *checkruntime.JsonbPayload){p.Characters[0]=0xd800},
  }{
   bad:=checkruntime.MakeJsonbValue(${JSON.stringify('{"a":"x"}')});mutate(&bad.Value);input.Document=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint!="domain_shape"&&check.Result.Certain{t.Fatal("invalid JSONB graph became definite",check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint()!="domain_shape"&&resultDecided(check){t.Fatal("invalid JSONB graph became definite",check)}}
  }
  for _,text:=range []string{"NaN","1e999999",${JSON.stringify('{"a":1}')} ,"null","1,2"}{
   bad:=checkruntime.MakeJsonbValue("1");bad.Value.Characters=[]rune(text);bad.Value.Nodes[1].TextStart=0;bad.Value.Nodes[1].TextEnd=len([]rune(text));input.Document=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint!="domain_shape"&&check.Result.Certain{t.Fatal("invalid JSONB number became definite",text,check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint()!="domain_shape"&&resultDecided(check){t.Fatal("invalid JSONB number became definite",text,check)}}
  }
  input.Document=KnownCheckValue(checkruntime.MakeJsonbValue("null"));kind="null";source="null"
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint!="domain_shape"&&(!check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value){t.Fatal("JSON null became SQL NULL",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()!="domain_shape"&&(!resultDecided(check)||!resultValid(check)||!resultTrue(check)){t.Fatal("JSON null became SQL NULL",check)}}
 }
 func TestJSONBFieldWrites(t *testing.T){
  key:="a";expected:="2";exists:=true;bypass:=false;value:=checkruntime.MakeJsonbValue(${JSON.stringify('{"a":1,"a":2}')})
@@ -305,15 +326,15 @@ func TestJSONBFieldWrites(t *testing.T){
  if err:=ValidateCheckInputs(input,evaluatePublicJsonbFieldWritesChecks);err!=nil{t.Fatal(err)}
  expected="wrong";if err:=ValidateCheckInputs(input,evaluatePublicJsonbFieldWritesChecks);err==nil{t.Fatal("wrong JSONB field accepted")}
  input.Document=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbFieldWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22003"{t.Fatal("JSONB error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbFieldWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22003"{t.Fatal("JSONB error lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbFieldWritesChecks);err!=nil{t.Fatal("skipped JSONB read failed",err)}
 }
 func TestJSONBCustomConversionBoundary(t *testing.T){
  bypass:=false;label:=schema.ConversionLabel("plain")
  input:=publicJsonbConversionBoundariesCheckInput{Label:KnownCheckValue(&label),Expected:KnownCheckValue(checkruntime.MakeJsonbValue(${JSON.stringify('"custom"')})),Bypass:KnownCheckValue(&bypass)}
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {return nil}; return r}(){if check.Result.Certain{t.Fatal("custom conversion guessed",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {return nil}; return r}(){if resultDecided(check){t.Fatal("custom conversion guessed",check)}}
  input.Label=NullCheckValue[*schema.ConversionLabel]();input.Expected=KnownCheckValue(checkruntime.JsonbNull())
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value{t.Fatal("custom conversion SQL NULL lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionBoundariesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||!resultValid(check)||!resultTrue(check){t.Fatal("custom conversion SQL NULL lost",check)}}
  input.Label=KnownCheckValue(&label)
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbConversionBoundariesChecks);err!=nil{t.Fatal("skipped custom conversion failed",err)}
 }
@@ -330,9 +351,9 @@ func TestJSONBConversionWrites(t *testing.T){
  input.SourceNumber=KnownCheckValue(checkruntime.MakeNumericValue("NaN"));input.ExpectedNumber=KnownCheckValue(checkruntime.MakeJsonbValue(${JSON.stringify('"NaN"')}))
  if err:=ValidateCheckInputs(input,evaluatePublicJsonbConversionWritesChecks);err!=nil{t.Fatal("NaN category lost",err)}
  input.SourceJson=KnownCheckValue(checkruntime.MakeJsonValue(${JSON.stringify('"\\u0000"')}))
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="converted_json"&&(!check.Result.Certain||check.Result.Value.Error!="22P05"){t.Fatal("JSON decoding error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="converted_json"&&(!resultDecided(check)||resultCode(check)!="22P05"){t.Fatal("JSON decoding error lost",check)}}
  input.SourceNumber=KnownCheckValue(checkruntime.NumericValue{Kind:checkruntime.NumericValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="converted_number"&&(!check.Result.Certain||check.Result.Value.Error!="22003"){t.Fatal("conversion error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbConversionWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="converted_number"&&(!resultDecided(check)||resultCode(check)!="22003"){t.Fatal("conversion error lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbConversionWritesChecks);err!=nil{t.Fatal("skipped conversion failed",err)}
 }
 func TestJSONBFormatWrites(t *testing.T){
@@ -346,7 +367,7 @@ func TestJSONBFormatWrites(t *testing.T){
  input.StripArrays=NullCheckValue[*bool]();input.ExpectedStrip=NullCheckValue[checkruntime.JsonbValue]();input.ExpectedPretty=NullCheckValue[*string]()
  if err:=ValidateCheckInputs(input,evaluatePublicJsonbFormatWritesChecks);err!=nil{t.Fatal("SQL NULL flag lost",err)}
  input.Document=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbFormatWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22003"{t.Fatal("format error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbFormatWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22003"{t.Fatal("format error lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbFormatWritesChecks);err!=nil{t.Fatal("skipped format failed",err)};bypass=false
 }
 func TestJSONBEditWrites(t *testing.T){
@@ -358,7 +379,7 @@ func TestJSONBEditWrites(t *testing.T){
  after,_:=json.Marshal([]checkruntime.JsonbValue{left,right});if string(before)!=string(after){t.Fatal("JSONB input ownership lost")}
  input.ExpectedConcat=KnownCheckValue(checkruntime.MakeJsonbValue("[]"));if err:=ValidateCheckInputs(input,evaluatePublicJsonbEditWritesChecks);err==nil{t.Fatal("wrong edited value accepted")}
  input.Lhs=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})});input.Rhs=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22012', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbEditWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22003"{t.Fatal("edit error precedence lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbEditWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22003"{t.Fatal("edit error precedence lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbEditWritesChecks);err!=nil{t.Fatal("skipped edits failed",err)};bypass=false
 }
 func TestJSONBScalarWrites(t *testing.T){
@@ -367,9 +388,9 @@ func TestJSONBScalarWrites(t *testing.T){
  if err:=ValidateCheckInputs(input,evaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal(err)}
  count=1;if err:=ValidateCheckInputs(input,evaluatePublicJsonbScalarWritesChecks);err==nil{t.Fatal("wrong rounded count accepted")};count=2
  input.NumericDocument=KnownCheckValue(checkruntime.MakeJsonbValue(${JSON.stringify('"1"')}));input.BooleanDocument=KnownCheckValue(checkruntime.MakeJsonbValue("1"))
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22023"{t.Fatal("wrong scalar kind lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22023"{t.Fatal("wrong scalar kind lost",check)}}
  input.NumericDocument=KnownCheckValue(checkruntime.MakeJsonbValue("2147483647.5"))
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="rounded_count"&&(!check.Result.Certain||check.Result.Value.Error!="22003"){t.Fatal("rounding overflow lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbScalarWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="rounded_count"&&(!resultDecided(check)||resultCode(check)!="22003"){t.Fatal("rounding overflow lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal("skipped casts failed",err)};bypass=false
  input.NumericDocument=KnownCheckValue(checkruntime.MakeJsonbValue("null"));input.BooleanDocument=KnownCheckValue(checkruntime.MakeJsonbValue("null"));input.ExpectedCount=NullCheckValue[*int32]();input.ExpectedFlag=NullCheckValue[*bool]();input.ExpectedNumeric=NullCheckValue[*string]()
  if err:=ValidateCheckInputs(input,evaluatePublicJsonbScalarWritesChecks);err!=nil{t.Fatal("JSON null cast was not SQL NULL",err)}
@@ -382,12 +403,12 @@ func TestJSONBRelationWrites(t *testing.T){
  equal=true;order=1;if err:=ValidateCheckInputs(input,evaluatePublicJsonbRelationWritesChecks);err==nil{t.Fatal("wrong JSONB comparator accepted")};order=0
  for _,c:=range []struct{a,b string;order int32}{{"[]","null",-1},{"[null]","[[]]",-1},{${JSON.stringify('"é"')},${JSON.stringify('"z"')},73},{${JSON.stringify('{"aa":1,"é":9}')},${JSON.stringify('{"aa":2,"é":0}')},-1}}{
   input.Lhs=KnownCheckValue(checkruntime.MakeJsonbValue(c.a));input.Rhs=KnownCheckValue(checkruntime.MakeJsonbValue(c.b));order=c.order
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint=="compared_value"&&(!check.Result.Certain||!check.Result.Value.Valid||!check.Result.Value.Value){t.Fatal("C UTF8 JSONB comparison failed",c,check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()=="compared_value"&&(!resultDecided(check)||!resultValid(check)||!resultTrue(check)){t.Fatal("C UTF8 JSONB comparison failed",c,check)}}
  }
 
  input.Lhs=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
  input.Rhs=KnownCheckValue(checkruntime.JsonbValue{Kind:checkruntime.JsonbValueError,Error:checkruntime.MakeSqlError(${parseInt('22012', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||check.Result.Value.Error!="22003"{t.Fatal("JSONB error precedence lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonbRelationWritesChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||resultCode(check)!="22003"{t.Fatal("JSONB error precedence lost",check)}}
  bypass=true;if err:=ValidateCheckInputs(input,evaluatePublicJsonbRelationWritesChecks);err!=nil{t.Fatal("skipped JSONB relation failed",err)}
 }
 `,

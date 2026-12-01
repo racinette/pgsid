@@ -32,6 +32,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { readMultirangeArrayFixture } from './check-multirange-array-fixtures.js'
 import { arrayInputPlan } from '../../src/codegen/shared/check-array-types.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('decodes complete profile words before validating caller hints in public range, multirange and nested arrays', async () => {
   const pg = await PGlite.create(),
@@ -400,10 +401,10 @@ it('decodes complete profile words before validating caller hints in public rang
         ],
       })
       assertions.push(`{
-row:=wordFixture${i}();row.Items.V=forgeProfileWords(row.Items.V);row.Packs.V=forgeProfileWords(row.Packs.V);row.Histories.V=forgeProfileWords(row.Histories.V)
-beforeItems:=checkruntime.CopyArrayValue(row.Items.V);beforePacks:=checkruntime.CopyArrayValue(row.Packs.V);beforeHistory:=checkruntime.CopyArrayValue(row.Histories.V)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicWordBatches${i}Checks(row); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal(${i},"profile",c)}}
-if !reflect.DeepEqual(beforeItems,row.Items.V)||!reflect.DeepEqual(beforePacks,row.Packs.V)||!reflect.DeepEqual(beforeHistory,row.Histories.V){t.Fatal("caller mutated")}
+row:=wordFixture${i}();row.Items.value=forgeProfileWords(row.Items.value);row.Packs.value=forgeProfileWords(row.Packs.value);row.Histories.value=forgeProfileWords(row.Histories.value)
+beforeItems:=checkruntime.CopyArrayValue(row.Items.value);beforePacks:=checkruntime.CopyArrayValue(row.Packs.value);beforeHistory:=checkruntime.CopyArrayValue(row.Histories.value)
+for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicWordBatches${i}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${i},"profile",c)}}
+if !reflect.DeepEqual(beforeItems,row.Items.value)||!reflect.DeepEqual(beforePacks,row.Packs.value)||!reflect.DeepEqual(beforeHistory,row.Histories.value){t.Fatal("caller mutated")}
 }`)
     }
     // Soft, so the Go cases still run while ranges over vectors and arrays of the array domain
@@ -427,6 +428,10 @@ func forgeProfileWords(input checkruntime.ArrayValue)checkruntime.ArrayValue{for
 func TestProfileWords(t *testing.T){${assertions.join('\n')}}\n`,
     )
     await writeGoModule(root, 'profilewords')
+    await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
     await run('go', ['test', '-p', '1', './...'], { cwd: root }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

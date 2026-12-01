@@ -14,7 +14,6 @@ import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from 
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import {
   usesGoNullStructs,
-  goNullArtifacts,
   goValueArtifacts,
   goNullsOutDir,
   goJsonNulls,
@@ -278,9 +277,6 @@ export function renderGoSchemaArtifacts(
       artifacts: [
         ...artifacts,
         ...jsonArtifacts,
-        ...(usesGoNullStructs(config)
-          ? goNullArtifacts(goNullsOutDir(outDir), goNullsImportPath(importPath))
-          : []),
         ...goValueArtifacts(
           goNullsOutDir(outDir),
           new Set([
@@ -288,6 +284,7 @@ export function renderGoSchemaArtifacts(
             ...jsonArtifacts.flatMap((artifact) => [...(artifact.values ?? [])]),
           ]),
           goNullsImportPath(importPath),
+          usesGoNullStructs(config),
         ),
       ],
       diagnostics,

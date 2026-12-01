@@ -53,7 +53,7 @@ import {
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
-import { checkUnknownMessage } from '../../shared/check-diagnostics.js'
+import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { checkRustCallableNames, prepareCheckRustGroup } from '../../shared/check-rust-source.js'
 import { checkRustValueType } from '../../shared/check-rust-evaluator.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
@@ -176,6 +176,9 @@ export function renderGoSchemaCheckArtifacts(
   regex = false,
   // Runtime callables the inputs' reads call, which the checks themselves may not.
   callables: readonly string[] = [],
+  // The pgsid value package the results name: the type context's, else one beneath the check
+  // file's own package.
+  valueImportPath?: string,
 ): {
   checks: string
   // The pgsid value package's types the checks name.
@@ -967,8 +970,9 @@ export function renderGoSchemaCheckArtifacts(
           return go.call(go.ident(`checkRustRead${item.rustType}`), [
             go.and(
               go.selector(row, 'eager'),
-              go.selector(go.selector(row, goName(item.name)), 'Set'),
+              go.selector(go.selector(row, goName(item.name)), 'set'),
             ),
+            go.string(item.name),
             typedRead(item),
           ])
         }
@@ -996,61 +1000,47 @@ export function renderGoSchemaCheckArtifacts(
         const arguments_ = prepared.inputs.map((item) =>
           item.nullness ? (nullnessRead(item) ?? read(item)) : checkedRead(item),
         )
-        rustInputAdapters.add('checkRustEvaluate')
-        // Each check reads its inputs inside its own evaluation, so a read that fails one check
-        // leaves the others to their own reads.
-        const evaluation = (result: GoExpression, expression: GoExpression): GoExpression => ({
-          kind: 'function-literal',
-          parameters: [],
-          results: [{ type: result }],
-          body: [go.return(expression)],
-        })
-        const diagnosticEvaluation = prepared.diagnosticEntryName
-          ? evaluation(
-              go.selector(go.ident('checkruntime'), 'CheckEvaluationResult'),
-              go.call(
-                go.selector(
-                  go.ident('checkrust'),
-                  prepared.diagnosticEntryName.replace(
-                    /(^|_)([a-z0-9])/gu,
-                    (_, _separator, part: string) => part.toUpperCase(),
-                  ),
-                ),
-                arguments_,
+        const entry = (name: string): GoExpression =>
+          go.call(
+            go.selector(
+              go.ident('checkrust'),
+              name.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
+                part.toUpperCase(),
               ),
-            )
-          : undefined
-        if (diagnosticEvaluation) rustInputAdapters.add('checkRustEvaluation')
+            ),
+            arguments_,
+          )
+        const adapter = prepared.diagnosticEntryName ? 'checkRustEvaluation' : 'checkRustEvaluate'
+        rustInputAdapters.add(adapter)
         return {
-          ...(diagnosticEvaluation ? { diagnosticEvaluation } : {}),
-          value: {
-            expression: go.call(go.ident('checkRustEvaluate'), [
-              evaluation(
-                go.ident('EvalBool'),
-                go.call(go.ident('checkRustOutcome'), [
-                  go.call(
-                    go.selector(
-                      go.ident('checkrust'),
-                      prepared.entryName.replace(
-                        /(^|_)([a-z0-9])/gu,
-                        (_, _separator, part: string) => part.toUpperCase(),
-                      ),
-                    ),
-                    arguments_,
-                  ),
-                ]),
-              ),
-            ]),
-          },
-          helpers: ['evalBoolCertain', 'evalBoolUncertain', 'evalBoolUnimplemented'],
-          unknownMessage,
+          kind: 'supported' as const,
+          adapter,
+          // What the expression reaches that the database may decide, which says why the check is
+          // undecided where its evaluation does not.
+          hint: checkDatabaseHints(plan.expression, config.sql.codegen?.checks),
+          // The inputs the check reads, which name the omitted ones that leave it undecided.
+          inputs: [...new Set(prepared.inputs.map((item) => item.name))],
+          // Each check reads its inputs inside its own evaluation, so a read that fails one check
+          // leaves the others to their own reads.
+          evaluation: {
+            kind: 'function-literal',
+            parameters: [],
+            results: [
+              {
+                type: go.selector(
+                  go.ident('checkruntime'),
+                  prepared.diagnosticEntryName ? 'CheckEvaluationResult' : 'CheckOutcome',
+                ),
+              },
+            ],
+            body: [go.return(entry(prepared.diagnosticEntryName ?? prepared.entryName))],
+          } satisfies GoExpression,
         }
       }
-      // A CHECK the evaluator declines stays undecided, with the reason in its message.
+      // A CHECK the evaluator declines is unsupported, saying why.
       return {
-        value: { expression: go.call(go.ident('evalBoolUnimplemented'), []) },
-        helpers: ['evalBoolUnimplemented'],
-        unknownMessage,
+        kind: 'unsupported' as const,
+        reason: prepared?.kind === 'unsupported' ? prepared.reason : unknownMessage,
       }
     }),
   }))
@@ -1084,6 +1074,7 @@ export function renderGoSchemaCheckArtifacts(
         rustImportPath,
         regex || containers.jsonpathReached,
         [...callables, ...new Set(missing)],
+        valueImportPath,
       )
   }
   const containerDeclarations =
@@ -1099,8 +1090,12 @@ export function renderGoSchemaCheckArtifacts(
       const type = field.exposed.type
       return type.kind === 'index' ? type.right : null
     }) ?? []
-  if (containers?.values && context?.nullsImportPath)
-    imports.push({ path: context.nullsImportPath, as: 'pgsid' })
+  const values =
+    valueImportPath ??
+    context?.nullsImportPath ??
+    (rustImportPath ? `${rustImportPath}/pgsid` : undefined)
+  if (!values) throw new Error('Go CHECK results require the pgsid value package import path')
+  imports.push({ path: values, as: 'pgsid' })
   for (const adapter of containers?.adapters ?? []) {
     rustInputAdapters.add(adapter)
     const helper = /^checkRustInt[248]$/u.test(adapter)
@@ -1114,14 +1109,19 @@ export function renderGoSchemaCheckArtifacts(
             : 'checkInputText'
     inputHelpers.add(helper)
   }
-  if (rustInputAdapters.has('checkRustEvaluate') || rustInputAdapters.has('checkRustEvaluation'))
-    rustInputAdapters.add('checkRustReadResult')
   // Each read type fails its check when a supplied value's reading errs or is undecided.
   const readFunctions = [...readTypes].sort().map((rustType) => {
     const runtimeName = (name: string) => go.selector(go.ident('checkruntime'), name)
     const kind = go.selector(go.ident('value'), 'Kind')
     const fault = (field: GoExpression) =>
-      go.expression(go.call(go.ident('panic'), [go.composite(go.ident('checkReadFault'), [field])]))
+      go.expression(
+        go.call(go.ident('panic'), [
+          go.composite(go.ident('checkReadFault'), [
+            go.keyValue('input', go.ident('input')),
+            field,
+          ]),
+        ]),
+      )
     const when = (suffix: string, field: GoExpression) =>
       go.if(go.and(go.ident('supplied'), go.equal(kind, runtimeName(`${rustType}${suffix}`))), [
         fault(field),
@@ -1130,12 +1130,13 @@ export function renderGoSchemaCheckArtifacts(
       `checkRustRead${rustType}`,
       [
         { names: ['supplied'], type: go.ident('bool') },
+        { names: ['input'], type: go.ident('string') },
         { names: ['value'], type: runtimeName(rustType) },
       ],
       [{ type: runtimeName(rustType) }],
       [
         when('Error', go.keyValue('failure', go.selector(go.ident('value'), 'Error'))),
-        when('Unknown', go.keyValue('undecided', go.ident('true'))),
+        when('Unknown', go.keyValue('database', go.ident('true'))),
         when('Unimplemented', go.keyValue('unsupported', go.ident('true'))),
         go.return(go.ident('value')),
       ],
@@ -1192,15 +1193,7 @@ export function renderGoSchemaCheckArtifacts(
       ),
       go.type(inputType, go.struct(fields.map((field) => field.exposed))),
     ]),
-    go.type(
-      'CheckEvaluation',
-      go.struct([
-        { names: ['Owner'], type: go.ident('string') },
-        { names: ['Constraint'], type: go.ident('string') },
-        { names: ['Result'], type: go.ident('EvalBool') },
-        { names: ['Message'], type: go.ident('string') },
-      ]),
-    ),
+    ...checkResultDeclarations(),
     ...emitted.flatMap(({ name, kind, fields, inputType }) => {
       const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
       // Callers supply public values, each converted to the value the evaluator reads.
@@ -1290,18 +1283,26 @@ export function renderGoSchemaCheckArtifacts(
             go.composite(
               go.slice(resultType),
               results.map((result, index) =>
-                'diagnosticEvaluation' in result && result.diagnosticEvaluation
-                  ? go.call(go.ident('checkRustEvaluation'), [
+                result.kind === 'supported'
+                  ? go.call(go.ident(result.adapter), [
                       go.string(checks[index]!.owner),
                       go.string(checks[index]!.plan.name),
-                      result.diagnosticEvaluation,
-                      go.string(result.unknownMessage),
+                      go.composite(
+                        go.slice(go.ident('checkInput')),
+                        result.inputs.map((name) =>
+                          go.composite(go.ident('checkInput'), [
+                            go.keyValue('name', go.string(name)),
+                            go.keyValue('set', go.selector(go.selector(row, goName(name)), 'set')),
+                          ]),
+                        ),
+                      ),
+                      go.string(result.hint),
+                      result.evaluation,
                     ])
-                  : go.call(go.ident('checkEvaluation'), [
+                  : go.call(go.ident('checkUnsupported'), [
                       go.string(checks[index]!.owner),
                       go.string(checks[index]!.plan.name),
-                      result.value.expression,
-                      go.string(result.unknownMessage),
+                      go.string(result.reason),
                     ]),
               ),
             ),
@@ -1317,6 +1318,7 @@ export function renderGoSchemaCheckArtifacts(
       imports: normalizeGoImports([
         ...imports,
         ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
+        ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
         ...([
           'checkRustName',
           'checkRustRefcursor',
@@ -1353,41 +1355,120 @@ export function renderGoSchemaCheckArtifacts(
           ? [{ path: `${rustImportPath}/checkrust/checkruntime`, as: 'checkruntime' }]
           : []),
       ]),
-      source: `${goSqlRuntime([...inputSource.runtime, ...emitted.flatMap((group) => group.results.flatMap((result) => result.helpers))], packageName)}
-type CheckOptional[T any] struct { V T; Set bool; Null bool }
+      source: `${goSqlRuntime(inputSource.runtime, packageName)}
 ${publicSource.source}
-func KnownCheckValue[T any](value T) CheckOptional[T] { return CheckOptional[T]{V: value, Set: true} }
-func NullCheckValue[T any]() CheckOptional[T] { return CheckOptional[T]{Set: true, Null: true} }
 
 ${inputSource.source}
 
 ${
   rustGroup.source
-    ? goRustAdapterSource
+    ? goRustResultSource +
+      goRustAdapterSource
         .split(/(?=^func )/mu)
         .filter((source) => {
           const name = /^func ([a-zA-Z0-9]+)/u.exec(source)?.[1]
-          return (
-            name &&
-            (rustInputAdapters.has(name) ||
-              name === 'checkRustState' ||
-              name === 'checkRustOutcome')
-          )
+          return name && (rustInputAdapters.has(name) || name === 'checkRustState')
         })
         .join('')
     : ''
 }
 
-type CheckViolationError struct { Owner, Constraint string }
-func (e *CheckViolationError) Error() string {
-  return "new row violates check constraint " + e.Constraint
+${rustGroup.source ? goCheckInputErrorSource : ''}
+${goCheckValidationSource}`,
+      declarations: checkDeclarations,
+    }),
+    rust: rustFiles?.checks ?? null,
+    rustFiles,
+    values: goValueNames(checkDeclarations),
+  }
 }
-func (e *CheckViolationError) SQLState() string { return "23514" }
 
-${
-  rustGroup.source
-    ? `// CheckInputError reports a supplied input that holds no value of its type. An unset input is
-// not an error: its checks stay undecided.
+// An input as callers give it, which the zero value leaves omitted; and one check's result, named
+// by the table or domain that owns it: true, false or NULL as the server evaluates it, or why it
+// has no value here. Neither holds a state its constructor cannot make.
+const checkResultDeclarations = (): GoDeclaration[] => {
+  const type = go.ident('T')
+  const typeParams = [{ names: ['T'], type: go.any() }]
+  const optional = go.index(go.ident('CheckOptional'), type)
+  const evaluation = go.ident('e')
+  const receiver = [{ names: ['e'], type: go.ident('CheckEvaluation') }]
+  const value = go.index(go.selector(go.ident('pgsid'), 'Null'), go.ident('bool'))
+  const failure = go.selector(go.ident('pgsid'), 'CheckFailure')
+  return [
+    go.type(
+      'CheckOptional',
+      go.struct([
+        { names: ['value'], type },
+        { names: ['set'], type: go.ident('bool') },
+        { names: ['null'], type: go.ident('bool') },
+      ]),
+      typeParams,
+    ),
+    go.function(
+      'KnownCheckValue',
+      [{ names: ['value'], type }],
+      [{ type: optional }],
+      [
+        go.return(
+          go.composite(optional, [
+            go.keyValue('value', go.ident('value')),
+            go.keyValue('set', go.ident('true')),
+          ]),
+        ),
+      ],
+      undefined,
+      typeParams,
+    ),
+    go.function(
+      'NullCheckValue',
+      [],
+      [{ type: optional }],
+      [
+        go.return(
+          go.composite(optional, [
+            go.keyValue('set', go.ident('true')),
+            go.keyValue('null', go.ident('true')),
+          ]),
+        ),
+      ],
+      undefined,
+      typeParams,
+    ),
+    go.type(
+      'CheckEvaluation',
+      go.struct([
+        { names: ['owner', 'constraint'], type: go.ident('string') },
+        { names: ['value'], type: value },
+        { names: ['failure'], type: failure },
+      ]),
+    ),
+    go.function(
+      'Owner',
+      [],
+      [{ type: go.ident('string') }],
+      [go.return(go.selector(evaluation, 'owner'))],
+      receiver,
+    ),
+    go.function(
+      'Constraint',
+      [],
+      [{ type: go.ident('string') }],
+      [go.return(go.selector(evaluation, 'constraint'))],
+      receiver,
+    ),
+    go.function(
+      'Result',
+      [],
+      [{ type: value }, { type: failure }],
+      [go.return(go.selector(evaluation, 'value'), go.selector(evaluation, 'failure'))],
+      receiver,
+    ),
+  ]
+}
+
+// A supplied input its Go type allows but the server cannot read fails the whole evaluation as a
+// conversion error naming the input. An unset input is not an error: its checks stay undecided.
+const goCheckInputErrorSource = `// CheckInputError reports a supplied input that holds no value of its type.
 type CheckInputError struct { Input string }
 func (e *CheckInputError) Error() string {
   if e.Input == "" { return "CHECK input holds a malformed value" }
@@ -1401,11 +1482,17 @@ func checkInputRecover(at *string, results *[]CheckEvaluation, err *error) {
   if fault == nil { return }
   if _, ok := fault.(checkInputFault); !ok { panic(fault) }
   *results = nil
-  *err = &CheckInputError{Input: *at}
+  *err = pgsid.NewConversionError(&CheckInputError{Input: *at})
 }
 `
-    : ''
+
+// The server rejects a row on a check that is false or whose evaluation raises an error; a NULL or
+// undecided check does not reject it here.
+const goCheckValidationSource = `type CheckViolationError struct { Owner, Constraint string }
+func (e *CheckViolationError) Error() string {
+  return "new row violates check constraint " + e.Constraint
 }
+func (e *CheckViolationError) SQLState() string { return "23514" }
 type CheckEvaluationError struct { Owner, Constraint, State, Message string }
 func (e *CheckEvaluationError) Error() string {
   return "check constraint " + e.Constraint + " evaluation failed: " + e.Message + " (SQLSTATE " + e.State + ")"
@@ -1416,39 +1503,103 @@ func ValidateCheckInputs[T any](input T, evaluate func(T) ([]CheckEvaluation, er
   checks, err := evaluate(input)
   if err != nil { return err }
   for _, check := range checks {
-    if !check.Result.Certain { continue }
-    value := check.Result.Value
-    if value.Error != "" {
-      return &CheckEvaluationError{Owner: check.Owner, Constraint: check.Constraint, State: value.Error, Message: check.Message}
+    value, failure := check.Result()
+    if sql, ok := failure.(*pgsid.SQLError); ok {
+      return &CheckEvaluationError{Owner: check.owner, Constraint: check.constraint, State: sql.SQLState(), Message: sql.Message()}
     }
-    if value.Valid && !value.Value {
-      return &CheckViolationError{Owner: check.Owner, Constraint: check.Constraint}
+    if failure == nil && value.Valid && !value.V {
+      return &CheckViolationError{Owner: check.owner, Constraint: check.constraint}
     }
   }
   return nil
 }
-func checkEvaluation(owner, constraint string, result EvalBool, unknownMessage string) CheckEvaluation {
-  evaluation := CheckEvaluation{Owner: owner, Constraint: constraint, Result: result}
-  if !result.Certain { evaluation.Message = unknownMessage }
-  if result.Certain && result.Value.Error != "" {
-    evaluation.Message = "SQL evaluation failed (SQLSTATE " + result.Value.Error + ")"
-    ${rustGroup.source ? 'if state, valid := checkRustState(result.Value.Error); valid { evaluation.Message = checkruntime.SqlErrorMessage(state).Message }' : ''}
-  }
-  return evaluation
-}`,
-      declarations: checkDeclarations,
-    }),
-    rust: rustFiles?.checks ?? null,
-    rustFiles,
-    values: goValueNames(checkDeclarations),
-  }
+// A check the evaluator does not support, saying why.
+func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
+  return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
+`
+
+// How a supplied input's reading fails every check that reads it before any runs: with the error
+// the server's input raises, undecided as only the database decides the reading, or with a value
+// the evaluator does not read.
+const goRustResultSource = `type checkReadFault struct {
+  input string
+  failure checkruntime.SqlError
+  database, unsupported bool
+}
+// A check's result, or how reading its inputs failed it before it ran.
+func checkDecided(owner, constraint string, evaluate func() (pgsid.Null[bool], pgsid.CheckFailure)) (evaluation CheckEvaluation) {
+  defer func() {
+    fault := recover()
+    if fault == nil { return }
+    read, ok := fault.(checkReadFault)
+    if !ok { panic(fault) }
+    evaluation = CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(read)}
+  }()
+  value, failure := evaluate()
+  return CheckEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}
+}
+func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
+  if read.database {
+    return pgsid.NewUndecidedDatabase("How the server reads the value given for " + read.input + " depends on the database or the session.", nil)
+  }
+  if read.unsupported { return pgsid.NewUnsupported("The evaluator does not read the value given for " + read.input + ".") }
+  return checkRustSQLError(read.failure)
+}
+func checkRustSQLError(failure checkruntime.SqlError) *pgsid.SQLError {
+  state := strings.ToUpper(strconv.FormatInt(int64(failure.State), 36))
+  for len(state) < 5 { state = "0" + state }
+  return pgsid.NewSQLError(state, checkruntime.SqlErrorMessage(failure).Message)
+}
+// An input a check reads, and whether it was given.
+type checkInput struct {
+  name string
+  set bool
+}
+const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator."
+const checkDatabaseReason = "The check depends on the database or the session."
+// Why a check only the database decides is undecided, where its evaluation does not say: the
+// inputs it reads that were omitted, if any, else what its expression reaches that the database
+// may decide.
+func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
+  var omitted []string
+  for _, input := range inputs {
+    if !input.set { omitted = append(omitted, input.name) }
+  }
+  switch len(omitted) {
+  case 0:
+    if hint == "" { return checkDatabaseReason }
+    return hint
+  case 1:
+    return "The check reads the omitted input " + omitted[0] + "."
+  }
+  return "The check reads the omitted inputs " + strings.Join(omitted, ", ") + "."
+}
+// A check's result from its evaluation, where an undecided one says why: as the evaluation's
+// diagnosis has it, else by the omitted inputs it reads.
+func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
+  switch value.Kind {
+  case checkruntime.CheckOutcomeTrue: return pgsid.Null[bool]{V: true, Valid: true}, nil
+  case checkruntime.CheckOutcomeFalse: return pgsid.Null[bool]{Valid: true}, nil
+  case checkruntime.CheckOutcomeNull: return pgsid.Null[bool]{}, nil
+  case checkruntime.CheckOutcomeUnknown:
+    if !diagnosed { reason = checkDatabaseReasonFor(inputs, hint) }
+    return pgsid.Null[bool]{}, pgsid.NewUndecidedDatabase(reason, waits)
+  case checkruntime.CheckOutcomeUnimplemented:
+    if !diagnosed { reason = checkUnsupportedReason }
+    return pgsid.Null[bool]{}, pgsid.NewUnsupported(reason)
+  case checkruntime.CheckOutcomeError:
+    return pgsid.Null[bool]{}, checkRustSQLError(value.Error)
+  }
+  panic("invalid Rust CHECK outcome")
+}
+`
 
 const goRustAdapterSource = `func checkRustConverted[T any](eager bool, field CheckOptional[T], unknown, null func() T, adapt func() T) T {
   if !eager { return adapt() }
-  if !field.Set { return unknown() }
-  if field.Null { return null() }
-  return field.V
+  if !field.set { return unknown() }
+  if field.null { return null() }
+  return field.value
 }
 func checkRustArrayNullness[T any](field CheckOptional[T],elementType string,elementKind int,boundProfile checkruntime.RangeBoundContext,tree ...string) checkruntime.BoolValue { return checkruntime.ArrayIsNull(checkRustArray(field,elementType,elementKind,boundProfile,tree...)) }
 func checkRustArrayProfileWord(input string) int {
@@ -1457,9 +1608,9 @@ func checkRustArrayProfileWord(input string) int {
   return int(word)
 }
 func checkRustArray[T any](field CheckOptional[T], elementType string, elementKind int,boundProfile checkruntime.RangeBoundContext,tree ...string) checkruntime.ArrayValue {
-  if !field.Set { return checkruntime.ArrayUnknown() }
-  if field.Null { return checkruntime.ArrayNull() }
-  input,ok:=any(field.V).(checkruntime.ArrayValue)
+  if !field.set { return checkruntime.ArrayUnknown() }
+  if field.null { return checkruntime.ArrayNull() }
+  input,ok:=any(field.value).(checkruntime.ArrayValue)
   if !ok { return checkruntime.ArrayUnresolved(2) }
   if input.Kind==checkruntime.ArrayValueUnknown || input.Kind==checkruntime.ArrayValueNull || input.Kind==checkruntime.ArrayValueError { return input }
   if input.Kind!=checkruntime.ArrayValueValue || input.Value.ElementType!=elementType || input.Value.ElementKind!=elementKind { return checkRustInvalid[checkruntime.ArrayValue]() }
@@ -1501,8 +1652,8 @@ func checkRustArrayTypedMetadata(input checkruntime.ArrayValue,boundProfile chec
 }
 func checkRustCompositeArrayNullness(input CheckOptional[checkruntime.ArrayValue],plan checkruntime.CompositeTypePlan,elementType string)checkruntime.BoolValue{return checkruntime.ArrayIsNull(checkRustCompositeArray(input,plan,elementType))}
 func checkRustCompositeArray(input CheckOptional[checkruntime.ArrayValue],plan checkruntime.CompositeTypePlan,elementType string)checkruntime.ArrayValue{
-  if !input.Set{return checkruntime.ArrayUnknown()};if input.Null{return checkruntime.ArrayNull()}
-  value:=input.V;if value.Kind!=checkruntime.ArrayValueValue{return value}
+  if !input.set{return checkruntime.ArrayUnknown()};if input.null{return checkruntime.ArrayNull()}
+  value:=input.value;if value.Kind!=checkruntime.ArrayValueValue{return value}
   if plan.Kind!=checkruntime.CompositeTypePlanValue||len(plan.Value.Nodes)==0{return checkruntime.ArrayUnresolved(2)}
   p:=value.Value
   if len(p.Dimensions)>6||len(p.Elements)>2147483647{return checkRustInvalid[checkruntime.ArrayValue]()}
@@ -1515,8 +1666,8 @@ func checkRustCompositeArray(input CheckOptional[checkruntime.ArrayValue],plan c
   return checkruntime.ArrayFromCoercedCompositePlan(value,elementType,plan)
 }
 func checkRustComposite(input CheckOptional[checkruntime.CompositeValue],plan checkruntime.CompositeTypePlan)checkruntime.CompositeValue{
-  if !input.Set{return checkruntime.CompositeUnknown()};if input.Null{return checkruntime.CompositeNull()}
-  value:=input.V;if value.Kind!=checkruntime.CompositeValueValue{return value}
+  if !input.set{return checkruntime.CompositeUnknown()};if input.null{return checkruntime.CompositeNull()}
+  value:=input.value;if value.Kind!=checkruntime.CompositeValueValue{return value}
   cell,ok:=checkRustCompositeCell(checkruntime.ArrayElement{Kind:checkruntime.ArrayElementComposite,Composite:value.Value},plan,0)
   if !ok{return checkRustInvalid[checkruntime.CompositeValue]()}
   return checkruntime.CompositeFromCoercedPlan(checkruntime.ArrayElementToComposite(cell),plan)
@@ -1774,54 +1925,54 @@ func checkRustArrayElement(input checkruntime.ArrayElement,family int,depth int,
   return actual!=0 && actual==family
 }
 func checkRustXid[T any](field CheckOptional[T]) checkruntime.XidValue {
-  if !field.Set { return checkruntime.XidUnknown() }
-  if field.Null { return checkruntime.XidNull() }
-  if value, ok := any(field.V).(checkruntime.XidValue); ok {
+  if !field.set { return checkruntime.XidUnknown() }
+  if field.null { return checkruntime.XidNull() }
+  if value, ok := any(field.value).(checkruntime.XidValue); ok {
     if value.Kind == checkruntime.XidValueValue { return checkruntime.MakeXidValue(value.Value) }
     if value.Kind == checkruntime.XidValueUnknown || value.Kind == checkruntime.XidValueNull || value.Kind == checkruntime.XidValueError { return value }
   }
   return checkruntime.XidUnresolved(2)
 }
 func checkRustCid[T any](field CheckOptional[T]) checkruntime.CidValue {
-  if !field.Set { return checkruntime.CidUnknown() }
-  if field.Null { return checkruntime.CidNull() }
-  if value, ok := any(field.V).(checkruntime.CidValue); ok {
+  if !field.set { return checkruntime.CidUnknown() }
+  if field.null { return checkruntime.CidNull() }
+  if value, ok := any(field.value).(checkruntime.CidValue); ok {
     if value.Kind == checkruntime.CidValueValue { return checkruntime.MakeCidValue(value.Value) }
     if value.Kind == checkruntime.CidValueUnknown || value.Kind == checkruntime.CidValueNull || value.Kind == checkruntime.CidValueError { return value }
   }
   return checkruntime.CidUnresolved(2)
 }
 func checkRustPgLsn[T any](field CheckOptional[T]) checkruntime.PgLsnValue {
-  if !field.Set { return checkruntime.PgLsnUnknown() }
-  if field.Null { return checkruntime.PgLsnNull() }
-  if value, ok := any(field.V).(checkruntime.PgLsnValue); ok {
+  if !field.set { return checkruntime.PgLsnUnknown() }
+  if field.null { return checkruntime.PgLsnNull() }
+  if value, ok := any(field.value).(checkruntime.PgLsnValue); ok {
     if value.Kind == checkruntime.PgLsnValueValue { return checkruntime.MakePgLsnBits(value.Value) }
     if value.Kind == checkruntime.PgLsnValueUnknown || value.Kind == checkruntime.PgLsnValueNull || value.Kind == checkruntime.PgLsnValueError { return value }
   }
   return checkruntime.PgLsnUnresolved(2)
 }
 func checkRustInternalChar[T any](field CheckOptional[T]) checkruntime.InternalCharValue {
-  if !field.Set { return checkruntime.InternalCharUnknown() }
-  if field.Null { return checkruntime.InternalCharNull() }
-  if value, ok := any(field.V).(checkruntime.InternalCharValue); ok {
+  if !field.set { return checkruntime.InternalCharUnknown() }
+  if field.null { return checkruntime.InternalCharNull() }
+  if value, ok := any(field.value).(checkruntime.InternalCharValue); ok {
     if value.Kind == checkruntime.InternalCharValueValue { return checkruntime.MakeInternalCharValue(value.Value) }
     if value.Kind == checkruntime.InternalCharValueUnknown || value.Kind == checkruntime.InternalCharValueNull || value.Kind == checkruntime.InternalCharValueError { return value }
   }
   return checkruntime.InternalCharUnresolved(2)
 }
 func checkRustTid[T any](field CheckOptional[T]) checkruntime.TidValue {
-  if !field.Set { return checkruntime.TidUnknown() }
-  if field.Null { return checkruntime.TidNull() }
-  if value, ok := any(field.V).(checkruntime.TidValue); ok {
+  if !field.set { return checkruntime.TidUnknown() }
+  if field.null { return checkruntime.TidNull() }
+  if value, ok := any(field.value).(checkruntime.TidValue); ok {
     if value.Kind == checkruntime.TidValueValue { return checkruntime.MakeTidValue(value.Value) }
     if value.Kind == checkruntime.TidValueUnknown || value.Kind == checkruntime.TidValueNull || value.Kind == checkruntime.TidValueError { return value }
   }
   return checkruntime.TidUnresolved(2)
 }
 func checkRustXml[T any](field CheckOptional[T]) checkruntime.XmlValue {
-  if !field.Set { return checkruntime.XmlUnknown() }
-  if field.Null { return checkruntime.XmlNull() }
-  if value,ok:=any(field.V).(checkruntime.XmlValue);ok {
+  if !field.set { return checkruntime.XmlUnknown() }
+  if field.null { return checkruntime.XmlNull() }
+  if value,ok:=any(field.value).(checkruntime.XmlValue);ok {
     if value.Kind==checkruntime.XmlValueValue {
       if !utf8.ValidString(value.Value) || strings.IndexByte(value.Value,0)>=0 { return checkRustInvalid[checkruntime.XmlValue]() }
       return value
@@ -1836,9 +1987,9 @@ func checkRustXml[T any](field CheckOptional[T]) checkruntime.XmlValue {
   return checkruntime.XmlUnresolved(2)
 }
 func checkRustJsonpath[T any](field CheckOptional[T]) checkruntime.JsonpathValue {
-  if !field.Set { return checkruntime.JsonpathUnknown() }
-  if field.Null { return checkruntime.JsonpathNull() }
-  if value, ok := any(field.V).(checkruntime.JsonpathValue); ok {
+  if !field.set { return checkruntime.JsonpathUnknown() }
+  if field.null { return checkruntime.JsonpathNull() }
+  if value, ok := any(field.value).(checkruntime.JsonpathValue); ok {
     if value.Kind == checkruntime.JsonpathValueStoredText {
       if len(value.StoredText)==0 || !utf8.ValidString(value.StoredText) || strings.IndexByte(value.StoredText,0)>=0 { return checkRustInvalid[checkruntime.JsonpathValue]() }
       return value
@@ -1860,9 +2011,9 @@ func checkRustJsonpath[T any](field CheckOptional[T]) checkruntime.JsonpathValue
   return checkruntime.JsonpathUnresolved(2)
 }
 func checkRustJsonb[T any](field CheckOptional[T]) checkruntime.JsonbValue {
-  if !field.Set { return checkruntime.JsonbUnknown() }
-  if field.Null { return checkruntime.JsonbNull() }
-  if value, ok := any(field.V).(checkruntime.JsonbValue); ok {
+  if !field.set { return checkruntime.JsonbUnknown() }
+  if field.null { return checkruntime.JsonbNull() }
+  if value, ok := any(field.value).(checkruntime.JsonbValue); ok {
     if value.Kind == checkruntime.JsonbValueValue {
       payload := value.Value
       if payload.Root < 0 || payload.Root > 2147483647 || len(payload.Characters) > 2147483647 || len(payload.Nodes) > 2147483647 { return checkRustInvalid[checkruntime.JsonbValue]() }
@@ -1880,9 +2031,9 @@ func checkRustJsonb[T any](field CheckOptional[T]) checkruntime.JsonbValue {
   return checkruntime.JsonbUnresolved(2)
 }
 func checkRustJson[T any](field CheckOptional[T]) checkruntime.JsonValue {
-  if !field.Set { return checkruntime.JsonUnknown() }
-  if field.Null { return checkruntime.JsonNull() }
-  if value, ok := any(field.V).(checkruntime.JsonValue); ok {
+  if !field.set { return checkruntime.JsonUnknown() }
+  if field.null { return checkruntime.JsonNull() }
+  if value, ok := any(field.value).(checkruntime.JsonValue); ok {
     if value.Kind == checkruntime.JsonValueValue {
       if !utf8.ValidString(value.Value.Source) || strings.IndexByte(value.Value.Source,0) >= 0 { return checkRustInvalid[checkruntime.JsonValue]() }
       return checkruntime.MakeJsonValue(value.Value.Source)
@@ -1893,9 +2044,9 @@ func checkRustJson[T any](field CheckOptional[T]) checkruntime.JsonValue {
 }
 func checkRustMultirange[T any](field CheckOptional[T], typeName string, rangeType string, elementType string, elementKind int, enumLabels string, enumCount int, profiles ...checkruntime.RangeBoundContext) checkruntime.MultirangeValue {
   boundProfile:=checkruntime.RangeBoundContext{};if len(profiles)>0 {boundProfile=profiles[0]}
-  if !field.Set { return checkruntime.MultirangeUnknown() }
-  if field.Null { return checkruntime.MultirangeNull() }
-  value,ok:=any(field.V).(checkruntime.MultirangeValue)
+  if !field.set { return checkruntime.MultirangeUnknown() }
+  if field.null { return checkruntime.MultirangeNull() }
+  value,ok:=any(field.value).(checkruntime.MultirangeValue)
   if !ok { return checkruntime.MultirangeUnresolved(2) }
   if value.Kind==checkruntime.MultirangeValueUnknown || value.Kind==checkruntime.MultirangeValueNull || value.Kind==checkruntime.MultirangeValueError { return value }
   if value.Kind!=checkruntime.MultirangeValueValue { return checkRustInvalid[checkruntime.MultirangeValue]() }
@@ -1904,7 +2055,7 @@ func checkRustMultirange[T any](field CheckOptional[T], typeName string, rangeTy
   ranges:=make([]checkruntime.RangeValue,len(p.Ranges))
   for i,span:=range p.Ranges {
     if span.Kind==checkruntime.RangeValueValue && (span.Value.TypeName!=rangeType || span.Value.ElementType!=elementType || span.Value.ElementKind!=elementKind) { return checkRustInvalid[checkruntime.MultirangeValue]() }
-    checked:=checkRustRange(CheckOptional[checkruntime.RangeValue]{Set:true,V:span},enumLabels,enumCount,boundProfile)
+    checked:=checkRustRange(CheckOptional[checkruntime.RangeValue]{set:true,value:span},enumLabels,enumCount,boundProfile)
     if checked.Kind==checkruntime.RangeValueUnknown { return checkruntime.MultirangeUnknown() }
     if checked.Kind==checkruntime.RangeValueError { return checkruntime.MultirangeValue{Kind:checkruntime.MultirangeValueError,Error:checked.Error} }
     if checked.Kind!=checkruntime.RangeValueValue || checked.Value.Empty { return checkRustInvalid[checkruntime.MultirangeValue]() }
@@ -1916,9 +2067,9 @@ func checkRustMultirange[T any](field CheckOptional[T], typeName string, rangeTy
 }
 func checkRustRange[T any](field CheckOptional[T], enumLabels string, enumCount int, profiles ...checkruntime.RangeBoundContext) checkruntime.RangeValue {
   boundProfile:=checkruntime.RangeBoundContext{};if len(profiles)>0 {boundProfile=profiles[0]}
-  if !field.Set { return checkruntime.RangeUnknown() }
-  if field.Null { return checkruntime.RangeNull() }
-  value,ok:=any(field.V).(checkruntime.RangeValue)
+  if !field.set { return checkruntime.RangeUnknown() }
+  if field.null { return checkruntime.RangeNull() }
+  value,ok:=any(field.value).(checkruntime.RangeValue)
   if !ok { return checkruntime.RangeUnresolved(2) }
   if value.Kind==checkruntime.RangeValueUnknown || value.Kind==checkruntime.RangeValueNull || value.Kind==checkruntime.RangeValueError { return value }
   if value.Kind!=checkruntime.RangeValueValue { return checkRustInvalid[checkruntime.RangeValue]() }
@@ -1933,9 +2084,9 @@ func checkRustRange[T any](field CheckOptional[T], enumLabels string, enumCount 
   return checkruntime.MakeCoercedRangeValue(p)
 }
 func checkRustSnapshot[T any](field CheckOptional[T]) checkruntime.SnapshotValue {
-  if !field.Set { return checkruntime.SnapshotUnknown() }
-  if field.Null { return checkruntime.SnapshotNull() }
-  if value, ok := any(field.V).(checkruntime.SnapshotValue); ok {
+  if !field.set { return checkruntime.SnapshotUnknown() }
+  if field.null { return checkruntime.SnapshotNull() }
+  if value, ok := any(field.value).(checkruntime.SnapshotValue); ok {
     if value.Kind == checkruntime.SnapshotValueValue {
       if len(value.Value.Xip) > 134217724 { return checkRustInvalid[checkruntime.SnapshotValue]() }
       return checkruntime.MakeSnapshotValue(value.Value)
@@ -1945,27 +2096,27 @@ func checkRustSnapshot[T any](field CheckOptional[T]) checkruntime.SnapshotValue
   return checkruntime.SnapshotUnresolved(2)
 }
 func checkRustXid8[T any](field CheckOptional[T]) checkruntime.Xid8Value {
-  if !field.Set { return checkruntime.Xid8Unknown() }
-  if field.Null { return checkruntime.Xid8Null() }
-  if value, ok := any(field.V).(checkruntime.Xid8Value); ok {
+  if !field.set { return checkruntime.Xid8Unknown() }
+  if field.null { return checkruntime.Xid8Null() }
+  if value, ok := any(field.value).(checkruntime.Xid8Value); ok {
     if value.Kind == checkruntime.Xid8ValueValue { return checkruntime.MakeXid8Bits(value.Value) }
     if value.Kind == checkruntime.Xid8ValueUnknown || value.Kind == checkruntime.Xid8ValueNull || value.Kind == checkruntime.Xid8ValueError { return value }
   }
   return checkruntime.Xid8Unresolved(2)
 }
 func checkRustOid[T any](field CheckOptional[T]) checkruntime.OidValue {
-  if !field.Set { return checkruntime.OidUnknown() }
-  if field.Null { return checkruntime.OidNull() }
-  if value, ok := any(field.V).(checkruntime.OidValue); ok {
+  if !field.set { return checkruntime.OidUnknown() }
+  if field.null { return checkruntime.OidNull() }
+  if value, ok := any(field.value).(checkruntime.OidValue); ok {
     if value.Kind == checkruntime.OidValueValue { return checkruntime.MakeOidValue(value.Value) }
     if value.Kind == checkruntime.OidValueUnknown || value.Kind == checkruntime.OidValueNull || value.Kind == checkruntime.OidValueError { return value }
   }
   return checkruntime.OidUnresolved(2)
 }
 func checkRustTsvector[T any](field CheckOptional[T]) checkruntime.TsvectorValue {
-  if !field.Set { return checkruntime.TsvectorUnknown() }
-  if field.Null { return checkruntime.TsvectorNull() }
-  if value, ok := any(field.V).(checkruntime.TsvectorValue); ok {
+  if !field.set { return checkruntime.TsvectorUnknown() }
+  if field.null { return checkruntime.TsvectorNull() }
+  if value, ok := any(field.value).(checkruntime.TsvectorValue); ok {
     if value.Kind == checkruntime.TsvectorValueValue {
       for _, lexeme := range value.Value.Lexemes {if !utf8.ValidString(lexeme.Text) || strings.IndexByte(lexeme.Text,0)>=0 {return checkRustInvalid[checkruntime.TsvectorValue]()}}
       return checkruntime.MakeTsvectorValue(value.Value)
@@ -1975,9 +2126,9 @@ func checkRustTsvector[T any](field CheckOptional[T]) checkruntime.TsvectorValue
   return checkruntime.TsvectorUnresolved(2)
 }
 func checkRustTsquery[T any](field CheckOptional[T]) checkruntime.TsqueryValue {
-  if !field.Set { return checkruntime.TsqueryUnknown() }
-  if field.Null { return checkruntime.TsqueryNull() }
-  if value, ok := any(field.V).(checkruntime.TsqueryValue); ok {
+  if !field.set { return checkruntime.TsqueryUnknown() }
+  if field.null { return checkruntime.TsqueryNull() }
+  if value, ok := any(field.value).(checkruntime.TsqueryValue); ok {
     if value.Kind == checkruntime.TsqueryValueValue {
       for _, node := range value.Value.Nodes {if !utf8.ValidString(node.Text) || strings.IndexByte(node.Text,0)>=0 {return checkRustInvalid[checkruntime.TsqueryValue]()}}
       return checkruntime.MakeTsqueryValue(value.Value)
@@ -1987,62 +2138,62 @@ func checkRustTsquery[T any](field CheckOptional[T]) checkruntime.TsqueryValue {
   return checkruntime.TsqueryUnresolved(2)
 }
 func checkRustAclitem[T any](field CheckOptional[T]) checkruntime.AclitemValue {
-  if !field.Set { return checkruntime.AclitemUnknown() }
-  if field.Null { return checkruntime.AclitemNull() }
-  if value, ok := any(field.V).(checkruntime.AclitemValue); ok {
+  if !field.set { return checkruntime.AclitemUnknown() }
+  if field.null { return checkruntime.AclitemNull() }
+  if value, ok := any(field.value).(checkruntime.AclitemValue); ok {
     if value.Kind == checkruntime.AclitemValueValue { return checkruntime.MakeAclitemValue(value.Value.Grantee,value.Value.Grantor,value.Value.Privileges,value.Value.GrantOptions) }
     if value.Kind == checkruntime.AclitemValueUnknown || value.Kind == checkruntime.AclitemValueNull || value.Kind == checkruntime.AclitemValueError { return value }
   }
   return checkruntime.AclitemUnresolved(2)
 }
 func checkRustMoney[T any](field CheckOptional[T]) checkruntime.MoneyValue {
-  if !field.Set { return checkruntime.MoneyUnknown() }
-  if field.Null { return checkruntime.MoneyNull() }
-  if value, ok := any(field.V).(checkruntime.MoneyValue); ok { return value }
+  if !field.set { return checkruntime.MoneyUnknown() }
+  if field.null { return checkruntime.MoneyNull() }
+  if value, ok := any(field.value).(checkruntime.MoneyValue); ok { return value }
   return checkruntime.MoneyUnresolved(2)
 }
 func checkRustPolygon[T any](field CheckOptional[T]) checkruntime.PolygonValue {
-  if !field.Set { return checkruntime.PolygonUnknown() }
-  if field.Null { return checkruntime.PolygonNull() }
-  if value, ok := any(field.V).(checkruntime.PolygonValue); ok {
+  if !field.set { return checkruntime.PolygonUnknown() }
+  if field.null { return checkruntime.PolygonNull() }
+  if value, ok := any(field.value).(checkruntime.PolygonValue); ok {
     if value.Kind == checkruntime.PolygonValueValue { return checkruntime.MakePolygonValue(value.Value) }
     if value.Kind == checkruntime.PolygonValueUnknown || value.Kind == checkruntime.PolygonValueNull || value.Kind == checkruntime.PolygonValueError { return value }
   }
   return checkruntime.PolygonUnresolved(2)
 }
 func checkRustPath[T any](field CheckOptional[T]) checkruntime.PathValue {
-  if !field.Set { return checkruntime.PathUnknown() }
-  if field.Null { return checkruntime.PathNull() }
-  if value, ok := any(field.V).(checkruntime.PathValue); ok {
+  if !field.set { return checkruntime.PathUnknown() }
+  if field.null { return checkruntime.PathNull() }
+  if value, ok := any(field.value).(checkruntime.PathValue); ok {
     if value.Kind == checkruntime.PathValueValue { return checkruntime.MakePathValue(value.Value) }
     if value.Kind == checkruntime.PathValueUnknown || value.Kind == checkruntime.PathValueNull || value.Kind == checkruntime.PathValueError { return value }
   }
   return checkruntime.PathUnresolved(2)
 }
 func checkRustCircle[T any](field CheckOptional[T]) checkruntime.CircleValue {
-  if !field.Set { return checkruntime.CircleUnknown() }
-  if field.Null { return checkruntime.CircleNull() }
-  if value, ok := any(field.V).(checkruntime.CircleValue); ok { return value }
+  if !field.set { return checkruntime.CircleUnknown() }
+  if field.null { return checkruntime.CircleNull() }
+  if value, ok := any(field.value).(checkruntime.CircleValue); ok { return value }
   return checkruntime.CircleUnresolved(2)
 }
 func checkRustBox[T any](field CheckOptional[T]) checkruntime.BoxValue {
-  if !field.Set { return checkruntime.BoxUnknown() }
-  if field.Null { return checkruntime.BoxNull() }
-  if value, ok := any(field.V).(checkruntime.BoxValue); ok {
+  if !field.set { return checkruntime.BoxUnknown() }
+  if field.null { return checkruntime.BoxNull() }
+  if value, ok := any(field.value).(checkruntime.BoxValue); ok {
     return value
   }
   return checkruntime.BoxUnresolved(2)
 }
 func checkRustLseg[T any](field CheckOptional[T]) checkruntime.LsegValue {
-  if !field.Set { return checkruntime.LsegUnknown() }
-  if field.Null { return checkruntime.LsegNull() }
-  if value, ok := any(field.V).(checkruntime.LsegValue); ok { return value }
+  if !field.set { return checkruntime.LsegUnknown() }
+  if field.null { return checkruntime.LsegNull() }
+  if value, ok := any(field.value).(checkruntime.LsegValue); ok { return value }
   return checkruntime.LsegUnresolved(2)
 }
 func checkRustLine[T any](field CheckOptional[T]) checkruntime.LineValue {
-  if !field.Set { return checkruntime.LineUnknown() }
-  if field.Null { return checkruntime.LineNull() }
-  if value, ok := any(field.V).(checkruntime.LineValue); ok {
+  if !field.set { return checkruntime.LineUnknown() }
+  if field.null { return checkruntime.LineNull() }
+  if value, ok := any(field.value).(checkruntime.LineValue); ok {
     if value.Kind == checkruntime.LineValueValue {
       valid := checkruntime.MakeLineBits(value.Value.A, value.Value.B, value.Value.C)
       if valid.Kind != checkruntime.LineValueValue { return valid }
@@ -2052,60 +2203,60 @@ func checkRustLine[T any](field CheckOptional[T]) checkruntime.LineValue {
   return checkruntime.LineUnresolved(2)
 }
 func checkRustPoint[T any](field CheckOptional[T]) checkruntime.PointValue {
-  if !field.Set { return checkruntime.PointUnknown() }
-  if field.Null { return checkruntime.PointNull() }
-  if value, ok := any(field.V).(checkruntime.PointValue); ok {
+  if !field.set { return checkruntime.PointUnknown() }
+  if field.null { return checkruntime.PointNull() }
+  if value, ok := any(field.value).(checkruntime.PointValue); ok {
     return value
   }
   return checkruntime.PointUnresolved(2)
 }
 func checkRustTime[T any](field CheckOptional[T]) checkruntime.TimeValue {
-  if !field.Set { return checkruntime.TimeUnknown() }
-  if field.Null { return checkruntime.TimeNull() }
-  if value, ok := any(field.V).(checkruntime.TimeValue); ok {
+  if !field.set { return checkruntime.TimeUnknown() }
+  if field.null { return checkruntime.TimeNull() }
+  if value, ok := any(field.value).(checkruntime.TimeValue); ok {
     if value.Kind == checkruntime.TimeValueValue { return checkruntime.MakeTimeValue(value.Value) }
     return value
   }
   return checkruntime.TimeUnresolved(2)
 }
 func checkRustTimetz[T any](field CheckOptional[T]) checkruntime.TimetzValue {
-  if !field.Set { return checkruntime.TimetzUnknown() }
-  if field.Null { return checkruntime.TimetzNull() }
-  if value, ok := any(field.V).(checkruntime.TimetzValue); ok {
+  if !field.set { return checkruntime.TimetzUnknown() }
+  if field.null { return checkruntime.TimetzNull() }
+  if value, ok := any(field.value).(checkruntime.TimetzValue); ok {
     if value.Kind == checkruntime.TimetzValueValue { return checkruntime.MakeTimetzValue(value.Value.Time, value.Value.Zone) }
     return value
   }
   return checkruntime.TimetzUnresolved(2)
 }
 func checkRustInterval[T any](field CheckOptional[T]) checkruntime.IntervalValue {
-  if !field.Set { return checkruntime.IntervalUnknown() }
-  if field.Null { return checkruntime.IntervalNull() }
-  if value, ok := any(field.V).(checkruntime.IntervalValue); ok {
+  if !field.set { return checkruntime.IntervalUnknown() }
+  if field.null { return checkruntime.IntervalNull() }
+  if value, ok := any(field.value).(checkruntime.IntervalValue); ok {
     if value.Kind == checkruntime.IntervalValueValue && (value.Value.Months < -2147483648 || value.Value.Months > 2147483647 || value.Value.Days < -2147483648 || value.Value.Days > 2147483647) { return checkRustInvalid[checkruntime.IntervalValue]() }
     return value
   }
   return checkruntime.IntervalUnresolved(2)
 }
 func checkRustTimestamp[T any](field CheckOptional[T]) checkruntime.TimestampValue {
-  if !field.Set { return checkruntime.TimestampUnknown() }
-  if field.Null { return checkruntime.TimestampNull() }
-  if value, ok := any(field.V).(checkruntime.TimestampValue); ok {
+  if !field.set { return checkruntime.TimestampUnknown() }
+  if field.null { return checkruntime.TimestampNull() }
+  if value, ok := any(field.value).(checkruntime.TimestampValue); ok {
     if value.Kind == checkruntime.TimestampValueValue { return checkruntime.MakeStoredTimestampValue(value.Value) }
     return value
   }
   return checkruntime.TimestampUnresolved(2)
 }
 func checkRustTimestamptz[T any](field CheckOptional[T]) checkruntime.TimestamptzValue {
-  if !field.Set { return checkruntime.TimestamptzUnknown() }
-  if field.Null { return checkruntime.TimestamptzNull() }
-  if value, ok := any(field.V).(checkruntime.TimestamptzValue); ok {
+  if !field.set { return checkruntime.TimestamptzUnknown() }
+  if field.null { return checkruntime.TimestamptzNull() }
+  if value, ok := any(field.value).(checkruntime.TimestamptzValue); ok {
     if value.Kind == checkruntime.TimestamptzValueValue { return checkruntime.MakeStoredTimestamptzValue(value.Value) }
     return value
   }
   return checkruntime.TimestamptzUnresolved(2)
 }
 func checkRustBit[T any](field CheckOptional[T]) checkruntime.BitValue {
-  if !field.Set { return checkruntime.BitUnknown() }
+  if !field.set { return checkruntime.BitUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.BitUnresolved(2) }
   if value.Value.Error != "" {
@@ -2118,10 +2269,10 @@ func checkRustBit[T any](field CheckOptional[T]) checkruntime.BitValue {
   return checkruntime.MakeBitValue(value.Value.Value)
 }
 func checkRustBytea[T any](field CheckOptional[T]) checkruntime.ByteaValue {
-  if !field.Set { return checkruntime.ByteaUnknown() }
-  if field.Null { return checkruntime.ByteaNull() }
-  if value, ok := any(field.V).(checkruntime.ByteaValue); ok { return value }
-  raw := any(field.V)
+  if !field.set { return checkruntime.ByteaUnknown() }
+  if field.null { return checkruntime.ByteaNull() }
+  if value, ok := any(field.value).(checkruntime.ByteaValue); ok { return value }
+  raw := any(field.value)
   if primitive, ok := checkPrimitive(raw); ok { raw = primitive }
   if raw == nil { return checkruntime.ByteaNull() }
   if bytes, ok := raw.([]byte); ok {
@@ -2133,7 +2284,7 @@ func checkRustBytea[T any](field CheckOptional[T]) checkruntime.ByteaValue {
   return checkruntime.ByteaUnresolved(2)
 }
 func checkRustNetwork[T any](field CheckOptional[T]) checkruntime.NetworkValue {
-  if !field.Set { return checkruntime.NetworkUnknown() }
+  if !field.set { return checkruntime.NetworkUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.NetworkUnresolved(2) }
   if value.Value.Error != "" {
@@ -2146,7 +2297,7 @@ func checkRustNetwork[T any](field CheckOptional[T]) checkruntime.NetworkValue {
   return checkruntime.MakeNetworkValue(value.Value.Value)
 }
 func checkRustUuid[T any](field CheckOptional[T]) checkruntime.UuidValue {
-  if !field.Set { return checkruntime.UuidUnknown() }
+  if !field.set { return checkruntime.UuidUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.UuidUnresolved(2) }
   if value.Value.Error != "" {
@@ -2159,7 +2310,7 @@ func checkRustUuid[T any](field CheckOptional[T]) checkruntime.UuidValue {
   return checkruntime.MakeUuidValue(value.Value.Value)
 }
 func checkRustMacaddr[T any](field CheckOptional[T]) checkruntime.MacaddrValue {
-  if !field.Set { return checkruntime.MacaddrUnknown() }
+  if !field.set { return checkruntime.MacaddrUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.MacaddrUnresolved(2) }
   if value.Value.Error != "" {
@@ -2172,7 +2323,7 @@ func checkRustMacaddr[T any](field CheckOptional[T]) checkruntime.MacaddrValue {
   return checkruntime.MakeMacaddrValue(value.Value.Value)
 }
 func checkRustMacaddr8[T any](field CheckOptional[T]) checkruntime.Macaddr8Value {
-  if !field.Set { return checkruntime.Macaddr8Unknown() }
+  if !field.set { return checkruntime.Macaddr8Unknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.Macaddr8Unresolved(2) }
   if value.Value.Error != "" {
@@ -2185,10 +2336,10 @@ func checkRustMacaddr8[T any](field CheckOptional[T]) checkruntime.Macaddr8Value
   return checkruntime.MakeMacaddr8Value(value.Value.Value)
 }
 func checkRustFloat4[T any](field CheckOptional[T]) checkruntime.Float4Value {
-  if !field.Set { return checkruntime.Float4Unknown() }
-  if field.Null { return checkruntime.Float4Null() }
-  if value, ok := any(field.V).(checkruntime.Float4Value); ok { return value }
-  raw := any(field.V)
+  if !field.set { return checkruntime.Float4Unknown() }
+  if field.null { return checkruntime.Float4Null() }
+  if value, ok := any(field.value).(checkruntime.Float4Value); ok { return value }
+  raw := any(field.value)
   if value, ok := raw.(interface { SQLValid() bool; SQLValue() any }); ok {
     if !value.SQLValid() { return checkruntime.Float4Null() }
     raw = value.SQLValue()
@@ -2216,9 +2367,9 @@ func checkRustFloat4[T any](field CheckOptional[T]) checkruntime.Float4Value {
   return checkruntime.MakeFloat4Value(input.Value.Value)
 }
 func checkRustFloat8[T any](field CheckOptional[T]) checkruntime.Float8Value {
-  if !field.Set { return checkruntime.Float8Unknown() }
-  if field.Null { return checkruntime.Float8Null() }
-  if value, ok := any(field.V).(checkruntime.Float8Value); ok { return value }
+  if !field.set { return checkruntime.Float8Unknown() }
+  if field.null { return checkruntime.Float8Null() }
+  if value, ok := any(field.value).(checkruntime.Float8Value); ok { return value }
   input := checkInputFloat(field)
   if !input.Certain { return checkruntime.Float8Unresolved(2) }
   if input.Value.Error != "" {
@@ -2231,26 +2382,26 @@ func checkRustFloat8[T any](field CheckOptional[T]) checkruntime.Float8Value {
   return checkruntime.MakeFloat8Value(input.Value.Value)
 }
 func checkRustNumeric[T any](field CheckOptional[T]) checkruntime.NumericValue {
-  if !field.Set { return checkruntime.NumericUnknown() }
-  if field.Null { return checkruntime.NumericNull() }
-  if value, ok := any(field.V).(checkruntime.NumericValue); ok {
+  if !field.set { return checkruntime.NumericUnknown() }
+  if field.null { return checkruntime.NumericNull() }
+  if value, ok := any(field.value).(checkruntime.NumericValue); ok {
     if value.Kind == checkruntime.NumericValueValue { return checkruntime.MakeNumericValue(checkruntime.NumericText(&value.Value)) }
     return value
   }
-  if value, ok := any(field.V).(string); ok { return checkruntime.MakeNumericValue(value) }
+  if value, ok := any(field.value).(string); ok { return checkruntime.MakeNumericValue(value) }
   return checkruntime.NumericUnresolved(2)
 }
 func checkRustDate[T any](field CheckOptional[T]) checkruntime.DateValue {
-  if !field.Set { return checkruntime.DateUnknown() }
-  if field.Null { return checkruntime.DateNull() }
-  if value, ok := any(field.V).(checkruntime.DateValue); ok {
+  if !field.set { return checkruntime.DateUnknown() }
+  if field.null { return checkruntime.DateNull() }
+  if value, ok := any(field.value).(checkruntime.DateValue); ok {
     if value.Kind == checkruntime.DateValueValue { return checkruntime.MakeStoredDateValue(value.Value) }
     return value
   }
   return checkruntime.DateUnresolved(2)
 }
 func checkRustInt2[T any](field CheckOptional[T]) checkruntime.Int2Value {
-  if !field.Set { return checkruntime.Int2Unknown() }
+  if !field.set { return checkruntime.Int2Unknown() }
   value := checkInputInteger(field)
   if !value.Certain { return checkruntime.Int2Unresolved(2) }
   if value.Value.Error != "" {
@@ -2265,7 +2416,7 @@ func checkRustInt2[T any](field CheckOptional[T]) checkruntime.Int2Value {
   return checkruntime.MakeInt2Value(int(number))
 }
 func checkRustInt4[T any](field CheckOptional[T]) checkruntime.Int4Value {
-  if !field.Set { return checkruntime.Int4Unknown() }
+  if !field.set { return checkruntime.Int4Unknown() }
   value := checkInputInteger(field)
   if !value.Certain { return checkruntime.Int4Unresolved(2) }
   if value.Value.Error != "" {
@@ -2280,18 +2431,18 @@ func checkRustInt4[T any](field CheckOptional[T]) checkruntime.Int4Value {
   return checkruntime.MakeInt4Value(int(number))
 }
 func checkRustNullness[T any](field CheckOptional[T]) checkruntime.BoolValue {
-  if field.Set && !field.Null {
-    if value, ok := any(field.V).(checkruntime.NumericValue); ok {
+  if field.set && !field.null {
+    if value, ok := any(field.value).(checkruntime.NumericValue); ok {
       if value.Kind == checkruntime.NumericValueValue { return checkruntime.NumericIsNull(checkruntime.MakeNumericValue(checkruntime.NumericText(&value.Value))) }
       return checkruntime.NumericIsNull(value)
     }
-    if value, ok := any(field.V).(checkruntime.DateValue); ok { return checkruntime.DateIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.PointValue); ok { return checkruntime.PointIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.TimeValue); ok { return checkruntime.TimeIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.TimetzValue); ok { return checkruntime.TimetzIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.IntervalValue); ok { return checkruntime.IntervalIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.TimestampValue); ok { return checkruntime.TimestampIsNull(value) }
-    if value, ok := any(field.V).(checkruntime.TimestamptzValue); ok { return checkruntime.TimestamptzIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.DateValue); ok { return checkruntime.DateIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.PointValue); ok { return checkruntime.PointIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.TimeValue); ok { return checkruntime.TimeIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.TimetzValue); ok { return checkruntime.TimetzIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.IntervalValue); ok { return checkruntime.IntervalIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.TimestampValue); ok { return checkruntime.TimestampIsNull(value) }
+    if value, ok := any(field.value).(checkruntime.TimestamptzValue); ok { return checkruntime.TimestamptzIsNull(value) }
   }
   input := checkInputNullness(field)
   // Nullness is undecided only for an unset input; every supplied value is null or not.
@@ -2299,7 +2450,7 @@ func checkRustNullness[T any](field CheckOptional[T]) checkruntime.BoolValue {
   return checkruntime.MakeBoolValue(input.Value.Value)
 }
 func checkRustEnum[T any](field CheckOptional[T], labels []string) checkruntime.EnumValue {
-  if !field.Set { return checkruntime.EnumUnknown() }
+  if !field.set { return checkruntime.EnumUnknown() }
   input := checkInputText(field)
   if !input.Certain { return checkruntime.EnumUnresolved(2) }
   if !input.Value.Valid { return checkruntime.EnumNull() }
@@ -2312,7 +2463,7 @@ func checkRustEnum[T any](field CheckOptional[T], labels []string) checkruntime.
   return checkruntime.EnumUnknown()
 }
 func checkRustInt8[T any](field CheckOptional[T]) checkruntime.Int8Value {
-  if !field.Set { return checkruntime.Int8Unknown() }
+  if !field.set { return checkruntime.Int8Unknown() }
   value := checkInputInteger(field)
   if !value.Certain { return checkruntime.Int8Unresolved(2) }
   if value.Value.Error != "" {
@@ -2325,7 +2476,7 @@ func checkRustInt8[T any](field CheckOptional[T]) checkruntime.Int8Value {
   return checkruntime.MakeInt8Value(value.Value.Value)
 }
 func checkRustName[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
-  if !field.Set { return checkruntime.TextUnknown() }
+  if !field.set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
   if value.Value.Error != "" {
@@ -2337,7 +2488,7 @@ func checkRustName[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) c
   return checkruntime.MakeNameTextValue(value.Value.Value)
 }
 func checkRustRefcursor[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
-  if !field.Set { return checkruntime.TextUnknown() }
+  if !field.set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
   if value.Value.Error != "" {
@@ -2349,7 +2500,7 @@ func checkRustRefcursor[T any](field CheckOptional[T], clientUtf8, serverUtf8 bo
   return checkruntime.MakeRefcursorTextValue(value.Value.Value)
 }
 func checkRustText[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) checkruntime.TextValue {
-  if !field.Set { return checkruntime.TextUnknown() }
+  if !field.set { return checkruntime.TextUnknown() }
   value := checkInputText(field)
   if !value.Certain { return checkruntime.TextUnresolved(2) }
   if value.Value.Error != "" {
@@ -2362,7 +2513,7 @@ func checkRustText[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) c
   return checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8)
 }
 func checkRustBool[T any](field CheckOptional[T]) checkruntime.BoolValue {
-  if !field.Set { return checkruntime.BoolUnknown() }
+  if !field.set { return checkruntime.BoolUnknown() }
   value := checkInputBoolean(field)
   if !value.Certain { return checkruntime.BoolUnresolved(2) }
   if value.Value.Error != "" {
@@ -2380,50 +2531,25 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
   if error != nil { return checkruntime.SqlError{}, false }
   return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluation(owner,constraint string,evaluate func() checkruntime.CheckEvaluationResult,fallback string) (evaluation CheckEvaluation) {
- defer func() {
-  if result, read := checkRustReadResult(recover()); read { evaluation = checkEvaluation(owner,constraint,result,fallback) }
- }()
- value:=evaluate()
- description:=checkruntime.CheckRequirementMessage(value.Reason)
- if description.Kind==checkruntime.TextValueValue {fallback=description.Value}
- return checkEvaluation(owner,constraint,checkRustOutcome(value.Outcome),fallback)
+func checkRustEvaluation(owner, constraint string, inputs []checkInput, hint string, evaluate func() checkruntime.CheckEvaluationResult) CheckEvaluation {
+  // The evaluation diagnoses why the check is undecided and names the settings it waits on.
+  return checkDecided(owner, constraint, func() (pgsid.Null[bool], pgsid.CheckFailure) {
+    value := evaluate()
+    description := checkruntime.CheckRequirementMessage(value.Reason)
+    var waits []string
+    for _, wait := range checkruntime.CheckRequirementWaits(value.Reason) {
+      if wait.Kind == checkruntime.TextValueValue { waits = append(waits, wait.Value) }
+    }
+    return checkRustOutcome(value.Outcome, inputs, hint, strings.TrimRightFunc(description.Value, unicode.IsSpace), description.Kind == checkruntime.TextValueValue, waits)
+  })
 }
-func checkRustEvaluate(evaluate func() EvalBool) (result EvalBool) {
-  defer func() {
-    if fault, read := checkRustReadResult(recover()); read { result = fault }
-  }()
-  return evaluate()
-}
-// A read that fails a check: the input's error, or that its reading is undecided, for the
-// database's reason or because the evaluator does not read it.
-type checkReadFault struct {
-  failure checkruntime.SqlError
-  undecided, unsupported bool
-}
-func checkRustReadResult(fault any) (EvalBool, bool) {
-  if fault == nil { return EvalBool{}, false }
-  read, ok := fault.(checkReadFault)
-  if !ok { panic(fault) }
-  if read.undecided { return evalBoolUncertain(), true }
-  if read.unsupported { return evalBoolUnimplemented(), true }
-  return checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: read.failure}), true
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() checkruntime.CheckOutcome) CheckEvaluation {
+  return checkDecided(owner, constraint, func() (pgsid.Null[bool], pgsid.CheckFailure) {
+    return checkRustOutcome(evaluate(), inputs, hint, "", false, nil)
+  })
 }
 func checkRustNullnessRead(nullness checkruntime.BoolValue, read func()) checkruntime.BoolValue {
   if nullness.Kind == checkruntime.BoolValueValue && !nullness.Value { read() }
   return nullness
 }
-func checkRustOutcome(value checkruntime.CheckOutcome) EvalBool {
-  switch value.Kind {
-  case checkruntime.CheckOutcomeTrue: return evalBoolCertain(SqlBoolean{Value: true, Valid: true})
-  case checkruntime.CheckOutcomeFalse: return evalBoolCertain(SqlBoolean{Value: false, Valid: true})
-  case checkruntime.CheckOutcomeNull: return evalBoolCertain(SqlBoolean{})
-  case checkruntime.CheckOutcomeUnknown: return evalBoolUncertain()
-  case checkruntime.CheckOutcomeUnimplemented: return evalBoolUnimplemented()
-  case checkruntime.CheckOutcomeError:
-    state := strings.ToUpper(strconv.FormatInt(int64(value.Error.State), 36))
-    for len(state) < 5 { state = "0" + state }
-    return evalBoolCertain(SqlBoolean{Error: state})
-  }
-  panic("invalid Rust CHECK outcome")
-}`
+`

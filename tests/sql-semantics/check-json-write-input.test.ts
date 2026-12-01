@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('preserves raw JSON query parameters and validates SQL-coerced Go wrappers without trusting cached type metadata', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-json-write-'))
@@ -115,8 +116,9 @@ func TestJSONFieldValues(t *testing.T){
   {${JSON.stringify('{"a":1,"bad":"\\u00e9"}')},""},
  }{
   document=documentText(t,c.source)
-  result:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonFieldWritesChecks(input); if e != nil {panic(e)}; return r}()[0].Result
-  if c.state=="" {if result.Certain{t.Fatal("missing encoding context became definite",result)}} else if !result.Certain||result.Value.Error!=c.state{t.Fatal("JSON decoding error lost",result)}
+  _,failure:=func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicJsonFieldWritesChecks(input); if e != nil {panic(e)}; return r}()[0].Result()
+  sql,isSQL:=failure.(interface{ SQLState() string })
+  if c.state=="" {if failure==nil||isSQL{t.Fatal("missing encoding context became definite",failure)}} else if !isSQL||sql.SQLState()!=c.state{t.Fatal("JSON decoding error lost",failure)}
  }
  bypass=true
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicJsonFieldWritesChecks);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
@@ -126,6 +128,10 @@ func TestJSONFieldValues(t *testing.T){
  if db.arguments[0]!=params.Document||db.arguments[1]!=params.FieldName||db.arguments[2]!=params.ExpectedText||db.arguments[3]!=params.Bypass{t.Fatal("raw JSON extraction parameters changed")}
 }
 `,
+    )
+    await writeFile(
+      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+      goCheckResultHelpers('pgsidpgx'),
     )
     await writeFile(
       join(root, 'generated/queries/pgsid/pgx/json_payload_test.go'),
@@ -144,12 +150,12 @@ func TestCoercedJSONInputs(t *testing.T){
  if err:=ValidateCheckInputs(input,evaluatePublicJsonWritesChecks);err!=nil{t.Fatal("cached metadata was trusted",err)}
  for _,bad:=range []checkruntime.JsonValue{{},{Kind:checkruntime.JsonValueValue},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:"[1,]"}},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:string([]byte{255})}},{Kind:checkruntime.JsonValueValue,Value:checkruntime.JsonPayload{Source:string([]byte{0})}}}{
   input.Document=KnownCheckValue(bad)
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint!="domain_shape" && check.Result.Certain{t.Fatal("invalid JSON became definite",check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {return nil}; return r}(){if check.Constraint()!="domain_shape" && resultDecided(check){t.Fatal("invalid JSON became definite",check)}}
  }
  input.Document=NullCheckValue[checkruntime.JsonValue]()
  if err:=ValidateCheckInputs(input,evaluatePublicJsonWritesChecks);err==nil{t.Fatal("SQL NULL passed required presence")}
  input.Document=KnownCheckValue(checkruntime.JsonValue{Kind:checkruntime.JsonValueError,Error:checkruntime.MakeSqlError(${parseInt('22003', 36)})})
- for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint!="domain_shape" && (!check.Result.Certain || check.Result.Value.Error!="22003"){t.Fatal("JSON error lost",check)}}
+ for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicJsonWritesChecks(input); if e != nil {panic(e)}; return r}(){if check.Constraint()!="domain_shape" && resultCode(check)!="22003"{t.Fatal("JSON error lost",check)}}
 }
 `,
     )

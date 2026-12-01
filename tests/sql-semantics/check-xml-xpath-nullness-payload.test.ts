@@ -12,6 +12,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 import {
   differingChecks,
   serverCheckResults,
@@ -241,6 +242,10 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
         ),
       )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/xml_null_test.go'),
       `package public
 import("testing";"strings";runtime "xmlnull/schema/public/checkrust/checkruntime")
@@ -257,8 +262,8 @@ func TestXmlKnowledge(t *testing.T){
   if e!=nil{if !invalid{t.Fatal(document,e)};continue}
   if len(checks)!=10{t.Fatal(checks)}
   for _,check:=range checks{
-   unknown:=invalid||strings.HasSuffix(check.Constraint,"_bytes")||check.Constraint=="document"&&document.Kind==runtime.BoolValueUnknown
-   if unknown {if check.Result.Certain||check.Message==""{t.Fatal(document,check)}} else {want:=check.Constraint=="document"&&document.Value;if !check.Result.Certain||!check.Result.Value.Valid||check.Result.Value.Value!=want||check.Result.Value.Error!=""||check.Message!=""{t.Fatal(document,check)}}
+   unknown:=invalid||strings.HasSuffix(check.Constraint(),"_bytes")||check.Constraint()=="document"&&document.Kind==runtime.BoolValueUnknown
+   if unknown {if resultDecided(check)||resultReason(check)==""{t.Fatal(document,check)}} else {want:=check.Constraint()=="document"&&document.Value;if !resultDecided(check)||!resultValid(check)||resultTrue(check)!=want||resultCode(check)!=""||resultReason(check)!=""{t.Fatal(document,check)}}
   }
  }
 }`,

@@ -36,6 +36,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 
 it('validates owned tsquery arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
@@ -384,6 +385,8 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     await mkdir(goRoot)
     await writeFile(join(goRoot, 'go.mod'), 'module tsquery-owned\n\ngo 1.25\n')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
+    await writeGoCheckValues(goRoot, 'tsquery-owned', goBundle.values)
+    await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
     for (const [name, source] of Object.entries(goBundle.rustFiles!)) {
       if (!source) continue
       const path = join(
@@ -447,7 +450,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     const assertions = cases.flatMap((c, i) =>
       Object.entries(c.expected).map(
         ([name, o]) =>
-          `if r:=results[${i}]["${name}"]; ${o.kind === 'Unknown' ? 'r.Certain' : o.kind === 'Error' ? `!r.Certain||r.Value.Error!="${o.value.state.toString(36).toUpperCase().padStart(5, '0')}"` : o.kind === 'Null' ? '!r.Certain||r.Value.Valid' : `!r.Certain||!r.Value.Valid||r.Value.Value!=${o.kind === 'True'}`}{t.Fatalf("${i} ${name}: %+v",r)}`,
+          `if r:=results[${i}]["${name}"]; ${o.kind === 'Unknown' ? 'resultDecided(r)' : o.kind === 'Error' ? `resultCode(r)!="${o.value.state.toString(36).toUpperCase().padStart(5, '0')}"` : o.kind === 'Null' ? 'resultKind(r)!="value"||resultValid(r)' : `resultKind(r)!="value"||!resultValid(r)||resultTrue(r)!=${o.kind === 'True'}`}{t.Fatalf("${i} ${name}: %+v",r)}`,
       ),
     )
     await writeFile(
@@ -455,9 +458,9 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       `package checks
 import("testing";checkruntime "tsquery-owned/checkrust/checkruntime")
 func ptr(v bool)*bool{return &v}
-func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]EvalBool{};for _,row:=range ownedRows{values:=map[string]EvalBool{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint]=c.Result};results=append(results,values)}
+func TestOwned(t *testing.T){ownedRows:=getOwnedRows();results:=[]map[string]CheckEvaluation{};for _,row:=range ownedRows{values:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {panic(e)}; return r}(){values[c.Constraint()]=c};results=append(results,values)}
 ${assertions.join('\n')}
-for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad:=row.Items.V;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsquery;payload.Nodes=append([]checkruntime.TsqueryNode(nil),payload.Nodes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Nodes[0].Text="a\\x00"};if badKind==2{payload.Root=999};bad.Value.Elements[0].Tsquery=payload;row.Items=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint=="same"||c.Constraint=="presence")&&c.Result.Certain{t.Fatal("malformed tsquery cell accepted",badKind,c)}}}}
+for _,badKind:=range []int{0,1,2}{row:=ownedRows[0];bad:=row.Items.value;bad.Value.Elements=append([]checkruntime.ArrayElement(nil),bad.Value.Elements...);payload:=bad.Value.Elements[0].Tsquery;payload.Nodes=append([]checkruntime.TsqueryNode(nil),payload.Nodes...);if badKind==0{payload.NativeBytes=-2};if badKind==1{payload.Nodes[0].Text="a\\x00"};if badKind==2{payload.Root=999};bad.Value.Elements[0].Tsquery=payload;row.Items=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicOwnedVectorsChecks(row); if e != nil {return nil}; return r}(){if(c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed tsquery cell accepted",badKind,c)}}}}
 `,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: goRoot }).catch(

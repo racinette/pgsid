@@ -24,6 +24,7 @@ import {
   type CheckResult,
 } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const input = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
@@ -400,6 +401,10 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
       Object.assign(field, { kind: 'Null' })
     expect(stored(nullFields)).toEqual(stored(nullCell))
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/domain_arrays_test.go'),
       `package public
 import("testing";"reflect";checkruntime "compositedomainpublic/schema/public/checkrust/checkruntime")
@@ -408,19 +413,20 @@ func TestDomainArrayPayloads(t *testing.T){
  evaluate:=func(value checkruntime.ArrayValue,skip bool)[]CheckEvaluation{return func() []CheckEvaluation {r, e := evaluatePublicBundlesChecks(publicBundlesCheckInput{A:KnownCheckValue(value),Bypass:KnownCheckValue(skip)}); if e != nil {return nil}; return r}()}
  before:=checkruntime.CopyArrayValue(value)
  if len(evaluate(value,false))==0{t.Fatal("valid input rejected")}
- for _,result:=range evaluate(value,false){if !result.Result.Certain||!result.Result.Value.Valid||!result.Result.Value.Value{t.Fatal(result)}}
+ for _,result:=range evaluate(value,false){if !resultDecided(result)||!resultValid(result)||!resultTrue(result){t.Fatal(result)}}
  if !reflect.DeepEqual(value,before){t.Fatal("domain array input mutated")}
  invalid:=checkruntime.CopyArrayValue(value);invalid.Value.ElementType="public.leaf"
- for _,result:=range evaluate(invalid,false){if result.Result.Certain{t.Fatal("base header accepted",result)}}
+ for _,result:=range evaluate(invalid,false){if resultDecided(result){t.Fatal("base header accepted",result)}}
  invalid=checkruntime.CopyArrayValue(value);invalid.Value.Elements[0].Composite.TypeName="public.required"
- for _,result:=range evaluate(invalid,false){if result.Result.Certain{t.Fatal("nominal name accepted as physical record",result)}}
+ for _,result:=range evaluate(invalid,false){if resultDecided(result){t.Fatal("nominal name accepted as physical record",result)}}
  nullCell:=checkruntime.CopyArrayValue(value);nullCell.Value.Elements=[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementNull}};nullCell.Value.NullBitmap=checkruntime.BoolValue{Kind:checkruntime.BoolValueValue,Value:true}
  if len(evaluate(nullCell,false))==0{t.Fatal("coerced NULL element rejected")}
- for _,result:=range evaluate(nullCell,false){if !result.Result.Certain{t.Fatal("coerced NULL element deferred",result)};if result.Constraint=="first_score"&&result.Result.Value.Valid{t.Fatal("NULL field result lost",result)};if result.Constraint=="output"&&(!result.Result.Value.Valid||result.Result.Value.Value){t.Fatal("NULL array output lost",result)}}
+ for _,result:=range evaluate(nullCell,false){if !resultDecided(result){t.Fatal("coerced NULL element deferred",result)};if result.Constraint()=="first_score"&&resultValid(result){t.Fatal("NULL field result lost",result)};if result.Constraint()=="output"&&(!resultValid(result)||resultTrue(result)){t.Fatal("NULL array output lost",result)}}
 }
 `,
     )
-    await writeFile(join(root, 'schema/go.mod'), 'module compositedomainpublic/schema\n\ngo 1.23\n')
+    // The module holds the schema's packages and, beside them, the value package they import.
+    await writeFile(join(root, 'go.mod'), 'module compositedomainpublic\n\ngo 1.23\n')
     await run('go', ['test', './...'], { cwd: join(root, 'schema') }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

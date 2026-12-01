@@ -17,6 +17,7 @@ import { hasUncertain } from '../../scripts/check-measurements/probes.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { importTypescriptChecks } from './check-production.js'
 import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -152,7 +153,7 @@ describe('CHECK list and range validators', () => {
       )
       expect(go.checks).toMatch(
         new RegExp(
-          `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
+          `checkRustEvaluate\\("[^"\\n]*", "${name}", \\[\\]checkInput\\{[^\\n]*\\}, "(?:[^"\\\\\\n]|\\\\.)*", func\\(\\) checkruntime\\.CheckOutcome \\{\\n\\s*return checkrust\\.`,
         ),
       )
     }
@@ -196,6 +197,8 @@ describe('CHECK list and range validators', () => {
       }
       await writeFile(join(directory, 'go.mod'), 'module predicate-production\n\ngo 1.24\n')
       await writeFile(join(directory, 'checks.go'), go.checks)
+      await writeGoCheckValues(directory, 'predicate-production', go.values)
+      await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('checks'))
       if (go.rustFiles)
         for (const [name, source] of Object.entries(go.rustFiles)) {
           if (!source) continue
@@ -230,12 +233,12 @@ describe('CHECK list and range validators', () => {
       const assertions = expected.flatMap((row, index) =>
         Object.entries(row).map(
           ([name, value]) =>
-            `if result := results[${index}]["${name}"]; ${value === '22003' ? '!result.Certain || result.Value.Error != "22003"' : value === undefined ? 'result.Certain' : value === null ? '!result.Certain || result.Value.Valid' : `!result.Certain || !result.Value.Valid || result.Value.Value != ${value}`} {t.Fatalf("${index} ${name}: %+v", result)}`,
+            `if result${value === null ? ', ok' : ''} := results[${index}]["${name}"]; ${value === '22003' ? '!resultDecided(result) || resultCode(result) != "22003"' : value === undefined ? 'resultDecided(result)' : value === null ? '!ok || resultKind(result) != "value" || resultValid(result)' : `resultKind(result) != "value" || !resultValid(result) || resultTrue(result) != ${value}`} {t.Fatalf("${index} ${name}: %+v", result)}`,
         ),
       )
       await writeFile(
         join(directory, 'checks_test.go'),
-        `package checks\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]EvalBool{}\nfor _, row := range rows {values := map[string]EvalBool{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint] = check.Result}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
+        `package checks\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestPredicates(t *testing.T) {\nrows := []PublicPredicateChecksCheckInput{${goRows.join(', ')}}\nresults := []map[string]CheckEvaluation{}\nfor _, row := range rows {values := map[string]CheckEvaluation{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicPredicateChecksChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results,values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', './...'], {
         cwd: directory,

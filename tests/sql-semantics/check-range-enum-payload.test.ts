@@ -28,6 +28,7 @@ import {
 } from '../../tools/check-rust/array-input.js'
 import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtures.js'
@@ -314,19 +315,23 @@ it('attaches compiled enum definitions before public range, multirange and recur
       }),
     )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/enum_payload_test.go'),
       `package public
 import("testing";"reflect";checkruntime "enumpublic/schema/public/checkrust/checkruntime")
 func forgeEnumSpan(span checkruntime.RangeValue)checkruntime.RangeValue{span.Value.EnumLabels="forged";span.Value.EnumCount=999;span.Value.Support=checkruntime.MakeRangeSupport(99,99);return span}
 func forgeEnumArray(input checkruntime.ArrayValue)checkruntime.ArrayValue{for i,cell:=range input.Value.Elements{if cell.Kind==checkruntime.ArrayElementRange{input.Value.Elements[i].Range=forgeEnumSpan(checkruntime.RangeValue{Kind:checkruntime.RangeValueValue,Value:cell.Range}).Value};if cell.Kind==checkruntime.ArrayElementArray{input.Value.Elements[i].Array=forgeEnumArray(checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:cell.Array}).Value}};return input}
 func TestEnumPayload(t *testing.T){
-row:=enumFixture();row.V.V=forgeEnumSpan(row.V.V);row.W.V=forgeEnumSpan(row.W.V);for i,span:=range row.M.V.Value.Ranges{row.M.V.Value.Ranges[i]=forgeEnumSpan(span)};row.M.V.Value.Support=checkruntime.MakeRangeSupport(99,99);row.Items.V=forgeEnumArray(row.Items.V);row.Nested.V=forgeEnumArray(row.Nested.V)
-before:=enumFixture();before.V.V=checkruntime.CopyRangeValue(row.V.V);before.W.V=checkruntime.CopyRangeValue(row.W.V);before.M.V=checkruntime.CopyMultirangeValue(row.M.V);before.Items.V=checkruntime.CopyArrayValue(row.Items.V);before.Nested.V=checkruntime.CopyArrayValue(row.Nested.V)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("compiled definition",c)}}
+row:=enumFixture();row.V.value=forgeEnumSpan(row.V.value);row.W.value=forgeEnumSpan(row.W.value);for i,span:=range row.M.value.Value.Ranges{row.M.value.Value.Ranges[i]=forgeEnumSpan(span)};row.M.value.Value.Support=checkruntime.MakeRangeSupport(99,99);row.Items.value=forgeEnumArray(row.Items.value);row.Nested.value=forgeEnumArray(row.Nested.value)
+before:=enumFixture();before.V.value=checkruntime.CopyRangeValue(row.V.value);before.W.value=checkruntime.CopyRangeValue(row.W.value);before.M.value=checkruntime.CopyMultirangeValue(row.M.value);before.Items.value=checkruntime.CopyArrayValue(row.Items.value);before.Nested.value=checkruntime.CopyArrayValue(row.Nested.value)
+for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("compiled definition",c)}}
 if !reflect.DeepEqual(row,before){t.Fatal("input mutated")}
-bad:=checkruntime.CopyRangeValue(row.V.V);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:3,LabelOid:0}};row.V=KnownCheckValue(bad)
-for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {return nil}; return r}(){if c.Constraint=="ordered"&&c.Result.Certain{t.Fatal("invalid ordinal",c)}}
-skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("lazy invalid bound",c)}}
+bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:3,LabelOid:0}};row.V=KnownCheckValue(bad)
+for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="ordered"&&resultDecided(c){t.Fatal("invalid ordinal",c)}}
+skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicEnumPayloadsChecks(row); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy invalid bound",c)}}
 }
 `,
     )

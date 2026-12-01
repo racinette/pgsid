@@ -78,7 +78,8 @@ describe('renderGoSchemaArtifacts', () => {
 
     expect(result.diagnostics).toEqual([])
     // The int8 domain CHECK compiles through the shared Rust evaluator, so its translated
-    // modules ship beside the schema.
+    // modules ship beside the schema; its results name the value package's null wrapper and
+    // failures.
     expect(result.artifacts.map((artifact) => artifact.path)).toEqual([
       '/generated/public/schema.go',
       '/generated/public/checks.go',
@@ -87,8 +88,11 @@ describe('renderGoSchemaArtifacts', () => {
       '/generated/public/checkrust/langruntime/runtime.go',
       '/generated/public/checkrust/pg_catalog/operations.go',
       '/jsonschemas/eventpayload.go',
+      '/pgsid/null/null.go',
+      '/pgsid/null.go',
       '/pgsid/temporal.go',
       '/pgsid/json.go',
+      '/pgsid/expression.go',
     ])
     const source = result.artifacts.map((artifact) => artifact.content).join('\n')
     expect(source).toContain('"github.com/shopspring/decimal"')

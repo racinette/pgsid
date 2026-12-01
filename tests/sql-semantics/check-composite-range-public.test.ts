@@ -25,6 +25,7 @@ import { expectUndecidedOrRejected } from './check-public-inputs.js'
 import { customRangeProfiles } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('copies public composite range, multirange and array rows with compiled field contexts and no caller OID or support assumptions', async () => {
   const pg = await PGlite.create(),
@@ -333,12 +334,16 @@ func TestCompositeRangeInputs(t *testing.T){
  before:=checkruntime.CopyRangeValue(good)
  if len(evaluate(good,false))==0{t.Fatal("valid input rejected")}
  if !reflect.DeepEqual(good,before){t.Fatal("snapshot normalization") }
- for _,r:=range evaluate(good,false){if !r.Result.Certain||!r.Result.Value.Valid||!r.Result.Value.Value{t.Fatal(r)}}
+ for _,r:=range evaluate(good,false){if !resultDecided(r)||!resultValid(r)||!resultTrue(r){t.Fatal(r)}}
  if !reflect.DeepEqual(good,before){t.Fatal("input mutated")}
  mutations:=[]func(*checkruntime.RangeValue){func(v *checkruntime.RangeValue){v.Value.ElementType="public.other"},func(v *checkruntime.RangeValue){v.Value.Bounds[0].Composite.TypeName="public.other"},func(v *checkruntime.RangeValue){v.Value.Bounds[0].Composite.Fields=v.Value.Bounds[0].Composite.Fields[:1]},func(v *checkruntime.RangeValue){v.Value.Bounds[0].Composite.Fields[0].Int2=40000},func(v *checkruntime.RangeValue){v.Value.Bounds[0].Composite.Fields[1].Enum.Ordinal=99}}
- for _,mutate:=range mutations{v:=checkruntime.CopyRangeValue(good);mutate(&v);for _,r:=range evaluate(v,false){if r.Result.Certain{t.Fatal("invalid accepted",r)}};for _,r:=range evaluate(v,true){if !r.Result.Certain||!r.Result.Value.Valid||!r.Result.Value.Value{t.Fatal("lazy bypass",r)}}}
+ for _,mutate:=range mutations{v:=checkruntime.CopyRangeValue(good);mutate(&v);for _,r:=range evaluate(v,false){if resultDecided(r){t.Fatal("invalid accepted",r)}};for _,r:=range evaluate(v,true){if !resultDecided(r)||!resultValid(r)||!resultTrue(r){t.Fatal("lazy bypass",r)}}}
 }
 `,
+    )
+    await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
     )
     await writeGoModule(root, 'compositerangepublic')
     await run('go', ['test', './...'], { cwd: root }).catch(

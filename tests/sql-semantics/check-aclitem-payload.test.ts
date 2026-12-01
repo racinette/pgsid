@@ -15,6 +15,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkUnknownMessage } from '../../src/codegen/shared/check-diagnostics.js'
 import {
@@ -455,6 +456,8 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     await mkdir(goRoot)
     await writeFile(join(goRoot, 'go.mod'), 'module aclitem-public\n\ngo 1.25\n')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
+    await writeGoCheckValues(goRoot, 'aclitem-public', goBundle.values)
+    await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
     for (const [name, source] of Object.entries(goBundle.rustFiles!)) {
       if (!source) continue
       const path = join(
@@ -511,7 +514,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     const assertions = publicCases.flatMap((c, i) =>
       Object.entries(c.expected).map(
         ([name, outcome]) =>
-          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'r.Certain' : outcome.kind === 'Error' ? `!r.Certain || r.Value.Error != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? '!r.Certain || r.Value.Valid' : `!r.Certain || !r.Value.Valid || r.Value.Value != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'resultDecided(r)' : outcome.kind === 'Error' ? `resultCode(r) != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? 'resultKind(r) != "value" || resultValid(r)' : `resultKind(r) != "value" || !resultValid(r) || resultTrue(r) != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
       ),
     )
     await writeFile(
@@ -519,9 +522,9 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
       `package checks
 import("testing";checkruntime "aclitem-public/checkrust/checkruntime")
 func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicAclRowsCheckInput{${goRows.join(',')}};results:=[]map[string]EvalBool{};for _,row:=range rows{values:=map[string]EvalBool{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint]=check.Result};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicAclRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
-base:=rows[0];for _,v:=range []checkruntime.AclitemValue{{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantee:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantor:4294967296}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Privileges:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{GrantOptions:4294967296}},{Kind:checkruntime.AclitemValueKind(99)}}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint=="same"||c.Constraint=="presence")&&c.Result.Certain{t.Fatal("malformed ACL became certain",c)}}}
+base:=rows[0];for _,v:=range []checkruntime.AclitemValue{{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantee:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Grantor:4294967296}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{Privileges:-1}},{Kind:checkruntime.AclitemValueValue,Value:checkruntime.AclitemPayload{GrantOptions:4294967296}},{Kind:checkruntime.AclitemValueKind(99)}}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicAclRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed ACL became certain",c)}}}
 }`,
     )
     await run('go', ['test', '-p', '1', './...'], { cwd: goRoot }).catch(

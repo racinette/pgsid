@@ -13,6 +13,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 type Evaluation = {
   constraint: string
@@ -169,6 +170,11 @@ it('refuses text holding a NUL byte as the server does in every target, where th
     await mkdir(out, { recursive: true })
     for (const label of goPackages)
       await writeFile(
+        join(root, 'go', label, 'public', 'check_results_test.go'),
+        goCheckResultHelpers('public'),
+      )
+    for (const label of goPackages)
+      await writeFile(
         join(root, 'go', label, 'public', 'refusals_test.go'),
         `package public
 import ("encoding/json";"os";"path/filepath";"testing")
@@ -181,9 +187,9 @@ func TestRefusals(t *testing.T) {
     for _, check := range checks {
       // Each result in the shape of the TypeScript one it is compared with.
       result := map[string]any{"ok": false, "error": map[string]any{"kind": "database"}}
-      if check.Result.Unimplemented { result["error"] = map[string]any{"kind": "unsupported"} }
-      if check.Result.Certain && check.Result.Value.Error != "" { result["error"] = map[string]any{"kind": "sql", "code": check.Result.Value.Error} } else if check.Result.Certain { result = map[string]any{"ok": true, "value": check.Result.Value.Value} }
-      results["${label} "+name+" "+check.Constraint] = result
+      if resultKind(check) == "unsupported" { result["error"] = map[string]any{"kind": "unsupported"} }
+      if resultDecided(check) && resultCode(check) != "" { result["error"] = map[string]any{"kind": "sql", "code": resultCode(check)} } else if resultDecided(check) { result = map[string]any{"ok": true, "value": resultTrue(check)} }
+      results["${label} "+name+" "+check.Constraint()] = result
     }
   }
   encoded, _ := json.Marshal(results)

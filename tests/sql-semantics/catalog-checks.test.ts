@@ -18,7 +18,7 @@ import {
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { importTypescriptChecks, writeGoChecks } from './check-production.js'
-import { goNullArtifacts } from '../../src/codegen/go/nulls.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
 import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
@@ -110,18 +110,18 @@ describe('catalog CHECK lowering', () => {
     expect(go.rust).not.toBeNull()
     expect(typescript.checks).toContain('_checkRust.evaluateCheck')
     expect(typescript.checks).toContain('checkRustEvaluate')
-    expect(go.checks).toContain('checkRustOutcome(checkrust.EvaluateCheck')
+    expect(go.checks).toContain('return checkrust.EvaluateCheck')
     expect(typescript.checks).toMatch(/"email_length", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
-      /"email_length", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
+      /"email_length", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
     )
     expect(typescript.checks).toMatch(/"amount_plus", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
-      /"amount_minus", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
+      /"amount_minus", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
     )
     expect(typescript.checks).toMatch(/"enabled_equal", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(go.checks).toMatch(
-      /"enabled_unequal", checkRustEvaluate\(func\(\) EvalBool \{\n\s*return checkRustOutcome/u,
+      /"enabled_unequal", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
     )
     expect(typescript.checks).toMatch(/"enabled_less", row, \[[^\]]*\], \(\) => _checkRust\./u)
     expect(typescript.checks).toMatch(/"negative_floor", row, \[[^\]]*\], \(\) => _checkRust\./u)
@@ -141,7 +141,7 @@ describe('catalog CHECK lowering', () => {
       )
       expect(go.checks).toMatch(
         new RegExp(
-          `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
+          `"${name}", \\[\\]checkInput\\{.*\\}, ".*", func\\(\\) checkruntime\\.CheckOutcome \\{\\n\\s*return checkrust\\.`,
         ),
       )
     }
@@ -365,6 +365,8 @@ describe('catalog CHECK lowering', () => {
 
       await writeFile(join(directory, 'go.mod'), 'module check-rust-production\n\ngo 1.24\n')
       await writeFile(join(directory, 'checks.go'), go.checks)
+      await writeGoCheckValues(directory, 'check-rust-production', go.values)
+      await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('mixed'))
       await mkdir(join(directory, 'checkrust', 'pg_catalog'), { recursive: true })
       await mkdir(join(directory, 'checkrust', 'regexengine'), { recursive: true })
       await mkdir(join(directory, 'checkrust', 'checkruntime'), { recursive: true })
@@ -397,45 +399,45 @@ import (
 func ptr[T any](value T) *T { return &value }
 func TestMixedChecks(t *testing.T) {
   checks := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: KnownCheckValue(ptr("b")), Amount: KnownCheckValue(ptr(int32(1))), Enabled: KnownCheckValue(ptr(true))}); if e != nil {panic(e)}; return r}()
-  results := map[string]EvalBool{}
-  for _, check := range checks { results[check.Constraint] = check.Result }
-  if result := results["email_format"]; !result.Certain || !result.Value.Valid || result.Value.Value { t.Fatalf("Rust CHECK: %+v", result) }
-  if result := results["email_length"]; !result.Certain || !result.Value.Valid || !result.Value.Value { t.Fatalf("length CHECK: %+v", result) }
-  for _, name := range []string{"amount_plus", "amount_minus"} { if result := results[name]; !result.Certain || !result.Value.Valid || !result.Value.Value { t.Fatalf("arithmetic CHECK %s: %+v", name, result) } }
+  results := map[string]CheckEvaluation{}
+  for _, check := range checks { results[check.Constraint()] = check }
+  if result := results["email_format"]; resultKind(result) != "value" || !resultValid(result) || resultTrue(result) { t.Fatalf("Rust CHECK: %+v", result) }
+  if result := results["email_length"]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("length CHECK: %+v", result) }
+  for _, name := range []string{"amount_plus", "amount_minus"} { if result := results[name]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("arithmetic CHECK %s: %+v", name, result) } }
   maxRows := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647)))}); if e != nil {panic(e)}; return r}()
-  for _, check := range maxRows { if check.Constraint == "amount_plus" && check.Result.Value.Error != "22003" { t.Fatalf("addition overflow: %+v", check.Result) } }
+  for _, check := range maxRows { if check.Constraint() == "amount_plus" && resultCode(check) != "22003" { t.Fatalf("addition overflow: %+v", check) } }
   minRows := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Amount: KnownCheckValue(ptr(int32(-2147483648)))}); if e != nil {panic(e)}; return r}()
-  for _, check := range minRows { if check.Constraint == "amount_minus" && check.Result.Value.Error != "22003" { t.Fatalf("subtraction overflow: %+v", check.Result) } }
-  for _, name := range []string{"enabled_equal", "enabled_unequal"} { if result := results[name]; !result.Certain || !result.Value.Valid || !result.Value.Value { t.Fatalf("boolean CHECK %s: %+v", name, result) } }
-  if result := results["enabled_less"]; !result.Certain || !result.Value.Valid || result.Value.Value { t.Fatalf("boolean ordering CHECK: %+v", result) }
-  if result := results["id_positive"]; result.Certain { t.Fatalf("missing input: %+v", result) }
+  for _, check := range minRows { if check.Constraint() == "amount_minus" && resultCode(check) != "22003" { t.Fatalf("subtraction overflow: %+v", check) } }
+  for _, name := range []string{"enabled_equal", "enabled_unequal"} { if result := results[name]; resultKind(result) != "value" || !resultValid(result) || !resultTrue(result) { t.Fatalf("boolean CHECK %s: %+v", name, result) } }
+  if result := results["enabled_less"]; resultKind(result) != "value" || !resultValid(result) || resultTrue(result) { t.Fatalf("boolean ordering CHECK: %+v", result) }
+  if result := results["id_positive"]; resultKind(result) != "database" || resultReason(result) != "The check reads the omitted input id." || len(resultWaits(result)) != 0 { t.Fatalf("missing input: %+v", result) }
   empty := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Email: KnownCheckValue(ptr(""))}); if e != nil {panic(e)}; return r}()
-  for _, check := range empty { if check.Constraint == "email_length" && (!check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value) { t.Fatalf("empty length: %+v", check.Result) } }
+  for _, check := range empty { if check.Constraint() == "email_length" && (resultKind(check) != "value" || !resultValid(check) || resultTrue(check)) { t.Fatalf("empty length: %+v", check) } }
   knownId := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1))}); if e != nil {panic(e)}; return r}()
-  for _, check := range knownId { if check.Constraint == "id_positive" && (!check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value) { t.Fatalf("fallback CHECK: %+v", check.Result) } }
+  for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
   if !func() (rejected bool) { defer func() { _, rejected = recover().(checkInputFault) }(); checkRustInt4(KnownCheckValue(int64(2147483648))); return }() { t.Fatal("int4 range accepted") }
   if value := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
-  outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error})
-  if !outgoing.Certain || outgoing.Value.Error != "22003" { t.Fatalf("SQLSTATE round trip: %+v", outgoing) }
+  _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
+  if sql, ok := outgoing.(interface{ SQLState() string }); !ok || sql.SQLState() != "22003" { t.Fatalf("SQLSTATE round trip: %+v", outgoing) }
   caseRows := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(-2))), Flag: KnownCheckValue(ptr(false)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
-  caseResults := map[string]EvalBool{}
-  for _, check := range caseRows { caseResults[check.Constraint] = check.Result }
-  if value := caseResults["negative_floor"]; !value.Certain || !value.Value.Valid || value.Value.Value { t.Fatalf("negative literal: %+v", value) }
-  if value := caseResults["minimum_floor"]; !value.Certain || !value.Value.Valid || !value.Value.Value { t.Fatalf("minimum literal: %+v", value) }
-  if value := caseResults["conditional_check"]; !value.Certain || !value.Value.Valid || !value.Value.Value { t.Fatalf("CASE fallback arm: %+v", value) }
+  caseResults := map[string]CheckEvaluation{}
+  for _, check := range caseRows { caseResults[check.Constraint()] = check }
+  if value := caseResults["negative_floor"]; resultKind(value) != "value" || !resultValid(value) || resultTrue(value) { t.Fatalf("negative literal: %+v", value) }
+  if value := caseResults["minimum_floor"]; resultKind(value) != "value" || !resultValid(value) || !resultTrue(value) { t.Fatalf("minimum literal: %+v", value) }
+  if value := caseResults["conditional_check"]; resultKind(value) != "value" || !resultValid(value) || !resultTrue(value) { t.Fatalf("CASE fallback arm: %+v", value) }
   for name, expected := range map[string]bool{"simple_int4": false, "simple_bool": true, "simple_text": true, "scalar_int4": false, "scalar_text": true, "scalar_bool": true, "scalar_no_else": true} {
-    if value := caseResults[name]; !value.Certain || !value.Value.Valid || value.Value.Value != expected { t.Fatalf("%s: %+v", name, value) }
+    if value := caseResults[name]; resultKind(value) != "value" || !resultValid(value) || resultTrue(value) != expected { t.Fatalf("%s: %+v", name, value) }
   }
   partialCases := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(1))), Flag: KnownCheckValue(ptr(true))}); if e != nil {panic(e)}; return r}()
-  for _, check := range partialCases { if (check.Constraint == "simple_int4" || check.Constraint == "scalar_text") && check.Result.Certain { t.Fatalf("missing CASE input %s: %+v", check.Constraint, check.Result) } }
+  for _, check := range partialCases { if (check.Constraint() == "simple_int4" || check.Constraint() == "scalar_text") && resultDecided(check) { t.Fatalf("missing CASE input %s: %+v", check.Constraint(), check) } }
   nullCases := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(0))), Flag: NullCheckValue[*bool](), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
-  for _, check := range nullCases { if check.Constraint == "simple_bool" && (!check.Result.Certain || check.Result.Value.Valid) { t.Fatalf("NULL simple CASE: %+v", check.Result) } }
+  for _, check := range nullCases { if check.Constraint() == "simple_bool" && (resultKind(check) != "value" || resultValid(check)) { t.Fatalf("NULL simple CASE: %+v", check) } }
   lazyCase := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647))), Flag: KnownCheckValue(ptr(false)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
-  for _, check := range lazyCase { if check.Constraint == "conditional_check" && (!check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value) { t.Fatalf("lazy CASE: %+v", check.Result) } }
+  for _, check := range lazyCase { if check.Constraint() == "conditional_check" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("lazy CASE: %+v", check) } }
   selectedCase := func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(PublicCaseRustCheckInput{Amount: KnownCheckValue(ptr(int32(2147483647))), Flag: KnownCheckValue(ptr(true)), Note: NullCheckValue[*string]()}); if e != nil {panic(e)}; return r}()
-  for _, check := range selectedCase { if check.Constraint == "conditional_check" && check.Result.Value.Error != "22003" { t.Fatalf("selected CASE overflow: %+v", check.Result) } }
+  for _, check := range selectedCase { if check.Constraint() == "conditional_check" && resultCode(check) != "22003" { t.Fatalf("selected CASE overflow: %+v", check) } }
 }`,
       )
       await run(process.env.PGSID_GO_BINARY ?? 'go', ['test', '.'], {
@@ -638,19 +640,18 @@ func TestMixedChecks(t *testing.T) {
       expect(evaluateOnce(input)[0]!.result).toEqual({ ok: true, value: false })
       expect(reads).toBe(1)
       const goDirectory = join(directory, 'go')
-      await writeGoChecks(
-        goDirectory,
-        renderGoSchemaCheckArtifacts(
-          [table],
-          'cases',
-          [],
-          [],
-          catalog,
-          parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
-          undefined,
-          'case-checks',
-        ),
+      const goCases = renderGoSchemaCheckArtifacts(
+        [table],
+        'cases',
+        [],
+        [],
+        catalog,
+        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        undefined,
+        'case-checks',
       )
+      await writeGoChecks(goDirectory, goCases)
+      await writeGoCheckValues(goDirectory, 'case-checks', goCases.values)
       const goRows = rows.map(
         (row) =>
           'PublicCaseRustCheckInput{' +
@@ -666,13 +667,14 @@ func TestMixedChecks(t *testing.T) {
       const assertions = expected.flatMap((row, index) =>
         Object.entries(row).map(
           ([name, value]) =>
-            `if result := results[${index}]["${name}"]; ${value === undefined ? 'result.Certain' : value === null ? '!result.Certain || result.Value.Valid' : `!result.Certain || !result.Value.Valid || result.Value.Value != ${value}`} {t.Fatalf("${index} ${name}: %+v", result)}`,
+            `if result := results[${index}]["${name}"]; ${value === undefined ? 'resultDecided(result)' : value === null ? 'resultKind(result) != "value" || resultValid(result)' : `resultKind(result) != "value" || !resultValid(result) || resultTrue(result) != ${value}`} {t.Fatalf("${index} ${name}: %+v", result)}`,
         ),
       )
       await writeFile(join(goDirectory, 'go.mod'), 'module case-checks\n\ngo 1.24\n')
+      await writeFile(join(goDirectory, 'check_results_test.go'), goCheckResultHelpers('cases'))
       await writeFile(
         join(goDirectory, 'checks_test.go'),
-        `package cases\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]EvalBool{}\nfor _, row := range rows {values := map[string]EvalBool{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint] = check.Result}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
+        `package cases\nimport "testing"\nfunc ptr[T any](value T) *T {return &value}\nfunc TestCases(t *testing.T) {\nrows := []PublicCaseRustCheckInput{${goRows.join(', ')}}\nresults := []map[string]CheckEvaluation{}\nfor _, row := range rows {values := map[string]CheckEvaluation{}; for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicCaseRustChecks(row); if e != nil {panic(e)}; return r}() {values[check.Constraint()] = check}; results = append(results, values)}\n${assertions.join('\n')}\n}`,
       )
       await run('go', ['test', '.'], {
         cwd: goDirectory,
@@ -752,19 +754,19 @@ func TestMixedChecks(t *testing.T) {
       ])
 
       const goDirectory = join(directory, 'go')
-      await writeGoChecks(
-        goDirectory,
-        renderGoSchemaCheckArtifacts(
-          [table],
-          'main',
-          [],
-          [],
-          catalog,
-          parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
-          undefined,
-          'catalog-check',
-        ),
+      const goCatalog = renderGoSchemaCheckArtifacts(
+        [table],
+        'main',
+        [],
+        [],
+        catalog,
+        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        undefined,
+        'catalog-check',
       )
+      await writeGoChecks(goDirectory, goCatalog)
+      await writeGoCheckValues(goDirectory, 'catalog-check', goCatalog.values)
+      await writeFile(join(goDirectory, 'check_results.go'), goCheckResultHelpers('main'))
       await writeFile(join(goDirectory, 'go.mod'), 'module catalog-check\n\ngo 1.24\n')
       await writeFile(
         join(goDirectory, 'main.go'),
@@ -777,11 +779,11 @@ func main() {
     {Email: KnownCheckValue(ptr("b"))},
     {Email: KnownCheckValue((*string)(nil))},
   }
-  results := []EvalBool{}
+  results := []map[string]any{}
   for _, row := range rows {
     checks, err := EvaluatePublicRegulatedChecks(row)
     if err != nil { panic(err) }
-    results = append(results, checks[0].Result)
+    results = append(results, resultPlain(checks[0]))
   }
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
 }
@@ -791,14 +793,7 @@ func main() {
         cwd: goDirectory,
         env: { ...process.env, GOCACHE: join(sharedTempDirectory, 'pgsid-sql-semantics-go-cache') },
       })
-      const goResults = JSON.parse(stdout) as {
-        Certain: boolean
-        Value: { Value: boolean; Valid: boolean }
-      }[]
-      for (const { Certain } of goResults) expect(Certain).toBe(true)
-      expect(
-        goResults.map(({ Value }) => ({ ok: true, value: Value.Valid ? Value.Value : null })),
-      ).toEqual(tsResults)
+      expect(JSON.parse(stdout)).toEqual(tsResults)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -893,8 +888,14 @@ func main() {
     {Email: KnownCheckValue(ptr("a")), Amount: KnownCheckValue(ptr(int32(1)))},
     {Email: KnownCheckValue(ptr(""))},
   }
-  results := [][]CheckEvaluation{}
-  for _, row := range rows { results = append(results, func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(row); if e != nil {panic(e)}; return r}()) }
+  results := [][]map[string]any{}
+  for _, row := range rows {
+    checks := []map[string]any{}
+    for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(row); if e != nil {panic(e)}; return r}() {
+      checks = append(checks, map[string]any{"constraint": check.Constraint(), "result": resultPlain(check)})
+    }
+    results = append(results, checks)
+  }
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
   failures := []bool{}
   for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}} {
@@ -904,6 +905,8 @@ func main() {
 }
 `
       await writeGoChecks(directory, go)
+      await writeGoCheckValues(directory, 'entity-check', go.values)
+      await writeFile(join(directory, 'check_results.go'), goCheckResultHelpers('main'))
       await writeFile(join(directory, 'go.mod'), 'module entity-check\n\ngo 1.24\n')
       await writeFile(join(directory, 'main.go'), goSource)
       const { stdout } = await run(process.env.PGSID_GO_BINARY ?? 'go', ['run', '.'], {
@@ -911,32 +914,14 @@ func main() {
         env: { ...process.env, GOCACHE: join(sharedTempDirectory, 'pgsid-sql-semantics-go-cache') },
       })
       const [goLine, failuresLine] = stdout.trim().split('\n')
-      const goResults = JSON.parse(goLine!) as {
-        Constraint: string
-        Result: { Certain: boolean; Value: { Value: boolean; Valid: boolean } }
-      }[][]
-      expect(
-        goResults.map((row) => {
-          const result = row.find((item) => item.Constraint === 'email_format')!.Result
-          return result.Certain
-            ? { ok: true, value: result.Value.Valid ? result.Value.Value : null }
-            : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
-        }),
-      ).toEqual(
-        tsResults.map((row) => row.find((item) => item.constraint === 'email_format')?.result),
-      )
-      for (const constraint of ['with_unknown', 'email_length']) {
+      const goResults = JSON.parse(goLine!) as { constraint: string; result: unknown }[][]
+      // Each result is the TypeScript one, an undecided one with the same reason and waits.
+      for (const constraint of ['email_format', 'with_unknown', 'email_length'])
         expect(
-          goResults.map((row) => {
-            const result = row.find((item) => item.Constraint === constraint)!.Result
-            return result.Certain
-              ? { ok: true, value: result.Value.Valid ? result.Value.Value : null }
-              : { ok: false, error: expect.objectContaining({ kind: 'database' }) }
-          }),
+          goResults.map((row) => row.find((item) => item.constraint === constraint)?.result),
         ).toEqual(
           tsResults.map((row) => row.find((item) => item.constraint === constraint)?.result),
         )
-      }
       expect(JSON.parse(failuresLine!)).toEqual([false, true, false, false, true])
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -993,10 +978,11 @@ func main() {
       await mkdir(join(directory, 'pgsid'))
       await mkdir(join(directory, 'standalone'))
       await writeFile(join(directory, 'go.mod'), 'module example.com/typed\n\ngo 1.24\n')
-      for (const artifact of goNullArtifacts(join(directory, 'pgsid'), 'example.com/typed/pgsid')) {
-        await mkdir(dirname(artifact.path), { recursive: true })
-        await writeFile(artifact.path, artifact.content)
-      }
+      await writeGoCheckValues(
+        directory,
+        'example.com/typed',
+        new Set([...checks.values, ...standaloneStructs.values]),
+      )
       await writeGoChecks(directory, checks)
       await writeGoChecks(join(directory, 'standalone'), standaloneStructs)
       await writeFile(join(directory, 'main.go'), 'package main\nfunc main() {}\n')
@@ -1261,6 +1247,7 @@ func TestPartialCheckInputs(t *testing.T) {
       )
       expect(goSupport.rust).not.toBeNull()
       await writeFile(join(helperDir, 'checks.go'), goSupport.checks)
+      await writeGoCheckValues(helperDir, 'example.com/checks/pgsid/pgx', goSupport.values)
       await mkdir(join(helperDir, 'checkrust', 'pg_catalog'), { recursive: true })
       await mkdir(join(helperDir, 'checkrust', 'regexengine'), { recursive: true })
       await mkdir(join(helperDir, 'checkrust', 'checkruntime'), { recursive: true })

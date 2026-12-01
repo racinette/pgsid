@@ -89,13 +89,18 @@ const goValueFiles = [
 // The pgsid package's value files holding the types generated Go names, each written once, and a
 // file of its own for each set of array dimension counts named, so that renders naming different
 // sets never write one file differently. An array interface is built from the dimension types.
+// The null wrappers come with them where a name needs them, or where the caller asks for them.
 export const goValueArtifacts = (
   directory: string,
   names: ReadonlySet<string>,
   importPath: string,
+  nullWrappers = false,
 ): { path: string; content: string }[] => {
   const unions = [...names].filter((name) => goArrayUnionDimensions(name) !== null).sort()
   return [
+    ...(nullWrappers || ['Null', 'Undefined', 'NullOrUndefined'].some((name) => names.has(name))
+      ? goNullArtifacts(directory, importPath)
+      : []),
     ...(names.has('Numeric') ? goNumericArtifacts(directory, importPath) : []),
     ...goValueFiles
       .filter(

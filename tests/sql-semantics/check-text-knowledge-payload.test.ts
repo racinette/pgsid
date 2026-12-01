@@ -17,6 +17,7 @@ import {
   serverCheckResults,
   type CheckResult,
 } from '../support/check-server-results.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('validates partial text cells in public arrays and nested records', async () => {
   const pg = await PGlite.create(),
@@ -219,6 +220,10 @@ it('validates partial text cells in public arrays and nested records', async () 
         ),
       )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/text_knowledge_test.go'),
       `package public
 import("testing";"strings";runtime "textknowledge/schema/public/checkrust/checkruntime")
@@ -232,15 +237,15 @@ func TestPartialText(t *testing.T){
   if e!=nil{if cell.Kind==runtime.ArrayElementTextNonNull||cell.Kind==runtime.ArrayElementNull||cell.Kind==runtime.ArrayElementError||cell.Kind==runtime.ArrayElementUnknown{t.Fatal(cell,e)};continue}
   if len(checks)!=5{t.Fatal(checks)}
   for _,check:=range checks{
-   bytes:=strings.HasSuffix(check.Constraint,"_bytes");r:=check.Result
+   bytes:=strings.HasSuffix(check.Constraint(),"_bytes");r:=check
    switch cell.Kind{
    case runtime.ArrayElementTextNonNull:
-    if bytes{if r.Certain||check.Message==""{t.Fatal(cell,check)}}else if !r.Certain||!r.Value.Valid||r.Value.Value||r.Value.Error!=""||check.Message!=""{t.Fatal(cell,check)}
+    if bytes{if resultKind(r)!="database"||resultReason(check)==""{t.Fatal(cell,check)}}else if !resultDecided(r)||!resultValid(r)||resultTrue(r)||resultCode(r)!=""||resultReason(check)!=""{t.Fatal(cell,check)}
    case runtime.ArrayElementNull:
-    if !r.Certain||r.Value.Error!=""||check.Message!=""||bytes&&r.Value.Valid||!bytes&&(!r.Value.Valid||!r.Value.Value){t.Fatal(cell,check)}
+    if !resultDecided(r)||resultCode(r)!=""||resultReason(check)!=""||bytes&&resultValid(r)||!bytes&&(!resultValid(r)||!resultTrue(r)){t.Fatal(cell,check)}
    case runtime.ArrayElementError:
-    if !r.Certain||r.Value.Error!="22003"||check.Message==""{t.Fatal(cell,check)}
-   default:if r.Certain||check.Message==""{t.Fatal(cell,check)}
+    if !resultDecided(r)||resultCode(r)!="22003"||resultReason(check)==""{t.Fatal(cell,check)}
+   default:if resultDecided(r)||resultReason(check)==""{t.Fatal(cell,check)}
    }
   }
  }

@@ -51,6 +51,12 @@ import (
  schema "example.com/pgsid-fixture/generated/schema/public"
  "github.com/jackc/pgx/v5/pgconn"
 )
+func checkResultDecided(check pgsid.CheckEvaluation) bool {
+ _,failure:=check.Result()
+ if failure==nil {return true}
+ _,sql:=failure.(interface{ SQLState() string })
+ return sql
+}
 type recordingNameDB struct { pgsid.DBTX; arguments []any; calls int; failure error }
 func (db *recordingNameDB) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag,error) {
  db.calls++;db.arguments=arguments;return pgconn.NewCommandTag("INSERT 0 1"),db.failure
@@ -72,13 +78,13 @@ func TestCoercedNameInputs(t *testing.T) {
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicNameWritesChecks);err==nil {t.Fatal("wrong name bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  position="é😀"
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("session-dependent name wire became definite")}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && checkResultDecided(check) {t.Fatal("session-dependent name wire became definite")}}
  for _,invalid:=range []string{string([]byte{0}),string([]byte{255})} {
-  input.Position.V=&invalid
-  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("invalid name encoding became definite")}}
+  input.Position=pgsid.KnownCheckValue(&invalid)
+  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && checkResultDecided(check) {t.Fatal("invalid name encoding became definite")}}
  }
- input.Position.Set=false
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("missing name input became definite")}}
+ input.Position=pgsid.CheckOptional[*string]{}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicNameWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && checkResultDecided(check) {t.Fatal("missing name input became definite")}}
 }
 `,
     )

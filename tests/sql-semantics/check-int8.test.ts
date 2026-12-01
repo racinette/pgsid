@@ -12,6 +12,7 @@ import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-c
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -90,7 +91,7 @@ it('preserves exact int8 values through table and domain validators', async () =
       )
       expect(go.checks).toMatch(
         new RegExp(
-          `"${name}", checkRustEvaluate\\(func\\(\\) EvalBool \\{\\n\\s*return checkRustOutcome`,
+          `checkRustEvaluate\\("[^"\\n]*", "${name}", \\[\\]checkInput\\{[^\\n]*\\}, "[^\\n]*", func\\(\\) checkruntime\\.CheckOutcome \\{\\n\\s*return checkrust\\.`,
         ),
       )
     }
@@ -194,6 +195,8 @@ it('preserves exact int8 values through table and domain validators', async () =
 
     await writeFile(join(directory, 'go.mod'), 'module int8-production\n\ngo 1.25\n')
     await writeFile(join(directory, 'checks.go'), go.checks)
+    await writeGoCheckValues(directory, 'int8-production', go.values)
+    await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('checks'))
     if (go.rustFiles)
       for (const [name, source] of Object.entries(go.rustFiles)) {
         if (!source) continue
@@ -227,7 +230,7 @@ it('preserves exact int8 values through table and domain validators', async () =
     const assertions = expected.flatMap((row, index) =>
       Object.entries(row).map(
         ([name, value]) =>
-          `if result := results[${index}]["${name}"]; ${value === undefined ? 'result.Certain' : value === null ? '!result.Certain || result.Value.Valid' : `!result.Certain || !result.Value.Valid || result.Value.Value != ${value}`} {t.Fatalf("${index} ${name}: %+v",result)}`,
+          `if result := results[${index}]["${name}"]; ${value === undefined ? 'resultDecided(result)' : value === null ? 'resultKind(result) != "value" || resultValid(result)' : `resultKind(result) != "value" || !resultValid(result) || resultTrue(result) != ${value}`} {t.Fatalf("${index} ${name}: %+v",result)}`,
       ),
     )
     const domainRows = rows.map((row) =>
@@ -237,7 +240,7 @@ it('preserves exact int8 values through table and domain validators', async () =
     )
     const domainAssertions = rows.map(
       (row, index) =>
-        `if result := domainResults[${index}]; ${row.amount === undefined ? 'result.Certain' : row.amount === null ? '!result.Certain || result.Value.Valid' : `!result.Certain || !result.Value.Valid || result.Value.Value != ${row.amount > 0n}`} {t.Fatalf("domain ${index}: %+v", result)}`,
+        `if result := domainResults[${index}]; ${row.amount === undefined ? 'resultDecided(result)' : row.amount === null ? 'resultKind(result) != "value" || resultValid(result)' : `resultKind(result) != "value" || !resultValid(result) || resultTrue(result) != ${row.amount > 0n}`} {t.Fatalf("domain ${index}: %+v", result)}`,
     )
     await writeFile(
       join(directory, 'checks_test.go'),
@@ -246,12 +249,12 @@ import "testing"
 func ptr[T any](value T)*T{return &value}
 func TestInt8(t *testing.T){
 rows:=[]PublicInt8ChecksCheckInput{${goRows.join(', ')}}
-results:=[]map[string]EvalBool{}
-for _,row:=range rows{values:=map[string]EvalBool{};for _,check:=range func() []CheckEvaluation {r, e := EvaluatePublicInt8ChecksChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint]=check.Result};results=append(results,values)}
+results:=[]map[string]CheckEvaluation{}
+for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := EvaluatePublicInt8ChecksChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 domainRows:=[]PublicPositiveBigintCheckInput{${domainRows.join(', ')}}
-domainResults:=[]EvalBool{}
-for _,row:=range domainRows{domainResults=append(domainResults,func() []CheckEvaluation {r, e := EvaluatePublicPositiveBigintDomainChecks(row); if e != nil {panic(e)}; return r}()[0].Result)}
+domainResults:=[]CheckEvaluation{}
+for _,row:=range domainRows{domainResults=append(domainResults,func() []CheckEvaluation {r, e := EvaluatePublicPositiveBigintDomainChecks(row); if e != nil {panic(e)}; return r}()[0])}
 ${domainAssertions.join('\n')}
 }`,
     )

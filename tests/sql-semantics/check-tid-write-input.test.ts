@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 const run = promisify(execFile)
 const roots: string[] = []
 afterEach(async () => {
@@ -94,7 +95,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
  input.Expected=pgsid.KnownCheckValue(&wrong)
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("public tuple-pointer CHECK did not reject wrong wire bytes")}
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="latest_pointer" && check.Result.Certain {t.Fatal("heap lookup became definite without relation state")}
+  if _,failure:=check.Result(); check.Constraint()=="latest_pointer" {if _,sql:=failure.(interface{ SQLState() string }); failure==nil||sql {t.Fatal("heap lookup became definite without relation state")}}
  }
  changed:="(0,126)"
  input.Expected=pgsid.KnownCheckValue(&wire)
@@ -105,6 +106,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}
 }
 `,
+      )
+      await writeFile(
+        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+        goCheckResultHelpers('pgsidpgx'),
       )
       await writeFile(
         join(root, 'generated/queries/pgsid/pgx/heap_pointer_payload_test.go'),
@@ -125,29 +130,29 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicHeapPointerWritesChecks);err==nil {t.Fatal("portable tuple-pointer CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V=checkruntime.TidValue{}
+ input.Position.value=checkruntime.TidValue{}
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("zero tuple-pointer wrapper did not remain unknown")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero tuple-pointer wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
  
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="latest_pointer" && check.Result.Certain {t.Fatal("heap lookup became definite without relation state")}
+  if check.Constraint()=="latest_pointer" && resultDecided(check) {t.Fatal("heap lookup became definite without relation state")}
  }
  if checkruntime.MakeTidParts(4294967295,65535)!=checkruntime.MakeTidValue(281474976710655) {t.Fatal("tuple pointer fields lost bits")}
  for _,invalid:=range []checkruntime.TidValue{
   checkruntime.MakeTidParts(-1,1),checkruntime.MakeTidParts(4294967296,1),checkruntime.MakeTidParts(1,-1),checkruntime.MakeTidParts(1,65536),
  } {if invalid.Kind!=checkruntime.TidValueUnimplemented {t.Fatal("invalid tuple fields became definite",invalid)}}
  for _,invalid:=range []int64{-1,281474976710656} {
-  input.Position.V=checkruntime.TidValue{Kind:checkruntime.TidValueValue,Value:invalid}
+  input.Position.value=checkruntime.TidValue{Kind:checkruntime.TidValueValue,Value:invalid}
   for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {return nil}; return r}() {
-   if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("invalid packed tuple pointer became definite",invalid)}
+   if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid packed tuple pointer became definite",invalid)}
   }
  }
- input.Position.V=checkruntime.MakeTidValue(126)
+ input.Position.value=checkruntime.MakeTidValue(126)
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicHeapPointerWritesChecks(input); if e != nil {panic(e)}; return r}() {
-  if check.Constraint=="position_wire" && (!check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value) {t.Fatal("changed tuple pointer did not reject wrong wire bytes")}
+  if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed tuple pointer did not reject wrong wire bytes")}
  }
 
 

@@ -24,6 +24,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
@@ -618,17 +619,22 @@ func TestPublicCompositeArrays(t *testing.T){
  value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"public.leaf",ElementKind:44,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementComposite,Composite:checkruntime.CompositePayload{TypeName:"public.leaf",Fields:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt2,Int2:2},{Kind:checkruntime.ArrayElementEnum,Enum:checkruntime.EnumPayload{Ordinal:0,LabelOid:999}},{Kind:checkruntime.ArrayElementText,Text:"hi"}}}}},NullBitmap:checkruntime.BoolValue{Kind:checkruntime.BoolValueValue,Value:false}}}
  evaluate:=func(value checkruntime.ArrayValue,bypass bool)[]CheckEvaluation{return func() []CheckEvaluation {r, e := evaluatePublicBundlesChecks(publicBundlesCheckInput{A:KnownCheckValue(value),Bypass:KnownCheckValue(bypass)}); if e != nil {panic(e)}; return r}()}
  before:=checkruntime.CopyArrayValue(value)
- for _,result:=range evaluate(value,false){if !result.Result.Certain||!result.Result.Value.Valid||!result.Result.Value.Value{t.Fatal(result)}}
+ for _,result:=range evaluate(value,false){if !resultDecided(result)||!resultValid(result)||!resultTrue(result){t.Fatal(result)}}
  if !reflect.DeepEqual(value,before){t.Fatal("public array input mutated")}
  invalid:=checkruntime.CopyArrayValue(value);invalid.Value.Elements[0].Composite.Fields[1].Enum.Ordinal=99
- for _,result:=range evaluate(invalid,false){if result.Result.Certain{t.Fatal("invalid enum accepted",result)}}
- for _,result:=range evaluate(invalid,true){if !result.Result.Certain||!result.Result.Value.Valid||!result.Result.Value.Value{t.Fatal("bypass failed",result)}}
+ for _,result:=range evaluate(invalid,false){if resultDecided(result){t.Fatal("invalid enum accepted",result)}}
+ for _,result:=range evaluate(invalid,true){if !resultDecided(result)||!resultValid(result)||!resultTrue(result){t.Fatal("bypass failed",result)}}
  invalid=checkruntime.CopyArrayValue(value);invalid.Value.Elements[0].Composite.Fields[0].Int2=40000
- for _,result:=range evaluate(invalid,false){if result.Result.Certain{t.Fatal("invalid smallint accepted",result)}}
+ for _,result:=range evaluate(invalid,false){if resultDecided(result){t.Fatal("invalid smallint accepted",result)}}
 }
 `,
     )
-    await writeFile(join(root, 'schema/go.mod'), 'module compositearrayspublic/schema\n\ngo 1.23\n')
+    await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    // The module holds the schema's packages and, beside them, the value package they import.
+    await writeFile(join(root, 'go.mod'), 'module compositearrayspublic\n\ngo 1.23\n')
     await run('go', ['test', './...'], { cwd: join(root, 'schema') }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })

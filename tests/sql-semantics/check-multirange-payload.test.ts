@@ -19,6 +19,7 @@ import {
 import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('validates public multirange payloads, nominal subtype guards, partial finite bounds and lazy behavior in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -376,6 +377,10 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
     ).rejects.toMatchObject({ code: '23514' })
     await writeGoModule(root, 'multirangepayload')
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/range_test.go'),
       `package public
 import("testing";checkruntime "multirangepayload/schema/public/checkrust/checkruntime")
@@ -384,12 +389,12 @@ func TestPublicMultiranges(t *testing.T){
  span:=checkruntime.MakeCoercedRangeValue(checkruntime.RangePayload{TypeName:"pg_catalog.int8range",ElementType:"pg_catalog.int8",ElementKind:3,LowerInclusive:true,Bounds:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementInt8,Int8:9007199254740993},{Kind:checkruntime.ArrayElementInt8,Int8:9007199254740999}}})
  value:=checkruntime.MakeCoercedMultirangeValue(checkruntime.MultirangePayload{TypeName:"pg_catalog.int8multirange",RangeType:"pg_catalog.int8range",ElementType:"pg_catalog.int8",ElementKind:3,Ranges:[]checkruntime.RangeValue{span}})
  input:=publicMultirangePayloadsCheckInput{Span:KnownCheckValue(value),Expected:KnownCheckValue(&expected),Bypass:KnownCheckValue(&bypass)}
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("valid range",c)}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("valid range",c)}}
  bad:=value;bad.Value.TypeName="pg_catalog.int4multirange";input.Span=KnownCheckValue(bad)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint=="guarded" {if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("lazy",c)}} else if c.Result.Certain {t.Fatal("wrong nominal identity",c)}}
- for _,kind:=range []checkruntime.ArrayElementKind{checkruntime.ArrayElementInt4,255} {bad=value;bad.Value.Ranges=append([]checkruntime.RangeValue(nil),value.Value.Ranges...);bad.Value.Ranges[0].Value.Bounds=append([]checkruntime.ArrayElement(nil),span.Value.Bounds...);bad.Value.Ranges[0].Value.Bounds[0]=checkruntime.ArrayElement{Kind:kind,Int4:1};input.Span=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint!="guarded" && c.Result.Certain {t.Fatal("invalid bound",c)}}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="guarded" {if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy",c)}} else if resultDecided(c) {t.Fatal("wrong nominal identity",c)}}
+ for _,kind:=range []checkruntime.ArrayElementKind{checkruntime.ArrayElementInt4,255} {bad=value;bad.Value.Ranges=append([]checkruntime.RangeValue(nil),value.Value.Ranges...);bad.Value.Ranges[0].Value.Bounds=append([]checkruntime.ArrayElement(nil),span.Value.Bounds...);bad.Value.Ranges[0].Value.Bounds[0]=checkruntime.ArrayElement{Kind:kind,Int4:1};input.Span=KnownCheckValue(bad);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint()!="guarded" && resultDecided(c) {t.Fatal("invalid bound",c)}}}
  partial:=value;partial.Value.Ranges=append([]checkruntime.RangeValue(nil),value.Value.Ranges...);partial.Value.Ranges[0].Value.Bounds=append([]checkruntime.ArrayElement(nil),span.Value.Bounds...);partial.Value.Ranges[0].Value.Bounds[0]=checkruntime.ArrayElement{Kind:checkruntime.ArrayElementUnknown};input.Span=KnownCheckValue(partial)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint=="bound" {if c.Result.Certain {t.Fatal("partial bound",c)}} else if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("partial structure",c)}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicMultirangePayloadsChecks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="bound" {if resultDecided(c) {t.Fatal("partial bound",c)}} else if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("partial structure",c)}}
 }
 `,
     )

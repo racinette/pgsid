@@ -67,6 +67,10 @@ func TestRawParametersReachDatabase(t *testing.T) {
  db.failure=errors.New("database cursor encoding rejection")
  if err:=queries.InsertCursor(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2 {t.Fatal("database rejection lost",err)}
 }
+func resultDecided(check pgsid.CheckEvaluation) bool {
+ _,failure:=check.Result();_,sql:=failure.(interface{SQLState() string})
+ return failure==nil || sql
+}
 func TestCoercedCursorInputs(t *testing.T) {
  position:="ascii_name";domainPosition:=schema.NestedCursorEdge(position);wire:=[]byte(position)
  input:=pgsid.PublicCursorWritesCheckInput{Position:pgsid.KnownCheckValue(&position),DomainPosition:pgsid.KnownCheckValue(&domainPosition),Expected:pgsid.KnownCheckValue(&wire)}
@@ -75,13 +79,13 @@ func TestCoercedCursorInputs(t *testing.T) {
  if err:=pgsid.ValidateCheckInputs(input,pgsid.EvaluatePublicCursorWritesChecks);err==nil {t.Fatal("wrong cursor bytes accepted")}
  input.Expected=pgsid.KnownCheckValue(&wire)
  position="é😀"
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("session-dependent cursor wire became definite")}}
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("session-dependent cursor wire became definite")}}
  for _,invalid:=range []string{string([]byte{0}),string([]byte{255})} {
-  input.Position.V=&invalid
-  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("invalid cursor encoding became definite")}}
+  input.Position=pgsid.KnownCheckValue(&invalid)
+  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid cursor encoding became definite")}}
  }
- input.Position.Set=false
- for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("missing cursor input became definite")}}
+ var omitted pgsid.PublicCursorWritesCheckInput;input.Position=omitted.Position
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicCursorWritesChecks(input); if e != nil {return nil}; return r}() {if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("missing cursor input became definite")}}
 }
 `,
     )

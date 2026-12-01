@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const roots: string[] = []
@@ -103,6 +104,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
       )
       await writeFile(
+        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+        goCheckResultHelpers('pgsidpgx'),
+      )
+      await writeFile(
         join(root, 'generated/queries/pgsid/pgx/identifier_payload_test.go'),
         `package pgsidpgx
 import (
@@ -121,25 +126,25 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicIdentifierWritesChecks);err==nil {t.Fatal("portable oid CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V=checkruntime.${type === 'xid8' ? 'Xid8' : type === 'xid' ? 'Xid' : 'Cid'}Value{}
+ input.Position.value=checkruntime.${type === 'xid8' ? 'Xid8' : type === 'xid' ? 'Xid' : 'Cid'}Value{}
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("zero oid wrapper did not remain unknown")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero oid wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
  ${
    type === 'xid8'
      ? ''
      : `for _,invalid:=range []int64{-1,4294967296} {
-  input.Position.V=checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}Value{Kind:checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}ValueValue,Value:invalid}
+  input.Position.value=checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}Value{Kind:checkruntime.${type === 'xid' ? 'Xid' : 'Cid'}ValueValue,Value:invalid}
   for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {return nil}; return r}() {
-   if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("invalid identifier carrier became definite",invalid)}
+   if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid identifier carrier became definite",invalid)}
   }
  }`
  }
- input.Position.V=checkruntime.${type === 'xid8' ? 'MakeXid8Bits(126)' : type === 'xid' ? 'MakeXidValue(126)' : 'MakeCidValue(126)'}
+ input.Position.value=checkruntime.${type === 'xid8' ? 'MakeXid8Bits(126)' : type === 'xid' ? 'MakeXidValue(126)' : 'MakeCidValue(126)'}
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicIdentifierWritesChecks(input); if e != nil {panic(e)}; return r}() {
-  if check.Constraint=="position_wire" && (!check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value) {t.Fatal("changed oid units did not reject wrong wire bytes")}
+  if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed oid units did not reject wrong wire bytes")}
  }
 
 

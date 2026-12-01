@@ -215,12 +215,14 @@ func TestQueries(t *testing.T) {
 		}
 		got := ""
 		for _, evaluation := range append(domain, evaluations...) {
+			value, failure := evaluation.Result()
+			var sqlError *pgsid.SQLError
 			switch {
-			case !evaluation.Result.Certain:
-				got = "undecided " + evaluation.Constraint
-			case evaluation.Result.Value.Error != "":
-				got = "error " + evaluation.Result.Value.Error
-			case evaluation.Result.Value.Valid && !evaluation.Result.Value.Value:
+			case failure != nil && !errors.As(failure, &sqlError):
+				got = "undecided " + evaluation.Constraint()
+			case failure != nil:
+				got = "error " + sqlError.SQLState()
+			case value.Valid && !value.V:
 				got = "error 23514"
 			}
 		}

@@ -157,6 +157,20 @@ SQLSTATE that is not five digits or capital letters or an undecided value
 without a reason; the settings it waits on are copied in and out, so a failure
 does not change once made.
 
+## CHECK results
+
+A CHECK input holds one value per column or domain value, each a value, SQL
+NULL, or omitted; it is made only as a value or as NULL, and its zero value is
+omitted. Each check's result names the table or domain that owns it and its
+constraint, and is either its value, true, false or NULL in the null wrapper,
+with a failure that is nil and compares equal to nil, or no value and one
+failure of the first three expression failure kinds: the SQL error the server
+raises, a check only the database decides, saying why and naming the
+declarable settings it waits on, or one the evaluator does not support, saying
+what. A supplied value its Go type holds but no server input reads, such as a
+polygon without points, fails the whole evaluation instead: the evaluation
+returns no results and a conversion failure whose cause names the input.
+
 ## Null wrappers
 
 The null wrappers that JSON Schema types and rows share live in a package of

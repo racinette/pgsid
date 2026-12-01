@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 const run = promisify(execFile)
 const roots: string[] = []
 afterEach(async () => {
@@ -104,6 +105,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
       )
       await writeFile(
+        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+        goCheckResultHelpers('pgsidpgx'),
+      )
+      await writeFile(
         join(root, 'generated/queries/pgsid/pgx/wal_location_payload_test.go'),
         `package pgsidpgx
 import (
@@ -122,16 +127,16 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicWalLocationWritesChecks);err==nil {t.Fatal("portable WAL-location CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V=checkruntime.PgLsnValue{}
+ input.Position.value=checkruntime.PgLsnValue{}
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicWalLocationWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("zero WAL-location wrapper did not remain unknown")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero WAL-location wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing oid wire constraint")}
  
- input.Position.V=checkruntime.MakePgLsnBits(126)
+ input.Position.value=checkruntime.MakePgLsnBits(126)
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicWalLocationWritesChecks(input); if e != nil {panic(e)}; return r}() {
-  if check.Constraint=="position_wire" && (!check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value) {t.Fatal("changed WAL location did not reject wrong wire bytes")}
+  if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed WAL location did not reject wrong wire bytes")}
  }
 
 

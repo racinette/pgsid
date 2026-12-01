@@ -72,22 +72,43 @@ export type GoCheckCase = {
   results: { constraint: string; result: unknown }[]
 }
 
-// A TypeScript result as the Go one has it: decided with a value or an error code, or undecided.
-const goResult = (
-  result: unknown,
-): { certain: boolean; value?: boolean | null; error?: string } => {
+// A TypeScript result as the Go one is compared with it: a value, an error by its SQLSTATE, or an
+// undecided kind with the reason and waits the TypeScript result gives, where it gives them.
+type GoExpectedResult =
+  | { kind: 'value'; value: boolean | null }
+  | { kind: 'sql'; code: string }
+  | { kind: 'database'; reason?: string; waits?: readonly string[] }
+  | { kind: 'unsupported'; reason?: string }
+const goResult = (result: unknown): GoExpectedResult => {
   const plain = comparable(result) as
-    { ok: true; value: boolean | null } | { ok: false; error: { kind: string; code?: string } }
-  if (plain.ok) return { certain: true, value: plain.value }
-  return plain.error.kind === 'sql'
-    ? { certain: true, error: plain.error.code }
-    : { certain: false }
+    | { ok: true; value: boolean | null }
+    | { ok: false; error: { kind: string; code?: string; message?: unknown; waits?: unknown } }
+  if (plain.ok) return { kind: 'value', value: plain.value }
+  const { kind, code, message, waits } = plain.error
+  if (message !== undefined && typeof message !== 'string')
+    throw new Error(`An expected ${kind} reason the Go harness cannot compare: ${String(message)}`)
+  if (
+    waits !== undefined &&
+    (!Array.isArray(waits) || waits.some((wait) => typeof wait !== 'string'))
+  )
+    throw new Error(`Expected waits the Go harness cannot compare: ${String(waits)}`)
+  if (kind === 'sql') return { kind, code: code! }
+  if (kind === 'database')
+    return {
+      kind,
+      ...(message === undefined ? {} : { reason: message }),
+      ...(waits === undefined ? {} : { waits: waits as string[] }),
+    }
+  if (kind === 'unsupported') return { kind, ...(message === undefined ? {} : { reason: message }) }
+  throw new Error(`Unknown expected result kind ${kind}`)
 }
 
 export function renderGoCheckTests(
   packageName: string,
   cases: readonly GoCheckCase[],
-  options: { dateRuntime?: string } = {},
+  // The pgsid value package the checks' results name, and the runtime the evaluator's own values
+  // are built with.
+  options: { values: string; dateRuntime?: string },
 ): string {
   const t = go.ident('t')
   let dateRuntimeUsed = false
@@ -154,16 +175,16 @@ export function renderGoCheckTests(
       if (!Object.hasOwn(row, column.name) || row[column.name] === undefined) continue
       const field = go.selector(input, goName(column.name))
       const value = row[column.name]
-      statements.push(go.assign([go.selector(field, 'Set')], [go.ident('true')], '='))
+      statements.push(go.assign([go.selector(field, 'set')], [go.ident('true')], '='))
       if (value === null && !nullViaValue) {
-        statements.push(go.assign([go.selector(field, 'Null')], [go.ident('true')], '='))
+        statements.push(go.assign([go.selector(field, 'null')], [go.ident('true')], '='))
         continue
       }
       if (options.dateRuntime && compositeColumns?.includes(column.name)) {
         dateRuntimeUsed = true
         statements.push(
           go.assign(
-            [go.selector(field, 'V')],
+            [go.selector(field, 'value')],
             [compositeGoInput(value as CompositeInputPayload | null)],
             '=',
           ),
@@ -177,7 +198,7 @@ export function renderGoCheckTests(
           payload === null
             ? go.call(go.selector(go.ident('checkruntime'), 'MultirangeNull'), [])
             : multirangeGoInput(payload)
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && rangeColumns?.includes(column.name)) {
@@ -187,7 +208,7 @@ export function renderGoCheckTests(
           payload === null
             ? go.call(go.selector(go.ident('checkruntime'), 'RangeNull'), [])
             : rangeGoInput(payload)
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && arrayColumns?.includes(column.name)) {
@@ -195,7 +216,7 @@ export function renderGoCheckTests(
         const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
         if (value === null) {
           statements.push(
-            go.assign([go.selector(field, 'V')], [go.call(runtime('ArrayNull'), [])], '='),
+            go.assign([go.selector(field, 'value')], [go.call(runtime('ArrayNull'), [])], '='),
           )
           continue
         }
@@ -281,7 +302,7 @@ export function renderGoCheckTests(
           go.keyValue('Kind', runtime('ArrayValueValue')),
           go.keyValue('Value', renderPayload(payload)),
         ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && xidColumns?.includes(column.name)) {
@@ -291,7 +312,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'XidNull' : 'MakeXidValue'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && cidColumns?.includes(column.name)) {
@@ -301,7 +322,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'CidNull' : 'MakeCidValue'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && internalCharColumns?.includes(column.name)) {
@@ -314,7 +335,7 @@ export function renderGoCheckTests(
           ),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && tidColumns?.includes(column.name)) {
@@ -324,7 +345,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'TidNull' : 'MakeTidValue'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && pgLsnColumns?.includes(column.name)) {
@@ -334,7 +355,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'PgLsnNull' : 'MakePgLsnBits'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && xid8Columns?.includes(column.name)) {
@@ -344,7 +365,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'Xid8Null' : 'MakeXid8Bits'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && xmlColumns?.includes(column.name)) {
@@ -354,7 +375,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), source === null ? 'XmlNull' : 'MakeXmlValue'),
           source === null ? [] : [go.string(source)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && jsonpathColumns?.includes(column.name)) {
@@ -370,7 +391,7 @@ export function renderGoCheckTests(
             go.call(go.selector(go.ident('checkruntime'), 'MakeTextValue'), [go.string(source)]),
           ])
         }
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && jsonbColumns?.includes(column.name)) {
@@ -380,7 +401,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), source === null ? 'JsonbNull' : 'MakeJsonbValue'),
           source === null ? [] : [go.string(source)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && jsonColumns?.includes(column.name)) {
@@ -390,7 +411,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), source === null ? 'JsonNull' : 'MakeJsonValue'),
           source === null ? [] : [go.string(source)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && snapshotColumns?.includes(column.name)) {
@@ -417,7 +438,7 @@ export function renderGoCheckTests(
                   ),
                 ]),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && oidColumns?.includes(column.name)) {
@@ -427,7 +448,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), oid === null ? 'OidNull' : 'MakeOidValue'),
           oid === null ? [] : [go.number(oid)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && moneyColumns?.includes(column.name)) {
@@ -437,7 +458,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), money === null ? 'MoneyNull' : 'MakeMoneyValue'),
           money === null ? [] : [go.number(money)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && polygonColumns?.includes(column.name)) {
@@ -479,7 +500,7 @@ export function renderGoCheckTests(
                   ),
                 ]),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && pathColumns?.includes(column.name)) {
@@ -507,7 +528,7 @@ export function renderGoCheckTests(
                   ),
                 ]),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && circleColumns?.includes(column.name)) {
@@ -519,7 +540,7 @@ export function renderGoCheckTests(
             ? []
             : [go.number(circle.x), go.number(circle.y), go.number(circle.radius)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && boxColumns?.includes(column.name)) {
@@ -536,7 +557,7 @@ export function renderGoCheckTests(
                 go.number(box.lowY),
               ],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && lsegColumns?.includes(column.name)) {
@@ -548,7 +569,7 @@ export function renderGoCheckTests(
             ? []
             : [go.number(lseg.x1), go.number(lseg.y1), go.number(lseg.x2), go.number(lseg.y2)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && lineColumns?.includes(column.name)) {
@@ -558,7 +579,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), line === null ? 'LineNull' : 'MakeLineBits'),
           line === null ? [] : [go.number(line.a), go.number(line.b), go.number(line.c)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && pointColumns?.includes(column.name)) {
@@ -568,7 +589,7 @@ export function renderGoCheckTests(
           go.selector(go.ident('checkruntime'), point === null ? 'PointNull' : 'MakePointBits'),
           point === null ? [] : [go.number(point.x), go.number(point.y)],
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && floatColumns?.includes(column.name)) {
@@ -581,7 +602,7 @@ export function renderGoCheckTests(
         )
         statements.push(
           go.expression(
-            go.call(go.ident('setFloatFixture'), [number, go.address(go.selector(field, 'V'))]),
+            go.call(go.ident('setFloatFixture'), [number, go.address(go.selector(field, 'value'))]),
           ),
         )
         continue
@@ -618,7 +639,7 @@ export function renderGoCheckTests(
           ),
           args,
         )
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (options.dateRuntime && numericColumns?.includes(column.name)) {
@@ -629,7 +650,7 @@ export function renderGoCheckTests(
             : go.call(go.selector(go.ident('checkruntime'), 'MakeNumericValue'), [
                 go.string(String(value)),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (
@@ -644,7 +665,7 @@ export function renderGoCheckTests(
             : go.call(go.selector(go.ident('checkruntime'), 'MakeStoredTimestampValue'), [
                 go.number(BigInt(String(value))),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (
@@ -659,7 +680,7 @@ export function renderGoCheckTests(
             : go.call(go.selector(go.ident('checkruntime'), 'MakeStoredTimestamptzValue'), [
                 go.number(BigInt(String(value))),
               ])
-        statements.push(go.assign([go.selector(field, 'V')], [wrapped], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [wrapped], '='))
         continue
       }
       if (
@@ -683,7 +704,7 @@ export function renderGoCheckTests(
             go.number(Number(match[3])),
           ])
         }
-        statements.push(go.assign([go.selector(field, 'V')], [dateValue], '='))
+        statements.push(go.assign([go.selector(field, 'value')], [dateValue], '='))
         continue
       }
       jsonUsed = true
@@ -706,7 +727,7 @@ export function renderGoCheckTests(
             [
               go.call(go.selector(go.ident('json'), 'Unmarshal'), [
                 go.call(go.slice(go.ident('byte')), [go.string(encoded)]),
-                go.address(go.selector(field, 'V')),
+                go.address(go.selector(field, 'value')),
               ]),
             ],
           ),
@@ -736,44 +757,33 @@ export function renderGoCheckTests(
     for (const [index, { constraint, result: typescript }] of results.entries()) {
       const result = goResult(typescript)
       const check = go.index(actualResults, go.number(index))
-      const actual = go.selector(check, 'Result')
-      statements.push(expect(go.selector(check, 'Constraint'), go.string(constraint), 'constraint'))
+      const call = (name: string, ...args: GoExpression[]) =>
+        go.expression(go.call(go.ident(name), [t, check, go.string(constraint), ...args]))
+      const reason = (value: string | undefined) => [
+        go.ident(String(value !== undefined)),
+        go.string(value ?? ''),
+      ]
       statements.push(
-        expect(
-          go.selector(actual, 'Certain'),
-          go.ident(String(result.certain)),
-          constraint + ' certainty',
-        ),
+        result.kind === 'value'
+          ? call(
+              'expectCheckValue',
+              go.ident(String(result.value !== null)),
+              go.ident(String(result.value === true)),
+            )
+          : result.kind === 'sql'
+            ? call('expectCheckSQL', go.string(result.code))
+            : result.kind === 'database'
+              ? call(
+                  'expectCheckDatabase',
+                  ...reason(result.reason),
+                  go.ident(String(result.waits !== undefined)),
+                  go.composite(
+                    go.slice(go.ident('string')),
+                    (result.waits ?? []).map((wait) => go.string(wait)),
+                  ),
+                )
+              : call('expectCheckUnsupported', ...reason(result.reason)),
       )
-      if (!result.certain || result.error)
-        statements.push(
-          expect(
-            go.notEqual(go.selector(check, 'Message'), go.string('')),
-            go.ident('true'),
-            constraint + ' diagnostic presence',
-          ),
-        )
-      if (!result.certain) continue
-      const value = go.selector(actual, 'Value')
-      statements.push(
-        expect(go.selector(value, 'Error'), go.string(result.error ?? ''), constraint + ' error'),
-      )
-      if (result.error) continue
-      statements.push(
-        expect(
-          go.selector(value, 'Valid'),
-          go.ident(String(result.value !== null)),
-          constraint + ' NULL',
-        ),
-      )
-      if (result.value !== null)
-        statements.push(
-          expect(
-            go.selector(value, 'Value'),
-            go.ident(String(result.value)),
-            constraint + ' value',
-          ),
-        )
     }
     return go.expression(
       go.call(go.selector(t, 'Run'), [
@@ -791,6 +801,7 @@ export function renderGoCheckTests(
     package: packageName,
     imports: [
       { path: 'testing' },
+      { path: options.values, alias: 'pgsid' },
       ...(jsonUsed ? [{ path: 'encoding/json' }] : []),
       ...(floatUsed ? [{ path: 'reflect' }] : []),
       ...(dateRuntimeUsed ? [{ path: options.dateRuntime!, alias: 'checkruntime' }] : []),
@@ -814,6 +825,7 @@ export function renderGoCheckTests(
   })
   return (
     source +
+    checkAssertions +
     (floatUsed
       ? `
 func setFloatFixture[T any](number float64, target *T) {
@@ -828,6 +840,79 @@ func setFloatFixture[T any](number float64, target *T) {
       : '')
   )
 }
+
+// Each check's result is compared by its kind, as the failure's own type tells it, and then by
+// what the expected result gives.
+const checkAssertions = `
+func expectCheck(t *testing.T, check CheckEvaluation, constraint, kind string) (pgsid.Null[bool], pgsid.CheckFailure) {
+  t.Helper()
+  if check.Constraint() != constraint {
+    t.Fatalf("constraint: got %v, want %v", check.Constraint(), constraint)
+  }
+  value, failure := check.Result()
+  got := ""
+  switch failure.(type) {
+  case nil:
+    got = "value"
+  case *pgsid.SQLError:
+    got = "sql"
+  case *pgsid.UndecidedDatabase:
+    got = "database"
+  case *pgsid.Unsupported:
+    got = "unsupported"
+  default:
+    t.Fatalf("%s: a failure of no known kind: %T", constraint, failure)
+  }
+  if got != kind {
+    t.Fatalf("%s kind: got %s (%v), want %s", constraint, got, failure, kind)
+  }
+  if failure != nil && value != (pgsid.Null[bool]{}) {
+    t.Fatalf("%s: a failure beside the value %+v", constraint, value)
+  }
+  return value, failure
+}
+func expectCheckValue(t *testing.T, check CheckEvaluation, constraint string, valid, want bool) {
+  t.Helper()
+  value, _ := expectCheck(t, check, constraint, "value")
+  if value.Valid != valid || value.V != want {
+    t.Fatalf("%s value: got %+v, want valid %v and %v", constraint, value, valid, want)
+  }
+}
+func expectCheckSQL(t *testing.T, check CheckEvaluation, constraint, code string) {
+  t.Helper()
+  _, failure := expectCheck(t, check, constraint, "sql")
+  if failure.(*pgsid.SQLError).SQLState() != code {
+    t.Fatalf("%s error: got %v, want SQLSTATE %s", constraint, failure, code)
+  }
+}
+func expectCheckDatabase(t *testing.T, check CheckEvaluation, constraint string, hasReason bool, reason string, hasWaits bool, waits []string) {
+  t.Helper()
+  _, failure := expectCheck(t, check, constraint, "database")
+  database := failure.(*pgsid.UndecidedDatabase)
+  if hasReason && database.Reason() != reason {
+    t.Fatalf("%s reason: got %q, want %q", constraint, database.Reason(), reason)
+  }
+  if !hasWaits {
+    return
+  }
+  got := database.Waits()
+  if len(got) != len(waits) {
+    t.Fatalf("%s waits: got %q, want %q", constraint, got, waits)
+  }
+  for index := range got {
+    if got[index] != waits[index] {
+      t.Fatalf("%s waits: got %q, want %q", constraint, got, waits)
+    }
+  }
+}
+func expectCheckUnsupported(t *testing.T, check CheckEvaluation, constraint string, hasReason bool, reason string) {
+  t.Helper()
+  _, failure := expectCheck(t, check, constraint, "unsupported")
+  if hasReason && failure.(*pgsid.Unsupported).Reason() != reason {
+    t.Fatalf("%s reason: got %q, want %q", constraint, failure.(*pgsid.Unsupported).Reason(), reason)
+  }
+}
+`
 
 // The unexported input and entry a generated Go check file evaluates the runtime's values with.
 export const internalGoName = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1)

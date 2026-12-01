@@ -15,6 +15,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import {
   runCheckParity,
@@ -981,6 +982,8 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
     await mkdir(goRoot)
     await writeFile(join(goRoot, 'go.mod'), 'module tsvector-public\n\ngo 1.25\n')
     await writeFile(join(goRoot, 'checks.go'), goBundle.checks)
+    await writeGoCheckValues(goRoot, 'tsvector-public', goBundle.values)
+    await writeFile(join(goRoot, 'check_results_test.go'), goCheckResultHelpers('checks'))
     for (const [name, source] of Object.entries(goBundle.rustFiles!)) {
       if (!source) continue
       const path = join(
@@ -1073,7 +1076,7 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
     const assertions = publicCases.flatMap((c, i) =>
       Object.entries(c.expected).map(
         ([name, outcome]) =>
-          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'r.Certain' : outcome.kind === 'Error' ? `!r.Certain || r.Value.Error != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? '!r.Certain || r.Value.Valid' : `!r.Certain || !r.Value.Valid || r.Value.Value != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
+          `if r:=results[${i}][${JSON.stringify(name)}]; ${outcome.kind === 'Unknown' ? 'resultDecided(r)' : outcome.kind === 'Error' ? `resultCode(r) != "${outcome.value.state.toString(36).toUpperCase()}"` : outcome.kind === 'Null' ? 'resultKind(r) != "value" || resultValid(r)' : `resultKind(r) != "value" || !resultValid(r) || resultTrue(r) != ${outcome.kind === 'True'}`} {t.Fatalf("${i} ${name}: %+v",r)}`,
       ),
     )
     await writeFile(
@@ -1081,7 +1084,7 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
       `package checks
 import("testing";checkruntime "tsvector-public/checkrust/checkruntime")
 func ptr[T any](value T)*T{return &value}
-func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]EvalBool{};for _,row:=range rows{values:=map[string]EvalBool{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint]=check.Result};results=append(results,values)}
+func TestPayloads(t *testing.T){rows:=[]publicVectorRowsCheckInput{${goRows.join(',')}};results:=[]map[string]CheckEvaluation{};for _,row:=range rows{values:=map[string]CheckEvaluation{};for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(row); if e != nil {panic(e)}; return r}(){values[check.Constraint()]=check};results=append(results,values)}
 ${assertions.join('\n')}
 
 base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
@@ -1090,7 +1093,7 @@ base:=rows[12];for _,v:=range []checkruntime.TsvectorValue{
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:string([]byte{255})}}}},
  {Kind:checkruntime.TsvectorValueValue,Value:checkruntime.TsvectorPayload{NativeBytes:13,Lexemes:[]checkruntime.TsvectorLexeme{{Text:"a",Positions:[]checkruntime.TsvectorPosition{{Position:-1,Weight:3}}}}}},
  {Kind:checkruntime.TsvectorValueKind(99)},
-}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint=="same"||c.Constraint=="presence")&&c.Result.Certain{t.Fatal("malformed vector became certain",c)}}}
+}{base.Item=KnownCheckValue(v);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicVectorRowsChecks(base); if e != nil {return nil}; return r}(){if (c.Constraint()=="same"||c.Constraint()=="presence")&&resultDecided(c){t.Fatal("malformed vector became certain",c)}}}
 
 }`,
     )

@@ -37,6 +37,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 // A deep copy that keeps a JSON container as its text, which is all of its state.
 const snapshot = (value: unknown): unknown =>
@@ -465,18 +466,18 @@ it('validates public scalar range payloads, compiled support and snapshots indep
           body: [{ kind: 'return', expressions: [rangeGoCell(bound)] }],
         })
         checks.push(`{
-          row:=scalarFixture${index}();bad:=checkruntime.CopyRangeValue(row.V.V);bad.Value.Bounds[0]=scalarInvalid${index}_${badIndex}();row.V=KnownCheckValue(bad)
-          for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint=="range_order"&&c.Result.Certain{t.Fatal(${index},${badIndex},"invalid bound",c)}}
-          skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal(${index},${badIndex},"skipped invalid bound",c)}}
+          row:=scalarFixture${index}();bad:=checkruntime.CopyRangeValue(row.V.value);bad.Value.Bounds[0]=scalarInvalid${index}_${badIndex}();row.V=KnownCheckValue(bad)
+          for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},${badIndex},"invalid bound",c)}}
+          skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},${badIndex},"skipped invalid bound",c)}}
         }`)
       }
       checks.push(`{
-        row:=scalarFixture${index}();for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal(${index},"known",c)}}
-        original:=checkruntime.CopyRangeValue(row.V.V);bad:=checkruntime.CopyRangeValue(original);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:${backend.kind === 8 ? 'checkruntime.ArrayElementInt4,Int4:0' : 'checkruntime.ArrayElementText,Text:"wrong carrier"'}};row.V=KnownCheckValue(bad)
-        for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint=="range_order"&&c.Result.Certain{t.Fatal(${index},"malformed",c)}}
-        skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal(${index},"skip",c)}}
-        row=scalarFixture${index}();row.V,row.W=row.W,row.V;for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint=="range_order"&&(!c.Result.Certain||!c.Result.Value.Valid||c.Result.Value.Value){t.Fatal(${index},"wrong order",c)}}
-        row=scalarFixture${index}();row.V=KnownCheckValue(checkruntime.RangeNull());row.W=KnownCheckValue(checkruntime.RangeNull());row.M=KnownCheckValue(checkruntime.MultirangeNull());row.Items=KnownCheckValue(checkruntime.ArrayNull());for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||c.Result.Value.Valid||c.Result.Value.Error!=""{t.Fatal(${index},"null",c)}}
+        row:=scalarFixture${index}();for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"known",c)}}
+        original:=checkruntime.CopyRangeValue(row.V.value);bad:=checkruntime.CopyRangeValue(original);bad.Value.Bounds[0]=checkruntime.ArrayElement{Kind:${backend.kind === 8 ? 'checkruntime.ArrayElementInt4,Int4:0' : 'checkruntime.ArrayElementText,Text:"wrong carrier"'}};row.V=KnownCheckValue(bad)
+        for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if c.Constraint()=="range_order"&&resultDecided(c){t.Fatal(${index},"malformed",c)}}
+        skip:=true;row.Bypass=KnownCheckValue(&skip);for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {return nil}; return r}(){if resultKind(c)!="value"||!resultValid(c)||!resultTrue(c){t.Fatal(${index},"skip",c)}}
+        row=scalarFixture${index}();row.V,row.W=row.W,row.V;for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if c.Constraint()=="range_order"&&(resultKind(c)!="value"||!resultValid(c)||resultTrue(c)){t.Fatal(${index},"wrong order",c)}}
+        row=scalarFixture${index}();row.V=KnownCheckValue(checkruntime.RangeNull());row.W=KnownCheckValue(checkruntime.RangeNull());row.M=KnownCheckValue(checkruntime.MultirangeNull());row.Items=KnownCheckValue(checkruntime.ArrayNull());for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicScalarPayload${index}Checks(row); if e != nil {panic(e)}; return r}(){if resultKind(c)!="value"||resultValid(c){t.Fatal(${index},"null",c)}}
       }`)
     }
     await writeFile(
@@ -494,6 +495,10 @@ it('validates public scalar range payloads, compiled support and snapshots indep
       `package public\nimport("testing";checkruntime "scalarpayload/schema/public/checkrust/checkruntime")\nfunc TestScalarPayloads(t *testing.T){${checks.join('\n')}}\n`,
     )
     await writeGoModule(root, 'scalarpayload')
+    await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
     await run('go', ['test', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {
         throw new Error(error.stdout + error.stderr, { cause: error })

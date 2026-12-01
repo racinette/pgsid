@@ -13,6 +13,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('evaluates public XPath XML payloads and recovers query-invariant rendered storage in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -268,6 +269,10 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
         ),
       )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/xpath_payload_test.go'),
       `package public
 import("testing";"encoding/json";runtime "xpathpayload/schema/public/checkrust/checkruntime")
@@ -278,10 +283,10 @@ func TestXPathPayload(t *testing.T){
  for _,c:=range cases{for _,rendered:=range []bool{false,true}{
   path:=c.Path;value:=runtime.MakeXmlValue(c.Storage);if rendered{value=runtime.XmlValue{Kind:runtime.XmlValueRenderedText,RenderedText:c.Rendered}}
   input:=publicXpathPayloadsCheckInput{V:KnownCheckValue(value),Path:KnownCheckValue(&path),Expected:KnownCheckValue(c.Expected),Found:KnownCheckValue(c.Found),Amount:KnownCheckValue(c.Amount),Bypass:KnownCheckValue(&bypass)}
-  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check.Result
-   if rendered&&c.RenderedUnknown{if r.Certain{t.Fatal("rendered source guessed",c,check)}}else if c.Error!=""{if !r.Certain||r.Value.Error!=c.Error{t.Fatal("error lost",c,check)}}else{if !r.Certain||!r.Value.Value{t.Fatal("query result lost",c,check)}}
+  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){r:=check
+   if rendered&&c.RenderedUnknown{if resultDecided(r){t.Fatal("rendered source guessed",c,check)}}else if c.Error!=""{if !resultDecided(r)||resultCode(r)!=c.Error{t.Fatal("error lost",c,check)}}else{if !resultDecided(r)||!resultTrue(r){t.Fatal("query result lost",c,check)}}
   }
-  bypass=true;for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !check.Result.Certain||!check.Result.Value.Value{t.Fatal("lazy query reached",c,check)}};bypass=false
+  bypass=true;for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicXpathPayloadsChecks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(check)||!resultTrue(check){t.Fatal("lazy query reached",c,check)}};bypass=false
  }}
 }
 `,

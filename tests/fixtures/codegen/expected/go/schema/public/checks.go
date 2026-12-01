@@ -1,6 +1,7 @@
 package public
 
 import (
+	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
 	checkrust "example.com/pgsid-fixture/generated/go/schema/public/checkrust"
 	checkruntime "example.com/pgsid-fixture/generated/go/schema/public/checkrust/checkruntime"
 	"reflect"
@@ -8,45 +9,16 @@ import (
 	"strings"
 )
 
+type EvalValue[T any] struct {
+	Certain bool
+	Value   T
+}
 type SqlInteger struct {
 	Value int64
 	Valid bool
 	Error string
 }
-type EvalValue[T any] struct {
-	Certain       bool
-	Value         T
-	Unimplemented bool
-}
-type SqlBoolean struct {
-	Value bool
-	Valid bool
-	Error string
-}
-type EvalBool = EvalValue[SqlBoolean]
 
-func evalBoolCertain(value SqlBoolean) EvalBool {
-	return EvalBool{Certain: true, Value: value}
-}
-func evalBoolUncertain() EvalBool {
-	return EvalBool{}
-}
-func evalBoolUnimplemented() EvalBool {
-	return EvalBool{Unimplemented: true}
-}
-
-type CheckOptional[T any] struct {
-	V    T
-	Set  bool
-	Null bool
-}
-
-func KnownCheckValue[T any](value T) CheckOptional[T] {
-	return CheckOptional[T]{V: value, Set: true}
-}
-func NullCheckValue[T any]() CheckOptional[T] {
-	return CheckOptional[T]{Set: true, Null: true}
-}
 func checkPrimitive(raw any) (any, bool) {
 	if raw == nil {
 		return nil, true
@@ -128,17 +100,105 @@ func checkIntegerRaw(raw any) (SqlInteger, bool) {
 	return SqlInteger{}, false
 }
 func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
-	if !field.Set {
+	if !field.set {
 		return EvalValue[SqlInteger]{}
 	}
-	if field.Null {
+	if field.null {
 		return EvalValue[SqlInteger]{Certain: true}
 	}
-	value, known := checkIntegerRaw(any(field.V))
+	value, known := checkIntegerRaw(any(field.value))
 	return EvalValue[SqlInteger]{Certain: known, Value: value}
 }
+
+type checkReadFault struct {
+	input                 string
+	failure               checkruntime.SqlError
+	database, unsupported bool
+}
+
+func checkDecided(owner, constraint string, evaluate func() (pgsid.Null[bool], pgsid.CheckFailure)) (evaluation CheckEvaluation) {
+	defer func() {
+		fault := recover()
+		if fault == nil {
+			return
+		}
+		read, ok := fault.(checkReadFault)
+		if !ok {
+			panic(fault)
+		}
+		evaluation = CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(read)}
+	}()
+	value, failure := evaluate()
+	return CheckEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}
+}
+func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
+	if read.database {
+		return pgsid.NewUndecidedDatabase("How the server reads the value given for "+read.input+" depends on the database or the session.", nil)
+	}
+	if read.unsupported {
+		return pgsid.NewUnsupported("The evaluator does not read the value given for " + read.input + ".")
+	}
+	return checkRustSQLError(read.failure)
+}
+func checkRustSQLError(failure checkruntime.SqlError) *pgsid.SQLError {
+	state := strings.ToUpper(strconv.FormatInt(int64(failure.State), 36))
+	for len(state) < 5 {
+		state = "0" + state
+	}
+	return pgsid.NewSQLError(state, checkruntime.SqlErrorMessage(failure).Message)
+}
+
+type checkInput struct {
+	name string
+	set  bool
+}
+
+const checkUnsupportedReason = "An evaluated expression is not supported by the evaluator."
+const checkDatabaseReason = "The check depends on the database or the session."
+
+func checkDatabaseReasonFor(inputs []checkInput, hint string) string {
+	var omitted []string
+	for _, input := range inputs {
+		if !input.set {
+			omitted = append(omitted, input.name)
+		}
+	}
+	switch len(omitted) {
+	case 0:
+		if hint == "" {
+			return checkDatabaseReason
+		}
+		return hint
+	case 1:
+		return "The check reads the omitted input " + omitted[0] + "."
+	}
+	return "The check reads the omitted inputs " + strings.Join(omitted, ", ") + "."
+}
+func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint, reason string, diagnosed bool, waits []string) (pgsid.Null[bool], pgsid.CheckFailure) {
+	switch value.Kind {
+	case checkruntime.CheckOutcomeTrue:
+		return pgsid.Null[bool]{V: true, Valid: true}, nil
+	case checkruntime.CheckOutcomeFalse:
+		return pgsid.Null[bool]{Valid: true}, nil
+	case checkruntime.CheckOutcomeNull:
+		return pgsid.Null[bool]{}, nil
+	case checkruntime.CheckOutcomeUnknown:
+		if !diagnosed {
+			reason = checkDatabaseReasonFor(inputs, hint)
+		}
+		return pgsid.Null[bool]{}, pgsid.NewUndecidedDatabase(reason, waits)
+	case checkruntime.CheckOutcomeUnimplemented:
+		if !diagnosed {
+			reason = checkUnsupportedReason
+		}
+		return pgsid.Null[bool]{}, pgsid.NewUnsupported(reason)
+	case checkruntime.CheckOutcomeError:
+		return pgsid.Null[bool]{}, checkRustSQLError(value.Error)
+	}
+	panic("invalid Rust CHECK outcome")
+}
 func checkRustInt8[T any](field CheckOptional[T]) checkruntime.Int8Value {
-	if !field.Set {
+	if !field.set {
 		return checkruntime.Int8Unknown()
 	}
 	value := checkInputInteger(field)
@@ -166,65 +226,10 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
 	}
 	return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluate(evaluate func() EvalBool) (result EvalBool) {
-	defer func() {
-		if fault, read := checkRustReadResult(recover()); read {
-			result = fault
-		}
-	}()
-	return evaluate()
-}
-
-type checkReadFault struct {
-	failure                checkruntime.SqlError
-	undecided, unsupported bool
-}
-
-func checkRustReadResult(fault any) (EvalBool, bool) {
-	if fault == nil {
-		return EvalBool{}, false
-	}
-	read, ok := fault.(checkReadFault)
-	if !ok {
-		panic(fault)
-	}
-	if read.undecided {
-		return evalBoolUncertain(), true
-	}
-	if read.unsupported {
-		return evalBoolUnimplemented(), true
-	}
-	return checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: read.failure}), true
-}
-func checkRustOutcome(value checkruntime.CheckOutcome) EvalBool {
-	switch value.Kind {
-	case checkruntime.CheckOutcomeTrue:
-		return evalBoolCertain(SqlBoolean{Value: true, Valid: true})
-	case checkruntime.CheckOutcomeFalse:
-		return evalBoolCertain(SqlBoolean{Value: false, Valid: true})
-	case checkruntime.CheckOutcomeNull:
-		return evalBoolCertain(SqlBoolean{})
-	case checkruntime.CheckOutcomeUnknown:
-		return evalBoolUncertain()
-	case checkruntime.CheckOutcomeUnimplemented:
-		return evalBoolUnimplemented()
-	case checkruntime.CheckOutcomeError:
-		state := strings.ToUpper(strconv.FormatInt(int64(value.Error.State), 36))
-		for len(state) < 5 {
-			state = "0" + state
-		}
-		return evalBoolCertain(SqlBoolean{Error: state})
-	}
-	panic("invalid Rust CHECK outcome")
-}
-
-type CheckViolationError struct{ Owner, Constraint string }
-
-func (e *CheckViolationError) Error() string {
-	return "new row violates check constraint " + e.Constraint
-}
-func (e *CheckViolationError) SQLState() string {
-	return "23514"
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() checkruntime.CheckOutcome) CheckEvaluation {
+	return checkDecided(owner, constraint, func() (pgsid.Null[bool], pgsid.CheckFailure) {
+		return checkRustOutcome(evaluate(), inputs, hint, "", false, nil)
+	})
 }
 
 type CheckInputError struct{ Input string }
@@ -254,7 +259,16 @@ func checkInputRecover(at *string, results *[]CheckEvaluation, err *error) {
 		panic(fault)
 	}
 	*results = nil
-	*err = &CheckInputError{Input: *at}
+	*err = pgsid.NewConversionError(&CheckInputError{Input: *at})
+}
+
+type CheckViolationError struct{ Owner, Constraint string }
+
+func (e *CheckViolationError) Error() string {
+	return "new row violates check constraint " + e.Constraint
+}
+func (e *CheckViolationError) SQLState() string {
+	return "23514"
 }
 
 type CheckEvaluationError struct{ Owner, Constraint, State, Message string }
@@ -271,41 +285,28 @@ func ValidateCheckInputs[T any](input T, evaluate func(T) ([]CheckEvaluation, er
 		return err
 	}
 	for _, check := range checks {
-		if !check.Result.Certain {
-			continue
+		value, failure := check.Result()
+		if sql, ok := failure.(*pgsid.SQLError); ok {
+			return &CheckEvaluationError{Owner: check.owner, Constraint: check.constraint, State: sql.SQLState(), Message: sql.Message()}
 		}
-		value := check.Result.Value
-		if value.Error != "" {
-			return &CheckEvaluationError{Owner: check.Owner, Constraint: check.Constraint, State: value.Error, Message: check.Message}
-		}
-		if value.Valid && !value.Value {
-			return &CheckViolationError{Owner: check.Owner, Constraint: check.Constraint}
+		if failure == nil && value.Valid && !value.V {
+			return &CheckViolationError{Owner: check.owner, Constraint: check.constraint}
 		}
 	}
 	return nil
 }
-func checkEvaluation(owner, constraint string, result EvalBool, unknownMessage string) CheckEvaluation {
-	evaluation := CheckEvaluation{Owner: owner, Constraint: constraint, Result: result}
-	if !result.Certain {
-		evaluation.Message = unknownMessage
-	}
-	if result.Certain && result.Value.Error != "" {
-		evaluation.Message = "SQL evaluation failed (SQLSTATE " + result.Value.Error + ")"
-		if state, valid := checkRustState(result.Value.Error); valid {
-			evaluation.Message = checkruntime.SqlErrorMessage(state).Message
-		}
-	}
-	return evaluation
+func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
+	return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
-func checkRustReadInt8Value(supplied bool, value checkruntime.Int8Value) checkruntime.Int8Value {
+func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) checkruntime.Int8Value {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
-		panic(checkReadFault{failure: value.Error})
+		panic(checkReadFault{input: input, failure: value.Error})
 	}
 	if supplied && value.Kind == checkruntime.Int8ValueUnknown {
-		panic(checkReadFault{undecided: true})
+		panic(checkReadFault{input: input, database: true})
 	}
 	if supplied && value.Kind == checkruntime.Int8ValueUnimplemented {
-		panic(checkReadFault{unsupported: true})
+		panic(checkReadFault{input: input, unsupported: true})
 	}
 	return value
 }
@@ -324,13 +325,34 @@ type publicEventIdCheckInput struct {
 type PublicEventIdCheckInput struct {
 	Value CheckOptional[EventId]
 }
-type CheckEvaluation struct {
-	Owner      string
-	Constraint string
-	Result     EvalBool
-	Message    string
+type CheckOptional[T any] struct {
+	value T
+	set   bool
+	null  bool
 }
 
+func KnownCheckValue[T any](value T) CheckOptional[T] {
+	return CheckOptional[T]{value: value, set: true}
+}
+func NullCheckValue[T any]() CheckOptional[T] {
+	return CheckOptional[T]{set: true, null: true}
+}
+
+type CheckEvaluation struct {
+	owner, constraint string
+	value             pgsid.Null[bool]
+	failure           pgsid.CheckFailure
+}
+
+func (e CheckEvaluation) Owner() string {
+	return e.owner
+}
+func (e CheckEvaluation) Constraint() string {
+	return e.constraint
+}
+func (e CheckEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
+	return e.value, e.failure
+}
 func EvaluatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) (results []CheckEvaluation, err error) {
 	return evaluatePublicDefaultEventIdDomainChecks(publicDefaultEventIdCheckInput{Value: input.Value, eager: true})
 }
@@ -340,14 +362,14 @@ func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) (results [
 func evaluatePublicDefaultEventIdDomainChecks(row publicDefaultEventIdCheckInput) (results []CheckEvaluation, err error) {
 	at := ""
 	defer checkInputRecover(&at, &results, &err)
-	return []CheckEvaluation{checkEvaluation("public.event_id", "event_id_check", checkRustEvaluate(func() EvalBool {
-		return checkRustOutcome(checkrust.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustReadInt8Value(row.eager && row.Value.Set, checkRustInt8(checkInputAt(&at, "value", row.Value)))))
-	}), "A required input is unavailable, or its value or an evaluated expression is not supported.")}, nil
+	return []CheckEvaluation{checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() checkruntime.CheckOutcome {
+		return checkrust.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustReadInt8Value(row.eager && row.Value.set, "value", checkRustInt8(checkInputAt(&at, "value", row.Value))))
+	})}, nil
 }
 func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) (results []CheckEvaluation, err error) {
 	at := ""
 	defer checkInputRecover(&at, &results, &err)
-	return []CheckEvaluation{checkEvaluation("public.event_id", "event_id_check", checkRustEvaluate(func() EvalBool {
-		return checkRustOutcome(checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustReadInt8Value(row.eager && row.Value.Set, checkRustInt8(checkInputAt(&at, "value", row.Value)))))
-	}), "A required input is unavailable, or its value or an evaluated expression is not supported.")}, nil
+	return []CheckEvaluation{checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() checkruntime.CheckOutcome {
+		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustReadInt8Value(row.eager && row.Value.set, "value", checkRustInt8(checkInputAt(&at, "value", row.Value))))
+	})}, nil
 }

@@ -162,9 +162,10 @@ func TestEnumCatalogUnavailable(t *testing.T) {
  count:=0
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicEnumExportsChecks(input); if e != nil {panic(e)}; return r}() {
  count++
- if check.Constraint=="label_order" {
- if !check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value {t.Fatal("lost enum ordering",check)}
- } else if check.Result.Certain {t.Fatal("generation OID escaped into runtime hash",check)}
+ value,failure:=check.Result()
+ if check.Constraint()=="label_order" {
+ if failure!=nil || !value.Valid || !value.V {t.Fatal("lost enum ordering",check)}
+ } else if _,database:=failure.(interface{ Waits() []string }); !database {t.Fatal("generation OID escaped into runtime hash",check)}
  }
  if count!=4 {t.Fatal("missing constraints",count)}
 }

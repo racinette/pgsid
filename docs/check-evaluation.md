@@ -15,8 +15,9 @@ without an answer fails in one of three ways. An evaluation error carries the
 SQLSTATE and message the server raises and stops validation. Undecided for the
 database means only the server can answer: a required column was omitted, or
 the answer depends on its catalog, session, settings or platform. It says why,
-and in TypeScript and Rust it names the declarable settings it waits on, where
-declaring them would decide it. Unsupported means the evaluator does not
+and names the declarable settings it waits on, where declaring them would
+decide it; every target gives the same reason and settings for the same
+cause. Unsupported means the evaluator does not
 support what the constraint reaches, saying what: a gap in the generator, not a
 property of PostgreSQL. Both undecided kinds let the write reach PostgreSQL,
 which remains authoritative.

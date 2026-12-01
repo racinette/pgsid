@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -15,6 +15,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderTypescriptQueryHelpers } from '../../src/codegen/typescript/query.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
@@ -23,7 +24,7 @@ const run = promisify(execFile)
 // The modifier a domain over varchar(3) applies to an array element is one the conversion does not
 // build, so a check reading the array is not supported. A label the captured catalog does not list
 // may have been added since, and an omitted column is the database's to fill: both are the
-// database's to decide.
+// database's to decide. An empty polygon is a value its Go type holds and no input reads.
 const schema = `CREATE TYPE mood AS ENUM ('calm', 'glad');
 CREATE DOMAIN code AS varchar(3);
 CREATE TABLE kinds (
@@ -35,6 +36,7 @@ CREATE TABLE kinds (
   CONSTRAINT n_positive CHECK (n > 0)
 );
 CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
+CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE TABLE thirds (
   n integer,
   CONSTRAINT planned_third CHECK (n IS NULL OR (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333'),
@@ -183,35 +185,39 @@ it('refuses a NUL in text another type reads as the server does in TypeScript', 
 
 it('tells an unsupported read from one the database decides in Go', async () => {
   const root = await temporary('pgsid-undecided-kinds-go-')
-  const go = renderGoSchemaArtifacts(
-    catalog,
-    parseConfigString(
-      'schema: schema.sql\nsql:\n  codegen:\n    go:\n      schema: { outDir: schema }\n',
-    ),
-    {},
-    join(root, 'schema'),
-    'kinds/schema',
-  )
-  expect(go.diagnostics).toEqual([])
-  for (const artifact of go.artifacts) {
-    await mkdir(dirname(artifact.path), { recursive: true })
-    await writeFile(artifact.path, artifact.content)
+  // The second schema declares the server encoding the Rust and TypeScript reasons are given under.
+  for (const [directory, checks] of [
+    ['schema', ''],
+    ['utf8/schema', '\n    checks: { serverEncoding: UTF8 }'],
+  ]) {
+    const go = renderGoSchemaArtifacts(
+      catalog,
+      parseConfigString(
+        `schema: schema.sql\nsql:\n  codegen:${checks}\n    go:\n      schema: { outDir: schema }\n`,
+      ),
+      {},
+      join(root, directory!),
+      `kinds/${directory}`,
+    )
+    expect(go.diagnostics).toEqual([])
+    for (const artifact of go.artifacts) {
+      await mkdir(dirname(artifact.path), { recursive: true })
+      await writeFile(artifact.path, artifact.content)
+    }
   }
-  await writeFile(
-    join(root, 'go.mod'),
-    'module kinds\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
-  )
-  await writeFile(
-    join(root, 'go.sum'),
-    await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
-  )
+  await writeGoModule(root, 'kinds')
   await writeFile(
     join(root, 'schema/public/kinds_test.go'),
     `package public
 
-import "testing"
+import (
+	"errors"
+	"testing"
 
-// Each check's result as certain, unsupported or the database's.
+	pgsid "kinds/pgsid"
+)
+
+// Each check's result as certain, unsupported or the database's, told by the failure's own type.
 func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 	results, err := EvaluatePublicKindsChecks(input)
 	if err != nil {
@@ -219,13 +225,16 @@ func kinds(t *testing.T, input PublicKindsCheckInput) map[string]string {
 	}
 	kinds := map[string]string{}
 	for _, result := range results {
-		switch {
-		case result.Result.Certain:
-			kinds[result.Constraint] = "certain"
-		case result.Result.Unimplemented:
-			kinds[result.Constraint] = "unsupported"
+		_, failure := result.Result()
+		switch failure.(type) {
+		case nil, *pgsid.SQLError:
+			kinds[result.Constraint()] = "certain"
+		case *pgsid.Unsupported:
+			kinds[result.Constraint()] = "unsupported"
+		case *pgsid.UndecidedDatabase:
+			kinds[result.Constraint()] = "database"
 		default:
-			kinds[result.Constraint] = "database"
+			t.Fatalf("%s: a failure of no known kind: %T", result.Constraint(), failure)
 		}
 	}
 	return kinds
@@ -240,6 +249,104 @@ func TestKinds(t *testing.T) {
 	unlisted := kinds(t, PublicKindsCheckInput{Moods: KnownCheckValue([]Mood{"calm", "sad"})})
 	if unlisted["moods_present"] != "database" || unlisted["n_positive"] != "database" {
 		t.Errorf("unlisted label and omitted column: %v", unlisted)
+	}
+}
+
+// A decided check's failure is an untyped nil, so it compares equal to nil as an error too.
+func TestDecidedFailureIsNil(t *testing.T) {
+	one := int32(1)
+	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: KnownCheckValue(&one)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range results {
+		if result.Constraint() != "n_positive" {
+			continue
+		}
+		value, failure := result.Result()
+		var asError error = failure
+		if failure != nil || asError != nil || !value.Valid || !value.V {
+			t.Fatalf("n_positive: %+v %#v", value, failure)
+		}
+		return
+	}
+	t.Fatal("no n_positive check")
+}
+
+// The zero value of an input is an omitted one.
+func TestZeroInputIsOmitted(t *testing.T) {
+	results, err := EvaluatePublicKindsChecks(PublicKindsCheckInput{N: CheckOptional[*int32]{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range results {
+		var database *pgsid.UndecidedDatabase
+		if _, failure := result.Result(); result.Constraint() == "n_positive" && (!errors.As(failure, &database) || database.Reason() != "The check reads the omitted input n.") {
+			t.Fatalf("n_positive: %v", failure)
+		}
+	}
+}
+
+// A value its Go type allows but the server cannot read fails the whole evaluation with a
+// conversion error whose cause names the input.
+func TestMalformedInput(t *testing.T) {
+	results, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{Area: KnownCheckValue(&pgsid.Polygon{})})
+	var conversion *pgsid.ConversionError
+	var input *CheckInputError
+	if results != nil || !errors.As(err, &conversion) || !errors.As(err, &input) || input.Input != "area" {
+		t.Fatalf("empty polygon: %v %#v", results, err)
+	}
+	if err.Error() != "CHECK input area holds a malformed value" || errors.Unwrap(conversion) != error(input) {
+		t.Fatalf("empty polygon: %q", err.Error())
+	}
+	if _, err := EvaluatePublicShapesChecks(PublicShapesCheckInput{}); err != nil {
+		t.Fatalf("an omitted polygon: %v", err)
+	}
+}
+`,
+  )
+  // The reasons and waits are the ones TypeScript and Rust give for the same causes.
+  await writeFile(
+    join(root, 'utf8/schema/public/reasons_test.go'),
+    `package public
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	pgsid "kinds/utf8/pgsid"
+)
+
+func reasons(t *testing.T, evaluate func() ([]CheckEvaluation, error)) map[string][2]any {
+	t.Helper()
+	results, err := evaluate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][2]any{}
+	for _, result := range results {
+		var database *pgsid.UndecidedDatabase
+		if _, failure := result.Result(); errors.As(failure, &database) {
+			out[result.Constraint()] = [2]any{database.Reason(), database.Waits()}
+		}
+	}
+	return out
+}
+
+func TestReasons(t *testing.T) {
+	calm := KnownCheckValue([]Mood{"calm"})
+	omitted := func() ([]CheckEvaluation, error) { return EvaluatePublicKindsChecks(PublicKindsCheckInput{Moods: calm}) }
+	if got := reasons(t, omitted)["n_positive"]; got[0] != ${JSON.stringify(omitted.message)} || len(got[1].([]string)) != 0 {
+		t.Errorf("omitted n: %v", got)
+	}
+	three := int32(3)
+	got := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicThirdsChecks(PublicThirdsCheckInput{N: KnownCheckValue(&three)}) })
+	want := [2]any{${JSON.stringify(thirdDigits.message)}, []string{${thirdDigits.waits.map((wait) => JSON.stringify(wait)).join(', ')}}}
+	for _, name := range []string{"planned_third", "row_third"} {
+		if !reflect.DeepEqual(got[name], want) {
+			t.Errorf("%s: %v", name, got[name])
+		}
 	}
 }
 `,

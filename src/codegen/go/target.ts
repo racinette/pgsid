@@ -20,7 +20,6 @@ import {
   goNullsImportPath,
   goNullsOutDir,
   usesGoNullStructs,
-  goNullArtifacts,
   goValueArtifacts,
   goJsonNulls,
   runtimeSource,
@@ -139,18 +138,15 @@ export function createGoCodegenTarget(
               path: join(directory, file.path),
               content: file.content,
             })),
-            ...(rendered.files.length
-              ? goValueArtifacts(valueDirectory, rendered.values, valueImportPath).map(
-                  (artifact) => ({ kind: 'helpers' as const, ...artifact }),
-                )
-              : []),
             // The schema writes the null wrappers where it exists; otherwise the value package
             // beside the expressions holds them.
-            ...(rendered.files.length && !schemaOutDir && usesGoNullStructs(config)
-              ? goNullArtifacts(valueDirectory, valueImportPath).map((artifact) => ({
-                  kind: 'helpers' as const,
-                  ...artifact,
-                }))
+            ...(rendered.files.length
+              ? goValueArtifacts(
+                  valueDirectory,
+                  rendered.values,
+                  valueImportPath,
+                  !schemaOutDir && usesGoNullStructs(config),
+                ).map((artifact) => ({ kind: 'helpers' as const, ...artifact }))
               : []),
           ],
           diagnostics: rendered.diagnostics,
@@ -183,6 +179,14 @@ export function createGoCodegenTarget(
                           nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
                         }
                       : undefined)
+                  // The checks' results name the value package: the schema's where it exists,
+                  // else the one above the helpers.
+                  const valueDirectory = schemaOutDir
+                    ? goNullsOutDir(schemaOutDir)
+                    : dirname(dirname(helper.path))
+                  const valueImportPath = schemaImportPath
+                    ? goNullsImportPath(schemaImportPath)
+                    : helper.importPath.replace(/\/pgx$/u, '')
                   const checkSupport = options.catalog
                     ? renderGoSchemaCheckArtifacts(
                         options.catalog.tables,
@@ -193,8 +197,11 @@ export function createGoCodegenTarget(
                         config,
                         checkContext,
                         helper.importPath,
+                        false,
+                        [],
+                        valueImportPath,
                       )
-                    : { checks: '', rust: null }
+                    : { checks: '', rust: null, values: new Set<string>() }
                   return [
                     {
                       kind: 'helpers',
@@ -287,12 +294,12 @@ export function createGoCodegenTarget(
                           },
                         ]
                       : []),
-                    ...(!schemaOutDir && usesGoNullStructs(config)
-                      ? goNullArtifacts(
-                          dirname(dirname(helper.path)),
-                          helper.importPath.replace(/\/pgx$/u, ''),
-                        ).map((artifact) => ({ kind: 'helpers' as const, ...artifact }))
-                      : []),
+                    ...goValueArtifacts(
+                      valueDirectory,
+                      checkSupport.values,
+                      valueImportPath,
+                      !schemaOutDir && usesGoNullStructs(config),
+                    ).map((artifact) => ({ kind: 'helpers' as const, ...artifact })),
                     ...(!schemaOutDir
                       ? renderGoJsonSchemaArtifacts(
                           referencedGoJsonSchemas(config),

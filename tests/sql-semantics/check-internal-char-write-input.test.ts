@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 const run = promisify(execFile)
 const roots: string[] = []
 afterEach(async () => {
@@ -101,6 +102,10 @@ func TestPublicValuesStillValidate(t *testing.T) {
 `,
       )
       await writeFile(
+        join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+        goCheckResultHelpers('pgsidpgx'),
+      )
+      await writeFile(
         join(root, 'generated/queries/pgsid/pgx/internal_char_payload_test.go'),
         `package pgsidpgx
 import (
@@ -119,22 +124,22 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  input.Expected=KnownCheckValue(&wrong)
  if err:=ValidateCheckInputs(input,evaluatePublicSingleByteWritesChecks);err==nil {t.Fatal("portable single-byte CHECK did not reject wrong wire bytes")}
  input.Expected=KnownCheckValue(&wire)
- input.Position.V=checkruntime.InternalCharValue{}
+ input.Position.value=checkruntime.InternalCharValue{}
  wireChecks:=0
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
-  if check.Constraint=="position_wire" {wireChecks++;if check.Result.Certain {t.Fatal("zero single-byte wrapper did not remain unknown")}}
+  if check.Constraint()=="position_wire" {wireChecks++;if resultDecided(check) {t.Fatal("zero single-byte wrapper did not remain unknown")}}
  }
  if wireChecks!=1 {t.Fatal("missing byte wire constraint")}
  
  for _,invalid:=range []int{-1,256} {
-  input.Position.V=checkruntime.InternalCharValue{Kind:checkruntime.InternalCharValueValue,Value:invalid}
+  input.Position.value=checkruntime.InternalCharValue{Kind:checkruntime.InternalCharValueValue,Value:invalid}
   for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {return nil}; return r}() {
-   if check.Constraint=="position_wire" && check.Result.Certain {t.Fatal("invalid packed byte became definite",invalid)}
+   if check.Constraint()=="position_wire" && resultDecided(check) {t.Fatal("invalid packed byte became definite",invalid)}
   }
  }
- input.Position.V=checkruntime.MakeInternalCharValue(126)
+ input.Position.value=checkruntime.MakeInternalCharValue(126)
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicSingleByteWritesChecks(input); if e != nil {panic(e)}; return r}() {
-  if check.Constraint=="position_wire" && (!check.Result.Certain || !check.Result.Value.Valid || check.Result.Value.Value) {t.Fatal("changed byte did not reject wrong wire bytes")}
+  if check.Constraint()=="position_wire" && (resultKind(check)!="value" || !resultValid(check) || resultTrue(check)) {t.Fatal("changed byte did not reject wrong wire bytes")}
  }
 
 

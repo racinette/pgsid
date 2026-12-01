@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { oidAliasTypes } from '../../src/sql-semantics/expressions.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
 const roots: string[] = []
@@ -69,6 +70,14 @@ sql:
     expect(built.state.diagnostics).toEqual([])
     const capital = (name: string) => name[0]!.toUpperCase() + name.slice(1)
     await writeFile(
+      join(root, 'generated/queries/aliases/check_evaluation_test.go'),
+      'package aliases\nimport pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"\ntype CheckEvaluation = pgsid.CheckEvaluation\n',
+    )
+    await writeFile(
+      join(root, 'generated/queries/aliases/check_results_test.go'),
+      goCheckResultHelpers('aliases'),
+    )
+    await writeFile(
       join(root, 'generated/queries/aliases/alias_input_test.go'),
       `package aliases
 import (
@@ -115,7 +124,7 @@ func TestPublicAliases(t *testing.T) {
  {named:=${JSON.stringify(name === 'regoperator' ? '===(integer,integer)' : name === 'regprocedure' ? 'alias_target(integer)' : 'alias_target')}
  input.Position${capital(name)}=pgsid.KnownCheckValue(&named)
  for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicAliasWritesChecks(input); if e != nil {panic(e)}; return r}() {
- if check.Constraint=="position_${name}_wire" && check.Result.Certain {t.Fatal("alias name was resolved without the catalog","${name}")}
+ if check.Constraint()=="position_${name}_wire" && resultDecided(check) {t.Fatal("alias name was resolved without the catalog","${name}")}
  }
  input.Position${capital(name)}=pgsid.KnownCheckValue(&numeric)}
  `,
@@ -123,6 +132,10 @@ func TestPublicAliases(t *testing.T) {
    .join('\n')}
 }
 `,
+    )
+    await writeFile(
+      join(root, 'generated/queries/pgsid/pgx/check_results_test.go'),
+      goCheckResultHelpers('pgsidpgx'),
     )
     await writeFile(
       join(root, 'generated/queries/pgsid/pgx/alias_payload_test.go'),
@@ -145,12 +158,12 @@ func TestPortableAliases(t *testing.T) {
    .map(
      (name) => `
  for _,invalid:=range []checkruntime.OidValue{{},{Kind:checkruntime.OidValueValue,Value:-1},{Kind:checkruntime.OidValueValue,Value:4294967296}} {
- input.Position${capital(name)}.V=invalid
+ input.Position${capital(name)}.value=invalid
  for _,check:=range func() []CheckEvaluation {r, e := evaluatePublicAliasWritesChecks(input); if e != nil {return nil}; return r}() {
- if check.Constraint=="position_${name}_wire" && check.Result.Certain {t.Fatal("invalid alias became definite","${name}",invalid)}
+ if check.Constraint()=="position_${name}_wire" && resultDecided(check) {t.Fatal("invalid alias became definite","${name}",invalid)}
  }
  }
- input.Position${capital(name)}.V=checkruntime.MakeOidValue(125)
+ input.Position${capital(name)}.value=checkruntime.MakeOidValue(125)
  `,
    )
    .join('\n')}

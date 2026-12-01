@@ -1,4 +1,4 @@
-// The SQL value and result types generated CHECK adapters share, each with what it names.
+// The SQL value types generated CHECK input readers share, each with what it names.
 const declarations: Record<string, { dependencies: readonly string[]; source: string }> = {
   SqlText: {
     dependencies: [],
@@ -18,25 +18,7 @@ const declarations: Record<string, { dependencies: readonly string[]; source: st
   },
   EvalValue: {
     dependencies: [],
-    source:
-      'type EvalValue[T any] struct {\n\tCertain bool\n\tValue   T\n\t// Unimplemented marks an uncertain value the local evaluator does not compute although no\n\t// database state is needed; other uncertain values need the database.\n\tUnimplemented bool\n}\n',
-  },
-  EvalBool: {
-    dependencies: ['EvalValue', 'SqlBoolean'],
-    source: 'type EvalBool = EvalValue[SqlBoolean]\n',
-  },
-  evalBoolCertain: {
-    dependencies: ['EvalBool'],
-    source:
-      'func evalBoolCertain(value SqlBoolean) EvalBool { return EvalBool{Certain: true, Value: value} }\n',
-  },
-  evalBoolUncertain: {
-    dependencies: ['EvalBool'],
-    source: 'func evalBoolUncertain() EvalBool { return EvalBool{} }\n',
-  },
-  evalBoolUnimplemented: {
-    dependencies: ['EvalBool'],
-    source: 'func evalBoolUnimplemented() EvalBool { return EvalBool{Unimplemented: true} }\n',
+    source: 'type EvalValue[T any] struct {\n\tCertain bool\n\tValue   T\n}\n',
   },
 }
 

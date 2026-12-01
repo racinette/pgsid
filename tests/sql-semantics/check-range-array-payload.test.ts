@@ -27,6 +27,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('validates range array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -430,18 +431,18 @@ it('validates range array and domain-cell profiles before copying public inputs,
       goCases.push(`{
  skip:=false;value:=rangeArraySpans${i}();domains:=rangeArrayDomains${i}();histories:=rangeArrayHistories${i}();head:=rangeArrayHead${i}()
  input:=publicRangeArrayPayload${i}CheckInput{Spans:KnownCheckValue(value),Domains:KnownCheckValue(domains),Histories:KnownCheckValue(histories),Head:KnownCheckValue(head),Bypass:KnownCheckValue(&skip)}
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {panic(e)}; return r}(){if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("valid range array",c)}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {panic(e)}; return r}(){if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("valid range array",c)}}
  skip=true;input.Bypass=KnownCheckValue(&skip)
  for mode:=0;mode<6;mode++ {
   bad:=checkruntime.CopyArrayValue(value)
   if mode==0 {bad.Value.Elements[0].Range.TypeName="wrong"};if mode==1 {bad.Value.Elements[0].Range.ElementType="wrong"};if mode==2 {bad.Value.Elements[0].Range.ElementKind=42};if mode==3 {bad.Value.Elements[0].Range.Bounds=nil};if mode==4 {bad.Value.Elements[0].Range.Empty=true};if mode==5 {bad.Value.Elements[0].Range.Bounds[0]=checkruntime.ArrayElement{Kind:255}}
   input.Spans=KnownCheckValue(bad)
-  for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint=="guarded"{if !c.Result.Certain||!c.Result.Value.Valid||!c.Result.Value.Value{t.Fatal("lazy range array",c)}}else if c.Constraint=="first"||c.Constraint=="shape"||c.Constraint=="present"{if c.Result.Certain{t.Fatal("invalid range array",mode,c)}}}
+  for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="guarded"{if !resultDecided(c)||!resultValid(c)||!resultTrue(c){t.Fatal("lazy range array",c)}}else if c.Constraint()=="first"||c.Constraint()=="shape"||c.Constraint()=="present"{if resultDecided(c){t.Fatal("invalid range array",mode,c)}}}
  }
  input.Spans=KnownCheckValue(value);badDomains:=checkruntime.CopyArrayValue(domains);badDomains.Value.ElementType="wrong";input.Domains=KnownCheckValue(badDomains)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint=="domain_cell"&&c.Result.Certain{t.Fatal("domain identity",c)}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="domain_cell"&&resultDecided(c){t.Fatal("domain identity",c)}}
  input.Domains=KnownCheckValue(domains);badHistory:=checkruntime.CopyArrayValue(histories);badHistory.Value.Elements[0].Array.ElementType="wrong";input.Histories=KnownCheckValue(badHistory)
- for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint=="nested_cell"&&c.Result.Certain{t.Fatal("nested identity",c)}}
+ for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicRangeArrayPayload${i}Checks(input); if e != nil {return nil}; return r}(){if c.Constraint()=="nested_cell"&&resultDecided(c){t.Fatal("nested identity",c)}}
 }`)
     }
     await writeGoModule(root, 'rangearraypayload')
@@ -454,6 +455,10 @@ it('validates range array and domain-cell profiles before copying public inputs,
         ],
         declarations: fixtureFunctions,
       }),
+    )
+    await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
     )
     await writeFile(
       join(root, 'schema/public/array_test.go'),

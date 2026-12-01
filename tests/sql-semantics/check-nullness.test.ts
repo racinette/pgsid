@@ -261,6 +261,29 @@ describe('CHECK input nullness', () => {
           'public',
           cases.map((item) => ({
             ...item,
+            // The schema's Go checks know the composite types, so a row and a domain over one
+            // are read and their nullness evaluated, as a project build's TypeScript checks do:
+            // with neither column ever given, each check reads an omitted input.
+            results: item.results.map(({ constraint, result }) => {
+              const input = new Map([
+                ['pair_null', 'pair'],
+                ['pair_present', 'pair'],
+                ['pair_domain_null', 'pair_domain'],
+              ]).get(constraint)
+              return {
+                constraint,
+                result: input
+                  ? {
+                      ok: false,
+                      error: {
+                        kind: 'database',
+                        waits: [],
+                        message: `The check reads the omitted input ${input}.`,
+                      },
+                    }
+                  : result,
+              }
+            }),
             row: {
               ...item.row,
               ...(Object.hasOwn(item.row, 'items')
@@ -297,7 +320,10 @@ describe('CHECK input nullness', () => {
             timeColumns: ['clock'],
             timetzColumns: ['zoned_clock', 'domain_clock'],
           })),
-          { dateRuntime: 'nullchecks/schema/public/checkrust/checkruntime' },
+          {
+            values: 'nullchecks/pgsid',
+            dateRuntime: 'nullchecks/schema/public/checkrust/checkruntime',
+          },
         ),
       )
       await run('go', ['test', '-mod=mod', './...'], {

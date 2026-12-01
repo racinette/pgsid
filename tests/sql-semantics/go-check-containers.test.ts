@@ -87,6 +87,7 @@ const cases: [string, Partial<Record<keyof typeof valid, string>>, string | null
 const goTest = `package public
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -94,15 +95,16 @@ import (
 )
 
 func ptr[T any](value T) *T { return &value }
-func results(t *testing.T, input PublicContainersCheckInput) map[string]EvalBool {
+// Each check's failure by its constraint, nil where the check has a value.
+func failures(t *testing.T, input PublicContainersCheckInput) map[string]pgsid.CheckFailure {
 	t.Helper()
 	evaluations, err := EvaluatePublicContainersChecks(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]EvalBool{}
+	out := map[string]pgsid.CheckFailure{}
 	for _, evaluation := range evaluations {
-		out[evaluation.Constraint] = evaluation.Result
+		_, out[evaluation.Constraint()] = evaluation.Result()
 	}
 	return out
 }
@@ -132,21 +134,24 @@ func outcome(t *testing.T, input PublicContainersCheckInput) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failure := ""
+	code := ""
 	for _, evaluation := range evaluations {
-		result := evaluation.Result
-		if !result.Certain {
-			return "undecided " + evaluation.Constraint
-		}
-		if result.Value.Error != "" && failure == "" {
-			failure = result.Value.Error
+		_, failure := evaluation.Result()
+		switch failure := failure.(type) {
+		case nil:
+		case *pgsid.SQLError:
+			if code == "" {
+				code = failure.SQLState()
+			}
+		default:
+			return "undecided " + evaluation.Constraint()
 		}
 	}
-	if failure != "" {
-		return failure
+	if code != "" {
+		return code
 	}
 	for _, evaluation := range evaluations {
-		if evaluation.Result.Value.Valid && !evaluation.Result.Value.Value {
+		if value, _ := evaluation.Result(); value.Valid && !value.V {
 			return "23514"
 		}
 	}
@@ -209,14 +214,15 @@ func TestServerOutcomes(t *testing.T) {
 func TestUndecidedParts(t *testing.T) {
 	input := valid()
 	input.Moods = KnownCheckValue(ptr(pgsid.RangeOf(pgsid.Inclusive(Mood("calm")), pgsid.Inclusive(Mood("unknown")))))
-	if r := results(t, input)["moods_calm"]; r.Certain || r.Unimplemented {
-		t.Errorf("unknown label part: %+v", r)
+	var database *pgsid.UndecidedDatabase
+	if failure := failures(t, input)["moods_calm"]; !errors.As(failure, &database) || database.Reason() != "How the server reads the value given for moods depends on the database or the session." {
+		t.Errorf("unknown label part: %v", failure)
 	}
 	input = valid()
 	input.Span = CheckOptional[*pgsid.Range[int32]]{}
-	r := results(t, input)
-	if r["span_lower"].Certain || r["span_lower"].Unimplemented || !r["items_short"].Certain {
-		t.Errorf("unset span: %+v", r)
+	unset := failures(t, input)
+	if !errors.As(unset["span_lower"], &database) || database.Reason() != "The check reads the omitted input span." || unset["items_short"] != nil {
+		t.Errorf("unset span: %v", unset)
 	}
 }
 `

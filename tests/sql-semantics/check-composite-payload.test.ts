@@ -26,6 +26,7 @@ import { rangeRustCell, type RangeInputCell } from '../../tools/check-rust/range
 import { readRangeFixture, readRangeBoundCell } from './check-range-fixtures.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
 
 type Cell =
@@ -550,13 +551,17 @@ fn native_w_${nativeIndex}()->CompositeValue {${rustWrapper(sample.w?.value ?? n
         (stored(invalid)[name] as { kind: string }).kind,
       )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/composite_test.go'),
       `package public
 import("testing";"reflect";checkruntime "compositepublic/schema/public/checkrust/checkruntime")
 func TestCompositePayloads(t *testing.T){
  cases:=[]struct{v,w checkruntime.CompositeValue;rowNull,rowNotNull,choose bool;expected map[string]int}{${cases.join(',')}}
  for i,c:=range cases{skip:=false;row:=publicRecordsCheckInput{V:KnownCheckValue(c.v),W:KnownCheckValue(c.w),ExpectedNull:KnownCheckValue(&c.rowNull),ExpectedNotNull:KnownCheckValue(&c.rowNotNull),ChooseFirst:KnownCheckValue(&c.choose),Bypass:KnownCheckValue(&skip)}
- for _,result:=range func() []CheckEvaluation {r, e := evaluatePublicRecordsChecks(row); if e != nil {panic(e)}; return r}(){want:=c.expected[result.Constraint];got:=result.Result;if !got.Certain||(!got.Value.Valid&&want!=2)||(got.Value.Valid&&(want==2||got.Value.Value!=(want==1))){t.Fatal(i,result.Constraint,got,want)}}
+ for _,result:=range func() []CheckEvaluation {r, e := evaluatePublicRecordsChecks(row); if e != nil {panic(e)}; return r}(){want:=c.expected[result.Constraint()];got:=result;if resultKind(got)!="value"||(!resultValid(got)&&want!=2)||(resultValid(got)&&(want==2||resultTrue(got)!=(want==1))){t.Fatal(i,result.Constraint(),got,want)}}
  }
  c:=cases[6];c.choose=false;skip:=false
  run:=func(v checkruntime.CompositeValue)([]CheckEvaluation,error){return evaluatePublicRecordsChecks(publicRecordsCheckInput{V:KnownCheckValue(v),W:KnownCheckValue(c.w),ExpectedNull:KnownCheckValue(&c.rowNull),ExpectedNotNull:KnownCheckValue(&c.rowNotNull),ChooseFirst:KnownCheckValue(&c.choose),Bypass:KnownCheckValue(&skip)})}
@@ -571,7 +576,7 @@ func TestCompositePayloads(t *testing.T){
  if field.Support.Comparison!=99||field.BoundProfile.Nodes[0].Child!=-1{t.Fatal("composite adapter mutated input metadata")}
  invalid:=checkruntime.CompositeFromCoercedValue(c.v)
  invalid.Value.Fields[0].Composite.Fields[2].Enum.Ordinal=999
- for _,result:=range evaluate(invalid){if result.Constraint=="score"&&result.Result.Certain{t.Fatal("invalid ordinal accepted")}}
+ for _,result:=range evaluate(invalid){if result.Constraint()=="score"&&resultDecided(result){t.Fatal("invalid ordinal accepted")}}
  malformed:=checkruntime.CompositeFromCoercedValue(c.v);malformed.Value.Fields=malformed.Value.Fields[:2]
  if _,e:=run(malformed);e==nil{t.Fatal("incomplete composite accepted")}
  skip=true

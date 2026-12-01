@@ -18,6 +18,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { floatInputForms, deferredFloatInputForms } from './check-float-input-forms.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const value = (value: string | boolean | number | bigint | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -257,6 +258,10 @@ describe('floating-point SQL text input and binary output', () => {
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
     )
     await writeFile(
+      join(folder, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(folder, 'schema/public/float_payload_test.go'),
       `package public
 import("testing"; "math")
@@ -267,8 +272,8 @@ func TestFloatPayloads(t *testing.T) {
     row := PublicFloatInputChecksCheckInput{SingleValue: KnownCheckValue(&native), Expected: KnownCheckValue(&wire)}
     found := false
     for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
-      if check.Constraint != "send4" { continue }; found = true
-      if !check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value || check.Result.Value.Error != "" { t.Fatalf("float4 %08x: %+v",bits,check) }
+      if check.Constraint() != "send4" { continue }; found = true
+      if !resultDecided(check) || !resultValid(check) || !resultTrue(check) || resultCode(check) != "" { t.Fatalf("float4 %08x: %+v",bits,check) }
     }
     if !found { t.Fatal("missing float4 CHECK") }
   }
@@ -278,8 +283,8 @@ func TestFloatPayloads(t *testing.T) {
     row := PublicFloatInputChecksCheckInput{DoubleValue: KnownCheckValue(&native), Expected: KnownCheckValue(&wire)}
     found := false
     for _, check := range func() []CheckEvaluation {r, e := EvaluatePublicFloatInputChecksChecks(row); if e != nil {panic(e)}; return r}() {
-      if check.Constraint != "send8" { continue }; found = true
-      if !check.Result.Certain || !check.Result.Value.Valid || !check.Result.Value.Value || check.Result.Value.Error != "" { t.Fatalf("float8 %016x: %+v",bits,check) }
+      if check.Constraint() != "send8" { continue }; found = true
+      if !resultDecided(check) || !resultValid(check) || !resultTrue(check) || resultCode(check) != "" { t.Fatalf("float8 %016x: %+v",bits,check) }
     }
     if !found { t.Fatal("missing float8 CHECK") }
   }

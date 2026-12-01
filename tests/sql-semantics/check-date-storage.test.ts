@@ -337,6 +337,7 @@ it('admits projected dates through generated public row adapters and checked rec
     await writeFile(
       join(goRoot, 'schema/public/checks_test.go'),
       renderGoCheckTests('public', cases, {
+        values: 'date_storage/pgsid',
         dateRuntime: 'date_storage/schema/public/checkrust/checkruntime',
       }),
     )

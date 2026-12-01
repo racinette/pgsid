@@ -13,6 +13,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -303,6 +304,10 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
       await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
     )
     await writeFile(
+      join(root, 'schema/public/check_results_test.go'),
+      goCheckResultHelpers('public'),
+    )
+    await writeFile(
       join(root, 'schema/public/xml_container_payload_test.go'),
       `package public
 import("testing";runtime "xmlpayload/schema/public/checkrust/checkruntime")
@@ -313,15 +318,15 @@ func TestXmlContainerPayload(t *testing.T){
  xs:=runtime.ArrayValue{Kind:runtime.ArrayValueValue,Value:payload}
  record:=runtime.CompositeValue{Kind:runtime.CompositeValueValue,Value:runtime.CompositePayload{TypeName:"public.xml_packet",Fields:[]runtime.ArrayElement{cell,{Kind:runtime.ArrayElementArray,Array:payload}}}}
  row:=publicXmlContainerPayloadsCheckInput{Xs:KnownCheckValue(xs),R:KnownCheckValue(record),Expected:KnownCheckValue(&expected),Bypass:KnownCheckValue(&bypass)}
- evaluate:=func()map[string]EvalBool {out:=map[string]EvalBool{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicXmlContainerPayloadsChecks(row); if e != nil {panic(e)}; return r}(){out[c.Constraint]=c.Result};return out}
- check:=func(names []string,want bool){t.Helper();for _,name:=range names{got:=evaluate()[name];if got.Certain!=want || want&&(!got.Value.Value||got.Value.Error!=""){t.Fatal(name,got)}}}
+ evaluate:=func()map[string]CheckEvaluation {out:=map[string]CheckEvaluation{};for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicXmlContainerPayloadsChecks(row); if e != nil {panic(e)}; return r}(){out[c.Constraint()]=c};return out}
+ check:=func(names []string,want bool){t.Helper();for _,name:=range names{got:=evaluate()[name];if resultDecided(got)!=want || want&&(!resultTrue(got)||resultCode(got)!=""){t.Fatal(name,got)}}}
  check([]string{"array_storage","record_storage"},true)
  expected="<r/>";check([]string{"array_output","record_output","nested_output"},true)
- row.Xs.V.Value.Elements=[]runtime.ArrayElement{{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:expected}}
- row.R.V.Value.Fields=[]runtime.ArrayElement{{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:expected},{Kind:runtime.ArrayElementArray,Array:row.Xs.V.Value}}
+ row.Xs.value.Value.Elements=[]runtime.ArrayElement{{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:expected}}
+ row.R.value.Value.Fields=[]runtime.ArrayElement{{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:expected},{Kind:runtime.ArrayElementArray,Array:row.Xs.value.Value}}
  check([]string{"array_storage","record_storage"},false);check([]string{"array_output","record_output","nested_output"},true)
  for _,bad:=range []runtime.ArrayElement{{Kind:runtime.ArrayElementXml,Xml:"a\\x00b"},{Kind:runtime.ArrayElementXml,Xml:string([]byte{255})},{Kind:runtime.ArrayElementXmlRenderedText,XmlRenderedText:string([]byte{255})},{Kind:runtime.ArrayElementText,Text:expected}}{
-  row.Xs.V.Value.Elements=[]runtime.ArrayElement{bad};row.R.V.Value.Fields=[]runtime.ArrayElement{bad,{Kind:runtime.ArrayElementArray,Array:row.Xs.V.Value}}
+  row.Xs.value.Value.Elements=[]runtime.ArrayElement{bad};row.R.value.Value.Fields=[]runtime.ArrayElement{bad,{Kind:runtime.ArrayElementArray,Array:row.Xs.value.Value}}
   if _,e:=evaluatePublicXmlContainerPayloadsChecks(row);e==nil{t.Fatal("bad XML container admitted",bad)}
   bypass=true;if _,e:=evaluatePublicXmlContainerPayloadsChecks(row);e==nil{t.Fatal("bad XML container admitted under bypass",bad)};bypass=false
  }
@@ -329,7 +334,7 @@ func TestXmlContainerPayload(t *testing.T){
  payload.Elements[0]=runtime.ArrayElement{Kind:runtime.ArrayElementXml,Xml:"<changed/>"};payload.Dimensions[0].Lower=9
  if owned.Value.Elements[0].Xml!=raw||owned.Value.Dimensions[0].Lower!=1||saved.Value.Fields[0].Xml!=raw||saved.Value.Fields[1].Array.Elements[0].Xml!=raw{t.Fatal("XML ownership lost")}
  row.Xs=KnownCheckValue(runtime.ArrayValue{Kind:runtime.ArrayValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})});row.R=KnownCheckValue(runtime.CompositeValue{Kind:runtime.CompositeValueError,Error:runtime.MakeSqlError(${parseInt('22003', 36)})})
- for _,result:=range evaluate(){if !result.Certain||result.Value.Error!="22003"{t.Fatal("error lost",result)}}
+ for _,result:=range evaluate(){if !resultDecided(result)||resultCode(result)!="22003"{t.Fatal("error lost",result)}}
 }
 `,
     )
