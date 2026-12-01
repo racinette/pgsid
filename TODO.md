@@ -2,16 +2,15 @@
 
 Worked through top to bottom, one item at a time. Each item is committed on its own, verified by the
 suites it touches; a full run happens only at the end of a section, and only with the owner's go-ahead.
-"Release" marks what should be done before a first release; the rest can follow it.
+Everything here is in scope for the first release except section 2, a development tool.
 
 ## 1. Finish the outcome-reporting batch
 
-- [ ] Go row validators, and Go checking domain parameters before sending (in progress). — Release
+- [ ] Go row validators, and Go checking domain parameters before sending (in progress).
 - [ ] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
-      — Release
 - [ ] One full run over the batch (ask first).
 
-## 2. Faster verification
+## 2. Faster verification (not part of the release)
 
 - [ ] A tool that lists the suites a change actually affects, by regenerating every suite's code without
       running PostgreSQL and comparing it with the last run, so a fix never needs a full run.
@@ -19,15 +18,14 @@ suites it touches; a full run happens only at the end of a section, and only wit
 ## 3. Possible wrong answer
 
 - [ ] Casting `varbit[]` to `bit(n)[]` may skip the length check that PostgreSQL applies, accepting a
-      value the server rejects. Investigate; fix if real. — Release
+      value the server rejects. Investigate; fix if real.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 
 - [ ] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
-      — Release
 - [ ] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
-      does. — Release
+      does.
 - [ ] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
       while being planned comes first).
 - [ ] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
@@ -57,13 +55,12 @@ suites it touches; a full run happens only at the end of a section, and only wit
 
 - [ ] Port PostgreSQL's planner rules for queries with subqueries: constant sort keys, values pinned by
       WHERE, postponed outputs, the order of WHERE conditions, pulling up a one-row VALUES, and subqueries
-      whose planning fails. This replaces three guesswork rules in the binder. — Release
+      whose planning fails. This replaces three guesswork rules in the binder.
 
 ## 8. Narrow return types
 
 - [ ] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
       can produce, derived from the evaluator's own code. Measure how many functions lose an arm.
-      — Release (it changes signatures)
 - [ ] Widen to the remaining types.
 
 ## 9. Features and clean-ups
@@ -77,11 +74,10 @@ suites it touches; a full run happens only at the end of a section, and only wit
 
 ## 10. Release
 
-- [ ] Decide the license; add LICENSE and the package's license field. — Release
-- [ ] Decide which targets ship as stable. — Release
+- [ ] Decide the license; add LICENSE and the package's license field.
+- [ ] Decide which targets ship as stable.
 - [ ] User-facing docs: a README and documentation of every config key (today's docs are for
-      maintainers). — Release
-- [ ] Package metadata: supported Node versions, description. — Release
+      maintainers).
+- [ ] Package metadata: supported Node versions, description.
 - [ ] Re-measure generation speed and memory (35 s and 2.2 GB for a 3-file project when last measured).
-      — Release
-- [ ] A fresh release-readiness assessment once the above are done. — Release
+- [ ] A fresh release-readiness assessment once the above are done.
