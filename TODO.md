@@ -1,0 +1,87 @@
+# TODO
+
+Worked through top to bottom, one item at a time. Each item is committed on its own, verified by the
+suites it touches; a full run happens only at the end of a section, and only with the owner's go-ahead.
+"Release" marks what should be done before a first release; the rest can follow it.
+
+## 1. Finish the outcome-reporting batch
+
+- [ ] Go row validators, and Go checking domain parameters before sending (in progress). — Release
+- [ ] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
+      — Release
+- [ ] One full run over the batch (ask first).
+
+## 2. Faster verification
+
+- [ ] A tool that lists the suites a change actually affects, by regenerating every suite's code without
+      running PostgreSQL and comparing it with the last run, so a fix never needs a full run.
+
+## 3. Possible wrong answer
+
+- [ ] Casting `varbit[]` to `bit(n)[]` may skip the length check that PostgreSQL applies, accepting a
+      value the server rejects. Investigate; fix if real. — Release
+
+## 4. Follow-ups from the batch (API shape, so before release)
+
+- [ ] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
+      ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
+      — Release
+- [ ] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
+      does. — Release
+- [ ] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
+      while being planned comes first).
+- [ ] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
+- [ ] Expression functions report the settings their database-dependent results wait on.
+- [ ] TypeScript checks the elements inside a returned value, not only the top level.
+- [ ] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
+
+## 5. Precision gaps (correct today, but less decided than possible)
+
+- [ ] XPath numbers whose text form the evaluator cannot compute report "unsupported", not "depends on
+      the database" (needs an evaluator change and a rebuild).
+- [ ] The two error rows in the custom-range-defaults suite: the server always raises division by zero
+      there, because the other default cannot fail first; the evaluator should prove that too.
+- [ ] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
+      bytes.
+- [ ] The declared regex character profile is read by every regex function, not only `substring`.
+- [ ] A declarable server encoding, so text whose validity depends on it can be decided.
+
+## 6. Project rule violations in tests
+
+- [ ] The world test finds unsupported columns by pattern-matching generated code; read the generator's
+      own data instead.
+- [ ] Three suites (catalog checks, int8, predicates) match generated code text with patterns; replace
+      with structural checks.
+
+## 7. Subquery planning step
+
+- [ ] Port PostgreSQL's planner rules for queries with subqueries: constant sort keys, values pinned by
+      WHERE, postponed outputs, the order of WHERE conditions, pulling up a one-row VALUES, and subqueries
+      whose planning fails. This replaces three guesswork rules in the binder. — Release
+
+## 8. Narrow return types
+
+- [ ] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
+      can produce, derived from the evaluator's own code. Measure how many functions lose an arm.
+      — Release (it changes signatures)
+- [ ] Widen to the remaining types.
+
+## 9. Features and clean-ups
+
+- [ ] NOT NULL in the validators.
+- [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
+      in folding.
+- [ ] Split the Rust output into items.
+- [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
+      the suspected defects list, old type errors.
+
+## 10. Release
+
+- [ ] Decide the license; add LICENSE and the package's license field. — Release
+- [ ] Decide which targets ship as stable. — Release
+- [ ] User-facing docs: a README and documentation of every config key (today's docs are for
+      maintainers). — Release
+- [ ] Package metadata: supported Node versions, description. — Release
+- [ ] Re-measure generation speed and memory (35 s and 2.2 GB for a 3-file project when last measured).
+      — Release
+- [ ] A fresh release-readiness assessment once the above are done. — Release
