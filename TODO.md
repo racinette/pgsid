@@ -35,6 +35,8 @@ Everything here is in scope for the first release except section 2, a developmen
       another type, and when no schema output is generated (believed skipped there today; untested).
       Check whether TypeScript has the same gaps.
 - [ ] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
+- [ ] Mark Go's closed failure interfaces for the exhaustiveness linter (go-sumtype), so a type switch
+      over them that misses a case is reported.
 
 ## 5. Precision gaps (correct today, but less decided than possible)
 
@@ -63,8 +65,18 @@ Everything here is in scope for the first release except section 2, a developmen
 
 ## 8. Narrow return types
 
+- [ ] Error codes fixed where they are raised: list every SQL error in the evaluator whose code is not
+      written where the error is made (a parser that stores a pending code in a number, with 0 for
+      none; a function that maps one error to another code), and refactor each into a small set of
+      failures, each turned into its fixed code where the error is raised. Afterwards every code is
+      found the same way: follow the calls, read the fixed codes.
 - [ ] Pilot on integers and booleans: each generated function's return type lists only the outcomes it
-      can produce, derived from the evaluator's own code. Measure how many functions lose an arm.
+      can produce, derived from the evaluator's own code. Measure how many functions lose an arm, and
+      record each function's list of error codes: how many lists are closed (every code proven).
+- [ ] Per-code error types in all three targets, if the pilot shows most lists closed: a type per
+      code inside the common SQL error in Go (named by the code, as PostgreSQL's condition names are
+      not unique), a code enum in Rust, literal codes in TypeScript. Handling a code a function cannot
+      raise then fails to compile.
 - [ ] Widen to the remaining types.
 
 ## 9. Features and clean-ups
