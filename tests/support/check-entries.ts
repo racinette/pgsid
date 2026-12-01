@@ -1,9 +1,128 @@
+import ts from 'typescript'
+
+// Each constraint evaluation in generated checks: checkRustEvaluate(owner, constraint, row,
+// inputs, evaluate[, hint]), or checkRustEvaluation with the same arguments for a check whose
+// evaluation diagnoses why it is undecided. The evaluate closure reads each input, binding the
+// reads that may fail the check before the evaluator's entry is called, and ends in that call.
+export type CheckEntryCall = {
+  adapter: 'checkRustEvaluate' | 'checkRustEvaluation'
+  owner: string
+  constraint: string
+  // The entry, `_checkRust.<entry>`, as the closure calls it.
+  entry: ts.PropertyAccessExpression
+  // Each argument of the entry call, a bound read resolved to the expression it binds.
+  args: ts.Expression[]
+}
+
+// The evaluations of a generated checks source that call an evaluator entry, and how many
+// evaluations it holds in all, counting those the evaluator does not support (checkUnsupported).
+export function checkEntryCalls(source: string | ts.SourceFile): {
+  file: ts.SourceFile
+  calls: CheckEntryCall[]
+  count: number
+} {
+  const file =
+    typeof source === 'string'
+      ? ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
+      : source
+  const calls: CheckEntryCall[] = []
+  let count = 0
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      ['checkRustEvaluate', 'checkRustEvaluation', 'checkUnsupported'].includes(
+        node.expression.text,
+      ) &&
+      // The helpers' own calls pass names through; a constraint's evaluation names its owner.
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      count++
+      const [owner, constraint, , , run] = node.arguments
+      const entry = run && ts.isArrowFunction(run) ? closureEntry(run.body) : undefined
+      if (
+        owner &&
+        constraint &&
+        ts.isStringLiteral(owner) &&
+        ts.isStringLiteral(constraint) &&
+        entry
+      )
+        calls.push({
+          adapter: node.expression.text as CheckEntryCall['adapter'],
+          owner: owner.text,
+          constraint: constraint.text,
+          entry: entry.call.expression as ts.PropertyAccessExpression,
+          args: entry.call.arguments.map((arg) => resolveRead(arg, entry.reads)),
+        })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return { file, calls, count }
+}
+
+// The entry call a closure ends in, with the reads it binds before it by name.
+function closureEntry(
+  body: ts.ConciseBody,
+): { call: ts.CallExpression; reads: Map<string, ts.Expression> } | undefined {
+  const reads = new Map<string, ts.Expression>()
+  let result: ts.Expression | undefined = ts.isBlock(body) ? undefined : body
+  if (ts.isBlock(body))
+    for (const statement of body.statements) {
+      if (ts.isVariableStatement(statement))
+        for (const declaration of statement.declarationList.declarations)
+          if (ts.isIdentifier(declaration.name) && declaration.initializer)
+            reads.set(declaration.name.text, declaration.initializer)
+      if (ts.isReturnStatement(statement) && statement.expression) result = statement.expression
+    }
+  return result &&
+    ts.isCallExpression(result) &&
+    ts.isPropertyAccessExpression(result.expression) &&
+    ts.isIdentifier(result.expression.expression) &&
+    result.expression.expression.text === '_checkRust'
+    ? { call: result, reads }
+    : undefined
+}
+
+function resolveRead(arg: ts.Expression, reads: ReadonlyMap<string, ts.Expression>): ts.Expression {
+  return ts.isIdentifier(arg) && reads.has(arg.text) ? reads.get(arg.text)! : arg
+}
+
+// The column an entry argument reads, and whether it reads only its nullness: a NULL test's
+// adapter, else the first read of the row by column name it holds.
+export function entryArgumentInput(
+  arg: ts.Expression,
+): { column: string; nullness: boolean } | undefined {
+  const rowRead = (node: ts.Node): node is ts.CallExpression =>
+    ts.isCallExpression(node) &&
+    node.arguments.length >= 2 &&
+    ts.isIdentifier(node.arguments[0]!) &&
+    node.arguments[0].text === 'row' &&
+    ts.isStringLiteral(node.arguments[1]!)
+  if (
+    rowRead(arg) &&
+    ts.isIdentifier(arg.expression) &&
+    (arg.expression.text === 'checkRustNullness' || arg.expression.text === 'checkRustNullnessOf')
+  )
+    return { column: (arg.arguments[1] as ts.StringLiteral).text, nullness: true }
+  let found: ts.CallExpression | undefined
+  const visit = (node: ts.Node): void => {
+    if (found) return
+    if (rowRead(node)) found = node
+    else ts.forEachChild(node, visit)
+  }
+  visit(arg)
+  return found && { column: (found.arguments[1] as ts.StringLiteral).text, nullness: false }
+}
+
 // The generated CHECK API takes public values only. States a public value cannot express (Unknown
 // or failed operands, stored values whose exact bits the wire cannot carry) are exercised by
 // calling each constraint's evaluator entry in the generated runtime with internal values. The
 // generated checks.ts names every entry and the column each of its inputs reads, in order. A NULL
 // test's entry takes a boolean, derived here from the internal value as the generated adapter
 // derives it: NULL is null, a failed read fails the test and an undecided read leaves it open.
+// Entries of checks that diagnose themselves are included where asked for.
 export type InternalCheckRows = ((
   owner: string,
   row: Record<string, unknown>,
@@ -15,6 +134,7 @@ export type InternalCheckRows = ((
 export function internalCheckRows(
   checksSource: string,
   runtime: Record<string, unknown>,
+  options: { diagnostic?: boolean } = {},
 ): InternalCheckRows {
   const makeBool = runtime['makeBoolValue'] as (value: boolean) => unknown
   const boolUnknown = runtime['boolUnknown'] as () => unknown
@@ -24,23 +144,18 @@ export function internalCheckRows(
     if (kind === 'Error') return value
     return kind === 'Unknown' || kind === 'Unimplemented' ? boolUnknown() : makeBool(false)
   }
-  const entries = [
-    ...checksSource.matchAll(
-      /checkRustEvaluate\("([^"]+)", "([^"]+)", row, \[[^\]]*\], \(\) => _checkRust\.(\w+)\((.*)\)(?:, "(?:[^"\\]|\\.)*")?\),?$/gmu,
-    ),
-  ].map(([, owner, constraint, entry, inputs]) => ({
-    owner: owner!,
-    constraint: constraint!,
-    entry: runtime[entry!] as (...inputs: unknown[]) => unknown,
-    inputs: [
-      ...inputs!.matchAll(
-        /checkRustNullness(?:Of)?\(row, "([^"]+)"(?:, \(\) => [^()]*\([^()]*\))?\)|checkRust(?!Read\()\w+\(row, "([^"]+)"|Reflect\.get\(row, "([^"]+)"\)/gu,
-      ),
-    ].map((match) => ({
-      nullness: match[1] !== undefined,
-      column: (match[1] ?? match[2] ?? match[3])!,
-    })),
-  }))
+  const entries = checkEntryCalls(checksSource)
+    .calls.filter((call) => options.diagnostic || call.adapter === 'checkRustEvaluate')
+    .map(({ owner, constraint, entry, args }) => ({
+      owner,
+      constraint,
+      entry: runtime[entry.name.text] as (...inputs: unknown[]) => unknown,
+      inputs: args.map((arg) => {
+        const input = entryArgumentInput(arg)
+        if (!input) throw new Error(`${owner}.${constraint} reads an input of no column`)
+        return input
+      }),
+    }))
   const evaluate = (owner: string, row: Record<string, unknown>) => {
     const selected = entries.filter((entry) => entry.owner === owner)
     if (!selected.length) throw new Error(`no CHECK entries for ${owner}`)

@@ -102,13 +102,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
       generated.evaluatePublicXpathReasonPayloadsChecks(row)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     // Each check here returns its outcome with the reason it gives when undecided.
-    const internal = internalCheckRows(
-      ts.checks.replace(
-        /checkRustEvaluation\(("[^"]+", "[^"]+", row, \[[^\]]*\]), \(\) => _checkRust\.(\w+)\((.*)\)((?:, "(?:[^"\\]|\\.)*")?)\)(,?)$/gmu,
-        'checkRustEvaluate($1, () => _checkRust.$2($3)$4)$5',
-      ),
-      runtime,
-    )
+    const internal = internalCheckRows(ts.checks, runtime, { diagnostic: true })
     const base = {
       v: '<r/>',
       path: '1 div 3',

@@ -18,7 +18,12 @@ import {
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { importTypescriptChecks, writeGoChecks } from './check-production.js'
-import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import {
+  goCheckEntryTest,
+  goCheckResultHelpers,
+  writeGoCheckValues,
+} from '../support/go-check-results.js'
+import { checkEntryCalls } from '../support/check-entries.js'
 import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
 import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
@@ -111,23 +116,10 @@ describe('catalog CHECK lowering', () => {
     expect(typescript.checks).toContain('_checkRust.evaluateCheck')
     expect(typescript.checks).toContain('checkRustEvaluate')
     expect(go.checks).toContain('return checkrust.EvaluateCheck')
-    expect(typescript.checks).toMatch(/"email_length", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(go.checks).toMatch(
-      /"email_length", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
-    )
-    expect(typescript.checks).toMatch(/"amount_plus", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(go.checks).toMatch(
-      /"amount_minus", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
-    )
-    expect(typescript.checks).toMatch(/"enabled_equal", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(go.checks).toMatch(
-      /"enabled_unequal", \[\]checkInput\{.*\}, ".*", func\(\) checkruntime\.CheckOutcome \{\n\s*return checkrust\./u,
-    )
-    expect(typescript.checks).toMatch(/"enabled_less", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(typescript.checks).toMatch(/"negative_floor", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(typescript.checks).toMatch(/"minimum_floor", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    expect(typescript.checks).toMatch(/"conditional_check", row, \[[^\]]*\], \(\) => _checkRust\./u)
-    for (const name of [
+    // Each named check is evaluated by a call into its evaluator entry: in TypeScript by the
+    // generated source's syntax tree, in Go by a test the Go module below runs over its own.
+    const entryConstraints = checkEntryCalls(typescript.checks).calls.map((call) => call.constraint)
+    const simple = [
       'simple_int4',
       'simple_bool',
       'simple_text',
@@ -135,17 +127,20 @@ describe('catalog CHECK lowering', () => {
       'scalar_text',
       'scalar_bool',
       'scalar_no_else',
-    ]) {
-      expect(typescript.checks).toMatch(
-        new RegExp(`"${name}", row, \\[[^\\]]*\\], \\(\\) => _checkRust\\.`),
-      )
-      expect(go.checks).toMatch(
-        new RegExp(
-          `"${name}", \\[\\]checkInput\\{.*\\}, ".*", func\\(\\) checkruntime\\.CheckOutcome \\{\\n\\s*return checkrust\\.`,
-        ),
-      )
-    }
-    expect(typescript.checks).toMatch(/"id_positive", row, \[[^\]]*\], \(\) => _checkRust\./u)
+    ]
+    for (const name of [
+      'email_length',
+      'amount_plus',
+      'enabled_equal',
+      'enabled_less',
+      'negative_floor',
+      'minimum_floor',
+      'conditional_check',
+      ...simple,
+      'id_positive',
+    ])
+      expect(entryConstraints).toContain(name)
+    const goEntryConstraints = ['email_length', 'amount_minus', 'enabled_unequal', ...simple]
 
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-rust-production-'))
     try {
@@ -367,6 +362,10 @@ describe('catalog CHECK lowering', () => {
       await writeFile(join(directory, 'checks.go'), go.checks)
       await writeGoCheckValues(directory, 'check-rust-production', go.values)
       await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('mixed'))
+      await writeFile(
+        join(directory, 'check_entries_test.go'),
+        goCheckEntryTest('mixed', goEntryConstraints),
+      )
       await mkdir(join(directory, 'checkrust', 'pg_catalog'), { recursive: true })
       await mkdir(join(directory, 'checkrust', 'regexengine'), { recursive: true })
       await mkdir(join(directory, 'checkrust', 'checkruntime'), { recursive: true })
@@ -415,9 +414,10 @@ func TestMixedChecks(t *testing.T) {
   for _, check := range empty { if check.Constraint() == "email_length" && (resultKind(check) != "value" || !resultValid(check) || resultTrue(check)) { t.Fatalf("empty length: %+v", check) } }
   knownId := func() []CheckEvaluation {r, e := EvaluatePublicRegulatedChecks(PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1))}); if e != nil {panic(e)}; return r}()
   for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
-  if !func() (rejected bool) { defer func() { _, rejected = recover().(checkInputFault) }(); checkRustInt4(KnownCheckValue(int64(2147483648))); return }() { t.Fatal("int4 range accepted") }
-  if value := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
-  incoming := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
+  if _, ok := checkRustInt4(KnownCheckValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
+  if value, ok := checkRustInt4(KnownCheckValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
+  if value, _ := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  incoming, _ := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
   if sql, ok := outgoing.(interface{ SQLState() string }); !ok || sql.SQLState() != "22003" { t.Fatalf("SQLSTATE round trip: %+v", outgoing) }

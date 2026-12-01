@@ -7,7 +7,7 @@ Everything here is in scope for the first release except section 2, a developmen
 ## 1. Finish the outcome-reporting batch
 
 - [x] Go row validators, and Go checking domain parameters before sending.
-- [ ] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
+- [x] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
 - [ ] One full run over the batch (ask first).
 
 ## 2. Faster verification (not part of the release)
@@ -51,8 +51,9 @@ Everything here is in scope for the first release except section 2, a developmen
 
 - [ ] The world test finds unsupported columns by pattern-matching generated code; read the generator's
       own data instead.
-- [ ] Three suites (catalog checks, int8, predicates) match generated code text with patterns; replace
-      with structural checks.
+- [x] The int8 and predicates suites check generated code structurally, not by matching its text.
+- [ ] The catalog checks suite matches generated code text with patterns; replace with structural
+      checks.
 
 ## 7. Subquery planning step
 

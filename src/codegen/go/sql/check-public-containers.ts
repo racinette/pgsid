@@ -30,7 +30,7 @@ import {
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
-import { goCallable, textEncoding } from './check-public-inputs.js'
+import { goCallable, goMalformableAdapter, textEncoding } from './check-public-inputs.js'
 
 const runtime = (name: string) => go.selector(go.ident('checkruntime'), name)
 const operations = (name: string) => go.selector(go.ident('pg_catalog'), name)
@@ -42,19 +42,21 @@ const value = go.ident('value')
 const anyParameter = [{ names: ['value'], type: go.any() }]
 
 // The fixed converters each family's public value goes through, by runtime value type.
-const typedConverters: Readonly<Record<string, { name: string; type?: string }>> = {
+const typedConverters: Readonly<
+  Record<string, { name: string; type?: string; malformable?: boolean }>
+> = {
   DateValue: { name: 'checkPublicDate', type: 'Date' },
   TimestampValue: { name: 'checkPublicTimestamp', type: 'Timestamp' },
   TimestamptzValue: { name: 'checkPublicTimestamptz', type: 'Timestamptz' },
-  IntervalValue: { name: 'checkPublicInterval', type: 'Interval' },
+  IntervalValue: { name: 'checkPublicInterval', type: 'Interval', malformable: true },
   TimeValue: { name: 'checkPublicTime', type: 'Time' },
   TimetzValue: { name: 'checkPublicTimetz', type: 'Timetz' },
   PointValue: { name: 'checkPublicPoint', type: 'Point' },
   LineValue: { name: 'checkPublicLine', type: 'Line' },
   LsegValue: { name: 'checkPublicLseg', type: 'Lseg' },
   BoxValue: { name: 'checkPublicBox', type: 'Box' },
-  PathValue: { name: 'checkPublicPath', type: 'Path' },
-  PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon' },
+  PathValue: { name: 'checkPublicPath', type: 'Path', malformable: true },
+  PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon', malformable: true },
   CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
   NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
 }
@@ -117,12 +119,13 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         go.function(
           name,
           anyParameter,
-          [{ type: runtime(returnType) }],
+          [{ type: runtime(returnType) }, { type: go.ident('bool') }],
           [
             go.return(
               go.composite(runtime(returnType), [
                 go.keyValue('Kind', runtime(`${returnType}Unimplemented`)),
               ]),
+              go.ident('true'),
             ),
           ],
         ),
@@ -130,7 +133,26 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     }
     return name
   }
-  // Each converter takes a public value as `any`, for the type its container declares.
+  // Statements that bind each part a converter reads which may be malformed, returning as soon as
+  // one is: a value no server input reads makes the whole value malformed.
+  const partSteps = (returnType: string) => {
+    const statements: GoStatement[] = []
+    return {
+      statements,
+      checked(expression: GoExpression): GoExpression {
+        const name = go.ident(`part${statements.length / 2}`)
+        statements.push(
+          go.assign([name, go.ident('ok')], [expression]),
+          go.if(go.not(go.ident('ok')), [
+            go.return(go.composite(runtime(returnType)), go.ident('false')),
+          ]),
+        )
+        return name
+      },
+    }
+  }
+  // Each converter takes a public value as `any`, for the type its container declares, and
+  // returns the runtime value, or false where the value is malformed.
   const define = (
     key: string,
     prefix: string,
@@ -146,7 +168,14 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       names.set(key, body)
       return body
     }
-    declarations.push(go.function(name, anyParameter, [{ type: runtime(returnType) }], body))
+    declarations.push(
+      go.function(
+        name,
+        anyParameter,
+        [{ type: runtime(returnType) }, { type: go.ident('bool') }],
+        body,
+      ),
+    )
     return name
   }
   const support = (profile: NonNullable<ReturnType<typeof rangeTypeProfile>>) => {
@@ -171,7 +200,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       ...(coercion.explicit ? [go.call(runtime('MakeBoolValue'), [go.ident('false')])] : []),
     ])
   }
-  const textInput = (type: string, text: GoExpression): GoExpression | null => {
+  const textInput = (type: string, text: () => GoExpression): GoExpression | null => {
     const input = checkRustTextInput(type, options.context)
     if (!input) return null
     callables.add(input.callable)
@@ -182,13 +211,17 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ? runtime(goCallable(input.callable))
         : operations(goCallable(input.callable)),
       [
-        go.call(go.ident('checkPublicTextValue'), [text, ...textEncoding(options.context)]),
+        go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
         ...input.args.map(literal),
       ],
     )
   }
   // A non-NULL scalar part, read as the server reads that value sent on its own.
-  const scalar = (type: string, typeMod: number): GoExpression | null => {
+  const scalar = (
+    type: string,
+    typeMod: number,
+    steps: ReturnType<typeof partSteps>,
+  ): GoExpression | null => {
     let valueType: string
     try {
       valueType = checkRustValueType(type)
@@ -204,11 +237,13 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     }
     const text = () => {
       helpers.add('checkPublicCell')
-      return go.call(go.ident('checkPublicString'), [cell])
+      return steps.checked(go.call(go.ident('checkPublicString'), [cell]))
     }
     const unsigned = (width: 'uint32' | 'uint64') => {
       helpers.add('checkPublicCell')
-      return go.call(go.ident(width), [go.call(go.ident('checkPublicUnsigned'), [cell])])
+      return go.call(go.ident(width), [
+        steps.checked(go.call(go.ident('checkPublicUnsigned'), [cell])),
+      ])
     }
     // jsonpath's input compiles like_regex patterns, so it needs the regex engine in the evaluator.
     if (type === 'pg_catalog.jsonpath') {
@@ -231,23 +266,25 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       values = true
       helpers.add(typed.name)
       helpers.add('checkPublicCell')
-      return wrap(
-        go.call(go.ident(typed.name), [
+      const converted = go.call(go.ident(typed.name), [
+        steps.checked(
           go.call(
             go.index(go.ident('checkPublicAs'), go.selector(go.ident('pgsid'), typed.type!)),
             [cell],
           ),
-        ]),
-      )
+        ),
+      ])
+      return wrap(typed.malformable ? steps.checked(converted) : converted)
     }
     // A value sent as text goes through its type's input, as array input reads each element.
-    const input = textInput(type, text())
+    const input = textInput(type, text)
     if (input) return wrap(input)
     const known = go.call(go.index(go.ident('KnownCheckValue'), go.any()), [cell])
     const adapter = adaptedFamilies[valueType]
     if (adapter) {
       adapters.add(adapter)
-      return wrap(go.call(go.ident(adapter), [known]))
+      const read = go.call(go.ident(adapter), [known])
+      return wrap(goMalformableAdapter(read) ? steps.checked(read) : read)
     }
     switch (valueType) {
       case 'XidValue':
@@ -262,10 +299,12 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       case 'InternalCharValue':
         helpers.add('checkPublicInternalChar')
         return wrap(
-          go.call(go.ident('checkPublicInternalChar'), [
-            text(),
-            literal(options.context?.serverEncoding === 'UTF8'),
-          ]),
+          steps.checked(
+            go.call(go.ident('checkPublicInternalChar'), [
+              text(),
+              literal(options.context?.serverEncoding === 'UTF8'),
+            ]),
+          ),
         )
       case 'OidValue':
         if (type !== 'pg_catalog.oid') return null
@@ -279,7 +318,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
               ? 'checkRustRefcursor'
               : 'checkRustText'
         adapters.add(textAdapter)
-        return wrap(go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)]))
+        return wrap(
+          steps.checked(go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)])),
+        )
       }
       case 'EnumValue': {
         const [schema, enumName] = JSON.parse(type.slice('enum:'.length)) as [string, string]
@@ -382,13 +423,17 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   // Containers hand every cell to its converter, NULL included, as array and record input do.
   const plainElementConverter = (type: string, typeMod: number): string =>
     define(`element\0${typeMod}\0${type}`, 'checkPublicElement', 'ArrayElement', () => {
+      const steps = partSteps('ArrayElement')
       const cellBody = (read: GoExpression | null): GoStatement[] | string => {
         if (!read) return undecidedFor('ArrayElement')
         helpers.add('checkPublicCell')
         return [
           go.assign([cell, go.ident('null')], [go.call(go.ident('checkPublicCell'), [value])]),
-          go.if(go.ident('null'), [go.return(go.call(go.ident('checkPublicNullElement')))]),
-          go.return(read),
+          go.if(go.ident('null'), [
+            go.return(go.call(go.ident('checkPublicNullElement')), go.ident('true')),
+          ]),
+          ...steps.statements,
+          go.return(read, go.ident('true')),
         ]
       }
       // A part the conversion cannot decide may be one the server rejects, so the whole value is
@@ -396,7 +441,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       const container = (member: string, convert: string): GoStatement[] | string => {
         if (undecided(convert) || (typeMod >= 0 && member !== 'ArrayElementFromArray'))
           return undecidedFor('ArrayElement')
-        return cellBody(go.call(runtime(member), [go.call(go.ident(convert), [cell])]))
+        return cellBody(
+          go.call(runtime(member), [steps.checked(go.call(go.ident(convert), [cell]))]),
+        )
       }
       if (compositeProfile(type))
         return container('ArrayElementFromComposite', compositeConverter(type))
@@ -406,7 +453,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return container('ArrayElementFromRange', rangeConverter(type))
       if (arrayLikeElementType(type) && !isCatalogVectorType(type))
         return container('ArrayElementFromArray', arrayConverter(type, [1], typeMod))
-      return cellBody(scalar(type, typeMod))
+      return cellBody(scalar(type, typeMod, steps))
     })
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
@@ -431,15 +478,18 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           go.ident(convert),
         ])
         // Composite elements are checked against their type plan, as stored composites are.
+        if (!compositeProfile(item)) return [go.return(array)]
+        const steps = partSteps('ArrayValue')
+        const checked = steps.checked(array)
         return [
+          ...steps.statements,
           go.return(
-            compositeProfile(item)
-              ? go.call(runtime('ArrayFromCoercedCompositePlan'), [
-                  array,
-                  go.string(arrayElementIdentity(item)),
-                  options.compositeContext(item),
-                ])
-              : array,
+            go.call(runtime('ArrayFromCoercedCompositePlan'), [
+              checked,
+              go.string(arrayElementIdentity(item)),
+              options.compositeContext(item),
+            ]),
+            go.ident('true'),
           ),
         ]
       },
@@ -457,23 +507,28 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       })
       if (converters.some(undecided)) return undecidedFor('CompositeValue')
       helpers.add('checkPublicComposite')
+      const steps = partSteps('CompositeValue')
+      const composite = steps.checked(
+        go.call(go.ident('checkPublicComposite'), [
+          value,
+          go.string(root.typeName),
+          go.composite(
+            go.slice(go.ident('string')),
+            fields.map((field) => go.string(goName(field.name))),
+          ),
+          go.composite(
+            go.slice(
+              go.functionType(anyParameter, [{ type: element }, { type: go.ident('bool') }]),
+            ),
+            converters.map((name) => go.ident(name)),
+          ),
+        ]),
+      )
       return [
+        ...steps.statements,
         go.return(
-          go.call(runtime('CompositeFromCoercedPlan'), [
-            go.call(go.ident('checkPublicComposite'), [
-              value,
-              go.string(root.typeName),
-              go.composite(
-                go.slice(go.ident('string')),
-                fields.map((field) => go.string(goName(field.name))),
-              ),
-              go.composite(
-                go.slice(go.functionType(anyParameter, [{ type: element }])),
-                converters.map((name) => go.ident(name)),
-              ),
-            ]),
-            options.compositeContext(type),
-          ]),
+          go.call(runtime('CompositeFromCoercedPlan'), [composite, options.compositeContext(type)]),
+          go.ident('true'),
         ),
       ]
     })
@@ -634,43 +689,40 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     declarations(domainField: (domain: DomainInfo) => GoExpression | null): GoDeclaration[] {
       const calls = domainCalls.map(({ name, domain, entry, input }) => {
         const field = domainField(domain)
+        // The domain's checks, whether they take a public value, and false where the value is
+        // malformed.
         const results = [
           { type: go.slice(go.ident('CheckEvaluation')) },
+          { type: go.ident('bool') },
           { type: go.ident('bool') },
         ]
         if (!field)
           return go.function(name, anyParameter, results, [
-            go.return(go.ident('nil'), go.ident('false')),
+            go.return(go.ident('nil'), go.ident('false'), go.ident('true')),
           ])
         helpers.add('checkPublicOptional')
         helpers.add('checkPublicCell')
         return go.function(name, anyParameter, results, [
           go.assign([cell, go.ident('null')], [go.call(go.ident('checkPublicCell'), [value])]),
           go.assign(
+            [go.ident('given'), go.ident('ok')],
+            [go.call(go.index(go.ident('checkPublicOptional'), field), [cell, go.ident('null')])],
+          ),
+          go.if(go.not(go.ident('ok')), [
+            go.return(go.ident('nil'), go.ident('false'), go.ident('false')),
+          ]),
+          go.assign(
             [go.ident('results'), go.ident('err')],
             [
               go.call(go.ident(entry), [
-                go.composite(go.ident(input), [
-                  go.keyValue(
-                    'Value',
-                    go.call(go.index(go.ident('checkPublicOptional'), field), [
-                      cell,
-                      go.ident('null'),
-                    ]),
-                  ),
-                ]),
+                go.composite(go.ident(input), [go.keyValue('Value', go.ident('given'))]),
               ]),
             ],
           ),
           go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
-            go.return(
-              go.call(
-                go.index(go.ident('checkRustInvalid'), go.slice(go.ident('CheckEvaluation'))),
-              ),
-              go.ident('false'),
-            ),
+            go.return(go.ident('nil'), go.ident('false'), go.ident('false')),
           ]),
-          go.return(go.ident('results'), go.ident('true')),
+          go.return(go.ident('results'), go.ident('true'), go.ident('true')),
         ])
       })
       return [...declarations, ...calls]

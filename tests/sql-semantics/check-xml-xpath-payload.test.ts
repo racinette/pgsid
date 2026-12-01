@@ -98,10 +98,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     // A check that reports a reason returns it beside its outcome; only the outcome is compared.
     const internal = internalCheckRows(
-      ts.checks.replace(
-        /checkRustEvaluation\(("[^"]+", "[^"]+", row, \[[^\]]*\]), \(\) => _checkRust\.(\w+)\((.*)\)((?:, "(?:[^"\\]|\\.)*")?)\)(,?)$/gmu,
-        'checkRustEvaluate($1, () => _checkRust.$2($3)$4)$5',
-      ),
+      ts.checks,
       Object.fromEntries(
         Object.entries(runtime).map(([name, entry]) => [
           name,
@@ -111,6 +108,7 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
             : entry,
         ]),
       ),
+      { diagnostic: true },
     )
     // Stored XML known only by its rendering is no public value; the evaluator entry takes it
     // directly.

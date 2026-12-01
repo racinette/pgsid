@@ -504,21 +504,92 @@ export function renderTypescriptSchemaCheckArtifacts(
       numberLiteral(support.canonical),
     ])
   }
-  // Each converter takes a public value, never undefined, and its name for errors. Converters are
-  // generated once per type and recurse through containers to their scalar elements.
+  // The runtime adapters whose result may be a read fault in place of the value: the error the
+  // server's input raises reading it, or a reading only the database decides or the evaluator does
+  // not make. Every generated converter's result may be one too.
+  const faultingAdapters = new Set([
+    'checkRustRead',
+    'checkRustNullnessOf',
+    'checkRustInt2',
+    'checkRustInt4',
+    'checkRustInt8',
+    'checkRustDate',
+    'checkRustTimestamp',
+    'checkRustTimestamptz',
+    'checkRustLine',
+    'checkRustCircle',
+    'checkRustName',
+    'checkRustRefcursor',
+    'checkRustText',
+    'checkRustTypeText',
+    'checkRustArrayColumn',
+    'checkRustCompositeColumn',
+    'checkRustRangeColumn',
+    'checkRustMultirangeColumn',
+    'checkRustPublicArray',
+    'checkRustPublicComposite',
+    'checkRustPublicRange',
+    'checkRustPublicMultirange',
+    'checkRustDomainCell',
+  ])
+  const generatedConverters = new Set<string>()
+  const faulting = (value: ts.Expression): boolean =>
+    ts.isCallExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    (faultingAdapters.has(value.expression.text) || generatedConverters.has(value.expression.text))
+  // Statements that bind each value that may be a read fault and return the fault as soon as one
+  // is, so nothing reads past it; a body without such a value stays an expression.
+  const readSteps = () => {
+    const statements: ts.Statement[] = []
+    return {
+      statements,
+      value(expression: ts.Expression): ts.Expression {
+        if (!faulting(expression)) return expression
+        const name = identifier(`read${statements.length / 2}`)
+        statements.push(
+          factory.createVariableStatement(
+            undefined,
+            factory.createVariableDeclarationList(
+              [factory.createVariableDeclaration(name, undefined, undefined, expression)],
+              ts.NodeFlags.Const,
+            ),
+          ),
+          factory.createIfStatement(
+            factory.createBinaryExpression(
+              name,
+              ts.SyntaxKind.InstanceOfKeyword,
+              identifier('CheckReadFault'),
+            ),
+            factory.createReturnStatement(name),
+          ),
+        )
+        return name
+      },
+      body(result: ts.Expression): ts.ConciseBody {
+        return statements.length
+          ? factory.createBlock([...statements, factory.createReturnStatement(result)], true)
+          : result
+      },
+    }
+  }
+  // Each converter takes a public value, never undefined, and its name for errors, and returns the
+  // value or a read fault. Converters are generated once per type and recurse through containers
+  // to their scalar elements.
   const defineConverter = (
     key: string,
     prefix: string,
     returnType: string,
-    build: () => ts.Expression | string,
+    build: () => ts.ConciseBody | string,
   ): string => {
     const existing = converters.get(key)
     if (existing) return existing.name
     const name = `${prefix}${converters.size}`
     converters.set(key, { name })
+    generatedConverters.add(name)
     const body = build()
     // A shared helper stands in for a type the conversion cannot decide yet.
     if (typeof body === 'string') {
+      generatedConverters.delete(name)
       converters.set(key, { name: body })
       return body
     }
@@ -545,10 +616,13 @@ export function renderTypescriptSchemaCheckArtifacts(
             factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
           ),
         ],
-        factory.createTypeReferenceNode(
-          factory.createQualifiedName(identifier('_checkRust'), returnType),
-        ),
-        factory.createBlock([factory.createReturnStatement(body)], true),
+        factory.createUnionTypeNode([
+          factory.createTypeReferenceNode(
+            factory.createQualifiedName(identifier('_checkRust'), returnType),
+          ),
+          factory.createTypeReferenceNode('CheckReadFault'),
+        ]),
+        ts.isBlock(body) ? body : factory.createBlock([factory.createReturnStatement(body)], true),
       ),
     })
     return name
@@ -559,46 +633,60 @@ export function renderTypescriptSchemaCheckArtifacts(
     const text = checkRustTextInput(type, options.executionContext)
     if (!text) return null
     inputHelpers.add('checkInputText')
-    return defineConverter(`text\0${type}`, 'checkRustTextInput', checkRustValueType(type), () =>
-      runtimeCall(
-        typescriptRuntimeName(text.callable),
-        [
-          type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
-            ? helperCall('checkRustJsonText', [oneFieldRow(), identifier('name')])
-            : helperCall('checkRustTypeText', [
+    return defineConverter(`text\0${type}`, 'checkRustTextInput', checkRustValueType(type), () => {
+      const steps = readSteps()
+      return steps.body(
+        runtimeCall(
+          typescriptRuntimeName(text.callable),
+          [
+            steps.value(
+              type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
+                ? helperCall('checkRustJsonText', [oneFieldRow(), identifier('name')])
+                : helperCall('checkRustTypeText', [
+                    oneFieldRow(),
+                    identifier('name'),
+                    ...textEncoding(),
+                  ]),
+            ),
+            ...text.args.map((arg) =>
+              typeof arg === 'boolean'
+                ? arg
+                  ? factory.createTrue()
+                  : factory.createFalse()
+                : numberLiteral(arg),
+            ),
+          ],
+          text.module === 'runtime' ? '_checkRustRuntime' : '_checkRustOperations',
+        ),
+      )
+    })
+  }
+  const jsonpathConverter = (): string => {
+    inputHelpers.add('checkInputText')
+    return defineConverter('jsonpath', 'checkRustTextInput', 'JsonpathValue', () => {
+      const steps = readSteps()
+      return steps.body(
+        runtimeCall(
+          typescriptRuntimeName('jsonpath_from_text'),
+          [
+            steps.value(
+              helperCall('checkRustTypeText', [
                 oneFieldRow(),
                 identifier('name'),
                 ...textEncoding(),
               ]),
-          ...text.args.map((arg) =>
-            typeof arg === 'boolean'
-              ? arg
-                ? factory.createTrue()
-                : factory.createFalse()
-              : numberLiteral(arg),
-          ),
-        ],
-        text.module === 'runtime' ? '_checkRustRuntime' : '_checkRustOperations',
-      ),
-    )
-  }
-  const jsonpathConverter = (): string => {
-    inputHelpers.add('checkInputText')
-    return defineConverter('jsonpath', 'checkRustTextInput', 'JsonpathValue', () =>
-      runtimeCall(
-        typescriptRuntimeName('jsonpath_from_text'),
-        [
-          helperCall('checkRustTypeText', [oneFieldRow(), identifier('name'), ...textEncoding()]),
-          options.executionContext?.defaultCollation === 'C'
-            ? factory.createTrue()
-            : factory.createFalse(),
-          options.executionContext?.serverEncoding === 'UTF8'
-            ? factory.createTrue()
-            : factory.createFalse(),
-        ],
-        '_checkRustOperations',
-      ),
-    )
+            ),
+            options.executionContext?.defaultCollation === 'C'
+              ? factory.createTrue()
+              : factory.createFalse(),
+            options.executionContext?.serverEncoding === 'UTF8'
+              ? factory.createTrue()
+              : factory.createFalse(),
+          ],
+          '_checkRustOperations',
+        ),
+      )
+    })
   }
   const undecided = (name: string): boolean => name.startsWith('checkRustUnsupported')
   // A field's type modifier applies as the server applies it reading the field: through the type's
@@ -623,7 +711,11 @@ export function renderTypescriptSchemaCheckArtifacts(
         )
       : null
   }
-  const scalarElement = (type: string, typeMod: number): ts.Expression | null => {
+  const scalarElement = (
+    type: string,
+    typeMod: number,
+    steps: ReturnType<typeof readSteps>,
+  ): ts.Expression | null => {
     let valueType: string
     try {
       valueType = checkRustValueType(type)
@@ -631,7 +723,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       return null
     }
     const wrap = (prefix: string, value: ts.Expression) => {
-      const modified = typeModified(type, typeMod, value)
+      const modified = typeModified(type, typeMod, steps.value(value))
       return modified && runtimeCall(`arrayElementFrom${prefix}`, [modified])
     }
     const element = (prefix: string, adapter: string, extra: ts.Expression[] = []) =>
@@ -783,25 +875,33 @@ export function renderTypescriptSchemaCheckArtifacts(
   // Containers hand every cell to its converter, NULL included, as array and record input do.
   const plainElementConverter = (type: string, typeMod: number): string =>
     defineConverter(`element\0${typeMod}\0${type}`, 'checkRustElement', 'ArrayElement', () => {
-      const cell = (body: ts.Expression | string) =>
+      const steps = readSteps()
+      const isNull = factory.createStrictEquality(identifier('value'), factory.createNull())
+      const nullCell = factory.createObjectLiteralExpression([
+        factory.createPropertyAssignment('kind', factory.createStringLiteral('Null')),
+      ])
+      const cell = (body: ts.Expression | string): ts.ConciseBody | string =>
         typeof body === 'string'
           ? body
-          : factory.createConditionalExpression(
-              factory.createStrictEquality(identifier('value'), factory.createNull()),
-              undefined,
-              factory.createObjectLiteralExpression([
-                factory.createPropertyAssignment('kind', factory.createStringLiteral('Null')),
-              ]),
-              undefined,
-              body,
-            )
+          : steps.statements.length
+            ? factory.createBlock(
+                [
+                  factory.createIfStatement(isNull, factory.createReturnStatement(nullCell)),
+                  ...steps.statements,
+                  factory.createReturnStatement(body),
+                ],
+                true,
+              )
+            : factory.createConditionalExpression(isNull, undefined, nullCell, undefined, body)
       // A part the conversion cannot decide may be one the server rejects, so the whole value is
       // undecided rather than read around it.
       const call = (member: string, convert: string) =>
         undecided(convert) || (typeMod >= 0 && member !== 'arrayElementFromArray')
           ? 'checkRustUnsupportedElement'
           : cell(
-              runtimeCall(member, [helperCall(convert, [identifier('value'), identifier('name')])]),
+              runtimeCall(member, [
+                steps.value(helperCall(convert, [identifier('value'), identifier('name')])),
+              ]),
             )
       if (compositeProfile(type)) return call('arrayElementFromComposite', compositeConverter(type))
       if (multirangeTypeProfile(type) && !isArrayLikeType(type))
@@ -810,7 +910,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         return call('arrayElementFromRange', rangeConverter(type))
       if (arrayLikeElementType(type) && !isCatalogVectorType(type))
         return call('arrayElementFromArray', arrayConverter(type, [1], typeMod))
-      return cell(scalarElement(type, typeMod) ?? 'checkRustUnsupportedElement')
+      return cell(scalarElement(type, typeMod, steps) ?? 'checkRustUnsupportedElement')
     })
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.
@@ -826,6 +926,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       () => {
         const element = arrayLikeElementType(type)!
         if (undecided(elementConverter(element, typeMod))) return 'checkRustUnsupportedArray'
+        const steps = readSteps()
         const array = helperCall('checkRustPublicArray', [
           identifier('value'),
           identifier('name'),
@@ -836,11 +937,13 @@ export function renderTypescriptSchemaCheckArtifacts(
         ])
         // Composite elements are checked against their type plan, as stored composites are.
         return compositeProfile(element)
-          ? runtimeCall('arrayFromCoercedCompositePlan', [
-              array,
-              factory.createStringLiteral(arrayElementIdentity(element)),
-              compositeContext(element),
-            ])
+          ? steps.body(
+              runtimeCall('arrayFromCoercedCompositePlan', [
+                steps.value(array),
+                factory.createStringLiteral(arrayElementIdentity(element)),
+                compositeContext(element),
+              ]),
+            )
           : array
       },
     )
@@ -858,18 +961,23 @@ export function renderTypescriptSchemaCheckArtifacts(
           : 'checkRustUnsupportedElement'
       })
       if (converters.some(undecided)) return 'checkRustUnsupportedComposite'
-      return runtimeCall('compositeFromCoercedPlan', [
-        helperCall('checkRustPublicComposite', [
-          identifier('value'),
-          identifier('name'),
-          factory.createStringLiteral(root.typeName),
-          factory.createArrayLiteralExpression(
-            fields.map((field) => factory.createStringLiteral(field.name)),
+      const steps = readSteps()
+      return steps.body(
+        runtimeCall('compositeFromCoercedPlan', [
+          steps.value(
+            helperCall('checkRustPublicComposite', [
+              identifier('value'),
+              identifier('name'),
+              factory.createStringLiteral(root.typeName),
+              factory.createArrayLiteralExpression(
+                fields.map((field) => factory.createStringLiteral(field.name)),
+              ),
+              factory.createArrayLiteralExpression(converters.map((name) => identifier(name))),
+            ]),
           ),
-          factory.createArrayLiteralExpression(converters.map((name) => identifier(name))),
+          compositeContext(type),
         ]),
-        compositeContext(type),
-      ])
+      )
     })
   const multirangeConverter = (type: string): string =>
     defineConverter(`multirange\0${type}`, 'checkRustMultirange', 'MultirangeValue', () => {
@@ -1300,7 +1408,10 @@ export function renderTypescriptSchemaCheckArtifacts(
         // A value is read as the server reads the parameter, through the type modifier too, which a
         // type without a length coercion leaves as it is; a modifier the evaluator cannot apply
         // leaves a value it does not read.
-        const typedRead = (item: (typeof prepared.inputs)[number]): ts.Expression => {
+        const typedRead = (
+          item: (typeof prepared.inputs)[number],
+          steps: ReturnType<typeof readSteps>,
+        ): ts.Expression => {
           const value = read(item)
           const typeMod = item.nullness ? -1 : inputTypeMod(group, item.name)
           // An array's converter has read each element through the modifier already.
@@ -1316,7 +1427,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           return runtimeCall(
             coercion.callable,
             [
-              value,
+              steps.value(value),
               runtimeCall('makeInt4Value', [numberLiteral(typeMod)]),
               ...(coercion.explicit ? [runtimeCall('makeBoolValue', [factory.createFalse()])] : []),
             ],
@@ -1336,6 +1447,8 @@ export function renderTypescriptSchemaCheckArtifacts(
           if (rustType === 'BoolValue' || !checkRustReadTypes.has(rustType)) return null
           rustInputAdapters.add('checkRustNullnessOf')
           inputHelpers.add('checkInputNullness')
+          const steps = readSteps()
+          const value = typedRead({ ...item, type, nullness: undefined, rustType }, steps)
           return helperCall('checkRustNullnessOf', [
             row,
             factory.createStringLiteral(item.name),
@@ -1345,19 +1458,24 @@ export function renderTypescriptSchemaCheckArtifacts(
               [],
               undefined,
               factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-              typedRead({ ...item, type, nullness: undefined, rustType }),
+              steps.body(value),
             ),
           ])
         }
         rustInputAdapters.add('checkRustRead')
+        // Each input is read in order, and the first whose reading fails the check ends it before
+        // the evaluation.
+        const steps = readSteps()
         const args = prepared.inputs.map((item) =>
-          item.nullness
-            ? (nullnessRead(item) ?? typedRead(item))
-            : helperCall('checkRustRead', [
-                row,
-                factory.createStringLiteral(item.name),
-                typedRead(item),
-              ]),
+          steps.value(
+            item.nullness
+              ? (nullnessRead(item) ?? typedRead(item, steps))
+              : helperCall('checkRustRead', [
+                  row,
+                  factory.createStringLiteral(item.name),
+                  typedRead(item, steps),
+                ]),
+          ),
         )
         const diagnosticEvaluation = prepared.diagnosticEntryName
           ? factory.createCallExpression(
@@ -1379,18 +1497,19 @@ export function renderTypescriptSchemaCheckArtifacts(
           hint: checkDatabaseHints(plan.expression, options.executionContext),
           // The inputs the check reads, which name the omitted ones that leave it undecided.
           inputs: prepared.inputs.map((item) => item.name),
-          evaluation:
+          evaluation: steps.body(
             diagnosticEvaluation ??
-            factory.createCallExpression(
-              factory.createPropertyAccessExpression(
-                identifier('_checkRust'),
-                prepared.entryName.replace(/_([a-z0-9])/gu, (_, part: string) =>
-                  part.toUpperCase(),
+              factory.createCallExpression(
+                factory.createPropertyAccessExpression(
+                  identifier('_checkRust'),
+                  prepared.entryName.replace(/_([a-z0-9])/gu, (_, part: string) =>
+                    part.toUpperCase(),
+                  ),
                 ),
+                undefined,
+                args,
               ),
-              undefined,
-              args,
-            ),
+          ),
         }
       }
       // A CHECK the evaluator declines is unsupported, saying why.
@@ -1882,7 +2001,7 @@ const keepWithDependencies = (
 ): ts.Statement[] => {
   const functions = new Map(
     statements.flatMap((statement): (readonly [string, ts.Statement])[] =>
-      ts.isFunctionDeclaration(statement) && statement.name
+      (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name
         ? [[statement.name.text, statement] as const]
         : ts.isVariableStatement(statement)
           ? statement.declarationList.declarations.flatMap((declaration) =>
@@ -1914,6 +2033,23 @@ const checkRustArrayProfiles: Readonly<Record<string,readonly [number,string]>> 
 // A value the caller supplied that is not a value of the column type is a caller error, not an
 // unknown CHECK input, so it rejects instead of evaluating.
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? 'CHECK input holds a malformed value' : 'CHECK input ' + name + ' holds a malformed value') }
+// How reading a supplied value fails every check that reads it, before any check runs: with the
+// error the server's input raises, or undecided because only the database decides the reading or
+// the evaluator does not read the value. Converters return it in place of the value.
+class CheckReadFault {
+  constructor(readonly failure: CheckFailure) {}
+}
+function checkRustSqlFault(code: string, message: string): CheckReadFault {
+  return new CheckReadFault({ kind: 'sql', code, message })
+}
+function checkRustErrorFault(error: _checkRust.SqlError): CheckReadFault {
+  return checkRustSqlFault(error.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(error).message)
+}
+function checkRustUndecidedFault(name: string, kind: 'database' | 'unsupported'): CheckReadFault {
+  return new CheckReadFault(kind === 'database'
+    ? { kind: 'database', waits: [], message: 'How the server reads the value given for ' + name + ' depends on the database or the session.' }
+    : { kind: 'unsupported', message: 'The evaluator does not read the value given for ' + name + '.' })
+}
 function checkRustArrayNullness(row: object,name: string,elementType: string,elementKind: number,boundProfile: _checkRust.RangeBoundContext,...tree: string[]): _checkRust.BoolValue { return _checkRust.arrayIsNull(checkRustArray(row,name,elementType,elementKind,boundProfile,...tree)) }
 function checkRustArray(row: object, name: string, elementType: string, elementKind: number,boundProfile: _checkRust.RangeBoundContext,...tree: string[]): _checkRust.ArrayValue {
   const input = Reflect.get(row,name)
@@ -2223,14 +2359,14 @@ function checkRustRange(row: object, name: string, enumLabels: string, enumCount
   }
   return _checkRust.makeCoercedRangeValue({typeName:p.typeName as string,elementType:p.elementType as string,elementKind:p.elementKind as number,enumLabels,enumCount,boundProfile,support:_checkRust.rangeBuiltinSupport(p.typeName as string,p.elementType as string,p.elementKind as number),empty:p.empty,lowerInclusive:p.lowerInclusive,upperInclusive:p.upperInclusive,bounds})
 }
-function checkRustRangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.RangeValue): _checkRust.RangeValue {
+function checkRustRangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault): _checkRust.RangeValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.rangeUnknown()
   if (value === null) return _checkRust.rangeNull()
   return convert(value, name)
 }
 // The evaluator's range constructor orders and canonicalizes the bounds as range_in does.
-function checkRustPublicRange(value: unknown, name: string, typeName: string, elementType: string, kind: number, support: _checkRust.RangeSupport, labels: string, count: number, bound: (value: unknown, name: string) => _checkRust.ArrayElement, profile?: _checkRust.RangeBoundContext): _checkRust.RangeValue {
+function checkRustPublicRange(value: unknown, name: string, typeName: string, elementType: string, kind: number, support: _checkRust.RangeSupport, labels: string, count: number, bound: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, profile?: _checkRust.RangeBoundContext): _checkRust.RangeValue | CheckReadFault {
   if (!value || typeof value !== 'object' || !('empty' in value) || typeof value.empty !== 'boolean') return checkRustInvalid(name)
   if (value.empty) {
     const none: _checkRust.ArrayElement = { kind: 'Null' }
@@ -2247,87 +2383,78 @@ function checkRustPublicRange(value: unknown, name: string, typeName: string, el
   const lowerSide = side(value.lower)
   const upperSide = side(value.upper)
   const parts = checkRustParts(name)
-  const cell = (item: { value: unknown } | null): _checkRust.ArrayElement => (item === null ? { kind: 'Null' } : parts.read(() => bound(item.value, name)))
+  const cell = (item: { value: unknown } | null): _checkRust.ArrayElement => (item === null ? { kind: 'Null' } : parts.read(bound(item.value, name)))
   const lower = cell(lowerSide)
   const upper = cell(upperSide)
-  parts.done()
+  const failure = parts.done()
+  if (failure) return failure
   const flags = _checkRust.makeTextValue((lowerSide?.inclusive ? '[' : '(') + (upperSide?.inclusive ? ']' : ')'))
   if (profile) return _checkRustOperations.rangeConstructTyped(typeName, elementType, kind, lower, upper, flags, support, '', -1, profile)
   return labels ? _checkRustOperations.rangeConstructDefined(typeName, elementType, kind, lower, upper, flags, support, labels, count) : _checkRustOperations.rangeConstructWithSupport(typeName, elementType, kind, lower, upper, flags, support)
 }
-function checkRustMultirangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.MultirangeValue): _checkRust.MultirangeValue {
+function checkRustMultirangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.MultirangeValue | CheckReadFault): _checkRust.MultirangeValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.multirangeUnknown()
   if (value === null) return _checkRust.multirangeNull()
   return convert(value, name)
 }
 // The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange_in does.
-function checkRustPublicMultirange(value: unknown, name: string, typeName: string, rangeType: string, elementType: string, kind: number, support: _checkRust.RangeSupport, range: (value: unknown, name: string) => _checkRust.RangeValue): _checkRust.MultirangeValue {
+function checkRustPublicMultirange(value: unknown, name: string, typeName: string, rangeType: string, elementType: string, kind: number, support: _checkRust.RangeSupport, range: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault): _checkRust.MultirangeValue | CheckReadFault {
   if (!Array.isArray(value)) return checkRustInvalid(name)
   let members = _checkRust.makeArrayArguments(rangeType, 42)
   const parts = checkRustParts(name)
   for (const item of value) {
     if (item === null || item === undefined) return checkRustInvalid(name)
-    members = _checkRust.appendArrayArgument(members, parts.read(() => _checkRust.arrayElementFromRange(range(item, name))))
+    const span = range(item, name)
+    members = _checkRust.appendArrayArgument(members, parts.read(span instanceof CheckReadFault ? span : _checkRust.arrayElementFromRange(span)))
   }
-  parts.done()
+  const failure = parts.done()
+  if (failure) return failure
   return _checkRustOperations.multirangeConstructArrayWithSupport(_checkRust.finishArrayConstructor(members), typeName, rangeType, elementType, kind, support)
 }
 // The server reads a supplied value before any check runs: a value its input rejects fails every
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
-function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T): T {
-  if (value.kind === 'Error') throw checkRustSqlError((value as unknown as { value: _checkRust.SqlError }).value)
-  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) throw new CheckUndecidedRead(name, value.kind === 'Unknown' ? 'database' : 'unsupported')
+function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
+  if (value instanceof CheckReadFault) return value
+  if (value.kind === 'Error') return checkRustErrorFault((value as unknown as { value: _checkRust.SqlError }).value)
+  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) return checkRustUndecidedFault(name, value.kind === 'Unknown' ? 'database' : 'unsupported')
   return value
 }
-// A part of the wrong shape is a type error before anything is sent, so every part's shape is
-// checked first. The server then reads the parts in order: the first part its input rejects fails
-// the whole value, and an undecided part leaves it undecided, since that part may be the one
-// rejected; it names the input the value is read for.
+// A part of the wrong shape is a type error before anything is sent, so every part is converted
+// and its shape checked. The server then reads the parts in order: the first part its input
+// rejects fails the whole value, and an undecided part leaves it undecided, since that part may be
+// the one rejected; it names the input the value is read for.
 function checkRustParts(name: string) {
-  let failed = false
-  let failure: unknown
-  const fail = (error: unknown) => {
-    if (!failed) {
-      failed = true
-      failure = error
-    }
+  let failure: CheckReadFault | undefined
+  const fail = (fault: CheckReadFault) => {
+    failure ??= fault
   }
   return {
     fail,
-    read(convert: () => _checkRust.ArrayElement): _checkRust.ArrayElement {
-      let part: _checkRust.ArrayElement
-      try {
-        part = convert()
-      } catch (error) {
-        if (error instanceof TypeError) throw error
-        fail(error)
+    read(part: _checkRust.ArrayElement | CheckReadFault): _checkRust.ArrayElement {
+      if (part instanceof CheckReadFault) {
+        fail(part)
         return { kind: 'Unknown' }
       }
-      if (part.kind === 'Error') fail(checkRustSqlError(part.value))
-      else if (part.kind === 'Unknown') fail(new CheckUndecidedRead(name, 'database'))
-      else if (part.kind === 'Unimplemented') fail(new CheckUndecidedRead(name, 'unsupported'))
+      if (part.kind === 'Error') fail(checkRustErrorFault(part.value))
+      else if (part.kind === 'Unknown') fail(checkRustUndecidedFault(name, 'database'))
+      else if (part.kind === 'Unimplemented') fail(checkRustUndecidedFault(name, 'unsupported'))
       return part
     },
-    done(): void {
-      if (failed) throw failure
+    done(): CheckReadFault | undefined {
+      return failure
     },
   }
 }
-function checkRustSqlError(error: _checkRust.SqlError): Error {
-  return Object.assign(new Error(_checkRust.sqlErrorMessage(error).message), { code: error.state.toString(36).toUpperCase().padStart(5, '0') })
-}
-function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement, evaluate: (() => readonly CheckEvaluation[]) | null, order: readonly number[]): _checkRust.ArrayElement {
+function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => readonly CheckEvaluation[]) | null, order: readonly number[]): _checkRust.ArrayElement | CheckReadFault {
   const element = base(value, name)
-  if (value === null && notNull) throw Object.assign(new Error('domain ' + domain + ' does not allow null values'), { code: '23502' })
+  if (element instanceof CheckReadFault) return element
+  if (value === null && notNull) return checkRustSqlFault('23502', 'domain ' + domain + ' does not allow null values')
   const results = evaluate?.() ?? []
   for (const index of order) {
     const { constraint, result } = results[index]!
-    if (!result.ok) {
-      if (result.error.kind === 'sql') throw Object.assign(new Error(result.error.message), { code: result.error.code })
-      throw new CheckUndecidedRead(name, result.error.kind)
-    }
-    if (result.value === false) throw Object.assign(new Error('value for domain ' + domain + ' violates check constraint "' + constraint + '"'), { code: '23514' })
+    if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
+    if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
   }
   return element
 }
@@ -2348,25 +2475,24 @@ function checkRustUnsupportedMultirange(value: unknown, name: string): _checkRus
 function checkRustUnsupportedComposite(value: unknown, name: string): _checkRust.CompositeValue {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? { kind: 'Unimplemented' } : checkRustInvalid(name)
 }
-function checkRustCompositeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.CompositeValue): _checkRust.CompositeValue {
+function checkRustCompositeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.CompositeValue | CheckReadFault): _checkRust.CompositeValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.compositeUnknown()
   if (value === null) return _checkRust.compositeNull()
   return convert(value, name)
 }
 // A composite is an object of its fields in attribute order; queries send a missing field as NULL.
-function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement)[]): _checkRust.CompositeValue {
+function checkRustPublicComposite(value: unknown, name: string, typeName: string, fields: readonly string[], convert: readonly ((value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault)[]): _checkRust.CompositeValue | CheckReadFault {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return checkRustInvalid(name)
   let composite = _checkRust.makeCompositeFields(typeName)
   const parts = checkRustParts(name)
   fields.forEach((field, index) => {
     const item = Reflect.get(value, field)
-    composite = _checkRust.appendCompositeField(composite, parts.read(() => convert[index]!(item === undefined ? null : item, name)))
+    composite = _checkRust.appendCompositeField(composite, parts.read(convert[index]!(item === undefined ? null : item, name)))
   })
-  parts.done()
-  return composite
+  return parts.done() ?? composite
 }
-function checkRustArrayColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.ArrayValue): _checkRust.ArrayValue {
+function checkRustArrayColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.ArrayValue | CheckReadFault): _checkRust.ArrayValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.arrayUnknown()
   if (value === null) return _checkRust.arrayNull()
@@ -2375,7 +2501,7 @@ function checkRustArrayColumn(row: object, name: string, convert: (value: unknow
 // An array has the dimension counts its column declares, each level a list, and array_in's rules
 // apply: sub-arrays must match and an array without elements has no dimensions. Below the declared
 // levels a list is one element, as when the element type is itself a list.
-function checkRustPublicArray(value: unknown, name: string, elementType: string, kind: number, element: (value: unknown, name: string) => _checkRust.ArrayElement, dimensions: readonly number[]): _checkRust.ArrayValue {
+function checkRustPublicArray(value: unknown, name: string, elementType: string, kind: number, element: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, dimensions: readonly number[]): _checkRust.ArrayValue | CheckReadFault {
   let depth = dimensions[0]!
   if (dimensions.length > 1) {
     if (!value || typeof value !== 'object' || !('dimensions' in value) || !('elements' in value) || typeof value.dimensions !== 'number' || !dimensions.includes(value.dimensions)) return checkRustInvalid(name)
@@ -2388,7 +2514,7 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   const walk = (items: unknown, level: number): void => {
     if (!Array.isArray(items)) return checkRustInvalid(name)
     if (lengths.length === level) lengths.push(items.length)
-    else if (lengths[level] !== items.length) parts.fail(Object.assign(new Error('malformed array literal'), { code: '22P02' }))
+    else if (lengths[level] !== items.length) parts.fail(checkRustSqlFault('22P02', 'malformed array literal'))
     for (const item of items) {
       if (level + 1 < depth) walk(item, level + 1)
       else cells.push(item)
@@ -2399,10 +2525,9 @@ function checkRustPublicArray(value: unknown, name: string, elementType: string,
   if (cells.length) for (const length of lengths) args = _checkRust.appendArrayDimension(args, 1, length)
   for (const cell of cells) {
     if (cell === undefined) return checkRustInvalid(name)
-    args = _checkRust.appendArrayArgument(args, parts.read(() => element(cell, name)))
+    args = _checkRust.appendArrayArgument(args, parts.read(element(cell, name)))
   }
-  parts.done()
-  return _checkRust.finishArrayArguments(args)
+  return parts.done() ?? _checkRust.finishArrayArguments(args)
 }
 // Public temporal values count from the Unix epoch; the server counts from 2000-01-01 and keeps
 // infinities at the integer extremes.
@@ -2413,7 +2538,7 @@ function checkRustCivilDays(year: number, month: number, day: number): number {
   const dayOfYear = Math.floor((153 * (month + (month > 2 ? -3 : 9)) + 2) / 5) + day - 1
   return era * 146097 + yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear - 719468
 }
-function checkRustPublicDate(value: string, name: string): _checkRust.DateValue {
+function checkRustPublicDate(value: string, name: string): _checkRust.DateValue | CheckReadFault {
   if (value === 'infinity') return _checkRust.makeStoredDateValue(2147483647)
   if (value === '-infinity') return _checkRust.makeStoredDateValue(-2147483648)
   const match = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value)
@@ -2421,12 +2546,12 @@ function checkRustPublicDate(value: string, name: string): _checkRust.DateValue 
   const year = Number(match[1] ?? match[2]), month = Number(match[3]), day = Number(match[4])
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!)
-    throw Object.assign(new Error('date/time field value out of range: "' + value + '"'), { code: '22008' })
+    return checkRustSqlFault('22008', 'date/time field value out of range: "' + value + '"')
   const days = checkRustCivilDays(year, month, day) - 10957
-  if (days < -2451545 || days > 2145031948) throw Object.assign(new Error('date out of range: "' + value + '"'), { code: '22008' })
+  if (days < -2451545 || days > 2145031948) return checkRustSqlFault('22008', 'date out of range: "' + value + '"')
   return _checkRust.makeStoredDateValue(days)
 }
-function checkRustPublicInstant(value: object, field: string, name: string): bigint {
+function checkRustPublicInstant(value: object, field: string, name: string): bigint | CheckReadFault {
   if ('infinity' in value && (value.infinity === 1 || value.infinity === -1)) return value.infinity === 1 ? 9223372036854775807n : -9223372036854775808n
   const micros = (value as Record<string, unknown>)[field]
   if (typeof micros !== 'bigint') return checkRustInvalid(name)
@@ -2434,7 +2559,7 @@ function checkRustPublicInstant(value: object, field: string, name: string): big
   if (shifted < -9223372036854775807n || shifted > 9223372036854775806n) return checkRustInvalid(name)
   // Input accepts 4714-11-24 00:00 BC up to, not including, 294277-01-01 (IS_VALID_TIMESTAMP),
   // although stored values can project below that range or round up to its end.
-  if (shifted < -211813488000000000n || shifted >= 9223371331200000000n) throw Object.assign(new Error('timestamp out of range'), { code: '22008' })
+  if (shifted < -211813488000000000n || shifted >= 9223371331200000000n) return checkRustSqlFault('22008', 'timestamp out of range')
   return shifted
 }
 function checkRustPublicInterval(value: object, name: string): _checkRust.IntervalValue {
@@ -2459,11 +2584,11 @@ function checkRustPointBits(value: unknown, name: string): [bigint, bigint] {
 function checkRustPublicPoint(value: object, name: string): _checkRust.PointValue {
   return _checkRust.makePointBits(...checkRustPointBits(value, name))
 }
-function checkRustPublicLine(value: object, name: string): _checkRust.LineValue {
+function checkRustPublicLine(value: object, name: string): _checkRust.LineValue | CheckReadFault {
   if (!('a' in value) || !('b' in value) || !('c' in value)) return checkRustInvalid(name)
   const a = checkRustFloatBits(value.a, name), b = checkRustFloatBits(value.b, name), c = checkRustFloatBits(value.c, name)
   // line_in rejects coefficients that FPzero (within 1e-6 of zero) both.
-  if (Math.abs(value.a as number) <= 1e-6 && Math.abs(value.b as number) <= 1e-6) throw Object.assign(new Error('invalid line specification: A and B cannot both be zero'), { code: '22P02' })
+  if (Math.abs(value.a as number) <= 1e-6 && Math.abs(value.b as number) <= 1e-6) return checkRustSqlFault('22P02', 'invalid line specification: A and B cannot both be zero')
   return _checkRust.makeLineBits(a, b, c)
 }
 function checkRustPublicLseg(value: object, name: string): _checkRust.LsegValue {
@@ -2481,9 +2606,9 @@ function checkRustPublicBox(value: object, name: string): _checkRust.BoxValue {
   const highY = swapY ? low.y : high.y, lowY = swapY ? high.y : low.y
   return _checkRust.makeBoxBits(checkRustFloatBits(highX, name), checkRustFloatBits(highY, name), checkRustFloatBits(lowX, name), checkRustFloatBits(lowY, name))
 }
-function checkRustPublicCircle(value: object, name: string): _checkRust.CircleValue {
+function checkRustPublicCircle(value: object, name: string): _checkRust.CircleValue | CheckReadFault {
   if (!('center' in value) || !('radius' in value) || typeof value.radius !== 'number') return checkRustInvalid(name)
-  if (value.radius < 0) throw Object.assign(new Error('invalid input syntax for type circle'), { code: '22P02' })
+  if (value.radius < 0) return checkRustSqlFault('22P02', 'invalid input syntax for type circle')
   return _checkRust.makeCircleBits(...checkRustPointBits(value.center, name), checkRustFloatBits(value.radius, name))
 }
 function checkRustPublicPoints(value: unknown, name: string): { x: bigint; y: bigint }[] {
@@ -2548,7 +2673,7 @@ function checkRustPath(row: object, name: string): _checkRust.PathValue {
   if (value && typeof value === 'object') return checkRustPublicPath(value, name)
   return checkRustInvalid(name)
 }
-function checkRustCircle(row: object, name: string): _checkRust.CircleValue {
+function checkRustCircle(row: object, name: string): _checkRust.CircleValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.circleUnknown()
   if (value === null) return _checkRust.circleNull()
@@ -2569,7 +2694,7 @@ function checkRustLseg(row: object, name: string): _checkRust.LsegValue {
   if (value && typeof value === 'object') return checkRustPublicLseg(value, name)
   return checkRustInvalid(name)
 }
-function checkRustLine(row: object, name: string): _checkRust.LineValue {
+function checkRustLine(row: object, name: string): _checkRust.LineValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.lineUnknown()
   if (value === null) return _checkRust.lineNull()
@@ -2615,18 +2740,24 @@ function checkRustInterval(row: object, name: string): _checkRust.IntervalValue 
   if (value && typeof value === 'object') return checkRustPublicInterval(value, name)
   return checkRustInvalid(name)
 }
-function checkRustTimestamp(row: object, name: string): _checkRust.TimestampValue {
+function checkRustTimestamp(row: object, name: string): _checkRust.TimestampValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestampUnknown()
   if (value === null) return _checkRust.timestampNull()
-  if (value && typeof value === 'object') return _checkRust.makeStoredTimestampValue(checkRustPublicInstant(value, 'localMicroseconds', name))
+  if (value && typeof value === 'object') {
+    const micros = checkRustPublicInstant(value, 'localMicroseconds', name)
+    return micros instanceof CheckReadFault ? micros : _checkRust.makeStoredTimestampValue(micros)
+  }
   return checkRustInvalid(name)
 }
-function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue {
+function checkRustTimestamptz(row: object, name: string): _checkRust.TimestamptzValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timestamptzUnknown()
   if (value === null) return _checkRust.timestamptzNull()
-  if (value && typeof value === 'object') return _checkRust.makeStoredTimestamptzValue(checkRustPublicInstant(value, 'epochMicroseconds', name))
+  if (value && typeof value === 'object') {
+    const micros = checkRustPublicInstant(value, 'epochMicroseconds', name)
+    return micros instanceof CheckReadFault ? micros : _checkRust.makeStoredTimestamptzValue(micros)
+  }
   return checkRustInvalid(name)
 }
 function checkRustFloat4(row: object, name: string): _checkRust.Float4Value {
@@ -2700,7 +2831,7 @@ function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
   }
   return checkRustInvalid(name)
 }
-function checkRustDate(row: object, name: string): _checkRust.DateValue {
+function checkRustDate(row: object, name: string): _checkRust.DateValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.dateUnknown()
   if (value === null) return _checkRust.dateNull()
@@ -2708,24 +2839,24 @@ function checkRustDate(row: object, name: string): _checkRust.DateValue {
   return checkRustInvalid(name)
 }
 // The driver sends an integer as its decimal text, which the type's input rejects outside its range.
-function checkRustOutOfRange(value: bigint, type: string): never {
-  throw Object.assign(new Error('value "' + value + '" is out of range for type ' + type), { code: '22003' })
+function checkRustOutOfRange(value: bigint, type: string): CheckReadFault {
+  return checkRustSqlFault('22003', 'value "' + value + '" is out of range for type ' + type)
 }
-function checkRustInt2(row: object, name: string): _checkRust.Int2Value {
+function checkRustInt2(row: object, name: string): _checkRust.Int2Value | CheckReadFault {
   const input = checkInputInteger(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int2Unknown()
   if (input.value === null) return _checkRust.int2Null()
   if (input.value < -32768n || input.value > 32767n) return checkRustOutOfRange(input.value, 'smallint')
   return _checkRust.makeInt2Value(Number(input.value))
 }
-function checkRustInt4(row: object, name: string): _checkRust.Int4Value {
+function checkRustInt4(row: object, name: string): _checkRust.Int4Value | CheckReadFault {
   const input = checkInputInteger(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int4Unknown()
   if (input.value === null) return _checkRust.int4Null()
   if (input.value < -2147483648n || input.value > 2147483647n) return checkRustOutOfRange(input.value, 'integer')
   return _checkRust.makeInt4Value(Number(input.value))
 }
-function checkRustInt8(row: object, name: string): _checkRust.Int8Value {
+function checkRustInt8(row: object, name: string): _checkRust.Int8Value | CheckReadFault {
   const input = checkInputInt8(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int8Unknown()
   if (input.value === null) return _checkRust.int8Null()
@@ -2735,43 +2866,51 @@ function checkRustInt8(row: object, name: string): _checkRust.Int8Value {
 // The server validates text in the session's client encoding before any input function reads it,
 // and refuses a NUL byte there. Under a UTF8 client, characters beyond ASCII ahead of the NUL
 // convert to the server encoding first, which may refuse one of them instead unless it is UTF8 too.
-function checkRustNulRefusal(value: string, clientUtf8: boolean, serverUtf8: boolean): boolean {
+function checkRustNulRefusal(value: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault | boolean {
   const nul = value.indexOf(String.fromCharCode(0))
   if (nul < 0) return false
-  if (clientUtf8 && (serverUtf8 || !/[^\u0000-\u007f]/u.test(value.slice(0, nul)))) throw Object.assign(new Error('invalid byte sequence for encoding "UTF8": 0x00'), { code: '22021' })
+  if (clientUtf8 && (serverUtf8 || !/[^\u0000-\u007f]/u.test(value.slice(0, nul)))) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
   return true
 }
-function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
+function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
   if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
-  if (checkRustNulRefusal(raw, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
+  const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
+  if (refusal instanceof CheckReadFault) return refusal
+  if (refusal) return _checkRust.textUnknown()
   return _checkRust.makeNameTextValue(raw)
 }
-function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
+function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
   if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
-  if (checkRustNulRefusal(raw, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
+  const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
+  if (refusal instanceof CheckReadFault) return refusal
+  if (refusal) return _checkRust.textUnknown()
   return _checkRust.makeRefcursorTextValue(raw)
 }
-function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
+function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
   if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
-  if (checkRustNulRefusal(input.value, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
+  const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
+  if (refusal instanceof CheckReadFault) return refusal
+  if (refusal) return _checkRust.textUnknown()
   return _checkRust.makeTextValue(input.value)
 }
 // Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
-function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue {
+function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
   if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
-  if (checkRustNulRefusal(input.value, clientUtf8, serverUtf8)) return _checkRust.textUnknown()
+  const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
+  if (refusal instanceof CheckReadFault) return refusal
+  if (refusal) return _checkRust.textUnknown()
   return _checkRust.makeTextValue(input.value)
 }
 // A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
@@ -2793,12 +2932,12 @@ function checkRustNullness(row: object, name: string): _checkRust.BoolValue {
   const input = checkInputNullness(row, name)
   return input.certain ? _checkRust.makeBoolValue(input.value!) : _checkRust.boolUnknown()
 }
-function checkRustNullnessOf(row: object, name: string, read: () => { kind: string }): _checkRust.BoolValue {
+function checkRustNullnessOf(row: object, name: string, read: () => { kind: string } | CheckReadFault): _checkRust.BoolValue | CheckReadFault {
   const input = checkInputNullness(row, name)
   if (!input.certain) return _checkRust.boolUnknown()
   if (input.value) return _checkRust.makeBoolValue(true)
-  checkRustRead(row, name, read())
-  return _checkRust.makeBoolValue(false)
+  const value = checkRustRead(row, name, read())
+  return value instanceof CheckReadFault ? value : _checkRust.makeBoolValue(false)
 }
 function checkRustEnum(row: object, name: string, labels: readonly string[]): _checkRust.EnumValue {
   const input = checkInputText(row, name)
@@ -2835,17 +2974,19 @@ function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: r
   }
   throw new Error('invalid Rust CHECK outcome')
 }
-function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome, hint = ''): CheckEvaluation {
-  return checkDecided(owner, constraint, () => checkRustOutcome(evaluate(), row, inputs, hint))
+// A check's result: how reading its inputs failed it, the reading stopping there, else its
+// evaluation.
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluation {
+  const value = evaluate()
+  return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
-function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult, hint = ''): CheckEvaluation {
-  return checkDecided(owner, constraint, () => {
-    const value = evaluate()
-    const description = _checkRust.checkRequirementMessage(value.reason)
-    const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
-    return checkRustOutcome(value.outcome, row, inputs, hint, description.kind === 'Value' ? description.value.trimEnd() : undefined, waits)
-  })
+function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluation {
+  const value = evaluate()
+  if (value instanceof CheckReadFault) return { owner, constraint, result: { ok: false, error: value.failure } }
+  const description = _checkRust.checkRequirementMessage(value.reason)
+  const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
+  return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, description.kind === 'Value' ? description.value.trimEnd() : undefined, waits) }
 }`
 
 const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only
@@ -2862,25 +3003,6 @@ export type CheckEvaluation = {
   readonly owner: string
   readonly constraint: string
   readonly result: CheckResult
-}
-// A supplied input whose reading leaves a check undecided, since it may be one the server
-// rejects: because only the database decides the reading, or because the evaluator does not
-// read it.
-class CheckUndecidedRead {
-  constructor(readonly input: string, readonly kind: 'database' | 'unsupported') {}
-}
-// A check's result, or how reading its inputs failed it before it ran.
-function checkDecided(owner: string, constraint: string, evaluate: () => CheckResult): CheckEvaluation {
-  let result: CheckResult
-  try { result = evaluate() }
-  catch (error) {
-    if (error instanceof CheckUndecidedRead) result = { ok: false, error: error.kind === 'database'
-      ? { kind: 'database', waits: [], message: 'How the server reads the value given for ' + error.input + ' depends on the database or the session.' }
-      : { kind: 'unsupported', message: 'The evaluator does not read the value given for ' + error.input + '.' } }
-    else if (!(error instanceof Error) || !('code' in error) || typeof error.code !== 'string' || !/^[A-Z0-9]{5}$/.test(error.code)) throw error
-    else result = { ok: false, error: { kind: 'sql', code: error.code, message: error.message } }
-  }
-  return { owner, constraint, result }
 }
 // A check the evaluator does not support, saying why.
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {

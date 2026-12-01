@@ -111,25 +111,16 @@ func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
 }
 
 type checkReadFault struct {
-	input                 string
-	failure               checkruntime.SqlError
-	database, unsupported bool
+	input                            string
+	failure                          checkruntime.SqlError
+	database, unsupported, malformed bool
 }
 
-func checkDecided(owner, constraint string, evaluate func() (pgsid.Null[bool], pgsid.CheckFailure)) (evaluation CheckEvaluation) {
-	defer func() {
-		fault := recover()
-		if fault == nil {
-			return
-		}
-		read, ok := fault.(checkReadFault)
-		if !ok {
-			panic(fault)
-		}
-		evaluation = CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(read)}
-	}()
-	value, failure := evaluate()
-	return CheckEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}
+func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEvaluation, error) {
+	if fault.malformed {
+		return CheckEvaluation{}, checkMalformed(fault.input)
+	}
+	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault)}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.database {
@@ -197,24 +188,24 @@ func checkRustOutcome(value checkruntime.CheckOutcome, inputs []checkInput, hint
 	}
 	panic("invalid Rust CHECK outcome")
 }
-func checkRustInt8[T any](field CheckOptional[T]) checkruntime.Int8Value {
+func checkRustInt8[T any](field CheckOptional[T]) (checkruntime.Int8Value, bool) {
 	if !field.set {
-		return checkruntime.Int8Unknown()
+		return checkruntime.Int8Unknown(), true
 	}
 	value := checkInputInteger(field)
 	if !value.Certain {
-		return checkruntime.Int8Unresolved(2)
+		return checkruntime.Int8Unresolved(2), true
 	}
 	if value.Value.Error != "" {
 		if state, ok := checkRustState(value.Value.Error); ok {
-			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: state}
+			return checkruntime.Int8Value{Kind: checkruntime.Int8ValueError, Error: state}, true
 		}
-		return checkRustInvalid[checkruntime.Int8Value]()
+		return checkruntime.Int8Value{}, false
 	}
 	if !value.Value.Valid {
-		return checkruntime.Int8Null()
+		return checkruntime.Int8Null(), true
 	}
-	return checkruntime.MakeInt8Value(value.Value.Value)
+	return checkruntime.MakeInt8Value(value.Value.Value), true
 }
 func checkRustState(value string) (checkruntime.SqlError, bool) {
 	if len(value) != 5 {
@@ -226,10 +217,13 @@ func checkRustState(value string) (checkruntime.SqlError, bool) {
 	}
 	return checkruntime.MakeSqlError(int(state)), true
 }
-func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() checkruntime.CheckOutcome) CheckEvaluation {
-	return checkDecided(owner, constraint, func() (pgsid.Null[bool], pgsid.CheckFailure) {
-		return checkRustOutcome(evaluate(), inputs, hint, "", false, nil)
-	})
+func checkRustEvaluate(owner, constraint string, inputs []checkInput, hint string, evaluate func() (checkruntime.CheckOutcome, *checkReadFault)) (CheckEvaluation, error) {
+	outcome, fault := evaluate()
+	if fault != nil {
+		return checkReadDecided(owner, constraint, fault)
+	}
+	value, failure := checkRustOutcome(outcome, inputs, hint, "", false, nil)
+	return CheckEvaluation{owner: owner, constraint: constraint, value: value, failure: failure}, nil
 }
 
 type CheckInputError struct{ Input string }
@@ -240,26 +234,8 @@ func (e *CheckInputError) Error() string {
 	}
 	return "CHECK input " + e.Input + " holds a malformed value"
 }
-
-type checkInputFault struct{}
-
-func checkInputAt[T any](at *string, name string, value T) T {
-	*at = name
-	return value
-}
-func checkRustInvalid[T any]() T {
-	panic(checkInputFault{})
-}
-func checkInputRecover(at *string, results *[]CheckEvaluation, err *error) {
-	fault := recover()
-	if fault == nil {
-		return
-	}
-	if _, ok := fault.(checkInputFault); !ok {
-		panic(fault)
-	}
-	*results = nil
-	*err = pgsid.NewConversionError(&CheckInputError{Input: *at})
+func checkMalformed(input string) error {
+	return pgsid.NewConversionError(&CheckInputError{Input: input})
 }
 
 type checkStage struct {
@@ -292,17 +268,17 @@ func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
 func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
 	return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
-func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) checkruntime.Int8Value {
+func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
-		panic(checkReadFault{input: input, failure: value.Error})
+		return value, &checkReadFault{input: input, failure: value.Error}
 	}
 	if supplied && value.Kind == checkruntime.Int8ValueUnknown {
-		panic(checkReadFault{input: input, database: true})
+		return value, &checkReadFault{input: input, database: true}
 	}
 	if supplied && value.Kind == checkruntime.Int8ValueUnimplemented {
-		panic(checkReadFault{input: input, unsupported: true})
+		return value, &checkReadFault{input: input, unsupported: true}
 	}
-	return value
+	return value, nil
 }
 
 type publicDefaultEventIdCheckInput struct {
@@ -347,25 +323,45 @@ func (e CheckEvaluation) Constraint() string {
 func (e CheckEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
 	return e.value, e.failure
 }
-func EvaluatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) (results []CheckEvaluation, err error) {
+func EvaluatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) ([]CheckEvaluation, error) {
 	return evaluatePublicDefaultEventIdDomainChecks(publicDefaultEventIdCheckInput{Value: input.Value, eager: true})
 }
-func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) (results []CheckEvaluation, err error) {
+func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) ([]CheckEvaluation, error) {
 	return evaluatePublicEventIdDomainChecks(publicEventIdCheckInput{Value: input.Value, eager: true})
 }
-func evaluatePublicDefaultEventIdDomainChecks(row publicDefaultEventIdCheckInput) (results []CheckEvaluation, err error) {
-	at := ""
-	defer checkInputRecover(&at, &results, &err)
-	return []CheckEvaluation{checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() checkruntime.CheckOutcome {
-		return checkrust.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(checkRustReadInt8Value(row.eager && row.Value.set, "value", checkRustInt8(checkInputAt(&at, "value", row.Value))))
-	})}, nil
+func evaluatePublicDefaultEventIdDomainChecks(row publicDefaultEventIdCheckInput) ([]CheckEvaluation, error) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
+		value0, ok := checkRustInt8(row.Value)
+		if !ok {
+			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
+		}
+		read1, fault := checkRustReadInt8Value(row.eager && row.Value.set, "value", value0)
+		if fault != nil {
+			return checkruntime.CheckOutcome{}, fault
+		}
+		return checkrust.EvaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read1), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return []CheckEvaluation{check0}, nil
 }
-func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) (results []CheckEvaluation, err error) {
-	at := ""
-	defer checkInputRecover(&at, &results, &err)
-	return []CheckEvaluation{checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() checkruntime.CheckOutcome {
-		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(checkRustReadInt8Value(row.eager && row.Value.set, "value", checkRustInt8(checkInputAt(&at, "value", row.Value))))
-	})}, nil
+func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]CheckEvaluation, error) {
+	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
+		value0, ok := checkRustInt8(row.Value)
+		if !ok {
+			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
+		}
+		read1, fault := checkRustReadInt8Value(row.eager && row.Value.set, "value", value0)
+		if fault != nil {
+			return checkruntime.CheckOutcome{}, fault
+		}
+		return checkrust.EvaluateCheckPublicDomainEventIdEventIdCheckHcydw(read1), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return []CheckEvaluation{check0}, nil
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: "public.default_event_id", evaluate: func() ([]CheckEvaluation, error) {

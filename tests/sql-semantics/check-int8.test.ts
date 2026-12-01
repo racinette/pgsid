@@ -12,7 +12,12 @@ import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-c
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
-import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import {
+  goCheckEntryTest,
+  goCheckResultHelpers,
+  writeGoCheckValues,
+} from '../support/go-check-results.js'
+import { checkEntryCalls } from '../support/check-entries.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -85,16 +90,10 @@ it('preserves exact int8 values through table and domain validators', async () =
       undefined,
       'int8-production',
     )
-    for (const name of Object.keys(definitions)) {
-      expect(typescript.checks).toMatch(
-        new RegExp(`"${name}", row, \\[[^\\]]*\\], \\(\\) => _checkRust\\.`),
-      )
-      expect(go.checks).toMatch(
-        new RegExp(
-          `checkRustEvaluate\\("[^"\\n]*", "${name}", \\[\\]checkInput\\{[^\\n]*\\}, "[^\\n]*", func\\(\\) checkruntime\\.CheckOutcome \\{\\n\\s*return checkrust\\.`,
-        ),
-      )
-    }
+    // Every constraint is evaluated by a call into its evaluator entry; the Go module's own test
+    // checks the same of the Go file.
+    const entryConstraints = checkEntryCalls(typescript.checks).calls.map((call) => call.constraint)
+    for (const name of Object.keys(definitions)) expect(entryConstraints).toContain(name)
     await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(directory, 'checks.ts'), typescript.checks)
     if (typescript.rustFiles)
@@ -197,6 +196,10 @@ it('preserves exact int8 values through table and domain validators', async () =
     await writeFile(join(directory, 'checks.go'), go.checks)
     await writeGoCheckValues(directory, 'int8-production', go.values)
     await writeFile(join(directory, 'check_results_test.go'), goCheckResultHelpers('checks'))
+    await writeFile(
+      join(directory, 'check_entries_test.go'),
+      goCheckEntryTest('checks', Object.keys(definitions)),
+    )
     if (go.rustFiles)
       for (const [name, source] of Object.entries(go.rustFiles)) {
         if (!source) continue

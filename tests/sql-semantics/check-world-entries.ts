@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { checkEntryCalls, entryArgumentInput } from '../support/check-entries.js'
 
 // A world case whose stored value has no exact public value (an array with other lower bounds or
 // more dimensions than declared, a value the server prints but cannot read back) still runs its
@@ -17,63 +18,21 @@ function checkWorldEntry<A extends unknown[], R>(owner: string, constraint: stri
 }
 `
 
-type EvaluationCall = {
-  owner: string
-  constraint: string
-  // The entry function, `_checkRust.<entry>`, as a span of the source.
-  entry: { start: number; end: number; text: string }
-  // The text of each argument the entry is called with.
-  args: string[]
-}
-
-// Each constraint evaluation in the generated checks: a plain or a diagnostic one,
-// checkRustEvaluate(owner, constraint, row, inputs, () => _checkRust.<entry>(...)) or
-// checkRustEvaluation with the same arguments, or one the evaluator does not support,
-// checkUnsupported(owner, constraint, reason), which calls no entry.
-function evaluationCalls(source: string): { calls: EvaluationCall[]; count: number } {
-  const file = ts.createSourceFile('checks.ts', source, ts.ScriptTarget.ES2022, true)
-  const calls: EvaluationCall[] = []
-  let count = 0
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      ['checkRustEvaluate', 'checkRustEvaluation', 'checkUnsupported'].includes(
-        node.expression.text,
-      ) &&
-      // The helpers' own calls pass names through; a constraint's evaluation names its owner.
-      node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
-    ) {
-      count++
-      const [owner, constraint, , , run] = node.arguments
-      const body = run && ts.isArrowFunction(run) ? run.body : undefined
-      if (
-        owner &&
-        constraint &&
-        ts.isStringLiteral(owner) &&
-        ts.isStringLiteral(constraint) &&
-        body &&
-        ts.isCallExpression(body) &&
-        ts.isPropertyAccessExpression(body.expression) &&
-        ts.isIdentifier(body.expression.expression) &&
-        body.expression.expression.text === '_checkRust'
-      )
-        calls.push({
-          owner: owner.text,
-          constraint: constraint.text,
-          entry: {
-            start: body.expression.getStart(file),
-            end: body.expression.getEnd(),
-            text: body.expression.getText(file),
-          },
-          args: body.arguments.map((arg) => arg.getText(file)),
-        })
-    }
-    ts.forEachChild(node, visit)
+// The span of an entry in the source, which the substitution wraps, with each argument's read.
+function evaluationCalls(source: string) {
+  const { file, calls, count } = checkEntryCalls(source)
+  return {
+    count,
+    calls: calls.map((call) => ({
+      ...call,
+      span: {
+        start: call.entry.getStart(file),
+        end: call.entry.getEnd(),
+        text: call.entry.getText(file),
+      },
+      argText: (arg: ts.Expression) => arg.getText(file),
+    })),
   }
-  visit(file)
-  return { calls, count }
 }
 
 export function substitutableChecks(source: string): string {
@@ -81,11 +40,11 @@ export function substitutableChecks(source: string): string {
   if (calls.length !== count)
     throw new Error(`only ${calls.length} of ${count} CHECK evaluations call an evaluator entry`)
   let result = source
-  for (const call of [...calls].sort((left, right) => right.entry.start - left.entry.start))
+  for (const call of [...calls].sort((left, right) => right.span.start - left.span.start))
     result =
-      result.slice(0, call.entry.start) +
-      `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.entry.text})` +
-      result.slice(call.entry.end)
+      result.slice(0, call.span.start) +
+      `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.span.text})` +
+      result.slice(call.span.end)
   return result + hook
 }
 
@@ -98,12 +57,12 @@ export function checkEntryInputs(source: string): Map<string, EntryInput[]> {
   for (const call of evaluationCalls(source).calls) {
     const key = `${call.owner}\0${call.constraint}`
     const reads = call.args.map((arg) => {
-      const match =
-        /checkRustNullness(?:Of)?\(row, "([^"]+)"|checkRust(?!Read\()\w+\(row, "([^"]+)"|Reflect\.get\(row, "([^"]+)"\)/u.exec(
-          arg,
+      const input = entryArgumentInput(arg)
+      if (!input)
+        throw new Error(
+          `${key.replace('\0', '.')} reads an input of no column: ${call.argText(arg)}`,
         )
-      if (!match) throw new Error(`${key.replace('\0', '.')} reads an input of no column: ${arg}`)
-      return { nullness: match[1] !== undefined, column: (match[1] ?? match[2] ?? match[3])! }
+      return input
     })
     // A domain's check can be evaluated for several domains built on it, with the same inputs.
     const known = inputs.get(key)
@@ -132,10 +91,24 @@ export function entryNullness(runtime: Record<string, unknown>): (value: unknown
 export function undecidedPublicColumns(source: string): Set<string> {
   const columns = new Set<string>()
   for (const call of evaluationCalls(source).calls)
-    for (const arg of call.args)
-      for (const [, column] of arg.matchAll(
-        /checkRust\w+Column\(row, "([^"]+)", checkRustUnsupported\w*\)/gu,
-      ))
-        columns.add(`${call.owner}\0${column}`)
+    for (const arg of call.args) {
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text.startsWith('checkRust') &&
+          node.expression.text.endsWith('Column') &&
+          node.arguments.length === 3 &&
+          ts.isIdentifier(node.arguments[0]!) &&
+          node.arguments[0].text === 'row' &&
+          ts.isStringLiteral(node.arguments[1]!) &&
+          ts.isIdentifier(node.arguments[2]!) &&
+          node.arguments[2].text.startsWith('checkRustUnsupported')
+        )
+          columns.add(`${call.owner}\0${node.arguments[1].text}`)
+        ts.forEachChild(node, visit)
+      }
+      visit(arg)
+    }
   return columns
 }
