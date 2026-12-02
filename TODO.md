@@ -23,7 +23,7 @@ Everything here is in scope for the first release except section 2, a developmen
       running PostgreSQL and comparing it with the last run, so a fix never needs a full run.
   - [x] Record each CHECK suite's generation calls and what it read; replay them and select by changed
         output or by import graph outside the calls.
-  - [ ] Reach into the Rust evaluator from the transpiler's parser, per function, instead of patterns
+  - [x] Reach into the Rust evaluator from the transpiler's parser, per function, instead of patterns
         over source files.
   - [ ] The suites outside the CHECK owners (unit and other tests), and the suites with their own
         harness, selected by the same records.

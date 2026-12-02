@@ -8,7 +8,7 @@ import { moduleClosure, suiteBoundary, type EntryPoints, type ModuleGraph } from
 //   the run read outside those calls are as they were;
 // - every recorded call whose code or reads changed returns, replayed on the current tree, what
 //   it returned then;
-// - every runtime file a recorded call carried and its checks can reach is as it was.
+// - the runtime items the carried checks reach, and what their names bind to, are as they were.
 // The generation code inside the calls reaches the suite only through what the calls return and
 // do to their arguments, so equal fingerprints leave the rest of the run as it was.
 
@@ -19,8 +19,8 @@ export type SelectionInputs = {
   hashes: Readonly<Record<string, string>>
   observe: (key: string) => Observation
   toolchain: Readonly<Record<string, string>>
-  // The content hash of a maintained runtime file of the current tree.
-  runtime: (path: string) => string | undefined
+  // Why the maintained runtime the record's calls carried may now change the suite's result.
+  runtime: (record: SuiteRecord) => string | undefined
   tree: (id: string) => Readonly<Record<string, string>> | undefined
   replay: (call: RecordedCall) => Promise<CallFingerprint>
   // Loads an entry module of the current tree, failing as an import of it would.
@@ -74,10 +74,8 @@ export async function judgeSuite(
     if (observation === 'unstable' || inputs.observe(key) !== observation)
       return select(`${key.replace(/^tree:/u, '')} changed`)
 
-  for (const call of record.calls)
-    for (const [path, hash] of Object.entries(call.runtime))
-      if (call.reach.includes(path) && inputs.runtime(path) !== hash)
-        return select(`runtime file ${path} changed`)
+  const runtime = inputs.runtime(record)
+  if (runtime) return select(runtime)
 
   const closureOf = (module: string) => {
     let closure = closures.get(module)
@@ -122,9 +120,6 @@ export async function judgeSuite(
       return select(`replaying ${call.entry} failed: ${(error as Error).message.split('\n')[0]}`)
     }
     if (result.fingerprint !== call.fingerprint) return select(`${call.entry} output changed`)
-    for (const [path, hash] of Object.entries(call.runtime))
-      if (result.reach.includes(path) && inputs.runtime(path) !== hash)
-        return select(`runtime file ${path} changed`)
   }
   return { selected: false, replayed }
 }

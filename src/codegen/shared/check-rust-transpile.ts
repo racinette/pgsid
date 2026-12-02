@@ -15,7 +15,7 @@ import {
 import { checkRustAsset } from './check-rust-assets.js'
 import type { CheckRustSource } from './check-rust-source.js'
 
-function sourceNotices(source: string | CheckRustSource, module?: string): string {
+export function sourceNotices(source: string | CheckRustSource, module?: string): string {
   const files =
     typeof source === 'string'
       ? [{ source }]
@@ -138,7 +138,7 @@ function valueOptions(items: RustItem[]): {
 // The value contract shapes how the runtime itself is emitted, so it is decided by the runtime
 // modules alone and the checks must stay within it; otherwise one runtime could not serve
 // every check.
-function checkValueOptions(items: RustItem[]): ReturnType<typeof valueOptions> {
+export function checkValueOptions(items: RustItem[]): ReturnType<typeof valueOptions> {
   const options = valueOptions(items)
   if (!items.some((item) => item.module === 'checks')) return options
   const runtime = valueOptions(items.filter((item) => item.module !== 'checks'))

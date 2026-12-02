@@ -144,6 +144,31 @@ const andAll = (values: ts.Expression[]): ts.Expression =>
           values[0]!,
         )
 
+function typePath(type: TypeNode): string {
+  if (type.kind === 'slice') return `[${typePath(type.inner)}]`
+  if (type.kind === 'reference') return `&${typePath(type.inner)}`
+  const name = type.segments.join('::')
+  return type.typeArguments
+    ? `${name}<${type.typeArguments.map((item) => typePath(item)).join(',')}>`
+    : name
+}
+
+// The element types, as Rust paths, of every vector type the items name anywhere.
+export function vectorElementTypes(items: readonly object[]): Set<string> {
+  const elements = new Set<string>()
+  const collect = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return
+    const node = value as Partial<Extract<TypeNode, { kind: 'path' }>>
+    if (node.kind === 'path' && node.segments?.[0] === 'Vec') {
+      const element = node.typeArguments?.[0]
+      if (element) elements.add(typePath(element))
+    }
+    for (const child of Object.values(value)) collect(child)
+  }
+  collect(items)
+  return elements
+}
+
 class LocalBindings extends Map<string, { type: string; name: string }> {
   private readonly usedNames: Set<string>
 
@@ -190,20 +215,15 @@ class Transpiler {
     ])
     if (document.schemaVersion !== 1)
       throw new Error(`unsupported AST version ${document.schemaVersion}`)
-    const collectVectors = (value: unknown, elements: Set<string>): void => {
-      if (!value || typeof value !== 'object') return
-      const node = value as Partial<Extract<TypeNode, { kind: 'path' }>>
-      if (node.kind === 'path' && node.segments?.[0] === 'Vec') {
-        const element = node.typeArguments?.[0]
-        if (element) elements.add(this.path(element))
-      }
-      for (const child of Object.values(value)) collectVectors(child, elements)
-    }
     // Vector elements decide which runtime copy helpers exist, so only the runtime modules
     // decide them; a check may not need a copy the runtime omits.
-    const checkVectors = new Set<string>()
-    for (const item of document.items)
-      collectVectors(item, item.module === 'checks' ? checkVectors : this.vectorElements)
+    const checkVectors = vectorElementTypes(
+      document.items.filter((item) => item.module === 'checks'),
+    )
+    for (const name of vectorElementTypes(
+      document.items.filter((item) => item.module !== 'checks'),
+    ))
+      this.vectorElements.add(name)
     for (const name of checkVectors)
       if (!this.vectorElements.has(name) && this.immutableValues.has(name))
         throw new Error(`CHECK evaluators copy vectors of ${name}, which the runtime does not copy`)
@@ -261,12 +281,7 @@ class Transpiler {
   }
 
   private path(type: TypeNode): string {
-    if (type.kind === 'slice') return `[${this.path(type.inner)}]`
-    if (type.kind === 'reference') return `&${this.path(type.inner)}`
-    const name = type.segments.join('::')
-    return type.typeArguments
-      ? `${name}<${type.typeArguments.map((item) => this.path(item)).join(',')}>`
-      : name
+    return typePath(type)
   }
 
   private type(type: TypeNode): ts.TypeNode {

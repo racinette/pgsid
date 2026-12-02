@@ -91,6 +91,48 @@ describe('recorded generation values', () => {
     expect(changedByGenerator.fingerprint).not.toBe(before.fingerprint)
   })
 
+  it('let a replay stand the runtime its recorded arguments carried by path', () => {
+    const graph = (source: string) => ({
+      schemaVersion: 1,
+      modules: [
+        {
+          name: 'checkruntime',
+          dependencies: [],
+          files: [{ path: 'crates/a.rs', source, kernels: true }],
+        },
+        { name: 'checks', dependencies: [], files: [{ path: 'checks.rs', source: 'fn c() {}' }] },
+      ],
+    })
+    const recorded = callFingerprint(
+      [graph('fn a() {}')],
+      { value: 1 },
+      new Map([['crates/a.rs', 'fn a() {}']]),
+    )
+    expect(recorded.sources).toEqual([
+      [
+        { name: 'checkruntime', dependencies: [], files: ['crates/a.rs'] },
+        { name: 'checks', dependencies: [], files: [{ path: 'checks.rs', text: 'fn c() {}' }] },
+      ],
+    ])
+    const current = new Map([['crates/a.rs', 'fn a() { 1 }']])
+    expect(callFingerprint([graph('fn a() {}')], { value: 1 }, current).fingerprint).not.toBe(
+      recorded.fingerprint,
+    )
+    expect(
+      callFingerprint([graph('fn a() {}')], { value: 1 }, current, recorded.runtime).fingerprint,
+    ).toBe(recorded.fingerprint)
+    const flagless = { ...graph('fn a() {}'), modules: graph('fn a() {}').modules.slice(1) }
+    flagless.modules.unshift({
+      name: 'checkruntime',
+      dependencies: [],
+      files: [{ path: 'crates/a.rs', source: 'fn a() {}' } as never],
+    })
+    expect(
+      callFingerprint([flagless], { value: 1 }, new Map([['crates/a.rs', 'fn a() {}']]))
+        .fingerprint,
+    ).not.toBe(recorded.fingerprint)
+  })
+
   it('fingerprint what a call did to its arguments', () => {
     const argument = { items: [1] }
     const untouched = callFingerprint([argument], { value: 1 }, new Map())
@@ -196,11 +238,11 @@ const call: RecordedCall = {
   entry: 'gen.ts#prepare',
   args: 'arguments',
   fingerprint: 'output-1',
-  runtime: { 'crates/reached.rs': 'r1', 'crates/unreached.rs': 'u1' },
-  reach: ['crates/reached.rs'],
+  runtime: { 'crates/reached.rs': 'r1' },
+  sources: [],
 }
 const record: SuiteRecord = {
-  version: 1,
+  version: 2,
   suite: 'suite.ts',
   passed: true,
   roots: ['suite.ts'],
@@ -216,7 +258,7 @@ function inputs(changes: {
   hashes?: Record<string, string>
   observations?: Record<string, string>
   toolchain?: Record<string, string>
-  runtime?: Record<string, string>
+  runtime?: string
   replay?: Partial<CallFingerprint>
   load?: () => Promise<void>
 }): SelectionInputs & { replays: RecordedCall[] } {
@@ -227,11 +269,6 @@ function inputs(changes: {
     'assets/sources.json': 'f:a1',
     ...changes.observations,
   }
-  const runtime: Record<string, string> = {
-    'crates/reached.rs': 'r1',
-    'crates/unreached.rs': 'u1',
-    ...changes.runtime,
-  }
   return {
     replays,
     graph,
@@ -239,14 +276,14 @@ function inputs(changes: {
     hashes: { ...hashes, ...changes.hashes },
     observe: (key) => observations[key] ?? 'missing',
     toolchain: { node: 'v1', rustc: 'r1', ...changes.toolchain },
-    runtime: (path) => runtime[path],
+    runtime: () => changes.runtime,
     tree: (id) => (id === 'recorded' ? hashes : undefined),
     replay: async (replayed) => {
       replays.push(replayed)
       return {
         fingerprint: 'output-1',
         runtime: call.runtime,
-        reach: call.reach,
+        sources: call.sources as [],
         ...changes.replay,
       }
     },
@@ -327,19 +364,17 @@ describe('suite selection', () => {
     ).toEqual({ selected: true, reason: 'fixtures/data.sql changed' })
   })
 
-  it('selects a suite when a runtime file its checks reach changed, and only then', async () => {
-    expect(
-      await judgeSuite('suite.ts', record, inputs({ runtime: { 'crates/reached.rs': 'r2' } })),
-    ).toEqual({ selected: true, reason: 'runtime file crates/reached.rs changed' })
-    expect(
-      await judgeSuite('suite.ts', record, inputs({ runtime: { 'crates/unreached.rs': 'u2' } })),
-    ).toEqual({ selected: false, replayed: 0 })
+  it('selects a suite when its carried runtime changed where its checks reach', async () => {
+    expect(await judgeSuite('suite.ts', record, inputs({ runtime: 'positive changed' }))).toEqual({
+      selected: true,
+      reason: 'positive changed',
+    })
   })
 
   it('treats the code of a call it could not record as the suite own', async () => {
     const opaque: SuiteRecord = {
       ...record,
-      calls: [{ entry: 'gen.ts#prepare', opaque: 'an instance of Box', runtime: {}, reach: [] }],
+      calls: [{ entry: 'gen.ts#prepare', opaque: 'an instance of Box', runtime: {}, sources: [] }],
     }
     expect(await judgeSuite('suite.ts', opaque, inputs({ hashes: { 'emit.ts': 'e2' } }))).toEqual({
       selected: true,

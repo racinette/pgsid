@@ -7,7 +7,7 @@ import { decode, fingerprint } from './generation-codec.js'
 import { generationEntry, generationEntryPoints } from './generation-entries.js'
 import {
   callFingerprint,
-  maintainedRuntimeSources,
+  maintainedRuntime,
   type CallFingerprint,
 } from './generation-fingerprint.js'
 import {
@@ -19,12 +19,15 @@ import {
   treeHashes,
   type RecordedCall,
 } from './generation-record.js'
+import { runtimeJudge } from './runtime-items.js'
 import { moduleGraph } from './suite-graph.js'
 import { judgeSuite, type SelectionInputs } from './suite-selection.js'
 
 // Prints the CHECK suites whose result can differ from their last recorded run on the current
 // tree, one per line, with the reason for each and a total on stderr. A suite with no recorded
-// run, or whose last run failed, is always printed; a run of the suite records it again.
+// run, or whose last run failed, is always printed; a run of the suite records it again. A runtime
+// variant whose items changed only outside every reach is printed through one suite carrying it,
+// so that the variant is compiled whole once.
 // --replay-all replays every recorded call twice instead, and reports the time and any call whose
 // fingerprint differs from its record or between the two passes.
 
@@ -49,16 +52,8 @@ const toolchain = {
   go: version('go', ['version']),
 }
 
-let sources: Map<string, string> | undefined
-const maintained = () => (sources ??= maintainedRuntimeSources())
-const runtimeHashes = new Map<string, string | undefined>()
-const runtime = (path: string) => {
-  if (!runtimeHashes.has(path)) {
-    const source = maintained().get(path)
-    runtimeHashes.set(path, source === undefined ? undefined : fingerprint(source))
-  }
-  return runtimeHashes.get(path)
-}
+let sources: ReturnType<typeof maintainedRuntime> | undefined
+const maintained = () => (sources ??= maintainedRuntime())
 
 // The generator parses CHECK text with the parser's synchronous entry point, which works only
 // once the parser's module is loaded; a suite has loaded it by an asynchronous parse before it
@@ -92,7 +87,7 @@ async function replayFresh(call: RecordedCall): Promise<CallFingerprint> {
     } catch (error) {
       outcome = { thrown: error }
     }
-    return callFingerprint(args, outcome, maintained())
+    return callFingerprint(args, outcome, maintained().files, call.runtime)
   } finally {
     timing.set(entry.module, (timing.get(entry.module) ?? 0) + performance.now() - started)
   }
@@ -100,7 +95,7 @@ async function replayFresh(call: RecordedCall): Promise<CallFingerprint> {
 
 const replays = new Map<string, Promise<CallFingerprint>>()
 const replay = (call: RecordedCall) => {
-  const key = `${call.entry} ${call.args}`
+  const key = `${call.entry} ${call.args} ${fingerprint(JSON.stringify(call.runtime))}`
   let pending = replays.get(key)
   if (!pending) replays.set(key, (pending = replayFresh(call)))
   return pending
@@ -140,6 +135,11 @@ if (process.argv.includes('--replay-all')) {
 }
 
 const started = performance.now()
+const judge = runtimeJudge(store, maintained().text)
+const parsed = judge.prepare()
+process.stderr.write(
+  `The runtime's ${parsed.items} items ${parsed.stored ? 'were read from a stored parse' : 'were parsed'} in ${seconds(parsed.milliseconds)}.\n`,
+)
 const hashes = treeHashes(root)
 const graphRoots = new Set<string>(suites)
 for (const record of records.values())
@@ -151,7 +151,7 @@ const inputs: SelectionInputs = {
   hashes,
   observe: (key) => observeKey(root, key),
   toolchain,
-  runtime,
+  runtime: (record) => judge.change(record),
   tree: (id) => loadTree(store, id),
   replay,
   load: async (module) => {
@@ -159,16 +159,49 @@ const inputs: SelectionInputs = {
   },
 }
 const closures = new Map<string, Set<string>>()
-let selected = 0
+const selected = new Set<string>()
 let replayed = 0
+const choose = (suite: string, reason: string) => {
+  selected.add(suite)
+  process.stdout.write(suite + '\n')
+  process.stderr.write(`${suite}: ${reason}\n`)
+}
 for (const suite of suites) {
   const verdict = await judgeSuite(suite, records.get(suite), inputs, closures)
-  if (verdict.selected) {
-    selected++
-    process.stdout.write(suite + '\n')
-    process.stderr.write(`${suite}: ${verdict.reason}\n`)
-  } else replayed += verdict.replayed
+  if (verdict.selected) choose(suite, verdict.reason)
+  else replayed += verdict.replayed
+}
+const carriers = new Map<string, Set<string>>()
+const witnessed = new Set<string>()
+const unwitnessed = new Set<string>()
+for (const suite of suites) {
+  const record = records.get(suite)
+  if (!record) continue
+  for (const call of record.calls)
+    for (const variant of judge.variants(record, call)) {
+      if (selected.has(suite)) witnessed.add(variant.key)
+      else {
+        if (variant.changed) unwitnessed.add(variant.key)
+        let carrying = carriers.get(variant.key)
+        if (!carrying) carriers.set(variant.key, (carrying = new Set()))
+        carrying.add(suite)
+      }
+    }
+}
+for (const key of witnessed) unwitnessed.delete(key)
+while (unwitnessed.size) {
+  let best: { suite: string; keys: string[] } | undefined
+  for (const suite of suites) {
+    const keys = [...unwitnessed].filter((key) => carriers.get(key)!.has(suite))
+    if (keys.length > (best?.keys.length ?? 0)) best = { suite, keys }
+  }
+  const count = best!.keys.length
+  choose(
+    best!.suite,
+    `carries ${count === 1 ? 'a runtime variant' : `${count} runtime variants`} changed outside every reach that no selected suite carries`,
+  )
+  for (const key of best!.keys) unwitnessed.delete(key)
 }
 process.stderr.write(
-  `Selected ${selected} of ${suites.length} CHECK suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
+  `Selected ${selected.size} of ${suites.length} CHECK suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
 )

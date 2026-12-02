@@ -49,7 +49,6 @@ import {
   originTracking,
   trackLiteralOrigins,
 } from './rust-runtime.js'
-import { recordCheckRustReach } from './reach.js'
 import { checkRustTranslation } from './runtime-translation.js'
 import { checkTypescriptRuntime, typescriptCompilerFlags } from './typescript-runtime.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
@@ -109,9 +108,6 @@ export async function runCheckParity(
   assert.ok(group.source && group.evaluatorSource)
   await writeFile(join(directory, 'evaluators.rs'), group.evaluatorSource)
   writeCheckRustSources(join(directory, 'checks.rs'), group.source)
-  // Standalone tool checks run without the test runner and have no suite to credit.
-  if (process.env['VITEST'])
-    recordCheckRustReach(group.source, (await import('vitest')).expect.getState().testPath)
   const runtimeLibrary = await checkRustRuntimeLibrary(group.source)
   await writeFile(join(directory, 'checks.rs'), linkedCheckRustRoot(group.source) + '\n')
   const split = await checkRustTranslation(group.source, `${goParityModule}/pg_catalog`)

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import * as nodeFs from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import type { Encoded } from './generation-codec.js'
+import type { CarriedSource } from './generation-fingerprint.js'
 import { moduleFiles } from './suite-graph.js'
 
 // What one run of a suite saw: the state of every input that can change its result, and the
@@ -13,6 +14,12 @@ export const replayDirectory = 'artifacts/check-gate/replay'
 // tree (everything below a path a child process was given) by every file in it.
 export type Observation = string
 
+// A file of a source graph a call carried: a maintained file by its path, any other file by the
+// hash its text is stored under.
+export type RecordedFile = string | { path: string; blob: string }
+
+export type RecordedSource = { name: string; dependencies: string[]; files: RecordedFile[] }[]
+
 export type RecordedCall = {
   entry: string
   // The encoded arguments, stored by hash; absent when they could not be recorded.
@@ -20,15 +27,17 @@ export type RecordedCall = {
   fingerprint?: string
   // Why the call could not be recorded; its code is then treated like the suite's own.
   opaque?: string
-  // Runtime files the output carries as the maintained sources had them, by content hash. The
-  // fingerprint stands for them by path, so a change to one is judged by `reach`.
+  // Runtime files the call carries as the maintained sources had them, by content hash. The
+  // fingerprint stands for them by path, so a change to one is judged by what `sources` reach.
   runtime: Record<string, string>
-  // The runtime files the output's checks can reach.
-  reach: string[]
+  // Every source graph the call took or returned.
+  sources: RecordedSource[]
 }
 
+export const recordVersion = 2
+
 export type SuiteRecord = {
-  version: 1
+  version: typeof recordVersion
   suite: string
   // Whether the run passed with every test of the suite selected.
   passed: boolean
@@ -43,6 +52,8 @@ export type SuiteRecord = {
   // Paths read inside recorded calls, with the entry modules whose calls read them.
   insideReads: Record<string, { observation: Observation; modules: string[] }>
   calls: RecordedCall[]
+  // The maintained runtime sources the calls carried, stored by hash.
+  runtimeSources?: string
   toolchain: Record<string, string>
 }
 
@@ -166,11 +177,36 @@ export const loadBlob = (store: Store, key: string): string => {
   return gunzipSync(data).toString('utf8')
 }
 
-export const storeEncoded = (store: Store, encoded: Encoded): string => {
-  const text = JSON.stringify(encoded)
+export const storeText = (store: Store, text: string): string => {
   const key = createHash('sha256').update(text).digest('hex')
   storeBlob(store, key, text)
   return key
+}
+
+export const storeEncoded = (store: Store, encoded: Encoded): string =>
+  storeText(store, JSON.stringify(encoded))
+
+export const storeSources = (store: Store, sources: CarriedSource[]): RecordedSource[] =>
+  sources.map((graph) =>
+    graph.map((module) => ({
+      ...module,
+      files: module.files.map((file) =>
+        typeof file === 'string' ? file : { path: file.path, blob: storeText(store, file.text) },
+      ),
+    })),
+  )
+
+// The directories of the crates that hold the given files: for each file, the nearest directory
+// above it with a manifest.
+export function runtimeCrates(root: string, paths: Iterable<string>, fs: Fs = nodeFs): Set<string> {
+  const crates = new Set<string>()
+  for (const path of paths)
+    for (let directory = dirname(path); directory !== '.'; directory = dirname(directory))
+      if (fs.statSync(join(root, directory, 'Cargo.toml'), { throwIfNoEntry: false })?.isFile()) {
+        crates.add(directory)
+        break
+      }
+  return crates
 }
 
 export const storeTree = (store: Store, hashes: Record<string, string>): string => {
@@ -187,7 +223,10 @@ export const loadTree = (store: Store, id: string): Record<string, string> | und
     : (JSON.parse(data.toString('utf8')) as Record<string, string>)
 }
 
+// A record of another version holds what that version compared, so it stands for no record.
 export const loadRecord = (store: Store, suite: string): SuiteRecord | undefined => {
   const data = store.read(`records/${recordName(suite)}`)
-  return data === undefined ? undefined : (JSON.parse(data.toString('utf8')) as SuiteRecord)
+  if (data === undefined) return undefined
+  const record = JSON.parse(data.toString('utf8')) as { version?: unknown }
+  return record.version === recordVersion ? (record as SuiteRecord) : undefined
 }

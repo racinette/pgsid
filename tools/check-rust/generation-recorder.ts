@@ -8,16 +8,20 @@ import { promisify } from 'node:util'
 import { afterAll, vi } from 'vitest'
 import { encode, UnrecordableValue } from './generation-codec.js'
 import { entryKey, generationEntries } from './generation-entries.js'
-import { callFingerprint, maintainedRuntimeSources } from './generation-fingerprint.js'
+import { callFingerprint, maintainedRuntime } from './generation-fingerprint.js'
 import {
   fileStore,
   globalInputs,
   observe,
   readKey,
   recordName,
+  recordVersion,
   repoPath,
+  runtimeCrates,
   storeBlob,
   storeEncoded,
+  storeSources,
+  storeText,
   storeTree,
   treeHashes,
   type Observation,
@@ -42,6 +46,8 @@ type RecorderState = {
   insideReads: Map<string, { observation: Observation; modules: Set<string> }>
   calls: RecordedCall[]
   seen: Set<string>
+  // Maintained runtime files the calls carried.
+  carried: Set<string>
   problems: string[]
 }
 
@@ -220,9 +226,9 @@ function installHooks(current: () => RecorderState | undefined): void {
 }
 
 // The maintained runtime sources as the recorded calls read them, read once per run.
-let maintained: ReadonlyMap<string, string> | undefined
-const maintainedSources = (): ReadonlyMap<string, string> =>
-  (maintained ??= maintainedRuntimeSources())
+let maintained: ReturnType<typeof maintainedRuntime> | undefined
+const maintainedSources = (): ReturnType<typeof maintainedRuntime> =>
+  (maintained ??= maintainedRuntime())
 
 const failure = (error: unknown): string =>
   error instanceof Error ? `${error.constructor.name}: ${error.message}` : String(error)
@@ -261,10 +267,12 @@ function recordCall(
     try {
       if (opaque) throw new UnrecordableValue(opaque)
       const shaped = 'value' in outcome && shape ? { value: shape(outcome.value) } : outcome
-      const result = quiet(state, () => callFingerprint(args, shaped, maintainedSources()))
-      call = { entry, args: argsKey, ...result }
+      const result = quiet(state, () => callFingerprint(args, shaped, maintainedSources().files))
+      const sources = quiet(state, () => storeSources(store, result.sources))
+      call = { entry, args: argsKey, ...result, sources }
+      for (const path of Object.keys(result.runtime)) state.carried.add(path)
     } catch (error) {
-      call = { entry, opaque: failure(error), runtime: {}, reach: [] }
+      call = { entry, opaque: failure(error), runtime: {}, sources: [] }
     }
     const key = JSON.stringify([call.entry, call.args, call.fingerprint, call.opaque])
     if (!state.seen.has(key)) {
@@ -338,6 +346,7 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
     insideReads: new Map(),
     calls: [],
     seen: new Set(),
+    carried: new Set(),
     problems: [],
   }
   const holder = (shared[stateKey] ??= {})
@@ -380,8 +389,12 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
         state.problems.push(`modules changed during the run: ${changed.join(', ')}`)
       const pattern = (worker?.config as { testNamePattern?: unknown } | undefined)?.testNamePattern
       if (pattern) state.problems.push('the run selected tests by name')
+      // The manifests of the crates the carried runtime comes from stand as read.
+      for (const crate of runtimeCrates(root, state.carried, fs))
+        for (const name of ['Cargo.toml', 'Cargo.lock'])
+          state.reads.set(`${crate}/${name}`, observe(join(root, crate, name)))
       const record: PendingRecord = {
-        version: 1,
+        version: recordVersion,
         suite: state.suite,
         complete: state.problems.length === 0,
         ...(state.problems.length ? { problem: state.problems.join('; ') } : {}),
@@ -403,6 +416,9 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
             ]),
         ),
         calls: state.calls,
+        ...(state.carried.size
+          ? { runtimeSources: storeText(store, maintainedSources().text) }
+          : {}),
         toolchain: toolchain(),
       }
       store.write(pending, JSON.stringify(record, null, 1) + '\n')
