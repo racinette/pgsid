@@ -254,7 +254,7 @@ const call: RecordedCall = {
   sources: [],
 }
 const record: SuiteRecord = {
-  version: 3,
+  version: 4,
   suite: 'suite.ts',
   passed: true,
   roots: ['suite.ts'],
@@ -264,6 +264,7 @@ const record: SuiteRecord = {
   reads: { 'package.json': 'f:p1', 'fixtures/data.sql': 'f:d1' },
   insideReads: { 'assets/sources.json': { observation: 'f:a1', modules: ['gen.ts'] } },
   calls: [call],
+  entries: ['gen.ts#prepare'],
   toolchain: { node: 'v1', rustc: 'r1' },
 }
 
@@ -392,6 +393,19 @@ describe('suite selection', () => {
     expect(await judgeSuite('suite.ts', opaque, inputs({ hashes: { 'emit.ts': 'e2' } }))).toEqual({
       selected: true,
       reason: 'emit.ts changed',
+    })
+  })
+
+  it('selects a suite whose run did not record an entry point now recorded', async () => {
+    const given = { ...inputs({}), entries: new Map([['gen.ts', new Set(['prepare', 'other'])]]) }
+    expect(await judgeSuite('suite.ts', record, given)).toEqual({
+      selected: true,
+      reason: 'the run did not record calls of gen.ts#other',
+    })
+    const fewer = { ...record, entries: ['gen.ts#other', 'gen.ts#prepare'] }
+    expect(await judgeSuite('suite.ts', fewer, inputs({}))).toEqual({
+      selected: false,
+      replayed: 0,
     })
   })
 

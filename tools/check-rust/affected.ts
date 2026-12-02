@@ -59,9 +59,9 @@ const toolchain = {
 let sources: ReturnType<typeof maintainedRuntime> | undefined
 const maintained = () => (sources ??= maintainedRuntime())
 
-// The generator parses CHECK text with the parser's synchronous entry point, which works only
-// once the parser's module is loaded; a suite has loaded it by an asynchronous parse before it
-// generates. A call recorded without it differs on replay, which selects its suite.
+// The generator parses CHECK text with the parser's synchronous entry points, which work only
+// once the parser's module is loaded. A call made in a run before that is recorded opaque, so
+// every replayed call was made with it loaded.
 await loadModule()
 
 const loaded = new Map<string, Promise<Record<string, unknown>>>()

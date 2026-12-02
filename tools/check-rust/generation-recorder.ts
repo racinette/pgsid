@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, vi } from 'vitest'
 import { encode, UnrecordableValue } from './generation-codec.js'
-import { entryKey, generationEntries } from './generation-entries.js'
+import { entryKey, generationEntries, generationEntryKeys } from './generation-entries.js'
 import { callFingerprint, maintainedRuntime } from './generation-fingerprint.js'
 import {
   fileStore,
@@ -61,6 +61,9 @@ type RecorderState = {
   // Where the processes and threads the run starts append what they read, once one is started.
   traces?: string
   problems: Set<string>
+  // Whether code of the run used the SQL parser's synchronous functions before its module was
+  // loaded: they then fail, and a cache can keep the failure for every later call.
+  unloadedParse: boolean
 }
 
 const stateKey = Symbol.for('pgsid.generationRecorder')
@@ -190,6 +193,21 @@ let maintained: ReturnType<typeof maintainedRuntime> | undefined
 const maintainedSources = (): ReturnType<typeof maintainedRuntime> =>
   (maintained ??= maintainedRuntime())
 
+// The SQL parser's synchronous functions work only once its module has been loaded, which an
+// asynchronous parse or an explicit load does once per process. A replay runs with it loaded.
+let parserModule: Record<string, unknown> | undefined
+let parserReady = false
+const parserLoaded = (): boolean => {
+  if (!parserReady && parserModule)
+    try {
+      ;(parserModule['parseSync'] as (query: string) => unknown)('SELECT 1')
+      parserReady = true
+    } catch {
+      // Not loaded yet.
+    }
+  return parserReady
+}
+
 const failure = (error: unknown): string =>
   error instanceof Error ? `${error.constructor.name}: ${error.message}` : String(error)
 
@@ -214,6 +232,7 @@ function recordCall(
     opaque = `arguments: ${failure(error)}`
   }
   const context: CallContext = { module, reads: new Map() }
+  const parserBefore = parserLoaded()
   const finish = (outcome: { value: unknown } | { thrown: unknown }) => {
     for (const [key, observation] of context.reads) {
       const known = state.insideReads.get(key)
@@ -224,6 +243,11 @@ function recordCall(
       }
     }
     let call: RecordedCall
+    // A call that used the parser before its module was loaded, or after an earlier such use
+    // whose failure a cache may keep, ran in a state no replay has; one that loaded the module
+    // changed what later code of the run sees.
+    if (state.unloadedParse) opaque ??= 'the SQL parser was used before its module was loaded'
+    else if (!parserBefore && parserLoaded()) opaque ??= 'the call loaded the SQL parser'
     try {
       if (opaque) throw new UnrecordableValue(opaque)
       const shaped = 'value' in outcome && shape ? { value: shape(outcome.value) } : outcome
@@ -308,6 +332,7 @@ if (suitePath) {
     carried: new Set(),
     processModules: new Set(),
     problems: new Set(),
+    unloadedParse: false,
   }
   const holder = (shared[stateKey] ??= {})
   if (!holder.state) {
@@ -322,6 +347,18 @@ if (suitePath) {
     store.remove(pending)
     for (const path of globalInputs) state.reads.set(path, observe(join(root, path)))
     return treeHashes(root)
+  })
+  vi.doMock('libpg-query', async (importOriginal) => {
+    const original = await importOriginal<Record<string, unknown>>()
+    parserModule = original
+    const mocked: Record<string, unknown> = { ...original }
+    for (const [name, fn] of Object.entries(original))
+      if (name.endsWith('Sync') && typeof fn === 'function')
+        mocked[name] = function (this: unknown, ...args: unknown[]) {
+          if (holder.state && !parserLoaded()) holder.state.unloadedParse = true
+          return (fn as (...a: unknown[]) => unknown).apply(this, args)
+        }
+    return mocked
   })
   for (const entry of generationEntries)
     vi.doMock(join(root, entry.module), async (importOriginal) => {
@@ -379,6 +416,7 @@ if (suitePath) {
             ]),
         ),
         calls: state.calls,
+        entries: [...generationEntryKeys],
         ...(state.carried.size
           ? { runtimeSources: storeText(store, maintainedSources().text) }
           : {}),

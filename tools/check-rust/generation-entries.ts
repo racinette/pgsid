@@ -56,9 +56,18 @@ export const generationEntries: readonly GenerationEntry[] = [
   { module: 'src/codegen/go/schema.ts', names: ['renderGoSchemaArtifacts'] },
   { module: 'src/codegen/go/nulls.ts', names: ['goValueArtifacts'] },
   { module: 'src/codegen/go/sql/catalog-checks.ts', names: ['renderGoSchemaCheckArtifacts'] },
+  {
+    module: 'src/sql-semantics/catalog-checks.ts',
+    names: ['catalogCheckGroups', 'lowerDomainCheck', 'lowerTableCheck', 'tableCheckPlanning'],
+  },
 ]
 
 export const entryKey = (module: string, name: string): string => `${module}#${name}`
+
+// Every recorded entry point, as a record lists them.
+export const generationEntryKeys: readonly string[] = generationEntries
+  .flatMap((entry) => entry.names.map((name) => entryKey(entry.module, name)))
+  .sort()
 
 export const generationEntryPoints: EntryPoints = new Map(
   generationEntries.map((entry) => [entry.module, new Set(entry.names)]),

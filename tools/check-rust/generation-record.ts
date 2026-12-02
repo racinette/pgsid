@@ -33,7 +33,7 @@ export type RecordedCall = {
   sources: RecordedSource[]
 }
 
-export const recordVersion = 3
+export const recordVersion = 4
 
 export type SuiteRecord = {
   version: typeof recordVersion
@@ -56,6 +56,8 @@ export type SuiteRecord = {
   // Paths read inside recorded calls, with the entry modules whose calls read them.
   insideReads: Record<string, { observation: Observation; modules: string[] }>
   calls: RecordedCall[]
+  // The entry points whose calls the run recorded, as module#name.
+  entries: string[]
   // The maintained runtime sources the calls carried, stored by hash.
   runtimeSources?: string
   toolchain: Record<string, string>

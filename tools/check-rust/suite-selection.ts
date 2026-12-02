@@ -44,6 +44,11 @@ export async function judgeSuite(
   if (!record.passed) return select('the last recorded run did not pass')
   for (const [tool, version] of Object.entries(record.toolchain))
     if (inputs.toolchain[tool] !== version) return select(`${tool} version changed`)
+  // Code reached only through an entry point the run did not record ran unrecorded.
+  for (const [module, names] of inputs.entries)
+    for (const name of names)
+      if (!record.entries.includes(`${module}#${name}`))
+        return select(`the run did not record calls of ${module}#${name}`)
   const recordedTree = inputs.tree(record.tree)
   if (!recordedTree) return select('the recorded module hashes are missing')
   const changed = (path: string) => recordedTree[path] !== inputs.hashes[path]
