@@ -8,6 +8,8 @@ export type CheckEntryCall = {
   adapter: 'checkRustEvaluate' | 'checkRustEvaluation'
   owner: string
   constraint: string
+  // The row the adapter reads which inputs were omitted from, to say why the check is undecided.
+  row: ts.Expression
   // The entry, `_checkRust.<entry>`, as the closure calls it.
   entry: ts.PropertyAccessExpression
   // Each argument of the entry call, a bound read resolved to the expression it binds.
@@ -39,11 +41,12 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
       ts.isStringLiteral(node.arguments[0])
     ) {
       count++
-      const [owner, constraint, , , run] = node.arguments
+      const [owner, constraint, row, , run] = node.arguments
       const entry = run && ts.isArrowFunction(run) ? closureEntry(run.body) : undefined
       if (
         owner &&
         constraint &&
+        row &&
         ts.isStringLiteral(owner) &&
         ts.isStringLiteral(constraint) &&
         entry
@@ -52,6 +55,7 @@ export function checkEntryCalls(source: string | ts.SourceFile): {
           adapter: node.expression.text as CheckEntryCall['adapter'],
           owner: owner.text,
           constraint: constraint.text,
+          row,
           entry: entry.call.expression as ts.PropertyAccessExpression,
           args: entry.call.arguments.map((arg) => resolveRead(arg, entry.reads)),
         })

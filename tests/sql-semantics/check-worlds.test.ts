@@ -718,6 +718,7 @@ describe('world CHECK INSERT parity', () => {
     > & {
       setCheckWorldSubstitute(
         substitute: ((owner: string, constraint: string, args: unknown[]) => unknown[]) | undefined,
+        supplied?: readonly string[],
       ): void
     }
     const entryInputs = checkEntryInputs(ts.checks)
@@ -1904,16 +1905,19 @@ describe('world CHECK INSERT parity', () => {
       const runEntries = (
         values: ReadonlyMap<string, string>,
       ): { constraint: string; result: CheckResult }[] => {
-        substitutable.setCheckWorldSubstitute((checkOwner, constraint, args) => {
-          const reads = entryInputs.get(`${checkOwner}\0${constraint}`)
-          if (reads?.length !== args.length)
-            throw new Error(`${item.name}: cannot map the inputs of ${checkOwner}.${constraint}`)
-          return args.map((arg, index) => {
-            const { column, nullness: tested } = reads[index]!
-            if (!values.has(column)) return arg
-            return tested ? nullness(internalRow[column]) : internalRow[column]
-          })
-        })
+        substitutable.setCheckWorldSubstitute(
+          (checkOwner, constraint, args) => {
+            const reads = entryInputs.get(`${checkOwner}\0${constraint}`)
+            if (reads?.length !== args.length)
+              throw new Error(`${item.name}: cannot map the inputs of ${checkOwner}.${constraint}`)
+            return args.map((arg, index) => {
+              const { column, nullness: tested } = reads[index]!
+              if (!values.has(column)) return arg
+              return tested ? nullness(internalRow[column]) : internalRow[column]
+            })
+          },
+          [...values.keys()],
+        )
         try {
           return substitutable[evaluate]!(
             Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),

@@ -6,15 +6,21 @@ import { checkEntryCalls, entryArgumentInput } from '../support/check-entries.js
 // checks: the public CHECK API reads every other input, and each constraint's evaluator entry takes
 // the evaluator's own value for the inputs that have no public value. The runner compiles a copy
 // of the generated checks whose entry calls pass through a substitution hook; the copy is otherwise
-// the generated source, and the public path keeps running the unmodified module.
+// the generated source, and the public path keeps running the unmodified module. An input the
+// substitution supplies is given, not omitted, when an undecided check says which inputs it lacked.
 
 const hook = `
 let checkWorldSubstitute: ((owner: string, constraint: string, args: unknown[]) => unknown[]) | undefined
-export function setCheckWorldSubstitute(substitute: typeof checkWorldSubstitute): void {
+let checkWorldSupplied: readonly string[] = []
+export function setCheckWorldSubstitute(substitute: typeof checkWorldSubstitute, supplied: readonly string[] = []): void {
   checkWorldSubstitute = substitute
+  checkWorldSupplied = substitute ? supplied : []
 }
 function checkWorldEntry<A extends unknown[], R>(owner: string, constraint: string, entry: (...args: A) => R): (...args: A) => R {
   return (...args: A) => entry(...((checkWorldSubstitute ? checkWorldSubstitute(owner, constraint, args) : args) as A))
+}
+function checkWorldGiven(row: object): object {
+  return { ...row, ...Object.fromEntries(checkWorldSupplied.map((name) => [name, null])) }
 }
 `
 
@@ -30,6 +36,11 @@ function evaluationCalls(source: string) {
         end: call.entry.getEnd(),
         text: call.entry.getText(file),
       },
+      rowSpan: {
+        start: call.row.getStart(file),
+        end: call.row.getEnd(),
+        text: call.row.getText(file),
+      },
       argText: (arg: ts.Expression) => arg.getText(file),
     })),
   }
@@ -39,12 +50,16 @@ export function substitutableChecks(source: string): string {
   const { calls, count } = evaluationCalls(source)
   if (calls.length !== count)
     throw new Error(`only ${calls.length} of ${count} CHECK evaluations call an evaluator entry`)
+  const edits = calls.flatMap((call) => [
+    {
+      ...call.span,
+      text: `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.span.text})`,
+    },
+    { ...call.rowSpan, text: `checkWorldGiven(${call.rowSpan.text})` },
+  ])
   let result = source
-  for (const call of [...calls].sort((left, right) => right.span.start - left.span.start))
-    result =
-      result.slice(0, call.span.start) +
-      `checkWorldEntry(${JSON.stringify(call.owner)}, ${JSON.stringify(call.constraint)}, ${call.span.text})` +
-      result.slice(call.span.end)
+  for (const edit of edits.sort((left, right) => right.start - left.start))
+    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end)
   return result + hook
 }
 

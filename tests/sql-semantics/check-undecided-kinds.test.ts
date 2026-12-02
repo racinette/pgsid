@@ -37,6 +37,14 @@ CREATE TABLE kinds (
 );
 CREATE TABLE notes (x xml, CONSTRAINT x_present CHECK (x IS NOT NULL));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
+CREATE TABLE grants (
+  grantee oid,
+  grantor oid,
+  listing text,
+  keying text,
+  CONSTRAINT listed CHECK (array_to_json(ARRAY[makeaclitem(grantee, grantor, 'SELECT', false)])::text = listing),
+  CONSTRAINT keyed CHECK (jsonb_build_object('entry', makeaclitem(grantee, grantor, 'SELECT', false))::text = keying)
+);
 CREATE TABLE thirds (
   n integer,
   CONSTRAINT planned_third CHECK (n IS NULL OR (xpath('1 div 3', '<r/>'::xml))[1]::text = '0.333'),
@@ -50,6 +58,13 @@ const passed = { ok: true, value: true }
 // The reasons and waits each target gives for the same causes: an omitted input, and a number's
 // XPath text, which follows the session's extra_float_digits the project does not declare.
 const omitted = { kind: 'database', waits: [], message: 'The check reads the omitted input n.' }
+// An ACL entry's text names roles from the catalog, so checks reading one stay undecided with every
+// OID input given: explained by what the expression reaches where that is named, else generically.
+const grantReasons = {
+  listed: 'ACL text and JSON conversion can also depend on the deployment role catalog.',
+  keyed: 'The check depends on the database or the session.',
+  omitted: 'The check reads the omitted input grantor.',
+}
 const thirdDigits = {
   kind: 'database',
   waits: ['sql.codegen.checks.extraFloatDigits'],
@@ -163,6 +178,18 @@ void failures
   expect(results('evaluatePublicThirdsChecks', { n: 3 })).toEqual({
     planned_third: { ok: false, error: thirdDigits },
     row_third: { ok: false, error: thirdDigits },
+  })
+  const database = (message: string) => ({
+    ok: false,
+    error: { kind: 'database', waits: [], message },
+  })
+  const labels = { listing: '["=r/4294967295"]', keying: '{"entry": "=r/4294967295"}' }
+  expect(
+    results('evaluatePublicGrantsChecks', { grantee: 0, grantor: 4294967295, ...labels }),
+  ).toEqual({ listed: database(grantReasons.listed), keyed: database(grantReasons.keyed) })
+  expect(results('evaluatePublicGrantsChecks', { grantee: 0, ...labels })).toEqual({
+    listed: database(grantReasons.omitted),
+    keyed: database(grantReasons.omitted),
   })
 }, 240_000)
 
@@ -349,6 +376,23 @@ func TestReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantReasons(t *testing.T) {
+	grantee, grantor := uint32(0), uint32(4294967295)
+	listing, keying := ${JSON.stringify(JSON.stringify(['=r/4294967295']))}, ${JSON.stringify(JSON.stringify({ entry: '=r/4294967295' }))}
+	input := PublicGrantsCheckInput{Grantee: KnownCheckValue(&grantee), Grantor: KnownCheckValue(&grantor), Listing: KnownCheckValue(&listing), Keying: KnownCheckValue(&keying)}
+	given := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
+	want := map[string][2]any{"listed": {${JSON.stringify(grantReasons.listed)}, []string(nil)}, "keyed": {${JSON.stringify(grantReasons.keyed)}, []string(nil)}}
+	if !reflect.DeepEqual(given, want) {
+		t.Errorf("given: %v", given)
+	}
+	input.Grantor = CheckOptional[*uint32]{}
+	omitted := reasons(t, func() ([]CheckEvaluation, error) { return EvaluatePublicGrantsChecks(input) })
+	want = map[string][2]any{"listed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}, "keyed": {${JSON.stringify(grantReasons.omitted)}, []string(nil)}}
+	if !reflect.DeepEqual(omitted, want) {
+		t.Errorf("omitted grantor: %v", omitted)
+	}
+}
 `,
   )
   await run('go', ['test', '-p', '1', './...'], { cwd: root }).catch(
@@ -390,6 +434,17 @@ fn main() {
         .evaluate(),
     );
     show(ThirdsCheckInput { n: CheckValue::Value(3) }.evaluate());
+    for grantor in [CheckValue::Value(4294967295), CheckValue::Omitted] {
+        show(
+            GrantsCheckInput {
+                grantee: CheckValue::Value(0),
+                grantor,
+                listing: CheckValue::Value(r#"["=r/4294967295"]"#.to_owned()),
+                keying: CheckValue::Value(r#"{"entry": "=r/4294967295"}"#.to_owned()),
+            }
+            .evaluate(),
+        );
+    }
 }
 `
 
@@ -422,6 +477,10 @@ it.skipIf(!cargoAvailable)(
       `n_positive database [] ${omitted.message}`,
       `planned_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
       `row_third database ${JSON.stringify(thirdDigits.waits)} ${thirdDigits.message}`,
+      `keyed database [] ${grantReasons.keyed}`,
+      `listed database [] ${grantReasons.listed}`,
+      `keyed database [] ${grantReasons.omitted}`,
+      `listed database [] ${grantReasons.omitted}`,
     ])
   },
   1_000_000,
