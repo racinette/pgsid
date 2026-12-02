@@ -8,7 +8,7 @@ Everything here is in scope for the first release except section 2, a developmen
 
 - [x] Go row validators, and Go checking domain parameters before sending.
 - [x] Remove the internal throw/catch (TypeScript) and panic/recover (Go) used for expected outcomes.
-- [ ] One full run over the batch (ask first).
+- [x] One full run over the batch (ask first).
 
 ## 2. Faster verification (not part of the release)
 
@@ -57,6 +57,8 @@ Everything here is in scope for the first release except section 2, a developmen
       bytes.
 - [ ] The declared regex character profile is read by every regex function, not only `substring`.
 - [ ] A declarable server encoding, so text whose validity depends on it can be decided.
+- [ ] Reading an ACL entry's role names and receiving a name in binary form use the proven
+      identifier length every server keeps whole when no limit is declared, as name input now does.
 
 ## 6. Project rule violations in tests
 
