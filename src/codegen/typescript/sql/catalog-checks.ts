@@ -202,10 +202,10 @@ export function renderTypescriptSchemaCheckArtifacts(
     columnMappings?: Readonly<Record<string, unknown>>
     // The evaluator's source is returned to be translated with others' rather than translated here.
     deferRust?: boolean
-    // The schema whose types module sits beside typed inputs, and the module of another schema's
-    // domain types, which a domain reached from that schema reads its input as.
+    // The schema whose types module sits beside typed inputs, and the module of each other
+    // schema's domain types, by schema, which a domain reached from that schema reads its input as.
     moduleSchema?: string
-    domainTypesModule?: (schema: string) => string
+    domainTypesModules?: ReadonlyMap<string, string>
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -1519,8 +1519,13 @@ export function renderTypescriptSchemaCheckArtifacts(
   // A domain of another schema than the typed inputs' own, whose type that schema's module holds.
   const foreignDomain = (schema: string): boolean =>
     options.moduleSchema !== undefined &&
-    options.domainTypesModule !== undefined &&
+    options.domainTypesModules !== undefined &&
     schema !== options.moduleSchema
+  const domainTypesModule = (schema: string): string => {
+    const module = options.domainTypesModules?.get(schema)
+    if (module === undefined) throw new Error(`No domain types module for schema ${schema}`)
+    return module
+  }
   const domainTypeName = (group: (typeof groups)[number]): string =>
     typeName(foreignDomain(group.source.schema) ? group.name : group.source.name)
   // A group's validators: the first check that rejects the input, in the order the server checks
@@ -1892,7 +1897,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                         ),
                     ),
                   ),
-                  factory.createStringLiteral(options.domainTypesModule!(schema)),
+                  factory.createStringLiteral(domainTypesModule(schema)),
                   undefined,
                 )
               : namedImport(
