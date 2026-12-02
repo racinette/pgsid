@@ -8,7 +8,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   runCheckParity,
   type Input,

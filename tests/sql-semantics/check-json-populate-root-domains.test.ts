@@ -14,7 +14,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { domainElementDefinition } from '../../src/sql-semantics/expressions.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const profiles = [
   'free_root',

@@ -23,7 +23,8 @@ import {
   type RangeBoundProfilePlan,
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
-import { checkRustValueType, type CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
+import { checkRustValueType } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import {
   rust,

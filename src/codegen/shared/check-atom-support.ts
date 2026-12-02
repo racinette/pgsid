@@ -43,7 +43,7 @@ import {
   isRecordBinarySend,
   isRangeBinarySend,
   isMultirangeBinarySend,
-} from './check-rust-evaluator.js'
+} from './check-callable-shapes.js'
 import { builtinCast, builtinMetadata, builtinTypeIO } from '../../postgres/builtins/inventory.js'
 import { enumEqualityOperation } from '../../sql-semantics/expressions.js'
 // A builtin that is not immutable reads session or database state when it runs.

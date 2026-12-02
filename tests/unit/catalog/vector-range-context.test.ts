@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
-import { catalogRangeType } from '../../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType } from '../../../src/sql-semantics/catalog-types.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../../src/codegen/shared/check-rust-source.js'
 import {

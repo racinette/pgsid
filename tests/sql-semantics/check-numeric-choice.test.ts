@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {
   runCheckParity,

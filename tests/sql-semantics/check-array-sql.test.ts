@@ -13,12 +13,9 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import {
-  bindProbe,
-  hasUncertain,
-  valueRepresentation,
-} from '../../scripts/check-measurements/probes.js'
-import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { bindProbe, valueRepresentation } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
 import { arrayFixtureSource } from './check-array-fixtures.js'

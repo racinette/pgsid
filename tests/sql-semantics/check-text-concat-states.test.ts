@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { quoteContext } from './check-quote-fixtures.js'
 
 const packet = 'artifacts/goal-checks/concat-active'

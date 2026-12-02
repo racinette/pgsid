@@ -22,11 +22,8 @@ import {
   arrayElementIdentity,
   arrayInputPlan,
 } from '../../shared/check-array-types.js'
-import {
-  checkRustTextInput,
-  checkRustValueType,
-  type CheckExecutionContext,
-} from '../../shared/check-rust-evaluator.js'
+import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
+import { checkRustTextInput, checkRustValueType } from '../../shared/check-rust-value-types.js'
 import ts from 'typescript'
 import type {
   DomainInfo,
@@ -72,7 +69,7 @@ import {
   catalogPathType,
   catalogCircleType,
   catalogBoxType,
-} from '../../../sql-semantics/catalog-check-binder.js'
+} from '../../../sql-semantics/catalog-types.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { domainChecked } from '../../shared/check-inputs.js'

@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   runCheckParity,
   type Row,

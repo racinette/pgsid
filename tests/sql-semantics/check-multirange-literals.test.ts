@@ -10,7 +10,7 @@ import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-sourc
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 it('preserves eager typed multirange literals, lazy stable input casts, domain checks and raw/stored normalization', async () => {
   const pg = await PGlite.create()

@@ -13,7 +13,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const known = (value: string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }

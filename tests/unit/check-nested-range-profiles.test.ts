@@ -5,7 +5,7 @@ import {
   catalogRangeType,
   catalogMultirangeType,
   catalogArrayType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+} from '../../src/sql-semantics/catalog-types.js'
 import {
   rangeTypeProfile,
   rangeContainerKind,

@@ -12,12 +12,11 @@ import {
   callableBoundary,
   jsonValueRequirements,
 } from '../../scripts/check-measurements/catalog.js'
+import { bindProbe, valueRepresentation } from '../../scripts/check-measurements/probes.js'
 import {
-  bindProbe,
   hasUncertain,
   readsSessionState,
-  valueRepresentation,
-} from '../../scripts/check-measurements/probes.js'
+} from '../../scripts/check-measurements/expression-facts.js'
 import {
   runCheckParity,
   type Input,

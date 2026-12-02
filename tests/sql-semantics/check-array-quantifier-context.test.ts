@@ -12,7 +12,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 const known = (value: string | number | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 it('retains reached collation and encoding requirements, known empty and NULL cases, safe Unknown shape and borrowed large-array scans', async () => {

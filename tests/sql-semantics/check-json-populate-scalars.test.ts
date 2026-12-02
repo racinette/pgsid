@@ -12,7 +12,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { quoteContext, quoteProfiles } from './check-quote-fixtures.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 

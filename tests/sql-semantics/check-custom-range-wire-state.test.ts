@@ -5,10 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import {
-  catalogRangeType,
-  catalogMultirangeType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType, catalogMultirangeType } from '../../src/sql-semantics/catalog-types.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import {

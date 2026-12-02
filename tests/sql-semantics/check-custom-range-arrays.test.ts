@@ -9,7 +9,7 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { arrayElementIdentity } from '../../src/codegen/shared/check-array-types.js'
 import { arrayType, domainElementType } from '../../src/sql-semantics/expressions.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 import {
   customRangeSchema,

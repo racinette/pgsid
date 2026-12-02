@@ -18,10 +18,8 @@ import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressio
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import type { CatalogSnapshot, TableInfo } from '../../src/catalog/types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import {
-  catalogArrayType,
-  catalogScalarType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 
 const arrays: Record<string, string> = {
   fill: 'array_fill(a,ARRAY[2])',

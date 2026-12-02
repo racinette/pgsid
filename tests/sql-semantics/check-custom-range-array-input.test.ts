@@ -16,10 +16,7 @@ import {
 import { customRangeSchema, nativeCustomRangeOutcome } from './check-custom-range-fixtures.js'
 import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { readMultirangeArrayFixture } from './check-multirange-array-fixtures.js'
-import {
-  catalogRangeType,
-  catalogMultirangeType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType, catalogMultirangeType } from '../../src/sql-semantics/catalog-types.js'
 
 const known = (value: string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }

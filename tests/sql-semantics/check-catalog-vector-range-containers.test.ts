@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { catalogRangeType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType } from '../../src/sql-semantics/catalog-types.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { rangeTypeProfile } from '../../src/sql-semantics/range-profiles.js'
 import {

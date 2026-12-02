@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {
   runCheckParity,

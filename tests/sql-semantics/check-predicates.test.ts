@@ -13,7 +13,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { importTypescriptChecks } from './check-production.js'
 import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'

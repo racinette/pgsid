@@ -18,7 +18,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { checkUnknownMessage } from '../../src/codegen/shared/check-diagnostics.js'
 
 const packet = 'artifacts/goal-checks/metadata-branches-active'

@@ -9,7 +9,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
 import { enumType } from '../../src/sql-semantics/expressions.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   runCheckParity,
   type Input,

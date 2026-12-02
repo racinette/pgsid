@@ -91,7 +91,7 @@ import {
   catalogPathType,
   catalogCircleType,
   catalogBoxType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+} from '../../src/sql-semantics/catalog-types.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'

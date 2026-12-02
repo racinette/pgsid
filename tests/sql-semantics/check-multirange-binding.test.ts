@@ -1,7 +1,5 @@
-import {
-  catalogScalarType,
-  catalogArrayType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
+import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises'
@@ -20,7 +18,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { domainElementType } from '../../src/sql-semantics/expressions.js'
 
 const state = (value: string | boolean | number | bigint | null): Input =>

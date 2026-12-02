@@ -14,10 +14,8 @@ import {
   checkRustValueEntryName,
   checkRustValueEntryNames,
 } from '../../src/codegen/shared/check-rust-names.js'
-import {
-  checkRustValueType,
-  type CheckExecutionContext,
-} from '../../src/codegen/shared/check-rust-evaluator.js'
+import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { checkRustValueType } from '../../src/codegen/shared/check-rust-value-types.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
 import { evaluateBound, planBound } from '../../src/query/expression-evaluation.js'

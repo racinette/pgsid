@@ -17,7 +17,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const profiles = [
   { name: 'ints', element: 'int', base: '1' },

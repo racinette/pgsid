@@ -12,7 +12,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 
 const packet = 'artifacts/goal-checks/json-populate-active'

@@ -11,7 +11,7 @@ import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { checkUnknownMessage } from '../../src/codegen/shared/check-diagnostics.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   runCheckParity,
   type Input,

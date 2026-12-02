@@ -3,12 +3,12 @@ import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types
 import type { Config } from '../../config/schema.js'
 import { catalogCheckGroups, type CatalogCheckGroup } from '../../sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../shared/check-atom-support.js'
+import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import {
   checkRustJsonpathTextInput,
   checkRustTextInput,
   checkRustValueType,
-  type CheckExecutionContext,
-} from '../shared/check-rust-evaluator.js'
+} from '../shared/check-rust-value-types.js'
 import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'

@@ -15,7 +15,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { rangeBoundCell, rangeBoundProjection, readRangeFixture } from './check-range-fixtures.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const input = (value: string | number | bigint | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }

@@ -13,7 +13,7 @@ import {
   catalogRangeType,
   catalogMultirangeType,
   catalogArrayType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+} from '../../src/sql-semantics/catalog-types.js'
 import {
   catalogScalarType,
   isRangeType,
@@ -25,7 +25,7 @@ import { arrayElementIdentity, arrayInputPlan } from '../../src/codegen/shared/c
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import type { RangeTypeInfo } from '../../src/catalog/types.js'
 
 it('keeps builtin range identities and comparison/canonicalization modes', () => {

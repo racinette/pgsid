@@ -33,7 +33,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 import type { WriteValueLineage } from '../../src/query/value-lineage.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
 
 const run = promisify(execFile)

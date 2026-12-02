@@ -40,11 +40,11 @@ import {
   catalogPathType,
   catalogCircleType,
   catalogBoxType,
-  catalogScalarType,
   catalogTemporalType,
   catalogArrayType,
   catalogVectorType,
-} from '../../sql-semantics/catalog-check-binder.js'
+} from '../../sql-semantics/catalog-types.js'
+import { catalogScalarType } from '../../sql-semantics/expressions.js'
 
 export type CheckColumnSource =
   | { kind: 'parameter'; number: number }

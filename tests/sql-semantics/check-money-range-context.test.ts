@@ -7,10 +7,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import {
-  catalogRangeType,
-  catalogMultirangeType,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType, catalogMultirangeType } from '../../src/sql-semantics/catalog-types.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import {

@@ -8,9 +8,9 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
-import { catalogArrayType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 
 it('compares and searches nested domain-array cells with independent shapes, NULL cells and composed operators in every target', async () => {

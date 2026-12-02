@@ -1,15 +1,12 @@
 import { parseSync } from 'libpg-query'
 import type { ColumnInfo, EnumInfo } from '../../src/catalog/types.js'
-import {
-  bindCatalogCheck,
-  catalogScalarType,
-  type CheckColumn,
-} from '../../src/sql-semantics/catalog-check-binder.js'
+import { bindCatalogCheck, type CheckColumn } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 import { UnsupportedCheckRustExpression } from '../../src/codegen/shared/check-rust-unsupported.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
-import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
+import { hasUncertain } from './expression-facts.js'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
 import {
   isArrayLikeType,
@@ -18,25 +15,6 @@ import {
 } from '../../src/sql-semantics/expressions.js'
 
 export const quote = (name: string): string => '"' + name.replaceAll('"', '""') + '"'
-
-export function hasUncertain(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false
-  if ('kind' in value && value.kind === 'uncertain') return true
-  return Object.values(value).some(hasUncertain)
-}
-
-// Whether the expression calls a builtin that is not immutable, so that only declared session or
-// database settings can decide it.
-export function readsSessionState(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false
-  return Object.entries(value).some(
-    ([key, item]) =>
-      (key === 'signature' &&
-        typeof item === 'string' &&
-        builtinMetadata(item).volatility !== 'i') ||
-      readsSessionState(item),
-  )
-}
 
 export function inspectExpression(
   expression: EvalBoolExpression,

@@ -30,6 +30,24 @@ import {
   validGeometryConstantStorage,
 } from '../../catalog/geometry-constant-storage.js'
 import { moneyTextCLocale, moneyContextFractionDigits } from './check-money-context.js'
+import {
+  checkRustValueType as rustType,
+  oidAliasGrammar,
+  rustValuePrefix,
+} from './check-rust-value-types.js'
+import {
+  isArrayBinarySend,
+  isArrayStringIO,
+  isCatalogVectorTypeNames,
+  isJsonBuilder,
+  isJsonbBuilder,
+  isJsonConversion,
+  isJsonpathTimezoneCallable,
+  isMultirangeBinarySend,
+  isRangeBinarySend,
+  isRecordBinarySend,
+  jsonbConversionHelper,
+} from './check-callable-shapes.js'
 import { isMoneyNumericConversion } from '../../sql-semantics/money-callables.js'
 import {
   isTemporalContextArithmetic,
@@ -210,12 +228,6 @@ type Input = {
   enum?: EnumDefinition
 }
 
-const rustValuePrefix = (kind: string): string =>
-  kind
-    .slice(0, -'Value'.length)
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-
 // The runtime value types that are not Copy, so a binding of one is cloned where it is passed by
 // value and used again later.
 const ownedRustTypes = new Set([
@@ -248,172 +260,6 @@ const preparedBindingNullness = (binding: { name: string; type: string }): Call 
       : `${rustValuePrefix(binding.type)}_is_null`,
     ownedRustType(binding.type) ? cloned(binding.name) : binding.name,
   )
-
-const jsonbConversionHelpers = new Map<string, string>(
-  (
-    [
-      [['pg_catalog.bool'], 'bool'],
-      [
-        ['pg_catalog.int2', 'pg_catalog.int4', 'pg_catalog.int8', 'pg_catalog."numeric"'],
-        'numeric',
-      ],
-      [
-        [
-          'pg_catalog.text',
-          'pg_catalog."varchar"',
-          'pg_catalog.bpchar',
-          'pg_catalog.name',
-          'pg_catalog.refcursor',
-        ],
-        'text',
-      ],
-      [['pg_catalog."json"'], 'json'],
-      [['pg_catalog.jsonb'], 'jsonb'],
-      [['pg_catalog.jsonpath'], 'jsonpath'],
-      [['pg_catalog.xml'], 'xml'],
-      [['pg_catalog.aclitem'], 'aclitem'],
-      [['pg_catalog.tsvector'], 'tsvector'],
-      [['pg_catalog.tsquery'], 'tsquery'],
-      [['pg_catalog.float4'], 'float4'],
-      [['pg_catalog.float8'], 'float8'],
-      [['pg_catalog.uuid'], 'uuid'],
-      [['pg_catalog.oid'], 'oid'],
-      [['pg_catalog.inet'], 'inet'],
-      [['pg_catalog.cidr'], 'cidr'],
-      [['pg_catalog.macaddr'], 'macaddr'],
-      [['pg_catalog.macaddr8'], 'macaddr8'],
-      [['pg_catalog."bit"', 'pg_catalog.varbit'], 'bit'],
-      [['pg_catalog."time"'], 'time'],
-      [['pg_catalog.timetz'], 'timetz'],
-      [['pg_catalog.date'], 'date'],
-      [['pg_catalog."timestamp"'], 'timestamp'],
-      [['pg_catalog.timestamptz'], 'timestamptz'],
-      [['pg_catalog.xid'], 'xid'],
-      [['pg_catalog.cid'], 'cid'],
-      [['pg_catalog.xid8'], 'xid8'],
-      [['pg_catalog.pg_lsn'], 'pg_lsn'],
-      [['pg_catalog.tid'], 'tid'],
-      [['pg_catalog.pg_snapshot', 'pg_catalog.txid_snapshot'], 'snapshot'],
-      [['pg_catalog."char"'], 'internal_char'],
-      [
-        [
-          'pg_catalog.regclass',
-          'pg_catalog.regcollation',
-          'pg_catalog.regconfig',
-          'pg_catalog.regdictionary',
-          'pg_catalog.regnamespace',
-          'pg_catalog.regproc',
-          'pg_catalog.regprocedure',
-          'pg_catalog.regrole',
-          'pg_catalog.regtype',
-        ],
-        'oid_alias',
-      ],
-      [['pg_catalog.regoper', 'pg_catalog.regoperator'], 'operator_alias'],
-      [['pg_catalog.bytea'], 'bytea'],
-      [['pg_catalog.money'], 'money'],
-      [['pg_catalog."interval"'], 'interval'],
-      [['pg_catalog.point'], 'point'],
-      [['pg_catalog.line'], 'line'],
-      [['pg_catalog.lseg'], 'lseg'],
-      [['pg_catalog.box'], 'box'],
-      [['pg_catalog.circle'], 'circle'],
-      [['pg_catalog.path'], 'path'],
-      [['pg_catalog.polygon'], 'polygon'],
-    ] as const
-  ).flatMap(([types, suffix]) =>
-    types.map((type) => [type, 'jsonb_input_from_' + suffix] as const),
-  ),
-)
-
-export const jsonbConversionHelper = (type: string): string | undefined =>
-  type.startsWith('enum:')
-    ? 'jsonb_input_from_enum'
-    : rangeTypeProfile(type)
-      ? 'jsonb_input_from_range'
-      : multirangeTypeProfile(type)
-        ? 'jsonb_input_from_multirange'
-        : jsonbConversionHelpers.get(type)
-
-export const supportsJsonbConversion = (type: string): boolean => {
-  type = arrayElementBaseType(type)
-  while (isArrayLikeType(type)) {
-    const element = arrayLikeElementType(type)!
-    if (arrayElementFamily(element) === null) return false
-    type = arrayElementBaseType(element)
-  }
-  return (
-    compositeProfile(type) !== null ||
-    anonymousRecordProfile(type) !== null ||
-    jsonbConversionHelper(type) !== undefined
-  )
-}
-
-export const isCatalogVectorTypeNames = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.name === 'oidvectortypes' &&
-  item.args.join(',') === 'pg_catalog.oidvector' &&
-  item.result === 'pg_catalog.text' &&
-  item.strict &&
-  item.volatility === 's' &&
-  !item.returnsSet
-
-export const isJsonConversion = (
-  item: ReturnType<typeof builtinMetadata>,
-): item is ReturnType<typeof builtinMetadata> & {
-  kind: 'function'
-  name: 'to_json' | 'array_to_json' | 'row_to_json'
-} =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.result === 'pg_catalog."json"' &&
-  item.strict &&
-  !item.returnsSet &&
-  item.volatility === 's' &&
-  ((item.name === 'to_json' && item.args.join(',') === 'pg_catalog.anyelement') ||
-    (item.name === 'row_to_json' &&
-      ['pg_catalog.record', 'pg_catalog.record,pg_catalog.bool'].includes(item.args.join(','))) ||
-    (item.name === 'array_to_json' &&
-      ['pg_catalog.anyarray', 'pg_catalog.anyarray,pg_catalog.bool'].includes(item.args.join(','))))
-
-export const isJsonbBuilder = (
-  item: ReturnType<typeof builtinMetadata>,
-): item is ReturnType<typeof builtinMetadata> & {
-  kind: 'function'
-  name: 'jsonb_build_array' | 'jsonb_build_object'
-} =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  ['jsonb_build_array', 'jsonb_build_object'].includes(item.name) &&
-  item.result === 'pg_catalog.jsonb' &&
-  !item.strict &&
-  !item.returnsSet &&
-  item.volatility === 's' &&
-  ((item.args.length === 0 && item.variadic === null) ||
-    (item.args.length === 1 &&
-      item.args[0] === 'pg_catalog."any"' &&
-      item.variadic === 'pg_catalog."any"'))
-
-export const isJsonBuilder = (
-  item: ReturnType<typeof builtinMetadata>,
-): item is ReturnType<typeof builtinMetadata> & {
-  kind: 'function'
-  name: 'json_build_array' | 'json_build_object'
-} =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  ['json_build_array', 'json_build_object'].includes(item.name) &&
-  item.result === 'pg_catalog."json"' &&
-  !item.strict &&
-  !item.returnsSet &&
-  item.volatility === 's' &&
-  ((item.args.length === 0 && item.variadic === null) ||
-    (item.args.length === 1 &&
-      item.args[0] === 'pg_catalog."any"' &&
-      item.variadic === 'pg_catalog."any"'))
-
-export { UnsupportedCheckRustExpression }
 
 const rangeContextExpression = (
   profile: RangeProfile,
@@ -481,25 +327,12 @@ export const isJsonbSetLax = (item: ReturnType<typeof builtinMetadata>): boolean
   item.volatility === 'i' &&
   !item.returnsSet
 
-// Codes for the session DateStyle field order that temporal text input reads: 0 when unknown.
-// The runtime's name grammars: 0 a qualified name, 1 a name with an argument list, 2 a type name
-// and 3 a single unqualified name.
-const oidAliasGrammar = (type: string): { dash: boolean; grammar: number } => ({
-  dash: !['pg_catalog.regoper', 'pg_catalog.regoperator'].includes(type),
-  grammar:
-    type === 'pg_catalog.regtype'
-      ? 2
-      : ['pg_catalog.regprocedure', 'pg_catalog.regoperator'].includes(type)
-        ? 1
-        : ['pg_catalog.regnamespace', 'pg_catalog.regrole'].includes(type)
-          ? 3
-          : 0,
-})
 const oidAliasFromText = (text: OperandLike, type: string): Call => {
   const { dash, grammar } = oidAliasGrammar(type)
   return invoke('oid_alias_from_text', text, bool(dash), int(grammar))
 }
 
+// Codes for the session DateStyle field order that temporal text input reads: 0 when unknown.
 const dateStyleOrderCode = (context: Pick<CheckExecutionContext, 'dateStyle'>): number =>
   context.dateStyle?.order === 'MDY'
     ? 1
@@ -676,23 +509,6 @@ const arrayElementOutput = (
   }
 }
 
-export const isArrayStringIO = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  !item.returnsSet &&
-  [2, 3].includes(item.args.length) &&
-  item.args.slice(1).every((type) => type === 'pg_catalog.text') &&
-  ((item.name === 'string_to_array' &&
-    item.args[0] === 'pg_catalog.text' &&
-    item.result === 'pg_catalog._text' &&
-    !item.strict &&
-    item.volatility === 'i') ||
-    (item.name === 'array_to_string' &&
-      item.args[0] === 'pg_catalog.anyarray' &&
-      item.result === 'pg_catalog.text' &&
-      item.strict === (item.args.length === 2) &&
-      item.volatility === 's'))
-
 export const isArrayComparison = (
   item: ReturnType<typeof builtinMetadata>,
 ): item is ReturnType<typeof builtinMetadata> & { kind: 'function' } =>
@@ -793,48 +609,6 @@ export const isArrayTrim = (item: ReturnType<typeof builtinMetadata>): boolean =
   item.args[0] === 'pg_catalog.anyarray' &&
   item.args[1] === 'pg_catalog.int4'
 
-export const isRecordBinarySend = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.name === 'record_send' &&
-  item.strict &&
-  item.volatility === 's' &&
-  !item.returnsSet &&
-  item.args.length === 1 &&
-  item.args[0] === 'pg_catalog.record' &&
-  item.result === 'pg_catalog.bytea'
-
-export const isArrayBinarySend = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.name === 'array_send' &&
-  item.strict &&
-  item.volatility === 's' &&
-  !item.returnsSet &&
-  item.args.length === 1 &&
-  item.args[0] === 'pg_catalog.anyarray' &&
-  item.result === 'pg_catalog.bytea'
-
-export const isRangeBinarySend = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.name === 'range_send' &&
-  item.args.join(',') === 'pg_catalog.anyrange' &&
-  item.result === 'pg_catalog.bytea' &&
-  item.strict &&
-  item.volatility === 's' &&
-  !item.returnsSet
-
-export const isMultirangeBinarySend = (item: ReturnType<typeof builtinMetadata>): boolean =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  item.name === 'multirange_send' &&
-  item.args.join(',') === 'pg_catalog.anymultirange' &&
-  item.result === 'pg_catalog.bytea' &&
-  item.strict &&
-  item.volatility === 's' &&
-  !item.returnsSet
-
 const isArraySort = (item: ReturnType<typeof builtinMetadata>): boolean =>
   item.kind === 'function' &&
   item.schema === 'pg_catalog' &&
@@ -888,151 +662,6 @@ export const isArrayTransform = (item: ReturnType<typeof builtinMetadata>): bool
       : item.name === 'array_prepend' &&
         item.args[0] === 'pg_catalog.anycompatible' &&
         item.args[1] === 'pg_catalog.anycompatiblearray')
-
-export const isJsonpathTimezoneCallable = (
-  item: ReturnType<typeof builtinMetadata>,
-): item is ReturnType<typeof builtinMetadata> & { kind: 'function' } =>
-  item.kind === 'function' &&
-  item.schema === 'pg_catalog' &&
-  [
-    'jsonb_path_exists_tz',
-    'jsonb_path_match_tz',
-    'jsonb_path_query_array_tz',
-    'jsonb_path_query_first_tz',
-  ].includes(item.name) &&
-  item.volatility === 's' &&
-  item.strict &&
-  !item.returnsSet &&
-  item.args.join(',') === 'pg_catalog.jsonb,pg_catalog.jsonpath,pg_catalog.jsonb,pg_catalog.bool'
-
-// The runtime value type that holds a SQL type's values.
-export const checkRustValueType = (type: string): string => rustType(type)
-export const checkRustValuePrefix = (type: string): string => rustValuePrefix(rustType(type))
-
-// The input function a parameter of a type sent as text goes through, with the server settings
-// it reads, as array input calls it for each element: the runtime module holding it, its name and
-// its arguments after the text. Types whose input needs more than these settings have none.
-// A jsonpath parameter's input, which also reads the default collation, since it compiles the
-// path's regular expressions.
-export const checkRustJsonpathTextInput = (
-  context: CheckExecutionContext = {},
-): { module: 'operations'; callable: string; args: boolean[] } => ({
-  module: 'operations',
-  callable: 'jsonpath_from_text',
-  args: [context.defaultCollation === 'C', context.serverEncoding === 'UTF8'],
-})
-
-export function checkRustTextInput(
-  type: string,
-  context: CheckExecutionContext = {},
-): { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null {
-  const utf8 = context.serverEncoding === 'UTF8'
-  if (type === 'pg_catalog.tsvector')
-    return { module: 'operations', callable: 'tsvector_from_text_context', args: [utf8] }
-  if (type === 'pg_catalog.tsquery')
-    return { module: 'operations', callable: 'tsquery_from_text_context', args: [utf8] }
-  if (type === 'pg_catalog.aclitem')
-    return {
-      module: 'operations',
-      callable: 'aclitem_from_text_context',
-      args: [context.maxIdentifierBytes ?? -1, utf8],
-    }
-  if (type === 'pg_catalog.money')
-    return {
-      module: 'operations',
-      callable: 'money_from_text_context',
-      args: [moneyTextCLocale(context)],
-    }
-  if (type === 'pg_catalog.pg_lsn')
-    return { module: 'operations', callable: 'pg_lsn_from_text', args: [] }
-  if (type === 'pg_catalog.tid')
-    return { module: 'operations', callable: 'tid_from_text', args: [] }
-  if (isSnapshotType(type))
-    return { module: 'operations', callable: 'snapshot_from_text', args: [] }
-  if (type === 'pg_catalog."json"')
-    return { module: 'operations', callable: 'json_from_text', args: [] }
-  if (type === 'pg_catalog.jsonb')
-    return { module: 'runtime', callable: 'jsonb_from_text_context', args: [utf8] }
-  if (type === 'pg_catalog.xml')
-    return {
-      module: 'operations',
-      callable: 'xml_from_text_context',
-      args: [context.xmlOption === 'document' ? 1 : context.xmlOption === 'content' ? 2 : 0, utf8],
-    }
-  if (isCatalogVectorType(type))
-    return {
-      module: 'operations',
-      callable: 'catalog_vector_from_text',
-      args: [type === 'pg_catalog.oidvector'],
-    }
-  if (isOidAliasType(type)) {
-    const { dash, grammar } = oidAliasGrammar(type)
-    return { module: 'operations', callable: 'oid_alias_from_text', args: [dash, grammar] }
-  }
-  return null
-}
-
-const rustType = (type: string): string => {
-  type = arrayElementBaseType(type)
-  if (compositeProfile(type) || anonymousRecordProfile(type)) return 'CompositeValue'
-  if (type === 'pg_catalog."json"') return 'JsonValue'
-  if (type === 'pg_catalog.jsonb') return 'JsonbValue'
-  if (type === 'pg_catalog.xml') return 'XmlValue'
-  if (type === 'pg_catalog.jsonpath') return 'JsonpathValue'
-  if (isArrayLikeType(type)) return 'ArrayValue'
-  if (type === 'pg_catalog."bit"' || type === 'pg_catalog.varbit') return 'BitValue'
-  if (type === 'pg_catalog.uuid') return 'UuidValue'
-  if (type === 'pg_catalog.bytea') return 'ByteaValue'
-  if (type === 'pg_catalog.macaddr') return 'MacaddrValue'
-  if (type === 'pg_catalog.macaddr8') return 'Macaddr8Value'
-  if (type === 'pg_catalog.int2') return 'Int2Value'
-  if (type === 'pg_catalog.inet' || type === 'pg_catalog.cidr') return 'NetworkValue'
-  if (type === 'pg_catalog.int4') return 'Int4Value'
-  if (type === 'pg_catalog.int8') return 'Int8Value'
-  if (type === 'pg_catalog.float4') return 'Float4Value'
-  if (type === 'pg_catalog.float8') return 'Float8Value'
-  if (type === 'pg_catalog.point') return 'PointValue'
-  if (type === 'pg_catalog.line') return 'LineValue'
-  if (type === 'pg_catalog.lseg') return 'LsegValue'
-  if (type === 'pg_catalog.money') return 'MoneyValue'
-  if (type === 'pg_catalog.tsvector') return 'TsvectorValue'
-  if (type === 'pg_catalog.tsquery') return 'TsqueryValue'
-  if (type === 'pg_catalog.aclitem') return 'AclitemValue'
-  if (type === 'pg_catalog.xid') return 'XidValue'
-  if (type === 'pg_catalog.cid') return 'CidValue'
-  if (type === 'pg_catalog.pg_lsn') return 'PgLsnValue'
-  if (type === 'pg_catalog."char"') return 'InternalCharValue'
-  if (type === 'pg_catalog.tid') return 'TidValue'
-  if (type === 'pg_catalog.xid8') return 'Xid8Value'
-  if (isSnapshotType(type)) return 'SnapshotValue'
-  if (isMultirangeType(type)) return 'MultirangeValue'
-  if (isRangeType(type)) return 'RangeValue'
-  if (isOidType(type)) return 'OidValue'
-  if (type === 'pg_catalog.polygon') return 'PolygonValue'
-  if (type === 'pg_catalog.path') return 'PathValue'
-  if (type === 'pg_catalog.circle') return 'CircleValue'
-  if (type === 'pg_catalog.box') return 'BoxValue'
-  if (type === 'pg_catalog."numeric"') return 'NumericValue'
-  if (type === 'pg_catalog."time"') return 'TimeValue'
-  if (type === 'pg_catalog.timetz') return 'TimetzValue'
-  if (type === 'pg_catalog."interval"') return 'IntervalValue'
-  if (type === 'pg_catalog.date') return 'DateValue'
-  if (type === 'pg_catalog."timestamp"') return 'TimestampValue'
-  if (type === 'pg_catalog.timestamptz') return 'TimestamptzValue'
-  if (
-    [
-      'pg_catalog.refcursor',
-      'pg_catalog.name',
-      'pg_catalog.text',
-      'pg_catalog."varchar"',
-      'pg_catalog.bpchar',
-    ].includes(type)
-  )
-    return 'TextValue'
-  if (type === 'pg_catalog.bool') return 'BoolValue'
-  if (type.startsWith('enum:')) return 'EnumValue'
-  throw new UnsupportedCheckRustExpression(`Unsupported Rust CHECK input type: ${type}`)
-}
 
 export type CheckExecutionContext = {
   defaultCollation?: 'C'

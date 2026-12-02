@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
-import { catalogScalarType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogScalarType } from '../../src/sql-semantics/expressions.js'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
@@ -16,7 +16,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { readRangeFixture, rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const state = (value: string | boolean | number | bigint | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }

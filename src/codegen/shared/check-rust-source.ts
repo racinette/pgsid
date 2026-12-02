@@ -5,11 +5,8 @@ import {
 } from './check-rust-names.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
 import { checkRustAsset } from './check-rust-assets.js'
-import {
-  emitCheckRustEvaluator,
-  UnsupportedCheckRustExpression,
-  type CheckExecutionContext,
-} from './check-rust-evaluator.js'
+import { emitCheckRustEvaluator, type CheckExecutionContext } from './check-rust-evaluator.js'
+import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import {
   createCheckRustSourceCache,
   checkRustSourceCallables,

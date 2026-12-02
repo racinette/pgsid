@@ -26,10 +26,10 @@ import {
 } from '../../scripts/check-measurements/catalog.js'
 import {
   bindProbe,
-  hasUncertain,
   inspectExpression,
   valueRepresentation,
 } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   verifyWorldDigest,
   worldRejectionCoverage,

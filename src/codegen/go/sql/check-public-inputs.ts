@@ -3,7 +3,7 @@ import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js
 import {
   checkRustJsonpathTextInput,
   checkRustTextInput,
-} from '../../shared/check-rust-evaluator.js'
+} from '../../shared/check-rust-value-types.js'
 import { go, type GoExpression } from '../ast.js'
 
 // Text converters read whether the session's client and server encodings are declared UTF8.

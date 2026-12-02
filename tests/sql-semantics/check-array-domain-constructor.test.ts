@@ -12,7 +12,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 // ARRAY over values of a domain on integer[] is a one-dimensional array of domain values, not
 // a two-dimensional integer array; subscripts, output and dimensions follow from that.

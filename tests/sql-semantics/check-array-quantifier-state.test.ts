@@ -12,7 +12,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { constantScalarExpression } from '../../src/codegen/shared/check-rust-constants.js'
 import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
 const known = (value: number | string | boolean | null): Input =>

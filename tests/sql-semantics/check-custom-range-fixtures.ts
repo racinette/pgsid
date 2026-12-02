@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite'
 import type { CatalogSnapshot } from '../../src/catalog/types.js'
-import { catalogRangeType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogRangeType } from '../../src/sql-semantics/catalog-types.js'
 import { rangeTypeProfile, type RangeProfile } from '../../src/sql-semantics/range-profiles.js'
 import type { Row, Outcome } from '../../tools/check-rust/parity.js'
 import { readRangeFixture, rangeBoundCell, rangeBoundProjection } from './check-range-fixtures.js'

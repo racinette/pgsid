@@ -52,7 +52,7 @@ import {
   builtinTypeIO,
 } from '../../src/postgres/builtins/inventory.js'
 import type { BuiltinCallable } from '../../src/postgres/builtins/taxonomy.js'
-import { isJsonbBuilder } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { isJsonbBuilder } from '../../src/codegen/shared/check-callable-shapes.js'
 
 export function verifyCatalog(catalog: BuiltinCatalog): void {
   assert.equal(catalog.serverVersion, PG18_BUILTINS_VERSION, 'PostgreSQL version mismatch')

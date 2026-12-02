@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { readCatalogRangeTypes } from '../../../src/postgres/range-types.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
-import { hasUncertain } from '../../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../../scripts/check-measurements/expression-facts.js'
 import { customDefaultSchema } from '../../sql-semantics/check-custom-range-default-fixtures.js'
 
 it('captures qualified stored defaults independently of search paths and catalog OIDs', async () => {

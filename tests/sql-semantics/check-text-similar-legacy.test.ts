@@ -16,7 +16,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const packet = 'artifacts/goal-checks/similar-legacy-active'
 const known = (value: string | number | boolean | null): Input =>

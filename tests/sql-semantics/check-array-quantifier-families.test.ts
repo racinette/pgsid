@@ -17,7 +17,7 @@ import {
   prepareCheckRustGroup,
   checkRustCallableNames,
 } from '../../src/codegen/shared/check-rust-source.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
 it('quantifies concrete scalar and enum operators selected from the catalog across represented array element profiles', async () => {
   const pg = await PGlite.create(),

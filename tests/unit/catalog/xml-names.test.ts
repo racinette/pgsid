@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { diffCatalogs } from '../../../src/catalog/diff.js'
 import { lowerTableCheck } from '../../../src/sql-semantics/catalog-checks.js'
-import { hasUncertain } from '../../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../../scripts/check-measurements/expression-facts.js'
 
 it('captures original mapped XML names when stored SQL cannot distinguish supplementary characters from literal escape spellings', async () => {
   const pg = await PGlite.create()

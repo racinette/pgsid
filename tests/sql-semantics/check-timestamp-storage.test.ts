@@ -15,7 +15,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { comparable, entryResult } from '../support/check-server-results.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,

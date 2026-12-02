@@ -8,12 +8,12 @@ import {
   type BinaryExpressionFunction,
 } from '../../query/expression-functions.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
+import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import {
   checkRustJsonpathTextInput,
   checkRustValuePrefix,
   checkRustTextInput,
-  type CheckExecutionContext,
-} from '../shared/check-rust-evaluator.js'
+} from '../shared/check-rust-value-types.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import {
   printItem,

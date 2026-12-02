@@ -45,7 +45,7 @@ import {
   catalogPathType,
   catalogCircleType,
   catalogBoxType,
-} from '../../../sql-semantics/catalog-check-binder.js'
+} from '../../../sql-semantics/catalog-types.js'
 import {
   enumType,
   isCatalogVectorType,
@@ -55,7 +55,7 @@ import {
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { checkRustCallableNames, prepareCheckRustGroup } from '../../shared/check-rust-source.js'
-import { checkRustValueType } from '../../shared/check-rust-evaluator.js'
+import { checkRustValueType } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
 import { transpileCheckRustGoFiles } from '../../shared/check-rust-transpile.js'

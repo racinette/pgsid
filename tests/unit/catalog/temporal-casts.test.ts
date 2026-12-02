@@ -34,7 +34,10 @@ import {
 } from '../../../src/sql-semantics/temporal-casts.js'
 import { constantCheckExpression } from '../../../src/codegen/shared/check-rust-constants.js'
 import { portableCheckAtoms } from '../../../src/codegen/shared/check-atom-support.js'
-import { hasUncertain, readsSessionState } from '../../../scripts/check-measurements/probes.js'
+import {
+  hasUncertain,
+  readsSessionState,
+} from '../../../scripts/check-measurements/expression-facts.js'
 
 it('identifies only the selected catalog temporal casts and reports timezone and transaction date requirements', () => {
   const casts = builtinCallables().filter(isTemporalContextCast)

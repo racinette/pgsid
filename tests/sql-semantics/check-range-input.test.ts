@@ -16,7 +16,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { readRangeFixture } from './check-range-fixtures.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const value = (text: string | boolean | null): Input =>
   text === null ? { kind: 'Null' } : { kind: 'Value', value: text }

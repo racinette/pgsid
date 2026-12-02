@@ -10,7 +10,7 @@ import {
   callableBoundary,
   temporalRuntimeRequirements,
 } from '../../scripts/check-measurements/catalog.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import {

@@ -8,7 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'
-import { catalogArrayType } from '../../src/sql-semantics/catalog-check-binder.js'
+import { catalogArrayType } from '../../src/sql-semantics/catalog-types.js'
 import { arrayScalarProfiles } from './check-array-fixtures.js'
 import { runCheckParity, type Row, type Outcome } from '../../tools/check-rust/parity.js'
 

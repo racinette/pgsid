@@ -10,7 +10,7 @@ import {
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
-import { hasUncertain } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
 
 it('constructs scalar and nested ARRAY expressions with PostgreSQL shape, coercion and error order in every target', async () => {

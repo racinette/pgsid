@@ -13,7 +13,8 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { hasUncertain, valueRepresentation } from '../../scripts/check-measurements/probes.js'
+import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
+import { valueRepresentation } from '../../scripts/check-measurements/probes.js'
 
 import { jsonpathInputForms, invalidJsonpathInputForms } from './check-jsonpath-input-forms.js'
 
