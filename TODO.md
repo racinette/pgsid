@@ -27,9 +27,12 @@ Everything here is in scope for the first release except section 2, a developmen
         over source files.
   - [x] The suites outside the CHECK owners (unit and other tests), and the suites with their own
         harness, selected by the same records.
-  - [ ] Narrow where it over-selects: the small predicates other modules import from the emitter, the
-        code shared with the binder's folding, the TypeScript schema renderer's function option (its
-        calls cannot be recorded), and the project-build suites (the build runs PGlite).
+  - [x] Narrow where it over-selects: the small predicates other modules import from the emitter, the
+        CHECK lowering, and the TypeScript schema renderer's function option.
+  - [ ] Only if the validation shows it matters: query folding through the expression evaluator
+        (about 110 suites; it answers through catalog callbacks), the probe binder (21), and the
+        project-build suites (36; the build asks the server while it generates). These are still
+        selected by their imports.
   - [ ] Validate against past fixes once a full run has recorded every suite: the tool picks every
         suite that failed in those gates.
 
