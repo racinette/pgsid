@@ -25,10 +25,11 @@ Everything here is in scope for the first release except section 2, a developmen
         output or by import graph outside the calls.
   - [x] Reach into the Rust evaluator from the transpiler's parser, per function, instead of patterns
         over source files.
-  - [ ] The suites outside the CHECK owners (unit and other tests), and the suites with their own
+  - [x] The suites outside the CHECK owners (unit and other tests), and the suites with their own
         harness, selected by the same records.
-  - [ ] Narrow where it over-selects: the small predicates other modules import from the emitter, and
-        the code shared with the binder's folding.
+  - [ ] Narrow where it over-selects: the small predicates other modules import from the emitter, the
+        code shared with the binder's folding, the TypeScript schema renderer's function option (its
+        calls cannot be recorded), and the project-build suites (the build runs PGlite).
   - [ ] Validate against past fixes once a full run has recorded every suite: the tool picks every
         suite that failed in those gates.
 
