@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -94,6 +95,7 @@ const sqlError = (code: string): Outcome => ({
 
 it('truncates timestamptz in declared session zones with native calendar resolution, invariant fine units, stored boundaries and partial-state INSERT parity', async () => {
   let pg = await PGlite.create()
+  const kept = await identifierBytesEveryServerKeeps(pg)
   const root = await mkdtemp('/tmp/pgsid-session-trunc-'),
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
@@ -241,6 +243,9 @@ it('truncates timestamptz in declared session zones with native calendar resolut
           cases.push({ input: inputs[6]!, unit })
       if (profile.context.serverEncoding === undefined)
         cases.push({ input: inputs[6]!, unit: 'dáy' })
+      // A unit longer than every server keeps is clipped by the server's own limit.
+      if (profile.context.maxIdentifierBytes === undefined)
+        cases.push({ input: inputs[6]!, unit: 'x'.repeat(kept + 1) })
       for (const { input, unit } of cases)
         for (const [operation, sql] of Object.entries(forms)) {
           if (operation === 'nested' && ![7, 18, 19].includes(input.id)) continue
@@ -271,7 +276,9 @@ it('truncates timestamptz in declared session zones with native calendar resolut
             value === 9223371331200000000n &&
             ['microseconds', 'milliseconds', 'second'].includes(unit ?? '')
           const missingBuild =
-            profile.context.maxIdentifierBytes === undefined && unit !== '' && unit !== null
+            profile.context.maxIdentifierBytes === undefined &&
+            unit !== null &&
+            Buffer.byteLength(unit, 'utf8') > kept
           const missingEncoding = profile.context.serverEncoding === undefined && unit === 'dáy'
           const defer =
             unit !== null &&

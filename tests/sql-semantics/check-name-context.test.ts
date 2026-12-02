@@ -8,6 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import {
   runCheckParity,
   type Input,
@@ -15,8 +16,8 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 
-it.each(['declared', 'width', 'absent'])(
-  'uses explicit identifier-byte limits for name literals, scalar casts, overloads and array casts in every target (%s)',
+it.each(['declared', 'width', 'encoded', 'absent'])(
+  'uses explicit identifier-byte limits, or the bytes every server keeps, for name literals, scalar casts, overloads and array casts in every target (%s)',
   async (profileName) => {
     const pg = await PGlite.create(),
       root = await mkdtemp(join(tmpdir(), 'pgsid-name-context-')),
@@ -29,6 +30,10 @@ it.each(['declared', 'width', 'absent'])(
           await readFile('tools/check-rust/identifier-context.sql', 'utf8'),
         )
       ).rows[0]!.maxIdentifierBytes
+      const kept = await identifierBytesEveryServerKeeps(pg)
+      // Text of exactly the bytes every server keeps, in ASCII and in UTF8.
+      const keptAscii = 'a'.repeat(kept),
+        keptUtf8 = 'é'.repeat(Math.floor(kept / 2)) + 'a'.repeat(kept % 2)
       const literal = 'é'.repeat(maxIdentifierBytes) + 'tail',
         normalizedLiteral = (
           await pg.query<{ v: string }>('SELECT $1::text::name::text v', [literal])
@@ -95,6 +100,10 @@ it.each(['declared', 'width', 'absent'])(
         'é'.repeat(maxIdentifierBytes),
         '😀'.repeat(maxIdentifierBytes),
         'Quoted " and \\ slash',
+        keptAscii,
+        keptAscii + 'a',
+        keptUtf8,
+        keptUtf8 + 'a',
       ]
       const rows: { source: string | null; row: Row; trimmed: string | null }[] = []
       let nativeInserts = 0
@@ -134,6 +143,10 @@ it.each(['declared', 'width', 'absent'])(
           },
         },
         { name: 'width', context: { maxIdentifierBytes, arrayNulls: true, defaultCollation: 'C' } },
+        {
+          name: 'encoded',
+          context: { serverEncoding: 'UTF8', arrayNulls: true, defaultCollation: 'C' },
+        },
         { name: 'absent', context: { arrayNulls: true, defaultCollation: 'C' } },
       ]
       await mkdir(packet, { recursive: true })
@@ -153,6 +166,8 @@ it.each(['declared', 'width', 'absent'])(
         for (const sample of rows)
           for (const name of Object.keys(expressions))
             for (const origin of ['source', 'stored']) {
+              // Without a declared limit, text longer than every server keeps is the database's
+              // to clip; without a declared UTF8 encoding, so is text that is not ASCII.
               const text =
                   name === 'literal'
                     ? literal
@@ -163,7 +178,8 @@ it.each(['declared', 'width', 'absent'])(
                   !(name === 'literal' && origin === 'stored') &&
                   text !== null &&
                   text !== '' &&
-                  (profile.context.maxIdentifierBytes === undefined ||
+                  ((profile.context.maxIdentifierBytes === undefined &&
+                    Buffer.byteLength(text, 'utf8') > kept) ||
                     (profile.context.serverEncoding !== 'UTF8' && /[^\x00-\x7f]/u.test(text)))
               fixtures.push({
                 name: name + '_' + origin,

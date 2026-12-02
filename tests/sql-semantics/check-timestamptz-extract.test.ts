@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -114,6 +115,7 @@ const sqlError = (code: string): Outcome => ({
 
 it('matches native timestamptz numeric and floating field extraction across session calendars, signed offsets, epoch thresholds, stored boundaries and missing context', async () => {
   let pg = await PGlite.create()
+  const kept = await identifierBytesEveryServerKeeps(pg)
   const root = await mkdtemp('/tmp/pgsid-timestamptz-extract-'),
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
@@ -286,6 +288,9 @@ it('matches native timestamptz numeric and floating field extraction across sess
           ? [inputs[2]!]
           : inputs.filter((i) => [1, 2, 3, 5, 8, 13, 15, 16].includes(i.id))
       const cases = selected.flatMap((input) => units.map((unit) => ({ input, unit })))
+      // A unit longer than every server keeps is clipped by the server's own limit.
+      if (profile.context.maxIdentifierBytes === undefined)
+        cases.push({ input: inputs[7]!, unit: 'x'.repeat(kept + 1) })
       if (index === 0)
         for (const unit of [
           ...keys,
@@ -319,7 +324,8 @@ it('matches native timestamptz numeric and floating field extraction across sess
           const defer =
             unit !== null &&
             value !== null &&
-            ((profile.context.maxIdentifierBytes === undefined && unit !== '') ||
+            ((profile.context.maxIdentifierBytes === undefined &&
+              Buffer.byteLength(unit, 'utf8') > kept) ||
               (profile.missingZone && finite && unit !== 'epoch' && error === undefined))
           for (const expectedText of [output, 'wrong']) {
             const bypass = false

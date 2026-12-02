@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -259,6 +260,7 @@ const check = (sql: string) =>
 
 it('matches native local and instant constructors with numeric timezone grammar, ordered validation, calendar carry, SQL-coerced date pairs and missing context', async () => {
   let pg = await PGlite.create()
+  const kept = await identifierBytesEveryServerKeeps(pg)
   const root = await mkdtemp('/tmp/pgsid-instant-constructors-'),
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
@@ -431,7 +433,8 @@ it('matches native local and instant constructors with numeric timezone grammar,
                 (zone[0] !== undefined && zone[0] >= '0' && zone[0] <= '9')
               const missing =
                 profile.context.timeZone === undefined ||
-                (profile.context.maxIdentifierBytes === undefined && zone !== '') ||
+                (profile.context.maxIdentifierBytes === undefined &&
+                  Buffer.byteLength(zone, 'utf8') > kept) ||
                 (profile.context.timeZoneAbbreviations === undefined && zone !== 'UTC')
               if (!numeric && missing) {
                 defer = true

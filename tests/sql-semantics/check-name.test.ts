@@ -1,4 +1,8 @@
-import { nameInputForms, nameContextInputForms } from './check-name-input-forms.js'
+import {
+  identifierBytesEveryServerKeeps,
+  nameInputForms,
+  nameContextInputForms,
+} from './check-name-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -242,7 +246,8 @@ describe('SQL-coerced name values', () => {
       ),
     )
   }, 300_000)
-  it('requires an explicit byte limit for truncation and preserves UTF8 boundaries, NULL and partial input states', async () => {
+  it('truncates to an explicit byte limit, keeps ASCII every server keeps without one, and preserves UTF8 boundaries, NULL and partial input states', async () => {
+    const kept = await identifierBytesEveryServerKeeps(pg)
     const limit = Number(
       (await pg.query<{ value: string }>("SELECT current_setting('max_identifier_length') value"))
         .rows[0]!.value,
@@ -304,9 +309,34 @@ describe('SQL-coerced name values', () => {
         row: { input: known('éx'), limit: known(2), expected: known('é') },
         expected: { kind: 'True' },
       },
+      // Without a limit, ASCII no longer than every server keeps is kept whole; longer text, and
+      // text whose length the unknown encoding decides, are the database's to clip.
       {
         name: 'context',
         row: { input: known('a'), limit: { kind: 'Unknown' }, expected: known('a') },
+        expected: { kind: 'True' },
+      },
+      {
+        name: 'context',
+        row: {
+          input: known('a'.repeat(kept)),
+          limit: { kind: 'Unknown' },
+          expected: known('a'.repeat(kept)),
+        },
+        expected: { kind: 'True' },
+      },
+      {
+        name: 'context',
+        row: {
+          input: known('a'.repeat(kept + 1)),
+          limit: { kind: 'Unknown' },
+          expected: known('a'.repeat(kept + 1)),
+        },
+        expected: { kind: 'Unknown' },
+      },
+      {
+        name: 'context',
+        row: { input: known('é'), limit: { kind: 'Unknown' }, expected: known('é') },
         expected: { kind: 'Unknown' },
       },
       {
@@ -329,7 +359,8 @@ describe('SQL-coerced name values', () => {
     await mkdir(target)
     await runCheckParity(target, 'name_context', group, ['context'], fixtures)
   }, 300_000)
-  it('defers nonempty SQL input casts without a deployment byte limit while keeping empty, NULL, error and skipped branches definite', async () => {
+  it('defers SQL input casts longer than every server keeps without a deployment byte limit while keeping shorter, empty, NULL, error and skipped branches definite', async () => {
+    const kept = await identifierBytesEveryServerKeeps(pg)
     const expressions = {
       cast: 'source::name::text COLLATE "C" = expected COLLATE "C"',
       function: 'name(source)::text COLLATE "C" = expected COLLATE "C"',
@@ -343,7 +374,16 @@ describe('SQL-coerced name values', () => {
       expressions,
     )
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
-    for (const value of [...nameInputForms, ...nameContextInputForms, null]) {
+    const forms = [
+      ...nameInputForms,
+      ...nameContextInputForms,
+      'a'.repeat(kept),
+      'a'.repeat(kept + 1),
+      'é'.repeat(Math.floor(kept / 2)) + 'a'.repeat(kept % 2),
+      'é'.repeat(Math.floor(kept / 2)) + 'a'.repeat((kept % 2) + 1),
+      null,
+    ]
+    for (const value of forms) {
       const result = (
         await pg.query<{ value: string | null }>('SELECT $1::name::text value', [value])
       ).rows[0]!.value
@@ -354,14 +394,23 @@ describe('SQL-coerced name values', () => {
         expected: known(result),
         choose: known(false),
       }
-      const expected: Outcome =
-        value === null ? { kind: 'Null' } : value === '' ? { kind: 'True' } : { kind: 'Unknown' }
-      for (const name of Object.keys(expressions)) {
-        const paddedEmpty = name === 'padded' && value !== null && /^ *$/u.test(value)
+      for (const [name, sql] of Object.entries(expressions)) {
+        // The server's result, and the text the name conversion reads: a padded value loses its
+        // trailing spaces first. Text longer than every server keeps is the database's to clip.
+        const server = (
+          await pg.query<{ value: boolean | null }>(
+            `SELECT (${sql}) AS value FROM (SELECT $1::text AS source,$1::text::bpchar AS padded,$1::text::varchar AS varchar_value,$2::text AS expected,false AS choose) row`,
+            [value, result],
+          )
+        ).rows[0]!.value
+        const read = name === 'padded' ? value?.replace(/ +$/u, '') : value
         fixtures.push({
           name,
           row,
-          expected: paddedEmpty ? { kind: result === '' ? 'True' : 'False' } : expected,
+          expected:
+            read !== null && read !== undefined && Buffer.byteLength(read, 'utf8') > kept
+              ? { kind: 'Unknown' }
+              : { kind: server === null ? 'Null' : server ? 'True' : 'False' },
         })
       }
       fixtures.push({

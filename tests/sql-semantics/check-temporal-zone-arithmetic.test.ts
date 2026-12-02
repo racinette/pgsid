@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -32,6 +33,8 @@ const common: CheckExecutionContext = {
   defaultCollation: 'C',
   serverEncoding: 'UTF8',
 }
+// The most identifier bytes every server keeps, read from the catalog when the test starts.
+let kept = 0
 const profiles: {
   session: string
   context: CheckExecutionContext
@@ -102,7 +105,8 @@ const profiles: {
     session: 'UTC',
     context: { ...common, maxIdentifierBytes: undefined },
     zones: ['UTC', 'EST', 'America/New_York', ''],
-    unknown: (z) => z !== '',
+    // A zone name longer than every server keeps is clipped by the server's own limit.
+    unknown: (z) => z !== null && Buffer.byteLength(z, 'utf8') > kept,
   },
 
   {
@@ -137,6 +141,7 @@ it('resolves explicit timezone names in native session, registry and tzdb order 
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
     native: unknown[] = []
+  kept = await identifierBytesEveryServerKeeps(pg)
   try {
     expect(
       (await pg.query<{ value: string }>("SELECT current_setting('max_identifier_length') value"))

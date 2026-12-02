@@ -98,7 +98,13 @@ pub fn sql__pg_catalog__nameconcatoid__mlo8(name: TextValue, oid: OidValue, limi
             }
             let mut digit_count = reversed.len() as i32;
             if number == 0i64 { digit_count = 1; };
-            if limit < 0 { return text_unresolved(resolution_context(unresolved_flavor)); };
+            if limit < 0 {
+                // Without the server's limit, only a result every server keeps whole is known.
+                let mut whole = text;
+                whole.push('_');
+                whole.push_str(digits.as_str());
+                return name_from_text_context(TextValue::Value(whole), limit, utf8);
+            };
             let mut budget = limit - digit_count - 1;
             if budget < 0 { budget = 0; };
             let clipped = name_from_text_context(TextValue::Value(text), budget, utf8);

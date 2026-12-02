@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -24,6 +25,8 @@ const common: CheckExecutionContext = {
   serverEncoding: 'UTF8',
   defaultCollation: 'C',
 }
+// The most identifier bytes every server keeps, read from the catalog when the test starts.
+let kept = 0
 const profiles: {
   session: string
   context: CheckExecutionContext
@@ -113,7 +116,8 @@ const profiles: {
     session: 'UTC',
     context: { ...common, maxIdentifierBytes: undefined },
     zones: ['UTC', 'Etc/UTC', '', null],
-    deferred: (z) => z !== '',
+    // A zone name longer than every server keeps is clipped by the server's own limit.
+    deferred: (z) => Buffer.byteLength(z, 'utf8') > kept,
   },
   {
     session: 'UTC',
@@ -132,6 +136,7 @@ const known = (value: string | bigint | boolean | { time: bigint; zone: number }
 it('resolves fixed timetz zones and constant forced histories without a transaction clock, retaining variable-offset requirements and stored widths', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp('/tmp/pgsid-timetz-zone-')
+  kept = await identifierBytesEveryServerKeeps(pg)
   const names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
     native: unknown[] = []

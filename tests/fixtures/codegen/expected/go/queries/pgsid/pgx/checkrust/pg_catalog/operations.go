@@ -16414,7 +16414,10 @@ func NameconcatoidMlo8(name checkruntime.TextValue, oid checkruntime.OidValue, l
 				digitCount = langruntime.CheckedI32(1)
 			}
 			if limit < 0 {
-				return checkruntime.TextUnresolved(checkruntime.ResolutionContext(unresolvedFlavor))
+				whole := langruntime.NewTextBuffer(text)
+				whole = append(whole, string(langruntime.CheckedChar('_'))...)
+				whole = append(whole, string(digits)...)
+				return NameFromTextContext(checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: string(whole)}, limit, utf8)
 			}
 			budget := langruntime.CheckedSignedSubtract(langruntime.CheckedSignedSubtract(limit, digitCount), 1)
 			if budget < 0 {
@@ -48151,6 +48154,38 @@ func RangeMergeF619(input checkruntime.MultirangeValue) checkruntime.RangeValue 
 	}
 	return checkruntime.RangeUnresolved(unresolvedFlavor)
 }
+
+const identifierBytesEveryServerKeeps = 26
+
+func nameKeptByEveryServer(text string, utf8 bool, flavor int) checkruntime.TextValue {
+	text = langruntime.CheckedString(text)
+	flavor = langruntime.CheckedI32(flavor)
+	chars := []rune(text)
+	bytes := 0
+	index := 0
+	for index < len(chars) {
+		code := int(langruntime.CheckedChar(chars[index]))
+		width := 1
+		if code >= 128 {
+			if utf8 == false {
+				return checkruntime.TextUnresolved(checkruntime.ResolutionContext(flavor))
+			}
+			if code >= 65536 {
+				width = langruntime.CheckedI32(4)
+			} else if code >= 2048 {
+				width = langruntime.CheckedI32(3)
+			} else {
+				width = langruntime.CheckedI32(2)
+			}
+		}
+		bytes = langruntime.CheckedI32(langruntime.CheckedSignedAdd(bytes, width))
+		index = langruntime.CheckedAdd(index, 1)
+	}
+	if bytes > identifierBytesEveryServerKeeps {
+		return checkruntime.TextUnresolved(checkruntime.ResolutionContext(flavor))
+	}
+	return checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: text}
+}
 func NameFromTextWithLimit(input checkruntime.TextValue, limit checkruntime.Int4Value) checkruntime.TextValue {
 	unresolvedFlavor := 0
 	if input.Kind == checkruntime.TextValueUnknown {
@@ -48187,10 +48222,13 @@ func NameFromTextWithLimit(input checkruntime.TextValue, limit checkruntime.Int4
 		if len(chars) == 0 {
 			return checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: text}
 		}
+		if limit.Kind == checkruntime.Int4ValueUnknown {
+			return nameKeptByEveryServer(text, false, unresolvedFlavor)
+		}
 		if limit.Kind == checkruntime.Int4ValueValue {
 			maximum := langruntime.CheckedI32(limit.Value)
 			if maximum < 0 {
-				return checkruntime.TextUnresolved(checkruntime.ResolutionContext(unresolvedFlavor))
+				return nameKeptByEveryServer(text, false, unresolvedFlavor)
 			}
 			output := langruntime.NewTextBuffer("")
 			bytes := 0
@@ -48391,6 +48429,9 @@ func NameFromTextContext(input checkruntime.TextValue, limit int, utf8 bool) che
 				}
 				position = langruntime.CheckedAdd(position, 1)
 			}
+		}
+		if limit < 0 {
+			return nameKeptByEveryServer(value, utf8, unresolvedFlavor)
 		}
 		return NameFromTextWithLimit(checkruntime.TextValue{Kind: checkruntime.TextValueValue, Value: value}, checkruntime.MakeInt4Value(limit))
 	}

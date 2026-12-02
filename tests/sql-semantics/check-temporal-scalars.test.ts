@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
@@ -239,6 +240,7 @@ const clip = (input: string | null, limit: number | undefined) => {
 it('matches native date legacy fields and numeric epoch conversion with exact float words, range and rounding boundaries, scoped contexts and lazy source/stored composition', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp('/tmp/pgsid-temporal-scalars-')
+  const kept = await identifierBytesEveryServerKeeps(pg)
   const names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
     native: unknown[] = []
@@ -364,7 +366,8 @@ it('matches native date legacy fields and numeric epoch conversion with exact fl
                 !castError &&
                 (form.name === 'date_lost_unit' ||
                   (unit !== null &&
-                    ((profile.context.maxIdentifierBytes === undefined && unit !== '') ||
+                    ((profile.context.maxIdentifierBytes === undefined &&
+                      Buffer.byteLength(unit, 'utf8') > kept) ||
                       (profile.context.serverEncoding === undefined &&
                         /[^\x00-\x7f]/u.test(unit)))))
               pairs++

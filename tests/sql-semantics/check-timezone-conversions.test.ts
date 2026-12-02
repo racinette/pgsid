@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -24,6 +25,8 @@ const common: CheckExecutionContext = {
   serverEncoding: 'UTF8',
   defaultCollation: 'C',
 }
+// The most identifier bytes every server keeps, read from the catalog when the test starts.
+let kept = 0
 const profiles: {
   session: string
   context: CheckExecutionContext
@@ -105,7 +108,8 @@ const profiles: {
     session: 'UTC',
     context: { ...common, maxIdentifierBytes: undefined },
     zones: ['UTC', 'Etc/UTC', 'MSK', ''],
-    defer: (z) => z !== '',
+    // A zone name longer than every server keeps is clipped by the server's own limit.
+    defer: (z) => z !== null && Buffer.byteLength(z, 'utf8') > kept,
   },
 ]
 const forms = {
@@ -123,6 +127,7 @@ it('preserves fixed, dynamic and full-name timezone conversions with native forc
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
     native: unknown[] = []
+  kept = await identifierBytesEveryServerKeeps(pg)
   try {
     const source = await readFile('vendor/postgresql-timezone/Default', 'utf8'),
       abbreviations = source
