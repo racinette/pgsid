@@ -1,6 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   decode,
@@ -13,6 +15,14 @@ import {
   type CallFingerprint,
 } from '../../tools/check-rust/generation-fingerprint.js'
 import type { RecordedCall, SuiteRecord } from '../../tools/check-rust/generation-record.js'
+import {
+  candidatePaths,
+  observe,
+  servesLoad,
+  startedByPackage,
+  tracedEnvironment,
+  type TraceLine,
+} from '../../tools/check-rust/process-reads.js'
 import {
   moduleGraph,
   moduleImports,
@@ -225,6 +235,7 @@ const graph: ModuleGraph = new Map([
   ['emit.ts', module([])],
   ['helper.ts', module([['shared.ts', ['name']]])],
   ['shared.ts', module([])],
+  ['tool.ts', module([['gen.ts', ['prepare']]])],
 ])
 const entries = new Map([['gen.ts', new Set(['prepare'])]])
 const hashes = {
@@ -233,6 +244,7 @@ const hashes = {
   'emit.ts': 'e1',
   'helper.ts': 'h1',
   'shared.ts': 'x1',
+  'tool.ts': 't1',
 }
 const call: RecordedCall = {
   entry: 'gen.ts#prepare',
@@ -242,12 +254,13 @@ const call: RecordedCall = {
   sources: [],
 }
 const record: SuiteRecord = {
-  version: 2,
+  version: 3,
   suite: 'suite.ts',
   passed: true,
   roots: ['suite.ts'],
   tree: 'recorded',
   loaded: ['suite.ts', 'gen.ts', 'emit.ts', 'helper.ts', 'shared.ts'],
+  processModules: [],
   reads: { 'package.json': 'f:p1', 'fixtures/data.sql': 'f:d1' },
   insideReads: { 'assets/sources.json': { observation: 'f:a1', modules: ['gen.ts'] } },
   calls: [call],
@@ -402,5 +415,136 @@ describe('suite selection', () => {
       selected: true,
       reason: 'generated.ts changed',
     })
+  })
+
+  it('selects a suite when a module a process it started loads changed, entry modules included', async () => {
+    const launching: SuiteRecord = { ...record, processModules: ['tool.ts'] }
+    expect(await judgeSuite('suite.ts', launching, inputs({}))).toEqual({
+      selected: false,
+      replayed: 0,
+    })
+    for (const path of ['tool.ts', 'gen.ts', 'emit.ts', 'shared.ts'])
+      expect(
+        await judgeSuite('suite.ts', launching, inputs({ hashes: { [path]: 'new' } })),
+      ).toEqual({ selected: true, reason: `${path} changed` })
+  })
+
+  it('selects a suite whose last run could not be recorded', async () => {
+    const problem = 'a package started a process or thread, whose reads its arguments do not name'
+    expect(await judgeSuite('suite.ts', { ...record, problem }, inputs({}))).toEqual({
+      selected: true,
+      reason: `the last run could not be recorded: ${problem}`,
+    })
+  })
+})
+
+describe('processes a run starts', () => {
+  it('take the paths their arguments name, words and option values included', () => {
+    expect(candidatePaths('tsx')).toEqual(['tsx'])
+    expect(candidatePaths('go test ./...')).toEqual(['go', 'test', './...'])
+    expect(candidatePaths('-o')).toEqual([])
+    expect(candidatePaths('--import=file:///tree/preload.ts')).toEqual(['/tree/preload.ts'])
+    expect(candidatePaths('--out-dir=dist')).toEqual(['dist'])
+  })
+
+  it('tell a process a package started by the first caller outside the watch', () => {
+    const stack = (...frames: string[]) => ['Error', ...frames].join('\n')
+    const watchFile = fileURLToPath(
+      new URL('../../tools/check-rust/process-reads.ts', import.meta.url),
+    )
+    const watch = `    at spawn (${watchFile}:10:1)`
+    expect(
+      startedByPackage(
+        stack(watch, '    at node:internal/util:1:1', '    at run (/tree/tests/suite.test.ts:1:1)'),
+        [],
+      ),
+    ).toBe(false)
+    expect(
+      startedByPackage(
+        stack(watch, '    at ensure (file:///tree/node_modules/esbuild/lib/main.js:1:1)'),
+        [],
+      ),
+    ).toBe(true)
+    expect(
+      startedByPackage(
+        stack(
+          '    at wrapper (/tree/tools/recorder.ts:1:1)',
+          '    at version (/tree/tools/recorder.ts:2:1)',
+          '    at hook (/tree/node_modules/vitest/dist/runner.js:1:1)',
+        ),
+        ['/tree/tools/recorder.ts'],
+      ),
+    ).toBe(true)
+  })
+
+  it('tell a process that serves a module load by the loader in its stack or its environment', () => {
+    const loading = [
+      'Error',
+      '    at transformSync (/tree/node_modules/esbuild/lib/main.js:1:1)',
+      '    at load (file:///tree/node_modules/tsx/dist/register.mjs:1:1)',
+      '    at nextStep (node:internal/modules/customization_hooks:189:26)',
+    ].join('\n')
+    expect(servesLoad(loading, {})).toBe(true)
+    expect(servesLoad('Error\n    at build (/tree/node_modules/tsup/dist/index.js:1:1)', {})).toBe(
+      false,
+    )
+    expect(servesLoad('Error', { PGSID_PROCESS_READS_LOAD: '1' })).toBe(true)
+  })
+
+  it('report what a process reads and starts, and what the processes it starts read', () => {
+    const tree = mkdtempSync(join(tmpdir(), 'pgsid-process-reads-tree-'))
+    const traces = mkdtempSync(join(tmpdir(), 'pgsid-process-reads-traces-'))
+    try {
+      mkdirSync(join(tree, 'dir/sub'), { recursive: true })
+      writeFileSync(join(tree, 'data.txt'), 'data')
+      writeFileSync(join(tree, 'dir/a.txt'), 'a')
+      writeFileSync(join(tree, 'dir/sub/b.txt'), 'b')
+      writeFileSync(join(tree, 'module.mjs'), 'export const value = 1\n')
+      writeFileSync(
+        join(tree, 'child.mjs'),
+        "import { readFileSync } from 'node:fs'\nreadFileSync(new URL('./dir/a.txt', import.meta.url))\n",
+      )
+      writeFileSync(
+        join(tree, 'script.mjs'),
+        [
+          "import './module.mjs'",
+          "import { readdirSync, readFileSync } from 'node:fs'",
+          "import { execFileSync } from 'node:child_process'",
+          "import { fileURLToPath } from 'node:url'",
+          "readFileSync(new URL('./data.txt', import.meta.url))",
+          "readdirSync(new URL('./dir', import.meta.url), { recursive: true })",
+          "execFileSync(process.execPath, [fileURLToPath(new URL('./child.mjs', import.meta.url))])",
+          '',
+        ].join('\n'),
+      )
+      execFileSync(process.execPath, [join(tree, 'script.mjs')], {
+        env: tracedEnvironment(process.env, [{ root: tree, directory: traces }]),
+      })
+      const lines = readdirSync(traces).flatMap((name) =>
+        readFileSync(join(traces, name), 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as TraceLine),
+      )
+      const reads = Object.fromEntries(
+        lines.flatMap((line) => ('read' in line ? [[line.read, line.observation]] : [])),
+      )
+      expect(reads).toEqual({
+        'script.mjs': observe(join(tree, 'script.mjs')),
+        'module.mjs': observe(join(tree, 'module.mjs')),
+        'data.txt': observe(join(tree, 'data.txt')),
+        'tree:dir': observe(join(tree, 'dir'), undefined, true),
+        'tree:child.mjs': observe(join(tree, 'child.mjs')),
+        'child.mjs': observe(join(tree, 'child.mjs')),
+        'dir/a.txt': observe(join(tree, 'dir/a.txt')),
+      })
+      expect(lines.filter((line) => 'launch' in line)).toEqual([
+        { launch: { paths: [join(tree, 'child.mjs')], cwd: process.cwd(), package: false } },
+      ])
+      expect(lines.some((line) => 'unfollowed' in line)).toBe(false)
+    } finally {
+      rmSync(tree, { recursive: true, force: true })
+      rmSync(traces, { recursive: true, force: true })
+    }
   })
 })

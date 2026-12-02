@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import childProcess from 'node:child_process'
 import fs from 'node:fs'
-import { createRequire, syncBuiltinESMExports } from 'node:module'
-import { isAbsolute, join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { afterAll, vi } from 'vitest'
 import { encode, UnrecordableValue } from './generation-codec.js'
 import { entryKey, generationEntries } from './generation-entries.js'
@@ -28,11 +28,20 @@ import {
   type PendingRecord,
   type RecordedCall,
 } from './generation-record.js'
+import {
+  tracedEnvironment,
+  watchFiles,
+  watchLaunches,
+  type FileAccess,
+  type Launch,
+  type TraceLine,
+} from './process-reads.js'
+import { isModulePath } from './tree-modules.js'
 
 // Records, while a suite runs, every input that can change its result: the generation calls it
 // makes with their arguments and a fingerprint of what each returned, every path of the tree it
-// reads outside those calls, and the modules it loads. Whether the run passed is added when the
-// run ends.
+// or a process it starts reads outside those calls, and the modules it loads. Whether the run
+// passed is added when the run ends.
 
 type CallContext = { module: string; reads: Map<string, Observation> }
 
@@ -48,7 +57,10 @@ type RecorderState = {
   seen: Set<string>
   // Maintained runtime files the calls carried.
   carried: Set<string>
-  problems: string[]
+  processModules: Set<string>
+  // Where the processes and threads the run starts append what they read, once one is started.
+  traces?: string
+  problems: Set<string>
 }
 
 const stateKey = Symbol.for('pgsid.generationRecorder')
@@ -70,17 +82,9 @@ const quiet = <T>(state: RecorderState, run: () => T): T => {
   }
 }
 
-const pathOf = (value: unknown, cwd = root): string | undefined => {
-  if (typeof value === 'string') return resolve(cwd, value)
-  if (value instanceof URL) return value.protocol === 'file:' ? fileURLToPath(value) : undefined
-  if (Buffer.isBuffer(value)) return resolve(cwd, value.toString('utf8'))
-  return undefined
-}
-
-function noteRead(state: RecorderState, value: unknown, kind: 'path' | 'tree' = 'path'): void {
+function noteRead(state: RecorderState, absolute: string, kind: 'path' | 'tree' = 'path'): void {
   if (state.quiet) return
-  const absolute = pathOf(value)
-  const path = absolute && repoPath(root, absolute)
+  const path = repoPath(root, absolute)
   if (!path) return
   const key = readKey(kind, path)
   const observation = quiet(state, () => observe(absolute, fs, kind === 'tree'))
@@ -90,65 +94,30 @@ function noteRead(state: RecorderState, value: unknown, kind: 'path' | 'tree' = 
     return
   }
   if (state.written.has(path)) return
+  noteObservation(state, key, observation)
+}
+
+function noteObservation(state: RecorderState, key: string, observation: Observation): void {
   const previous = state.reads.get(key)
   if (previous === undefined) state.reads.set(key, observation)
   else if (previous !== observation) state.reads.set(key, 'unstable')
 }
 
-function noteWrite(state: RecorderState, value: unknown): void {
-  const absolute = pathOf(value)
-  const path = absolute && repoPath(root, absolute)
-  if (path && !state.context.getStore()) state.written.add(path)
-}
-
-type Roles = { read?: number[]; write?: number[]; open?: true }
-
-const fsRoles: Record<string, Roles> = {
-  readFile: { read: [0] },
-  readdir: { read: [0] },
-  exists: { read: [0] },
-  stat: { read: [0] },
-  lstat: { read: [0] },
-  access: { read: [0] },
-  opendir: { read: [0] },
-  readlink: { read: [0] },
-  realpath: { read: [0] },
-  createReadStream: { read: [0] },
-  open: { open: true },
-  writeFile: { write: [0] },
-  appendFile: { write: [0] },
-  mkdir: { write: [0] },
-  rm: { write: [0] },
-  rmdir: { write: [0] },
-  unlink: { write: [0] },
-  truncate: { write: [0] },
-  createWriteStream: { write: [0] },
-  copyFile: { read: [0], write: [1] },
-  cp: { read: [0], write: [1] },
-  rename: { write: [0, 1] },
-  symlink: { read: [0], write: [1] },
-  link: { read: [0], write: [1] },
-}
-
-const writesFlags = (flags: unknown): boolean =>
-  typeof flags === 'string' ? /[wa+]/u.test(flags) : typeof flags === 'number' && (flags & 3) !== 0
-
-function patch(
-  target: Record<string, unknown>,
-  name: string,
-  wrap: (original: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown,
-): void {
-  const original = target[name]
-  if (typeof original !== 'function') return
-  const wrapped = wrap(original as (...args: unknown[]) => unknown)
-  // Properties such as `realpathSync.native` stay reachable through the wrapper.
-  Object.assign(wrapped, original)
-  const custom = (original as unknown as Record<symbol, unknown>)[promisify.custom]
-  if (typeof custom === 'function')
-    Object.defineProperty(wrapped, promisify.custom, {
-      value: wrap(custom as (...args: unknown[]) => unknown),
-    })
-  target[name] = wrapped
+// A process reads the paths of the tree it is given, and a module given to it loads what it
+// imports; a process a package starts reads what the package hands it, which nothing records.
+function noteLaunch(state: RecorderState, launch: Launch, observed: boolean): void {
+  if (launch.package)
+    state.problems.add(
+      'a package started a process or thread, whose reads its arguments do not name',
+    )
+  for (const absolute of launch.paths) {
+    const path = repoPath(root, absolute)
+    if (path === undefined) continue
+    if (isModulePath(path)) state.processModules.add(path)
+    if (!observed) noteRead(state, absolute, 'tree')
+  }
+  // Below the tree's root, a working directory is given as a path is.
+  if (!observed) noteRead(state, launch.cwd, 'tree')
 }
 
 // Existence checks the module runner makes while resolving an import: the modules it finds are
@@ -157,72 +126,63 @@ const probes = new Set(['exists', 'stat', 'lstat', 'access', 'realpath'])
 const recorderFile = fileURLToPath(import.meta.url)
 const resolvingModule = (): boolean => {
   const frames = (new Error().stack ?? '').split('\n').slice(1)
-  const caller = frames.find((frame) => !frame.includes(recorderFile) && !frame.includes('(node:'))
+  const caller = frames.find(
+    (frame) =>
+      !frame.includes(recorderFile) &&
+      !frame.includes('/process-reads.ts') &&
+      !frame.includes('(node:'),
+  )
   return caller !== undefined && caller.includes('/node_modules/') && caller.includes('/vite-node')
 }
 
 function installHooks(current: () => RecorderState | undefined): void {
-  const roleOf = (name: string): Roles | undefined => fsRoles[name.replace(/Sync$/u, '')]
-  const observeArgs = (name: string, args: unknown[]) => {
-    const state = current()
-    const roles = roleOf(name)
-    if (!state || !roles || state.quiet) return
-    if (probes.has(name.replace(/Sync$/u, '')) && resolvingModule()) return
-    if (roles.open) {
-      if (writesFlags(args[1])) noteWrite(state, args[0])
-      else noteRead(state, args[0])
-      return
-    }
-    for (const index of roles.read ?? []) noteRead(state, args[index])
-    for (const index of roles.write ?? []) noteWrite(state, args[index])
-  }
-  const fsTargets = [
-    fs as unknown as Record<string, unknown>,
-    fs.promises as unknown as Record<string, unknown>,
-  ]
-  for (const target of fsTargets)
-    for (const name of Object.keys(target))
-      if (roleOf(name))
-        patch(
-          target,
-          name,
-          (original) =>
-            function (this: unknown, ...args: unknown[]) {
-              observeArgs(name, args)
-              return original.apply(this, args)
-            },
-        )
-  // A child process reads whatever it is given, so every argument naming a path of the tree, and
-  // a working directory inside it, stands for everything below that path.
-  const observeCommand = (args: unknown[]) => {
+  watchFiles((access: FileAccess, name: string) => {
     const state = current()
     if (!state || state.quiet) return
-    const [command, list, options] = args
-    const values = Array.isArray(list) ? list : []
-    const settings = (Array.isArray(list) ? options : list) as { cwd?: unknown } | undefined
-    const cwd = pathOf(settings?.cwd) ?? root
-    const tokens = [command, ...values].flatMap((value) =>
-      typeof value === 'string' ? value.split(/\s+/u) : [],
-    )
-    for (const token of tokens) {
-      if (!token || token.startsWith('-')) continue
-      const absolute = isAbsolute(token) ? token : resolve(cwd, token)
-      if (repoPath(root, absolute) && quiet(state, () => fs.existsSync(absolute)))
-        noteRead(state, absolute, 'tree')
+    if (access.kind === 'pattern') {
+      if (access.cwd === root || repoPath(root, access.cwd))
+        state.problems.add('the run listed the tree by a pattern')
+      return
     }
-    if (cwd !== root && repoPath(root, cwd)) noteRead(state, cwd, 'tree')
-  }
-  for (const name of ['execFile', 'execFileSync', 'spawn', 'spawnSync', 'exec', 'execSync', 'fork'])
-    patch(
-      childProcess as unknown as Record<string, unknown>,
-      name,
-      (original) =>
-        function (this: unknown, ...args: unknown[]) {
-          observeCommand(args)
-          return original.apply(this, args)
-        },
-    )
-  syncBuiltinESMExports()
+    if (probes.has(name) && resolvingModule()) return
+    if (access.kind === 'write') {
+      const path = repoPath(root, access.path)
+      if (path && !state.context.getStore()) state.written.add(path)
+    } else noteRead(state, access.path, access.tree ? 'tree' : 'path')
+  })
+  watchLaunches(
+    (launch) => {
+      const state = current()
+      if (state && !state.quiet) noteLaunch(state, launch, false)
+    },
+    (env) => {
+      const state = current()!
+      state.traces ??= quiet(state, () => fs.mkdtempSync(join(tmpdir(), 'pgsid-process-reads-')))
+      return tracedEnvironment(env, [{ root, directory: state.traces }])
+    },
+    [recorderFile],
+  )
+}
+
+// What the processes and threads the run started appended to their trace files.
+function collectTraces(state: RecorderState): void {
+  if (!state.traces) return
+  for (const name of fs.readdirSync(state.traces))
+    for (const text of fs.readFileSync(join(state.traces, name), 'utf8').split('\n')) {
+      if (!text) continue
+      let line: TraceLine
+      try {
+        line = JSON.parse(text) as TraceLine
+      } catch {
+        // A process killed while appending leaves its last line cut short.
+        state.problems.add('a process left its trace cut short')
+        continue
+      }
+      if ('read' in line) noteObservation(state, line.read, line.observation)
+      else if ('launch' in line) noteLaunch(state, line.launch, true)
+      else state.problems.add(`a process started by the run: ${line.unfollowed}`)
+    }
+  fs.rmSync(state.traces, { recursive: true, force: true })
 }
 
 // The maintained runtime sources as the recorded calls read them, read once per run.
@@ -328,15 +288,14 @@ function loadedModules(state: RecorderState): string[] {
   for (const id of Object.keys(createRequire(import.meta.url).cache)) {
     const path = repoPath(root, id)
     if (path) {
-      if (/\.(?:ts|mts|cts|js|mjs|cjs|json)$/u.test(path) && !path.startsWith('artifacts/'))
-        loaded.add(path)
+      if (isModulePath(path)) loaded.add(path)
       else noteRead(state, id)
     }
   }
   return [...loaded].sort()
 }
 
-if (suitePath?.startsWith('tests/sql-semantics/')) {
+if (suitePath) {
   const state: RecorderState = {
     suite: suitePath,
     context: new AsyncLocalStorage(),
@@ -347,7 +306,8 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
     calls: [],
     seen: new Set(),
     carried: new Set(),
-    problems: [],
+    processModules: new Set(),
+    problems: new Set(),
   }
   const holder = (shared[stateKey] ??= {})
   if (!holder.state) {
@@ -386,9 +346,11 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
         (path) => startTree[path] !== endTree[path],
       )
       if (changed.length)
-        state.problems.push(`modules changed during the run: ${changed.join(', ')}`)
+        state.problems.add(`modules changed during the run: ${changed.join(', ')}`)
       const pattern = (worker?.config as { testNamePattern?: unknown } | undefined)?.testNamePattern
-      if (pattern) state.problems.push('the run selected tests by name')
+      if (pattern) state.problems.add('the run selected tests by name')
+      const tools = toolchain()
+      collectTraces(state)
       // The manifests of the crates the carried runtime comes from stand as read.
       for (const crate of runtimeCrates(root, state.carried, fs))
         for (const name of ['Cargo.toml', 'Cargo.lock'])
@@ -396,8 +358,8 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
       const record: PendingRecord = {
         version: recordVersion,
         suite: state.suite,
-        complete: state.problems.length === 0,
-        ...(state.problems.length ? { problem: state.problems.join('; ') } : {}),
+        complete: state.problems.size === 0,
+        ...(state.problems.size ? { problem: [...state.problems].join('; ') } : {}),
         roots: [
           state.suite,
           ...((worker?.config as { setupFiles?: string[] } | undefined)?.setupFiles ?? []).flatMap(
@@ -406,6 +368,7 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
         ],
         tree: storeTree(store, startTree),
         loaded,
+        processModules: [...state.processModules].sort(),
         reads: Object.fromEntries([...state.reads].sort()),
         insideReads: Object.fromEntries(
           [...state.insideReads]
@@ -419,7 +382,7 @@ if (suitePath?.startsWith('tests/sql-semantics/')) {
         ...(state.carried.size
           ? { runtimeSources: storeText(store, maintainedSources().text) }
           : {}),
-        toolchain: toolchain(),
+        toolchain: tools,
       }
       store.write(pending, JSON.stringify(record, null, 1) + '\n')
     })

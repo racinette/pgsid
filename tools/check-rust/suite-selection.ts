@@ -4,8 +4,9 @@ import { moduleClosure, suiteBoundary, type EntryPoints, type ModuleGraph } from
 
 // Whether a suite's result can differ from its last recorded run, and why. A suite keeps its
 // result only when its last run passed and nothing that run depended on has changed since:
-// - the toolchain, the modules whose code runs outside recorded generation calls, and every path
-//   the run read outside those calls are as they were;
+// - the toolchain, the modules whose code runs outside recorded generation calls (the suite's own,
+//   and those of the processes and threads it starts), and every path the run or those processes
+//   read outside those calls are as they were;
 // - every recorded call whose code or reads changed returns, replayed on the current tree, what
 //   it returned then;
 // - the runtime items the carried checks reach, and what their names bind to, are as they were.
@@ -39,6 +40,7 @@ export async function judgeSuite(
 ): Promise<Verdict> {
   const select = (reason: string): Verdict => ({ selected: true, reason })
   if (!record) return select('no recorded run')
+  if (record.problem) return select(`the last run could not be recorded: ${record.problem}`)
   if (!record.passed) return select('the last recorded run did not pass')
   for (const [tool, version] of Object.entries(record.toolchain))
     if (inputs.toolchain[tool] !== version) return select(`${tool} version changed`)
@@ -70,6 +72,17 @@ export async function judgeSuite(
   const reads = Object.entries(record.reads)
   for (const [key, read] of Object.entries(record.insideReads))
     if (read.modules.some((module) => opaque.has(module))) reads.push([key, read.observation])
+  // A module a started process or thread was given runs there with everything it imports, none
+  // of it inside a recorded call. What that process loaded and read is in the recorded reads.
+  const launched = new Set<string>()
+  for (const module of record.processModules)
+    for (const path of moduleClosure(inputs.graph, module)) launched.add(path)
+  for (const path of [...launched].sort()) {
+    if (changed(path)) return select(`${path} changed`)
+    const missing = inputs.graph.get(path)?.unresolved ?? []
+    if (missing.length) return select(`${path} imports a missing module ${missing[0]}`)
+  }
+
   for (const [key, observation] of reads)
     if (observation === 'unstable' || inputs.observe(key) !== observation)
       return select(`${key.replace(/^tree:/u, '')} changed`)

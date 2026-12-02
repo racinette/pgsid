@@ -95,12 +95,13 @@ function recorded(store: Store, source: string): SuiteRecord {
     new Map([['crates/fixture/src/values.rs', source]]),
   )
   return {
-    version: 2,
+    version: 3,
     suite: 'suite.ts',
     passed: true,
     roots: ['suite.ts'],
     tree: 'recorded',
     loaded: [],
+    processModules: [],
     reads: {},
     insideReads: {},
     calls: [

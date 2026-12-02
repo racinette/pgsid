@@ -37,11 +37,7 @@ export default class GenerationRecordReporter implements Reporter {
     const pendingPath = `pending/${recordName(suite)}`
     const pending = this.store.read(pendingPath)
     if (pending === undefined) return
-    const {
-      complete,
-      problem: _problem,
-      ...record
-    } = JSON.parse(pending.toString('utf8')) as PendingRecord
+    const { complete, ...record } = JSON.parse(pending.toString('utf8')) as PendingRecord
     const result: SuiteRecord = {
       ...record,
       passed: complete && module.state() === 'passed',

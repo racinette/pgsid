@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { loadModule } from 'libpg-query'
+import { createVitest } from 'vitest/node'
 import { decode, fingerprint } from './generation-codec.js'
 import { generationEntry, generationEntryPoints } from './generation-entries.js'
 import {
@@ -16,6 +17,7 @@ import {
   loadRecord,
   loadTree,
   observeKey,
+  repoPath,
   treeHashes,
   type RecordedCall,
 } from './generation-record.js'
@@ -23,8 +25,9 @@ import { runtimeJudge } from './runtime-items.js'
 import { moduleGraph } from './suite-graph.js'
 import { judgeSuite, type SelectionInputs } from './suite-selection.js'
 
-// Prints the CHECK suites whose result can differ from their last recorded run on the current
-// tree, one per line, with the reason for each and a total on stderr. A suite with no recorded
+// Prints the suites whose result can differ from their last recorded run on the current tree, one
+// per line, with the reason for each and a total on stderr. The suites are the files Vitest's
+// configuration includes. A suite with no recorded
 // run, or whose last run failed, is always printed; a run of the suite records it again. A runtime
 // variant whose items changed only outside every reach is printed through one suite carrying it,
 // so that the variant is compiled whole once.
@@ -33,10 +36,11 @@ import { judgeSuite, type SelectionInputs } from './suite-selection.js'
 
 const root = process.cwd()
 const store = fileStore(root)
-const suites = readdirSync('tests/sql-semantics')
-  .filter((name) => /^check-.*\.test\.ts$/u.test(name))
-  .map((name) => `tests/sql-semantics/${name}`)
+const vitest = await createVitest('test', { watch: false, reporters: [] })
+const suites = (await vitest.globTestSpecifications())
+  .flatMap((specification) => repoPath(root, specification.moduleId) ?? [])
   .sort()
+await vitest.close()
 const records = new Map(suites.map((suite) => [suite, loadRecord(store, suite)]))
 
 const version = (command: string, args: string[]) => {
@@ -143,7 +147,11 @@ process.stderr.write(
 const hashes = treeHashes(root)
 const graphRoots = new Set<string>(suites)
 for (const record of records.values())
-  for (const path of [...(record?.roots ?? []), ...(record?.loaded ?? [])])
+  for (const path of [
+    ...(record?.roots ?? []),
+    ...(record?.loaded ?? []),
+    ...(record?.processModules ?? []),
+  ])
     if (existsSync(join(root, path))) graphRoots.add(path)
 const inputs: SelectionInputs = {
   graph: moduleGraph(root, graphRoots),
@@ -203,5 +211,5 @@ while (unwitnessed.size) {
   for (const key of best!.keys) unwitnessed.delete(key)
 }
 process.stderr.write(
-  `Selected ${selected.size} of ${suites.length} CHECK suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
+  `Selected ${selected.size} of ${suites.length} suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
 )

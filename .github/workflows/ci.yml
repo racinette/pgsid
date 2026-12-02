@@ -1,4 +1,4 @@
-# Per-change tier: static checks and the CHECK owner suites a change can affect. The full tier
+# Per-change tier: static checks and the test suites a change can affect. The full tier
 # (full.yml) runs every suite and leaves the records the selection here reads.
 name: CI
 on:

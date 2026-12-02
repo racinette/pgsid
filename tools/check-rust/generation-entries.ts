@@ -54,6 +54,7 @@ export const generationEntries: readonly GenerationEntry[] = [
     names: ['renderTypescriptSchemaCheckArtifacts'],
   },
   { module: 'src/codegen/go/schema.ts', names: ['renderGoSchemaArtifacts'] },
+  { module: 'src/codegen/go/nulls.ts', names: ['goValueArtifacts'] },
   { module: 'src/codegen/go/sql/catalog-checks.ts', names: ['renderGoSchemaCheckArtifacts'] },
 ]
 

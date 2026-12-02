@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
+import { skippedDirectories } from './tree-modules.js'
 
 // The module graph of the repository as the TypeScript compiler resolves it, with the names each
 // import takes at run time. A suite's result can depend on a module's code only if the module is in
@@ -22,35 +23,6 @@ export type ModuleInfo = {
 }
 
 export type ModuleGraph = Map<string, ModuleInfo>
-
-const moduleExtensions = /\.(?:ts|mts|cts|tsx|js|mjs|cjs|json)$/u
-// Directories that hold no module a suite imports by a relative path: packages come from the lockfile,
-// and the rest is build or tool output.
-const skippedDirectories = new Set([
-  'node_modules',
-  '.git',
-  'artifacts',
-  'dist',
-  'release',
-  'target',
-  'coverage',
-  '.pgsid',
-])
-
-// Every module file of the tree, as paths relative to the root.
-export function moduleFiles(root: string): string[] {
-  const files: string[] = []
-  const walk = (directory: string) => {
-    for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
-      const path = directory ? `${directory}/${entry.name}` : entry.name
-      if (entry.isDirectory()) {
-        if (!skippedDirectories.has(entry.name)) walk(path)
-      } else if (entry.isFile() && moduleExtensions.test(entry.name)) files.push(path)
-    }
-  }
-  walk('')
-  return files.sort()
-}
 
 const compilerOptions: ts.CompilerOptions = {
   module: ts.ModuleKind.ESNext,
