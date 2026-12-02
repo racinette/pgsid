@@ -12,15 +12,13 @@ Everything here is in scope for the first release except section 2, a developmen
 
 ## 2. Faster verification (not part of the release)
 
-- [ ] Measure where a CHECK suite's time goes (starting PGlite, the Rust, Go and TypeScript compiles,
-      running the checks) on a few typical suites, and how many distinct evaluators one full run
-      compiles (how often the existing compile caches hit). Nothing below is decided before this.
-- [ ] If the caches mostly miss because each suite gets its own cut-down evaluator: tests share one
-      evaluator, so each suite compiles only its own checks. Cutting the evaluator down keeps its own
-      tests.
-- [ ] Only if much overhead remains after that: compile many suites' checks together, one compile
-      per language for a batch, with every suite's assertions unchanged.
-
+- [x] Measure where a CHECK suite's time goes. Suites share a handful of evaluator variants (four
+      optional parts, plus about 44 suites that add a piece for their own test); a missed variant costs
+      35–45 s once. Most of a suite's time is its own work: the server's answers, translating, compiling
+      and running its checks.
+- [x] ~~One shared evaluator for every suite~~: saves 6–11% of a full run at most (about 2% if the
+      suites that add their own piece keep it). Not done.
+- [x] ~~Compile many suites' checks together~~: saves about 6.6% at most. Not done.
 - [ ] A tool that lists the suites a change actually affects, by regenerating every suite's code without
       running PostgreSQL and comparing it with the last run, so a fix never needs a full run.
 
