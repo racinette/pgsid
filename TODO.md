@@ -21,6 +21,16 @@ Everything here is in scope for the first release except section 2, a developmen
 - [x] ~~Compile many suites' checks together~~: saves about 6.6% at most. Not done.
 - [ ] A tool that lists the suites a change actually affects, by regenerating every suite's code without
       running PostgreSQL and comparing it with the last run, so a fix never needs a full run.
+  - [x] Record each CHECK suite's generation calls and what it read; replay them and select by changed
+        output or by import graph outside the calls.
+  - [ ] Reach into the Rust evaluator from the transpiler's parser, per function, instead of patterns
+        over source files.
+  - [ ] The suites outside the CHECK owners (unit and other tests), and the suites with their own
+        harness, selected by the same records.
+  - [ ] Narrow where it over-selects: the small predicates other modules import from the emitter, and
+        the code shared with the binder's folding.
+  - [ ] Validate against past fixes once a full run has recorded every suite: the tool picks every
+        suite that failed in those gates.
 
 ## 3. Possible wrong answer
 
@@ -29,6 +39,9 @@ Everything here is in scope for the first release except section 2, a developmen
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 
+- [ ] Reading a table's CHECK constraints turns any thrown error into "undecided": when the SQL parser
+      has not been loaded yet, every check comes out undecided, depending on what ran before. Load the
+      parser before use, and let defects crash instead of being swallowed.
 - [ ] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
 - [ ] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
