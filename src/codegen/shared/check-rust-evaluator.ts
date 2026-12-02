@@ -1,3 +1,4 @@
+import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
 import {
   regexCharacterProfileDeclaration,
   type RegexCharacterProfileFacts,
@@ -412,15 +413,7 @@ export const isJsonBuilder = (
       item.args[0] === 'pg_catalog."any"' &&
       item.variadic === 'pg_catalog."any"'))
 
-// An expression the evaluator cannot run; `context` marks one that waits only on a database fact.
-export class UnsupportedCheckRustExpression extends Error {
-  constructor(
-    message?: string,
-    readonly context = false,
-  ) {
-    super(message)
-  }
-}
+export { UnsupportedCheckRustExpression }
 
 const rangeContextExpression = (
   profile: RangeProfile,

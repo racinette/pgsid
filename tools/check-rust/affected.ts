@@ -1,76 +1,174 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkReachDirectory } from './reach.js'
+import { pathToFileURL } from 'node:url'
+import { loadModule } from 'libpg-query'
+import { decode, fingerprint } from './generation-codec.js'
+import { generationEntry, generationEntryPoints } from './generation-entries.js'
+import {
+  callFingerprint,
+  maintainedRuntimeSources,
+  type CallFingerprint,
+} from './generation-fingerprint.js'
+import {
+  fileStore,
+  loadBlob,
+  loadRecord,
+  loadTree,
+  observeKey,
+  treeHashes,
+  type RecordedCall,
+} from './generation-record.js'
+import { moduleGraph } from './suite-graph.js'
+import { judgeSuite, type SelectionInputs } from './suite-selection.js'
 
-// Prints the CHECK owner suites the fast tier runs for the changes since a base revision
-// (default HEAD, which covers uncommitted work):
-// - changed owner suites themselves;
-// - suites whose recorded reach includes a changed runtime source file;
-// - a smoke set when shared TypeScript, transpiler or harness code changed, because those affect
-//   every suite in ways reach does not record. The full tier (check.sh) covers the rest.
-// Suites without reach data are reported on stderr; a full run records them. With
-// PGSID_CHECK_MISSING_REACH=select they are selected instead, for runners whose reach data can be
-// missing or evicted, where skipping them would let a runtime change pass untested.
-const smoke = [
-  'tests/sql-semantics/check-float.test.ts',
-  'tests/sql-semantics/check-number-format.test.ts',
-  'tests/sql-semantics/check-jsonb-shapes.test.ts',
-  'tests/sql-semantics/check-json-populate.test.ts',
-  'tests/sql-semantics/check-time-functions.test.ts',
-  'tests/sql-semantics/check-interval-operations.test.ts',
-  'tests/sql-semantics/check-text-format.test.ts',
-  'tests/sql-semantics/check-composite-projections.test.ts',
-  'tests/sql-semantics/check-name-patterns.test.ts',
-  'tests/sql-semantics/check-range-support-values.test.ts',
-  'tests/sql-semantics/check-timestamptz-session-input.test.ts',
-  'tests/sql-semantics/check-anonymous-record-json.test.ts',
-  'tests/sql-semantics/check-translation-reuse.test.ts',
-]
+// Prints the CHECK suites whose result can differ from their last recorded run on the current
+// tree, one per line, with the reason for each and a total on stderr. A suite with no recorded
+// run, or whose last run failed, is always printed; a run of the suite records it again.
+// --replay-all replays every recorded call twice instead, and reports the time and any call whose
+// fingerprint differs from its record or between the two passes.
 
-const base = process.argv[2] ?? 'HEAD'
-const selectMissing = process.env['PGSID_CHECK_MISSING_REACH'] === 'select'
-const git = (args: string[]) =>
-  execFileSync('git', args, { encoding: 'utf8' })
-    .split('\n')
-    .filter((line) => line.length > 0)
-const changed = new Set([
-  ...git(['diff', '--name-only', base]),
-  ...git(['ls-files', '--others', '--exclude-standard']),
-])
-
-const owners = readdirSync('tests/sql-semantics')
+const root = process.cwd()
+const store = fileStore(root)
+const suites = readdirSync('tests/sql-semantics')
   .filter((name) => /^check-.*\.test\.ts$/u.test(name))
-  .map((name) => join('tests/sql-semantics', name))
-const selected = new Set<string>()
-for (const path of changed) if (owners.includes(path) && existsSync(path)) selected.add(path)
+  .map((name) => `tests/sql-semantics/${name}`)
+  .sort()
+const records = new Map(suites.map((suite) => [suite, loadRecord(store, suite)]))
 
-const runtimeChanges = [...changed].filter((path) => /^crates\/[^/]+\/src\//u.test(path))
-const missing: string[] = []
-if (runtimeChanges.length)
-  for (const suite of owners) {
-    const record = join(checkReachDirectory, suite.split('/').pop()! + '.json')
-    if (!existsSync(record)) {
-      missing.push(suite)
-      if (selectMissing) selected.add(suite)
-      continue
-    }
-    const files = new Set((JSON.parse(readFileSync(record, 'utf8')) as { files: string[] }).files)
-    if (runtimeChanges.some((path) => files.has(path))) selected.add(suite)
+const version = (command: string, args: string[]) => {
+  try {
+    return execFileSync(command, args, { encoding: 'utf8' }).trim()
+  } catch {
+    return 'unavailable'
   }
+}
+const toolchain = {
+  node: process.version,
+  rustc: version('rustc', ['--version']),
+  go: version('go', ['version']),
+}
 
-if (
-  [...changed].some(
-    (path) =>
-      /^src\//u.test(path) ||
-      /^tools\/check-(?:transpiler|rust)\//u.test(path) ||
-      path === 'scripts/build-check-rust-wasm.sh',
+let sources: Map<string, string> | undefined
+const maintained = () => (sources ??= maintainedRuntimeSources())
+const runtimeHashes = new Map<string, string | undefined>()
+const runtime = (path: string) => {
+  if (!runtimeHashes.has(path)) {
+    const source = maintained().get(path)
+    runtimeHashes.set(path, source === undefined ? undefined : fingerprint(source))
+  }
+  return runtimeHashes.get(path)
+}
+
+// The generator parses CHECK text with the parser's synchronous entry point, which works only
+// once the parser's module is loaded; a suite has loaded it by an asynchronous parse before it
+// generates. A call recorded without it differs on replay, which selects its suite.
+await loadModule()
+
+const loaded = new Map<string, Promise<Record<string, unknown>>>()
+const load = (module: string) => {
+  let pending = loaded.get(module)
+  if (!pending) {
+    pending = import(pathToFileURL(join(root, module)).href) as Promise<Record<string, unknown>>
+    loaded.set(module, pending)
+  }
+  return pending
+}
+
+const timing = new Map<string, number>()
+async function replayFresh(call: RecordedCall): Promise<CallFingerprint> {
+  const { entry, name } = generationEntry(call.entry)
+  const started = performance.now()
+  try {
+    const module = await load(entry.module)
+    const args = decode(JSON.parse(loadBlob(store, call.args!)), (key) =>
+      loadBlob(store, key),
+    ) as unknown[]
+    let outcome: { value: unknown } | { thrown: unknown }
+    try {
+      let value = (module[name] as (...a: unknown[]) => unknown)(...args)
+      if (value instanceof Promise) value = await value
+      outcome = { value: entry.shape ? entry.shape(value) : value }
+    } catch (error) {
+      outcome = { thrown: error }
+    }
+    return callFingerprint(args, outcome, maintained())
+  } finally {
+    timing.set(entry.module, (timing.get(entry.module) ?? 0) + performance.now() - started)
+  }
+}
+
+const replays = new Map<string, Promise<CallFingerprint>>()
+const replay = (call: RecordedCall) => {
+  const key = `${call.entry} ${call.args}`
+  let pending = replays.get(key)
+  if (!pending) replays.set(key, (pending = replayFresh(call)))
+  return pending
+}
+
+const seconds = (milliseconds: number) => (milliseconds / 1000).toFixed(1) + ' s'
+
+if (process.argv.includes('--replay-all')) {
+  const calls = [...records.values()].flatMap((record) =>
+    (record?.calls ?? []).filter((call) => !call.opaque),
   )
+  const unique = [...new Map(calls.map((call) => [`${call.entry} ${call.args}`, call])).values()]
+  const passes: string[][] = []
+  for (const pass of [1, 2]) {
+    timing.clear()
+    const started = performance.now()
+    const fingerprints: string[] = []
+    let mismatched = 0
+    for (const call of unique) {
+      const result = await replayFresh(call)
+      fingerprints.push(result.fingerprint)
+      if (result.fingerprint !== call.fingerprint) {
+        mismatched++
+        process.stderr.write(`pass ${pass}: ${call.entry} differs from its record\n`)
+      }
+    }
+    passes.push(fingerprints)
+    process.stderr.write(
+      `pass ${pass}: ${unique.length} distinct calls of ${records.size} suites replayed in ${seconds(performance.now() - started)}, ${mismatched} differ from their records\n`,
+    )
+    for (const [module, time] of [...timing].sort())
+      process.stderr.write(`  ${module}: ${seconds(time)}\n`)
+  }
+  const unstable = passes[0]!.filter((value, index) => value !== passes[1]![index]).length
+  process.stderr.write(`${unstable} calls gave different fingerprints in the two passes\n`)
+  process.exit(0)
+}
+
+const started = performance.now()
+const hashes = treeHashes(root)
+const graphRoots = new Set<string>(suites)
+for (const record of records.values())
+  for (const path of [...(record?.roots ?? []), ...(record?.loaded ?? [])])
+    if (existsSync(join(root, path))) graphRoots.add(path)
+const inputs: SelectionInputs = {
+  graph: moduleGraph(root, graphRoots),
+  entries: generationEntryPoints,
+  hashes,
+  observe: (key) => observeKey(root, key),
+  toolchain,
+  runtime,
+  tree: (id) => loadTree(store, id),
+  replay,
+  load: async (module) => {
+    await load(module)
+  },
+}
+const closures = new Map<string, Set<string>>()
+let selected = 0
+let replayed = 0
+for (const suite of suites) {
+  const verdict = await judgeSuite(suite, records.get(suite), inputs, closures)
+  if (verdict.selected) {
+    selected++
+    process.stdout.write(suite + '\n')
+    process.stderr.write(`${suite}: ${verdict.reason}\n`)
+  } else replayed += verdict.replayed
+}
+process.stderr.write(
+  `Selected ${selected} of ${suites.length} CHECK suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
 )
-  for (const suite of smoke) selected.add(suite)
-
-if (missing.length)
-  process.stderr.write(
-    `${missing.length} CHECK suites have no reach record and are ${selectMissing ? 'selected' : 'not selected'}; a full run records them.\n`,
-  )
-for (const suite of [...selected].sort()) process.stdout.write(suite + '\n')

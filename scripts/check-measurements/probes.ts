@@ -6,10 +6,8 @@ import {
   type CheckColumn,
 } from '../../src/sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
-import {
-  emitCheckRustEvaluator,
-  UnsupportedCheckRustExpression,
-} from '../../src/codegen/shared/check-rust-evaluator.js'
+import { UnsupportedCheckRustExpression } from '../../src/codegen/shared/check-rust-unsupported.js'
+import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { prepareCheckRust } from '../../src/codegen/shared/check-rust-source.js'
 import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
 import { arrayElementFamily } from '../../src/codegen/shared/check-array-types.js'

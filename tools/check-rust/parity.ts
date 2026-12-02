@@ -50,11 +50,8 @@ import {
   trackLiteralOrigins,
 } from './rust-runtime.js'
 import { recordCheckRustReach } from './reach.js'
-import {
-  checkRustTranslation,
-  checkTypescriptRuntime,
-  typescriptCompilerFlags,
-} from './runtime-translation.js'
+import { checkRustTranslation } from './runtime-translation.js'
+import { checkTypescriptRuntime, typescriptCompilerFlags } from './typescript-runtime.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
 import { enumLabelOid, type EnumDefinition } from '../../src/sql-semantics/expressions.js'
 import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/codegen/go/ast.js'

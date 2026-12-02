@@ -1,5 +1,5 @@
 # Per-change tier: static checks and the CHECK owner suites a change can affect. The full tier
-# (full.yml) runs every suite and records the reach data the selection here reads.
+# (full.yml) runs every suite and leaves the records the selection here reads.
 name: CI
 on:
   pull_request:
@@ -49,16 +49,11 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: artifacts/check-gate/reach
-          key: check-reach-${{ github.sha }}
-          restore-keys: check-reach-
+          path: artifacts/check-gate
+          key: check-records-${{ github.sha }}
+          restore-keys: check-records-
       - name: Fast tier
         env:
           PGSID_CHECK_ASSETS: prebuilt
-          PGSID_CHECK_MISSING_REACH: select
           PGSID_CHECK_WORKERS: '2'
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        # A new branch's first push has no previous commit to compare with.
-        run: |
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then BASE=HEAD~1; fi
-          bash tools/check-rust/check-fast.sh "$BASE"
+        run: bash tools/check-rust/check-fast.sh

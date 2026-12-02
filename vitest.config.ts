@@ -26,8 +26,10 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     // Trims the CHECK parity Go build cache before any worker can be compiling into it.
     globalSetup: ['tools/check-rust/go-cache-setup.ts'],
-    // Keeps a worker answering Vitest while a suite awaits long runs of PGlite queries.
-    setupFiles: ['tools/pglite-yield.ts'],
+    // Keeps a worker answering Vitest while a suite awaits long runs of PGlite queries; records
+    // what each CHECK suite's run depended on, for selecting the suites a change can affect.
+    setupFiles: ['tools/pglite-yield.ts', 'tools/check-rust/generation-recorder.ts'],
+    reporters: ['default', './tools/check-rust/generation-reporter.ts'],
     // Coverage is a DORMANCY map, not a quality score. The question it
     // answers is "which conservative guards has the corpus never made fire",
     // and an unfired guard is a case nobody has invented yet rather than a
