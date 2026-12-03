@@ -82,6 +82,8 @@ Everything here is in scope for the first release except section 2, a developmen
 - [x] The int8 and predicates suites check generated code structurally, not by matching its text.
 - [ ] The catalog checks suite matches generated code text with patterns; replace with structural
       checks.
+- [ ] The scalar range values suite skips the name profile, and the scalar range input suite's text
+      forms leave name out; both were written before name input was decided. Bring name back.
 
 ## 7. Subquery planning step
 
