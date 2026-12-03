@@ -2,7 +2,7 @@
 
 Worked through top to bottom, one item at a time. Each item is committed on its own, verified by the
 suites it touches; a full run happens only at the end of a section, and only with the owner's go-ahead.
-Sections 1 to 10 are in scope for the first release except section 2, a development tool.
+Everything up to section 10 is in scope for the first release except section 2, a development tool.
 
 ## 1. Finish the outcome-reporting batch
 
@@ -35,6 +35,19 @@ Sections 1 to 10 are in scope for the first release except section 2, a developm
         selected by their imports.
   - [ ] Validate against past fixes once a full run has recorded every suite: the tool picks every
         suite that failed in those gates.
+
+## 2a. Generation speed and the size of the Go output (release)
+
+Measured on a project with one migration, two query files and one simple CHECK: three quarters of the
+generation time is parsing the evaluator and translating it to TypeScript and Go, again on every run.
+
+- [ ] Parse and translate the evaluator when the package is built and ship the result, so generation
+      translates only the project's own checks. The generated code stays byte-identical.
+- [ ] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
+      as TypeScript and Rust already do. Today the public schema and the queries each get the whole
+      evaluator: about 256,000 of the 264,000 generated Go lines in the project above.
+- [ ] Re-measure time and memory on an idle machine, and find what uses the 1 GB that a Rust-only
+      project, which translates nothing, still needs.
 
 ## 3. Possible wrong answer
 
