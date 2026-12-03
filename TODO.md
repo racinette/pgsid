@@ -130,4 +130,4 @@ Sections 1 to 10 are in scope for the first release except section 2, a developm
 
 ## After the release (not planned)
 
-- Other target languages, such as Python, Java and Kotlin, or C#, if someone needs one.
+- The next target languages: Python, Java and Kotlin. Others only if someone needs one.
