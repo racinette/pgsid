@@ -118,10 +118,21 @@ Everything here is in scope for the first release except section 2, a developmen
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.
 
-## 10. Release
+## 10. Python target
+
+After sections 8 and 9, which still change the shape of the generated code, so Python is built once.
+
+- [ ] Design: the database driver, the type checkers the output must pass, how outcomes and errors are
+      returned as values, and how the CHECK evaluator runs in Python (translated like TypeScript's and
+      Go's, or compiled from Rust). Measure the evaluator options before choosing.
+- [ ] Schema types, values and queries.
+- [ ] CHECK validators and expression functions, held to the same comparison with PostgreSQL as the
+      other targets.
+
+## 11. Release
 
 - [ ] Decide the license; add LICENSE and the package's license field.
-- [ ] Decide which targets ship as stable.
+- [x] Decide which targets ship as stable: all of them (TypeScript, Go, Rust and Python).
 - [ ] User-facing docs: a README and documentation of every config key (today's docs are for
       maintainers).
 - [ ] Package metadata: supported Node versions, description.
