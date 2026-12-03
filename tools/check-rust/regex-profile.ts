@@ -53,5 +53,6 @@ export async function captureRegexCharacterProfile(pg: PGlite) {
         cases.push(item.point, item.lower, item.upper)
     }
   }
-  return { ranges, cases }
+  // Frozen: every execution context a suite builds shares the one profile, and none may change it.
+  return Object.freeze({ ranges: Object.freeze(ranges), cases: Object.freeze(cases) })
 }

@@ -108,6 +108,7 @@ const fsRoles: Record<string, Roles> = {
 
 // Captured before any watch replaces them, so that watching never watches itself.
 const { readFileSync, renameSync, statSync, writeFileSync } = fs
+export const { execFile: unwatchedExecFile } = childProcess
 
 const writesFlags = (flags: unknown): boolean =>
   typeof flags === 'string' ? /[wa+]/u.test(flags) : typeof flags === 'number' && (flags & 3) !== 0

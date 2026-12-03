@@ -79,11 +79,23 @@ const tagOf = (node: object): string | undefined => {
 type RuntimeState = Pick<CheckRustRuntimeTranslation, 'items' | 'parserFacts' | 'typescriptFacts'>
 type ArrayData = { elements: { kind: string; value?: unknown }[] }
 
+const freezeDeep = <T>(value: T): T => {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const entry of Object.values(value)) freezeDeep(entry)
+    Object.freeze(value)
+  }
+  return value
+}
+
+// Every fold translates against this one runtime, so it is frozen: no translation can change what
+// a later one reads.
 let runtime: RuntimeState | undefined
 const runtimeState = (): RuntimeState =>
-  (runtime ??= JSON.parse(
-    gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
-  ) as RuntimeState)
+  (runtime ??= freezeDeep(
+    JSON.parse(
+      gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
+    ) as RuntimeState,
+  ))
 
 // A call PostgreSQL may compute differently at another moment, in another session or over a
 // set of rows has no value the query's text fixes.

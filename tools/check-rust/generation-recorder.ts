@@ -1,18 +1,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import childProcess from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, vi } from 'vitest'
-import { encode, UnrecordableValue } from './generation-codec.js'
+import { afterAll, inject, vi } from 'vitest'
+import { createEncoder, UnrecordableValue } from './generation-codec.js'
 import { entryKey, generationEntries, generationEntryKeys } from './generation-entries.js'
-import { callFingerprint, maintainedRuntime } from './generation-fingerprint.js'
+import { callFingerprinter, maintainedRuntime } from './generation-fingerprint.js'
 import {
+  deferredStore,
   fileStore,
   globalInputs,
   observe,
+  pathObserver,
   readKey,
   recordName,
   recordVersion,
@@ -23,6 +24,7 @@ import {
   storeSources,
   storeText,
   storeTree,
+  treeContextKey,
   treeHashes,
   type Observation,
   type PendingRecord,
@@ -30,6 +32,7 @@ import {
 } from './generation-record.js'
 import {
   tracedEnvironment,
+  unwatchedExecFile,
   watchFiles,
   watchLaunches,
   type FileAccess,
@@ -70,6 +73,8 @@ const stateKey = Symbol.for('pgsid.generationRecorder')
 const shared = globalThis as unknown as { [stateKey]?: { state?: RecorderState } }
 const root = process.cwd()
 const store = fileStore(root)
+// Blobs the calls of the run are recorded with, written as the run ends.
+const blobs = deferredStore(store)
 
 const worker = (
   globalThis as { __vitest_worker__?: { filepath?: string; config?: Record<string, unknown> } }
@@ -85,13 +90,25 @@ const quiet = <T>(state: RecorderState, run: () => T): T => {
   }
 }
 
-function noteRead(state: RecorderState, absolute: string, kind: 'path' | 'tree' = 'path'): void {
+const observePath = pathObserver(fs)
+
+// `ignored` tells a read the run does not depend on; it is asked only of a read that would change
+// what is recorded.
+function noteRead(
+  state: RecorderState,
+  absolute: string,
+  kind: 'path' | 'tree' = 'path',
+  ignored?: () => boolean,
+): void {
   if (state.quiet) return
   const path = repoPath(root, absolute)
   if (!path) return
   const key = readKey(kind, path)
-  const observation = quiet(state, () => observe(absolute, fs, kind === 'tree'))
+  const observation = quiet(state, () =>
+    kind === 'tree' ? observe(absolute, fs, true) : observePath(absolute),
+  )
   const context = state.context.getStore()
+  if ((context ? context.reads : state.reads).get(key) === observation || ignored?.()) return
   if (context) {
     context.reads.set(key, observation)
     return
@@ -127,13 +144,23 @@ function noteLaunch(state: RecorderState, launch: Launch, observed: boolean): vo
 // in the import graph, which stands for them.
 const probes = new Set(['exists', 'stat', 'lstat', 'access', 'realpath'])
 const recorderFile = fileURLToPath(import.meta.url)
+// The stack is read as call sites, which skips formatting every frame and mapping it to its source.
+const callerFiles = (): string[] => {
+  const prepare = Error.prepareStackTrace
+  Error.prepareStackTrace = (_error, sites) => sites
+  try {
+    const sites = new Error().stack as unknown as NodeJS.CallSite[]
+    return sites.slice(1).map((site) => site.getFileName() ?? '')
+  } finally {
+    Error.prepareStackTrace = prepare
+  }
+}
 const resolvingModule = (): boolean => {
-  const frames = (new Error().stack ?? '').split('\n').slice(1)
-  const caller = frames.find(
-    (frame) =>
-      !frame.includes(recorderFile) &&
-      !frame.includes('/process-reads.ts') &&
-      !frame.includes('(node:'),
+  const caller = callerFiles().find(
+    (file) =>
+      !file.includes(recorderFile) &&
+      !file.includes('/process-reads.ts') &&
+      !file.startsWith('node:'),
   )
   return caller !== undefined && caller.includes('/node_modules/') && caller.includes('/vite-node')
 }
@@ -147,11 +174,18 @@ function installHooks(current: () => RecorderState | undefined): void {
         state.problems.add('the run listed the tree by a pattern')
       return
     }
-    if (probes.has(name) && resolvingModule()) return
+    const path = repoPath(root, access.path)
+    if (!path) return
     if (access.kind === 'write') {
-      const path = repoPath(root, access.path)
-      if (path && !state.context.getStore()) state.written.add(path)
-    } else noteRead(state, access.path, access.tree ? 'tree' : 'path')
+      if (!state.context.getStore()) state.written.add(path)
+      return
+    }
+    noteRead(
+      state,
+      access.path,
+      access.tree ? 'tree' : 'path',
+      probes.has(name) ? resolvingModule : undefined,
+    )
   })
   watchLaunches(
     (launch) => {
@@ -211,6 +245,10 @@ const parserLoaded = (): boolean => {
 const failure = (error: unknown): string =>
   error instanceof Error ? `${error.constructor.name}: ${error.message}` : String(error)
 
+// The run's encoders, which keep the arguments they wrote so that calls sharing one compare it.
+let argumentEncoder: ReturnType<typeof createEncoder> | undefined
+let fingerprinter: ReturnType<typeof callFingerprinter> | undefined
+
 function recordCall(
   state: RecorderState,
   module: string,
@@ -224,9 +262,8 @@ function recordCall(
   let argsKey: string | undefined
   let opaque: string | undefined
   try {
-    argsKey = quiet(state, () =>
-      storeEncoded(store, encode(args, { blob: (key, text) => storeBlob(store, key, text) })),
-    )
+    argumentEncoder ??= createEncoder({ blob: (key, text) => storeBlob(blobs, key, text) })
+    argsKey = quiet(state, () => storeEncoded(blobs, argumentEncoder!.encode(args, args)))
   } catch (error) {
     // Recording never changes what the call does: a value it cannot keep leaves the call opaque.
     opaque = `arguments: ${failure(error)}`
@@ -251,8 +288,9 @@ function recordCall(
     try {
       if (opaque) throw new UnrecordableValue(opaque)
       const shaped = 'value' in outcome && shape ? { value: shape(outcome.value) } : outcome
-      const result = quiet(state, () => callFingerprint(args, shaped, maintainedSources().files))
-      const sources = quiet(state, () => storeSources(store, result.sources))
+      fingerprinter ??= callFingerprinter(maintainedSources().files, {}, argumentEncoder)
+      const result = quiet(state, () => fingerprinter!(args, shaped))
+      const sources = quiet(state, () => storeSources(blobs, result.sources))
       call = { entry, args: argsKey, ...result, sources }
       for (const path of Object.keys(result.runtime)) state.carried.add(path)
     } catch (error) {
@@ -286,19 +324,19 @@ function recordCall(
   return result
 }
 
-function toolchain(): Record<string, string> {
-  const version = (command: string, args: string[]) => {
-    try {
-      return childProcess.execFileSync(command, args, { encoding: 'utf8' }).trim()
-    } catch {
-      return 'unavailable'
-    }
-  }
-  return {
-    node: process.version,
-    rustc: version('rustc', ['--version']),
-    go: version('go', ['version']),
-  }
+// Asked as the run starts, while the suite runs, by functions no watch sees.
+async function toolchain(): Promise<Record<string, string>> {
+  const version = (command: string, args: string[]) =>
+    new Promise<string>((resolve) =>
+      unwatchedExecFile(command, args, { encoding: 'utf8' }, (error, stdout) =>
+        resolve(error ? 'unavailable' : stdout.trim()),
+      ),
+    )
+  const [rustc, go] = await Promise.all([
+    version('rustc', ['--version']),
+    version('go', ['version']),
+  ])
+  return { node: process.version, rustc, go }
 }
 
 function loadedModules(state: RecorderState): string[] {
@@ -342,11 +380,13 @@ if (suitePath) {
   holder.state = state
   const pending = `pending/${recordName(state.suite)}`
   const final = `records/${recordName(state.suite)}`
-  const startTree = quiet(state, () => {
+  const tools = toolchain()
+  // The tree as the run started, when the run hands it to its suites.
+  const tree = quiet(state, () => {
     store.remove(final)
     store.remove(pending)
     for (const path of globalInputs) state.reads.set(path, observe(join(root, path)))
-    return treeHashes(root)
+    return (inject(treeContextKey) as string | undefined) ?? storeTree(store, treeHashes(root))
   })
   vi.doMock('libpg-query', async (importOriginal) => {
     const original = await importOriginal<Record<string, unknown>>()
@@ -375,18 +415,12 @@ if (suitePath) {
       }
       return mocked
     })
-  afterAll(() => {
+  afterAll(async () => {
+    const versions = await tools
     const loaded = loadedModules(state)
     quiet(state, () => {
-      const endTree = treeHashes(root)
-      const changed = Object.keys({ ...startTree, ...endTree }).filter(
-        (path) => startTree[path] !== endTree[path],
-      )
-      if (changed.length)
-        state.problems.add(`modules changed during the run: ${changed.join(', ')}`)
       const pattern = (worker?.config as { testNamePattern?: unknown } | undefined)?.testNamePattern
       if (pattern) state.problems.add('the run selected tests by name')
-      const tools = toolchain()
       collectTraces(state)
       // The manifests of the crates the carried runtime comes from stand as read.
       for (const crate of runtimeCrates(root, state.carried, fs))
@@ -403,7 +437,7 @@ if (suitePath) {
             (path) => repoPath(root, path) ?? [],
           ),
         ],
-        tree: storeTree(store, startTree),
+        tree,
         loaded,
         processModules: [...state.processModules].sort(),
         reads: Object.fromEntries([...state.reads].sort()),
@@ -420,8 +454,9 @@ if (suitePath) {
         ...(state.carried.size
           ? { runtimeSources: storeText(store, maintainedSources().text) }
           : {}),
-        toolchain: tools,
+        toolchain: versions,
       }
+      blobs.flush()
       store.write(pending, JSON.stringify(record, null, 1) + '\n')
     })
   })

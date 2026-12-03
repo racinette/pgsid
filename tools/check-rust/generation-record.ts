@@ -33,7 +33,7 @@ export type RecordedCall = {
   sources: RecordedSource[]
 }
 
-export const recordVersion = 4
+export const recordVersion = 5
 
 export type SuiteRecord = {
   version: typeof recordVersion
@@ -86,11 +86,49 @@ export function observeKey(root: string, key: string, fs: Fs = nodeFs): Observat
     : observe(join(root, key), fs)
 }
 
+// Observes a path as `observe` does, for paths read many times in one process. A path read again is
+// hashed again unless its identity, size and times are as they were: a write sets the change time to
+// the clock's time. An observation is kept only for a path last changed a second or more before it
+// was read, so a write that keeps the change time would have to set the clock back by that much.
+export function pathObserver(
+  fs: Fs = nodeFs,
+  clock: () => number = Date.now,
+): (path: string) => Observation {
+  const observed = new Map<string, { signature: string; observation: Observation }>()
+  const settled = 1_000_000_000n
+  return (path) => {
+    const now = BigInt(clock()) * 1_000_000n
+    let stat: nodeFs.BigIntStats
+    try {
+      stat = fs.statSync(path, { bigint: true })
+    } catch {
+      return 'missing'
+    }
+    const signature = `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+    const known = observed.get(path)
+    if (known?.signature === signature) return known.observation
+    const observation = observe(path, fs)
+    if (stat.ctimeNs + settled <= now && stat.mtimeNs + settled <= now)
+      observed.set(path, { signature, observation })
+    else observed.delete(path)
+    return observation
+  }
+}
+
 // The content hash of every module of the tree.
 export function treeHashes(root: string, fs: Fs = nodeFs): Record<string, string> {
   const hashes: Record<string, string> = {}
   for (const path of moduleFiles(root)) hashes[path] = hash(fs.readFileSync(join(root, path)))
   return hashes
+}
+
+// Under this key a run's reporter hands its suites the id of the tree the run started with.
+export const treeContextKey = 'pgsidGenerationTree'
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    pgsidGenerationTree: string
+  }
 }
 
 export const treeId = (hashes: Record<string, string>): string =>
@@ -123,6 +161,27 @@ export const fileStore = (root: string, fs = nodeFs): Store => ({
     fs.rmSync(join(root, replayDirectory, path), { force: true })
   },
 })
+
+// A store whose writes wait for `flush`, so that a run writes what it recorded once it ends.
+export function deferredStore(store: Store): Store & { flush(): void } {
+  const pending = new Map<string, string | Buffer>()
+  return {
+    root: store.root,
+    read: (path) => {
+      const data = pending.get(path)
+      return data === undefined ? store.read(path) : Buffer.from(data)
+    },
+    write: (path, data) => void pending.set(path, data),
+    remove: (path) => {
+      pending.delete(path)
+      store.remove(path)
+    },
+    flush: () => {
+      for (const [path, data] of pending) store.write(path, data)
+      pending.clear()
+    },
+  }
+}
 
 const storedBlobs = new Set<string>()
 

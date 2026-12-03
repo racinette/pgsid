@@ -63,6 +63,23 @@ async function initializePostgres(): Promise<void> {
   for (const sql of setupSql) await pg.exec(sql)
 }
 
+const frozen = <T>(value: T): T => {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const entry of Object.values(value)) frozen(entry)
+    Object.freeze(value)
+  }
+  return value
+}
+
+// Lowering and preparing a batch's cases awaits nothing, for longer than a worker may go without
+// answering Vitest, so the event loop runs between cases once its share of time has passed.
+let yielded = performance.now()
+const yieldToWorker = async (): Promise<void> => {
+  if (performance.now() - yielded < 1000) return
+  await new Promise((resolve) => setImmediate(resolve))
+  yielded = performance.now()
+}
+
 // The cases are evaluated in batches, each compiled as one evaluator.
 const batchSize = 1500
 const batches = Array.from({ length: Math.ceil(cases.length / batchSize) }, (_, index) => {
@@ -336,9 +353,13 @@ describe('generated PostgreSQL scalar evaluation', () => {
         } catch {
           rejected.add(names[index]!)
         }
-      const catalog = await snapshotCatalog(catalogPg)
+      // Frozen: every lowering of the batch reads this one catalog, and none may change it for the
+      // next.
+      const catalog = frozen(await snapshotCatalog(catalogPg))
       const table = catalog.tables.find((item) => item.name === 'operation_cases')!
-      return names.map((name, index) => {
+      const expressions: (EvalBoolExpression | null)[] = []
+      for (const [index, name] of names.entries()) {
+        await yieldToWorker()
         const constraint = rejected.has(name)
           ? {
               name,
@@ -359,8 +380,9 @@ describe('generated PostgreSQL scalar evaluation', () => {
           // Planning computes constants under the settings the evaluator runs with.
           context,
         )
-        return plan && plan.expression.kind !== 'uncertain' ? plan.expression : null
-      })
+        expressions.push(plan && plan.expression.kind !== 'uncertain' ? plan.expression : null)
+      }
+      return expressions
     }
 
     // The settings PostgreSQL observed the cases under, as a project declares them.
@@ -416,6 +438,7 @@ describe('generated PostgreSQL scalar evaluation', () => {
         const fixtures: Parameters<typeof runCheckParity>[4][number][] = []
         const undecided: Record<string, string> = {}
         for (const [index, fixture] of batch.entries()) {
+          await yieldToWorker()
           const expression = expressions[index]
           if (!expression) {
             undecided[fixture.name] = 'unbound'

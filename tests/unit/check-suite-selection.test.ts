@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
+  createEncoder,
   decode,
   encode,
   UnrecordableValue,
@@ -12,9 +13,14 @@ import {
 } from '../../tools/check-rust/generation-codec.js'
 import {
   callFingerprint,
+  callFingerprinter,
   type CallFingerprint,
 } from '../../tools/check-rust/generation-fingerprint.js'
-import type { RecordedCall, SuiteRecord } from '../../tools/check-rust/generation-record.js'
+import {
+  pathObserver,
+  type RecordedCall,
+  type SuiteRecord,
+} from '../../tools/check-rust/generation-record.js'
 import {
   candidatePaths,
   observe,
@@ -52,6 +58,7 @@ describe('recorded generation values', () => {
       plain: new Uint8Array([7]),
       bare: Object.assign(Object.create(null) as object, { a: 1 }),
       frozen: Object.freeze({ b: 2 }),
+      frozenList: Object.freeze([1, 2]),
       long: 'x'.repeat(5000),
       left: shared,
       right: shared,
@@ -67,6 +74,8 @@ describe('recorded generation values', () => {
     expect(Buffer.isBuffer(copy.plain)).toBe(false)
     expect(Object.getPrototypeOf(copy.bare)).toBe(null)
     expect(Object.isFrozen(copy.frozen)).toBe(true)
+    expect(Object.isFrozen(copy.frozenList)).toBe(true)
+    expect(Object.isFrozen(copy.numbers)).toBe(false)
     expect(1 in copy.holes).toBe(false)
   })
 
@@ -84,6 +93,182 @@ describe('recorded generation values', () => {
     expect(() =>
       encode(Object.defineProperty({}, 'lazy', { get: () => 1, enumerable: true })),
     ).toThrow(UnrecordableValue)
+  })
+
+  // A table of 100 columns holding a constraint, and the constraint itself: the shape of a lowering
+  // call's arguments.
+  const tableArguments = () => {
+    const constraint = { name: 'positive', definition: 'CHECK (a > 0)' }
+    const table = {
+      name: 'items',
+      columns: Array.from({ length: 100 }, (_, index) => ({ name: `c${index}`, notNull: false })),
+      constraints: [constraint],
+    }
+    return { table, constraint, args: [table, constraint, { timeZone: 'UTC' }] as unknown[] }
+  }
+
+  it('write a large argument apart once, keeping what it shares with the others', () => {
+    const blobs = new Map<string, string>()
+    const encoder = createEncoder({ blob: (key, text) => blobs.set(key, text) })
+    const { args } = tableArguments()
+    const encoded = encoder.encode(args, args)
+    expect(JSON.stringify(encoded)).not.toContain('c99')
+    expect(blobs.size).toBe(1)
+    const copy = decode(JSON.parse(JSON.stringify(encoded)) as Encoded, (key) => blobs.get(key)!)
+    expect(copy).toStrictEqual(args)
+    const [table, constraint] = copy as [{ constraints: unknown[] }, unknown]
+    expect(table.constraints[0]).toBe(constraint)
+    expect(encoder.encode(args, args)).toEqual(encoded)
+    expect(blobs.size).toBe(1)
+  })
+
+  it('encode an argument met again as a fresh encoder would', () => {
+    const { table, constraint, args } = tableArguments()
+    const columns = table.columns as Record<string, unknown>[]
+    const encoder = createEncoder()
+    const steps: [string, () => void][] = [
+      ['unchanged', () => {}],
+      ['a nested value', () => (columns[3]!['notNull'] = true)],
+      ['a property added', () => (columns[5]!['comment'] = 'x'.repeat(2000))],
+      ['a long string replaced', () => (columns[5]!['comment'] = 'y'.repeat(2000))],
+      ['a property removed', () => delete columns[5]!['comment']],
+      ['a hole', () => delete columns[7]],
+      ['an element shared within', () => (columns[7] = columns[8]!)],
+      ['the argument frozen', () => Object.freeze(table)],
+      ['an argument holding one of another', () => (args[2] = { column: columns[0] })],
+      ['an argument that is part of another', () => (args[0] = columns)],
+      ['arguments in another order', () => args.reverse()],
+      ['too few objects to stand apart', () => columns.splice(2)],
+      ['the constraint alone', () => args.splice(0, args.length, constraint)],
+    ]
+    for (const [step, change] of steps) {
+      change()
+      expect(encoder.encode(args, args), step).toEqual(createEncoder().encode(args, args))
+    }
+    columns.push(Object.defineProperty({}, 'lazy', { get: () => 1, enumerable: true }))
+    expect(() => encoder.encode([columns], [columns])).toThrow(UnrecordableValue)
+  })
+
+  it('read the properties of a frozen object once, and those of another frozen object again', () => {
+    const numbers = () => Array.from({ length: 300 }, (_, index) => index)
+    const holder: Record<string, unknown> = {
+      list: Object.freeze(numbers()),
+      object: Object.freeze({ a: 1 }),
+    }
+    const encoder = createEncoder()
+    for (const change of [
+      () => {},
+      () => {},
+      () => (holder['list'] = Object.freeze(numbers())),
+      () => (holder['object'] = Object.freeze({ a: 2 })),
+    ]) {
+      change()
+      expect(encoder.encode([holder], [holder])).toEqual(createEncoder().encode([holder], [holder]))
+    }
+    for (const [key, value] of [
+      ['list', Object.freeze(Object.assign(numbers(), { extra: true }))],
+      ['object', Object.freeze(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }))],
+    ] as const) {
+      holder[key] = value
+      expect(() => encoder.encode([holder], [holder])).toThrow(UnrecordableValue)
+      expect(() => createEncoder().encode([holder], [holder])).toThrow(UnrecordableValue)
+      delete holder[key]
+      expect(encoder.encode([holder], [holder])).toEqual(createEncoder().encode([holder], [holder]))
+    }
+  })
+
+  it('encode a frozen argument met again as a fresh encoder would', () => {
+    const freeze = <T>(value: T): T => {
+      if (typeof value === 'object' && value !== null) {
+        Object.values(value).forEach(freeze)
+        Object.freeze(value)
+      }
+      return value
+    }
+    // Frozen data JSON keeps, and frozen data with a value it loses.
+    for (const [runtime, tag] of [
+      [freeze({ items: Array.from({ length: 200 }, (_, index) => ({ index })) }), 'J'],
+      [freeze({ items: Array.from({ length: 200 }, (_, index) => ({ index: index || -0 })) }), 'U'],
+    ] as const) {
+      const item = runtime.items[3]!
+      const holder = { item, padding: Array.from({ length: 300 }, (_, index) => index) }
+      const encoder = createEncoder()
+      for (const args of [
+        [runtime],
+        [runtime, item],
+        [holder],
+        [runtime, holder],
+        [runtime, holder],
+        [item, runtime],
+        [{ held: item }, runtime],
+        [runtime.items, runtime],
+        [runtime],
+      ]) {
+        const blobs = new Map<string, string>()
+        const encoded = createEncoder({ blob: (key, text) => blobs.set(key, text) }).encode(
+          args,
+          args,
+        )
+        expect(encoder.encode(args, args)).toEqual(encoded)
+        if (args.length === 1 && args[0] === runtime)
+          expect(JSON.stringify(encoded)).toContain(`["${tag}",`)
+        const copy = decode(encoded, (key) => blobs.get(key)!) as unknown[]
+        expect(copy).toStrictEqual(args)
+        if (args[1] === item) expect(copy[1]).toBe((copy[0] as typeof runtime).items[3])
+        if (args.includes(runtime))
+          expect(Object.isFrozen((copy[args.indexOf(runtime)] as typeof runtime).items)).toBe(true)
+      }
+    }
+  })
+
+  it('fingerprint the calls of a run as each would be alone', () => {
+    const maintained = new Map([['crates/a.rs', 'fn a() {}']])
+    const graph = {
+      schemaVersion: 1,
+      modules: [
+        {
+          name: 'checkruntime',
+          dependencies: [],
+          files: [{ path: 'crates/a.rs', source: 'fn a() {}' }],
+        },
+        { name: 'checks', dependencies: [], files: [{ path: 'checks.rs', source: 'fn c() {}' }] },
+      ],
+      padding: Array.from({ length: 200 }, (_, index) => ({ index })),
+    }
+    const freeze = <T>(value: T): T => {
+      if (typeof value === 'object' && value !== null) {
+        Object.values(value).forEach(freeze)
+        Object.freeze(value)
+      }
+      return value
+    }
+    // A frozen graph carrying a maintained file, one carrying generated checks alone, and frozen
+    // data no part of which is replaced.
+    const frozenGraph = freeze(structuredClone(graph))
+    const frozenChecks = freeze({ ...structuredClone(graph), modules: [graph.modules[1]] })
+    const frozenData = freeze({ padding: structuredClone(graph.padding) })
+    const { args } = tableArguments()
+    // As a run records a call: its arguments first, by the encoder the fingerprinter takes frozen
+    // units from.
+    const encoder = createEncoder()
+    const fingerprinter = callFingerprinter(maintained, {}, encoder)
+    const calls: [unknown[], unknown][] = [
+      [[graph], 1],
+      [[graph, ...args], args[0]],
+      [[graph], 1],
+      [[frozenGraph], frozenGraph.modules[1]],
+      [[frozenGraph], 2],
+      [[graph, frozenGraph], 2],
+      [[frozenChecks], 1],
+      [[frozenChecks, frozenData], frozenData.padding[0]],
+      [[frozenData, frozenChecks], 1],
+    ]
+    for (const [callArgs, value] of calls) {
+      encoder.encode(callArgs, callArgs)
+      expect(fingerprinter(callArgs, { value })).toEqual(
+        callFingerprint(callArgs, { value }, maintained),
+      )
+    }
   })
 
   it('fingerprint a runtime file by its path only while it is the maintained file', () => {
@@ -254,7 +439,7 @@ const call: RecordedCall = {
   sources: [],
 }
 const record: SuiteRecord = {
-  version: 4,
+  version: 5,
   suite: 'suite.ts',
   passed: true,
   roots: ['suite.ts'],
@@ -449,6 +634,60 @@ describe('suite selection', () => {
       selected: true,
       reason: `the last run could not be recorded: ${problem}`,
     })
+  })
+})
+
+describe('paths a run reads', () => {
+  it('are hashed again unless they are as they were a second after their last change', () => {
+    // Times in milliseconds; a file's change time is when its content was last set.
+    let now = 10_000
+    const files = new Map<string, { content: string; changed: number }>()
+    let reads = 0
+    const file = (path: string) => {
+      const found = files.get(path)
+      if (!found) throw new Error(`ENOENT: ${path}`)
+      return found
+    }
+    const fs = {
+      statSync: (path: string) => {
+        const { content, changed } = file(path)
+        const time = BigInt(changed) * 1_000_000n
+        return {
+          isFile: () => true,
+          isDirectory: () => false,
+          ...{ dev: 1n, ino: 1n, mode: 0o100644n, size: BigInt(content.length) },
+          ...{ mtimeNs: time, ctimeNs: time },
+        }
+      },
+      readFileSync: (path: string) => {
+        reads++
+        return Buffer.from(file(path).content)
+      },
+      readdirSync: () => [],
+      lstatSync: () => {
+        throw new Error('not a tree')
+      },
+    } as unknown as Parameters<typeof pathObserver>[0]
+    const observePath = pathObserver(fs, () => now)
+    const hashOf = (content: string) =>
+      observe('x', {
+        statSync: () => ({ isFile: () => true }),
+        readFileSync: () => Buffer.from(content),
+      } as never)
+    const steps: [string, () => void, string | undefined, number][] = [
+      ['first read', () => files.set('a', { content: 'one', changed: 1_000 }), 'one', 1],
+      ['unchanged', () => {}, 'one', 1],
+      ['rewritten', () => files.set('a', { content: 'two', changed: 10_000 }), 'two', 2],
+      ['changed less than a second ago', () => (now = 10_500), 'two', 3],
+      ['settled', () => (now = 11_000), 'two', 4],
+      ['settled and unchanged', () => {}, 'two', 4],
+      ['removed', () => files.delete('a'), undefined, 4],
+    ]
+    for (const [step, change, content, hashed] of steps) {
+      change()
+      expect(observePath('a'), step).toBe(content === undefined ? 'missing' : hashOf(content))
+      expect(reads, step).toBe(hashed)
+    }
   })
 })
 

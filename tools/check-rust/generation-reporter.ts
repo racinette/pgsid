@@ -4,22 +4,37 @@ import type { Reporter, TestModule, Vitest } from 'vitest/node'
 import {
   fileStore,
   loadRecord,
+  loadTree,
   recordName,
   repoPath,
+  storeTree,
+  treeContextKey,
+  treeHashes,
   type PendingRecord,
   type SuiteRecord,
 } from './generation-record.js'
 
 // Completes the record a suite's run left behind with whether the run passed. A record is kept
 // only for a run that passed or failed as a whole; a run cut short leaves no record, and with none
-// the suite is selected.
+// the suite is selected. The module hashes a record names are taken as the run starts, and a suite
+// whose modules differ from them when it ends ran on modules changed during the run.
 export default class GenerationRecordReporter implements Reporter {
   private readonly root = process.cwd()
   private readonly store = fileStore(this.root)
   private readonly finished: string[] = []
   private roots: string[] = []
+  private vitest?: Vitest
+  private readonly trees = new Map<string, Record<string, string> | undefined>()
+
+  onTestRunStart(): void {
+    const hashes = treeHashes(this.root)
+    const id = storeTree(this.store, hashes)
+    this.trees.set(id, hashes)
+    this.vitest?.provide(treeContextKey, id)
+  }
 
   onInit(vitest: Vitest): void {
+    this.vitest = vitest
     const configFile = (vitest as unknown as { vite?: { config?: { configFile?: string } } }).vite
       ?.config?.configFile
     const globalSetup = (vitest.config as unknown as { globalSetup?: string | string[] })
@@ -38,9 +53,18 @@ export default class GenerationRecordReporter implements Reporter {
     const pending = this.store.read(pendingPath)
     if (pending === undefined) return
     const { complete, ...record } = JSON.parse(pending.toString('utf8')) as PendingRecord
+    if (!this.trees.has(record.tree)) this.trees.set(record.tree, loadTree(this.store, record.tree))
+    const start = this.trees.get(record.tree) ?? {}
+    const end = treeHashes(this.root)
+    const changed = Object.keys({ ...start, ...end }).filter((path) => start[path] !== end[path])
+    const problems = [
+      ...(record.problem ? [record.problem] : []),
+      ...(changed.length ? [`modules changed during the run: ${changed.join(', ')}`] : []),
+    ]
     const result: SuiteRecord = {
       ...record,
-      passed: complete && module.state() === 'passed',
+      ...(problems.length ? { problem: problems.join('; ') } : {}),
+      passed: complete && !changed.length && module.state() === 'passed',
       roots: [...new Set([...record.roots, ...this.roots])],
     }
     this.store.write(`records/${recordName(suite)}`, JSON.stringify(result, null, 1) + '\n')
