@@ -15,10 +15,12 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { snapshotInputForms } from './check-snapshot-input-forms.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 
 it('binds nominal snapshot literals, explicit catalog I/O casts, domains and composition in raw and stored CHECKs', async () => {
   const pg = await PGlite.create()
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-snapshot-binding-'))
+  const kept = await identifierBytesEveryServerKeeps(pg)
   const known = (value: string | bigint | boolean | null): Input =>
     value === null ? { kind: 'Null' } : { kind: 'Value', value }
   try {
@@ -96,8 +98,9 @@ it('binds nominal snapshot literals, explicit catalog I/O casts, domains and com
             xmin: string | null
             xmax: string | null
             wire: string | null
+            named: boolean
           }>(
-            `SELECT s::text AS normalized,s::varchar(3)::text AS short,${type}_xmin(s)::text AS xmin,${type}_xmax(s)::text AS xmax,encode(${type}_send(s),'hex') AS wire FROM (SELECT $1::${type} AS s) q`,
+            `SELECT s::text AS normalized,s::name IS NOT NULL AS named,s::varchar(3)::text AS short,${type}_xmin(s)::text AS xmin,${type}_xmax(s)::text AS xmax,encode(${type}_send(s),'hex') AS wire FROM (SELECT $1::${type} AS s) q`,
             [source],
           )
         ).rows[0]!
@@ -115,13 +118,17 @@ it('binds nominal snapshot literals, explicit catalog I/O casts, domains and com
           choose_source: known(source !== null),
           bypass: known(true),
         }
+        // Snapshot text longer than every server keeps is clipped by the server's own limit.
+        const clipped = data.normalized !== null && Buffer.byteLength(data.normalized) > kept
         for (const name of Object.keys(expressions))
           add(name, row, {
             kind:
               name === 'name_output' || name === 'name_output_constructor'
-                ? source === null
-                  ? 'False'
-                  : 'Unknown'
+                ? clipped
+                  ? 'Unknown'
+                  : data.named
+                    ? 'True'
+                    : 'False'
                 : 'True',
           })
         if (source === '1:9:') base = row

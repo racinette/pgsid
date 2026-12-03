@@ -146,7 +146,6 @@ it('binds concrete array parameters and scalar implicit casts identically in sou
         check.kind,
         plans[index]!.identity.constraint + ('reason' in check ? ':' + check.reason : ''),
       ).toBe('supported')
-    let identifierInputDeferrals = 0
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       observations: unknown[] = []
     const add = (name: string, row: Row, expected: Outcome) => {
@@ -219,15 +218,6 @@ it('binds concrete array parameters and scalar implicit casts identically in sou
               } catch (error) {
                 expected = failure((error as { code: string }).code)
               }
-              const postgres = expected
-              if (
-                name === 'json_name' &&
-                ['{a}', '{new}'].includes(payload ?? '') &&
-                reading !== null
-              ) {
-                expected = { kind: 'Unknown' }
-                identifierInputDeferrals++
-              }
               const row = {
                 payload: known(payload),
                 reading: known(reading),
@@ -243,7 +233,6 @@ it('binds concrete array parameters and scalar implicit casts identically in sou
                 quantity,
                 bypass,
                 text,
-                postgres,
                 expected,
               })
             }
@@ -328,7 +317,6 @@ it('binds concrete array parameters and scalar implicit casts identically in sou
           forms: Object.keys(forms).length,
           fixtures: fixtures.length,
           postgresObservations: observations.length,
-          identifierInputDeferrals,
           rejectedImplicitNarrowingForms: 4,
         },
         null,

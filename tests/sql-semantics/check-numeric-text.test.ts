@@ -13,6 +13,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 
 const known = (value: string | number | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -92,6 +93,7 @@ it('resolves numeric text I/O, modifiers, domains, literals and scalar/array/JSO
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-numeric-text-values-'))
   try {
+    const kept = await identifierBytesEveryServerKeeps(pg)
     await pg.exec(
       'CREATE DOMAIN import_source AS text; CREATE DOMAIN import_source_chain AS import_source; CREATE DOMAIN import_varying AS varchar; CREATE DOMAIN import_padded AS pg_catalog.bpchar; CREATE DOMAIN import_named AS name; CREATE DOMAIN import_amount AS numeric; CREATE DOMAIN import_amount_chain AS import_amount; CREATE TABLE numeric_imports(source text,named name,other text,divisor integer,bypass boolean,expected text); CREATE TABLE numeric_oracle(LIKE numeric_imports)',
     )
@@ -289,7 +291,9 @@ it('resolves numeric text I/O, modifiers, domains, literals and scalar/array/JSO
             bypass: known(false),
             expected: known(output),
           }
-          const deferred = name === 'name_cast' && source !== null && source !== ''
+          // Text longer than every server keeps is clipped by the server's own limit.
+          const deferred =
+            name === 'name_cast' && source !== null && Buffer.byteLength(source, 'utf8') > kept
           references.push({ name, source, named, divisor, output, expected, deferred })
           for (const origin of ['source', 'stored']) {
             fixtures.push({

@@ -20,6 +20,7 @@ import {
 } from './check-scalar-range-fixtures.js'
 import { rangeArrayText } from './check-range-array-fixtures.js'
 import { nativeCustomRangeOutcome } from './check-custom-range-fixtures.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 const cell = (value: string | boolean | null): Input =>
@@ -32,6 +33,10 @@ it.each(scalarRangeBatchStarts)(
       directory = await mkdtemp(join(tmpdir(), 'pgsid-scalar-range-input-'))
     try {
       await pg.exec("SET lc_monetary='C';SET IntervalStyle='postgres';SET bytea_output='hex'")
+      const kept = await identifierBytesEveryServerKeeps(pg),
+        // A name bound longer than every server keeps is clipped by the server's own limit.
+        clipped = (bounds: (string | null)[]) =>
+          bounds.some((bound) => bound !== null && Buffer.byteLength(bound, 'utf8') > kept)
       const profiles = scalarRangeBatch(start).flatMap((backend, offset) => {
         const index = start + offset
         return [false, true].map((checked) => ({
@@ -174,7 +179,13 @@ it.each(scalarRangeBatchStarts)(
       let inserts = 0
       for (const form of forms) {
         const [a, b, c] = form.values,
-          wrap = (text: string) => (form.multi ? `{${text}}` : text)
+          wrap = (text: string) => (form.multi ? `{${text}}` : text),
+          boundsOf = new Map<string, (string | null)[]>(),
+          bounded = (lower: string | null, upper: string | null) => {
+            const text = wrap(scalarRangeText(lower, upper))
+            boundsOf.set(text, [lower, upper])
+            return text
+          }
         const platformForms = [19, 20].includes(form.backend.kind)
           ? ['NaN', '0x1p0', 'NaN(payload)'].map((text) => wrap(scalarRangeText(text, text)))
           : []
@@ -197,6 +208,8 @@ it.each(scalarRangeBatchStarts)(
             : []
         const contextualForms =
           form.backend.kind === 22 ? [wrap(scalarRangeText('12:00', '13:00'))] : []
+        const nameForms =
+          form.backend.type === 'pg_catalog.name' ? [bounded(b!, 'z'.repeat(kept + 1))] : []
         const samples = form.constant
           ? [form.finite]
           : [
@@ -205,11 +218,12 @@ it.each(scalarRangeBatchStarts)(
               wrap('(,)'),
               ...cidrForms,
               ...textForms,
-              wrap(scalarRangeText(b!, c!)),
-              wrap(scalarRangeText(a!, c!)),
-              wrap(scalarRangeText(c!, b!)),
-              wrap(scalarRangeText(null, c!)),
-              wrap(scalarRangeText(b!, null)),
+              ...nameForms,
+              bounded(b!, c!),
+              bounded(a!, c!),
+              bounded(c!, b!),
+              bounded(null, c!),
+              bounded(b!, null),
               wrap('[a,b,c]'),
               'bad',
               ...platformForms,
@@ -282,12 +296,13 @@ it.each(scalarRangeBatchStarts)(
                   form.backend.type === 'pg_catalog.name' &&
                   form.constant &&
                   !form.invalid &&
-                  plan.identity.constraint === 'source'
+                  plan.identity.constraint === 'source' &&
+                  clipped([b!, c!])
                 const runtimeName =
                   form.backend.type === 'pg_catalog.name' &&
                   ['runtime', 'array'].includes(form.name) &&
                   sample !== null &&
-                  ![wrap('empty'), wrap('(,)'), wrap('[a,b,c]'), 'bad'].includes(sample)
+                  clipped(boundsOf.get(sample) ?? [])
                 const textWire =
                   form.backend.kind === 8 &&
                   ['runtime', 'array'].includes(form.name) &&

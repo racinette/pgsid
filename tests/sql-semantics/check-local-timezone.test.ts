@@ -16,6 +16,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 
 const packet = 'artifacts/goal-checks/local-timezone-active'
 const common: CheckExecutionContext = {
@@ -72,12 +73,20 @@ const profiles: {
     context: { ...common, timeZone: '2', timeZoneAbbreviations: undefined },
     clockDeferred: true,
   },
-  { session: 'UTC', context: { ...common, maxIdentifierBytes: undefined }, clockDeferred: true },
+  { session: 'UTC', context: { ...common, maxIdentifierBytes: undefined } },
   { session: 'UTC', context: { ...common, serverEncoding: undefined } },
   {
     session: '<éab>-02',
     context: { ...common, timeZone: '<éab>-02', serverEncoding: undefined },
     clockDeferred: true,
+  },
+  {
+    session: '<abcdefghijklmnopqrstuvwxy>-02',
+    context: {
+      ...common,
+      timeZone: '<abcdefghijklmnopqrstuvwxy>-02',
+      maxIdentifierBytes: undefined,
+    },
   },
 ]
 const forms = {
@@ -160,7 +169,8 @@ const constraint = (sql: string) =>
 
 it('matches local timezone functions and AT LOCAL syntax with native casts, canonical session names, timetz lookup requirements, stored values and lazy composition', async () => {
   let pg = await PGlite.create()
-  const root = await mkdtemp('/tmp/pgsid-local-timezone-'),
+  const kept = await identifierBytesEveryServerKeeps(pg),
+    root = await mkdtemp('/tmp/pgsid-local-timezone-'),
     names: string[] = [],
     fixtures: { name: string; row: Row; expected: Outcome }[] = [],
     native: unknown[] = []
@@ -279,9 +289,13 @@ it('matches local timezone functions and AT LOCAL syntax with native casts, cano
               typeof value === 'bigint' &&
               value !== -9223372036854775808n &&
               value !== 9223372036854775807n,
+            // A session zone name longer than every server keeps is clipped by the server's own limit.
+            clipped =
+              profile.context.maxIdentifierBytes === undefined &&
+              Buffer.byteLength(configured, 'utf8') > kept,
             defer =
               field === 'c'
-                ? profile.clockDeferred && value !== null
+                ? (profile.clockDeferred || clipped) && value !== null
                 : profile.missingZone &&
                   finite &&
                   !(field === 's' && (value as bigint) < -211813488000000000n)

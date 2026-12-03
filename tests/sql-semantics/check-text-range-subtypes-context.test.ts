@@ -11,6 +11,7 @@ import { rangeProfileSupport } from '../../src/sql-semantics/range-profiles.js'
 import { customRangeProfiles, nativeCustomRangeOutcome } from './check-custom-range-fixtures.js'
 import { readRangeFixture } from './check-range-fixtures.js'
 import { scalarRangeText } from './check-scalar-range-fixtures.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import {
   runCheckParity,
   type Row,
@@ -33,9 +34,19 @@ it('preserves padded text bounds, name input requirements, stored literals and c
    CREATE TYPE words_padded AS RANGE(subtype=padded_bound,collation="C");
    CREATE TYPE words_name AS RANGE(subtype=name);
    CREATE TYPE words_named AS RANGE(subtype=named_bound);`)
+    const kept = await identifierBytesEveryServerKeeps(pg),
+      boundsOf = new Map<string, string[]>(),
+      range = (lower: string, upper: string, flags?: string) => {
+        const text = scalarRangeText(lower, upper, flags)
+        boundsOf.set(text, [lower, upper])
+        return text
+      },
+      // A name bound longer than every server keeps is clipped by the server's own limit.
+      clipped = (text: string | null) =>
+        (boundsOf.get(text ?? '') ?? []).some((bound) => Buffer.byteLength(bound, 'utf8') > kept)
     const initial = await snapshotCatalog(pg),
       profiles = customRangeProfiles(initial),
-      fixed = scalarRangeText('a', 'a ')
+      fixed = range('a', 'a ')
     const forms = profiles.flatMap((p, index) =>
       Object.entries({
         output: 'v::text',
@@ -119,10 +130,11 @@ it('preserves padded text bounds, name input requirements, stored literals and c
       [null, null],
       ['empty', 'empty'],
       ['(,)', '(,)'],
-      [fixed, scalarRangeText('a ', 'b')],
-      [scalarRangeText('a', 'a ', '[)'), scalarRangeText('a', 'b')],
-      [scalarRangeText('a ', 'a '), scalarRangeText('a', 'a')],
-      [scalarRangeText('é', '雪'), scalarRangeText('é', '雪')],
+      [fixed, range('a ', 'b')],
+      [range('a', 'a ', '[)'), range('a', 'b')],
+      [range('a ', 'a '), range('a', 'a')],
+      [range('é', '雪'), range('é', '雪')],
+      [range('a', 'b' + ' '.repeat(kept)), range('a', 'b' + ' '.repeat(kept - 1))],
     ]
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     for (const f of forms)
@@ -162,12 +174,10 @@ it('preserves padded text bounds, name input requirements, stored literals and c
                   const nameLiteral =
                     f.p.elementType === 'pg_catalog.name' &&
                     origin === 'source' &&
-                    ['literal', 'array_literal'].includes(f.name)
+                    ['literal', 'array_literal'].includes(f.name) &&
+                    clipped(fixed)
                   const nameInput =
-                    f.p.elementType === 'pg_catalog.name' &&
-                    f.name === 'input' &&
-                    payload !== null &&
-                    !['empty', '(,)', 'bad'].includes(payload)
+                    f.p.elementType === 'pg_catalog.name' && f.name === 'input' && clipped(payload)
                   const wire =
                     f.name === 'wire' &&
                     v !== null &&
