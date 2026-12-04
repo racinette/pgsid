@@ -724,23 +724,18 @@ const reachableChildren = (value: Record<string, unknown>): unknown[] => {
 export function rustExpressionCanFail(
   node: unknown,
   context: ValidityContext = {},
-  // A part already known to be computed without failing, whose own parts are not looked at.
+  // Whether a part that could fail is known to be computed without failing.
   settled?: (node: EvalExpression) => boolean,
 ): boolean {
   if (!node || typeof node !== 'object') return false
   if (Array.isArray(node)) return node.some((node) => rustExpressionCanFail(node, context, settled))
   const value = node as Record<string, unknown>
   if (value.kind === 'certain') return false
-  const boolKind = typeof value.kind === 'string' && value.kind.startsWith('eval-')
-  if (!boolKind && typeof value.kind === 'string' && settled?.(value as EvalExpression))
-    return false
-  if (
-    !boolKind &&
-    typeof value.kind === 'string' &&
-    rustScalarOwnCanFail(value as EvalExpression, context)
-  )
-    return true
-  return reachableChildren(value).some((node) => rustExpressionCanFail(node, context, settled))
+  const scalar = typeof value.kind === 'string' && !value.kind.startsWith('eval-')
+  const canFail =
+    (scalar && rustScalarOwnCanFail(value as EvalExpression, context)) ||
+    reachableChildren(value).some((node) => rustExpressionCanFail(node, context, settled))
+  return canFail && !(scalar && settled?.(value as EvalExpression))
 }
 export function rustExpressionValidityProbes(
   nodes: readonly unknown[],

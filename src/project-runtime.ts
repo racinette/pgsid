@@ -183,6 +183,8 @@ export class ProjectRuntime {
         searchPath: config.sql.searchPath,
       })
       generation.catalogKey = catalogKey
+      // A type is named as the search path reaches it.
+      generation.typeNames.clear()
     }
     await setSearchPath(generation.pg, config.sql.searchPath)
     const schemas = loadJsonSchemaDocuments(config, { baseDirectory: this.baseDirectory })

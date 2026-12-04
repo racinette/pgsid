@@ -56,8 +56,9 @@ again on every run.
 
 - [ ] Casting `varbit[]` to `bit(n)[]` may skip the length check that PostgreSQL applies, accepting a
       value the server rejects. Investigate; fix if real.
-- [ ] One CHECK's generated code differs depending on which other checks the same process handled before
-      it. Find the cause, whether it can decide wrongly, and make the result depend on the check alone.
+- [x] One CHECK's generated code differs depending on which other checks the same process handled before
+      it: harmless there (equal trees), but a process kept running wrote validators from an old routine
+      body or old CHECK settings. Both fixed.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 

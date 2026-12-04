@@ -92,6 +92,16 @@ export function createGoCodegenTarget(
 
   for (const route of expressionRoutes) roots.push(resolve(baseDirectory, route.output))
 
+  // Null where the module the output lies in is unknown.
+  const importPathOf = (route: OutputRoute): string | null => {
+    try {
+      const root = resolve(baseDirectory, route.output)
+      return (route.importPath ?? discoverGoImportPath(root)).replace(/\/$/u, '')
+    } catch {
+      return null
+    }
+  }
+
   // The schema's value package serves every output; without a schema each query or expression
   // output has its own. An output whose import path is unknown fails where it is rendered.
   const valuePackages: GoValuePackage[] = schemaOutDir
@@ -104,23 +114,27 @@ export function createGoCodegenTarget(
       ]
     : [...routes, ...expressionRoutes].flatMap((route) => {
         const root = resolve(baseDirectory, route.output)
-        try {
-          const importPath = (route.importPath ?? discoverGoImportPath(root)).replace(/\/$/u, '')
-          return [
-            {
-              directory: join(root, 'pgsid'),
-              importPath: `${importPath}/pgsid`,
-              module: goModuleDirectory(root),
-            },
-          ]
-        } catch {
-          return []
-        }
+        const importPath = importPathOf(route)
+        return importPath === null
+          ? []
+          : [
+              {
+                directory: join(root, 'pgsid'),
+                importPath: `${importPath}/pgsid`,
+                module: goModuleDirectory(root),
+              },
+            ]
       })
 
   return {
     id: 'go',
-    key: JSON.stringify([options.key, typeContext, [...helpers], valuePackages]),
+    key: JSON.stringify([
+      options.key,
+      typeContext,
+      [...helpers],
+      valuePackages,
+      expressionRoutes.map(importPathOf),
+    ]),
     outputRoots: roots,
     routeQuery(path) {
       if (excluded(path)) return undefined
