@@ -54,11 +54,29 @@ again on every run.
 
 ## 3. Possible wrong answer
 
-- [ ] Casting `varbit[]` to `bit(n)[]` may skip the length check that PostgreSQL applies, accepting a
-      value the server rejects. Investigate; fix if real.
+- [ ] Casting a constant `varbit[]` to `bit(n)[]` loses the length: `'{10}'::varbit[]::bit(3)[]` is `{100}`
+      in PostgreSQL and `{10}` here. Fix it for every cast between types stored alike whose target has a
+      length, and compare each such pair with the server.
 - [x] One CHECK's generated code differs depending on which other checks the same process handled before
       it: harmless there (equal trees), but a process kept running wrote validators from an old routine
       body or old CHECK settings. Both fixed.
+
+## 3a. Combinations, compared with the server
+
+Most wrong answers found lately were two parts each right alone and wrong together, or one form of an
+expression handled and another not; the suites mostly take one feature at a time.
+
+- [ ] A deterministic sweep, enumerated from PostgreSQL's catalog and not from a list: every cast, operator
+      and function the evaluator supports, nested two deep wherever the types fit, over edge values
+      (including lengths and precisions, NULL, empty and multidimensional arrays).
+- [ ] Each expression in every form it can take: a constant, a column, a row field, an array element, a
+      domain, and through an SQL function's body; as written and as the catalog stores it. All forms agree
+      with the server and so with each other.
+- [ ] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
+      compiled in every target.
+- [ ] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
+- [ ] Its result as a number: how many combinations are decided, undecided for a reason the database
+      decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 
