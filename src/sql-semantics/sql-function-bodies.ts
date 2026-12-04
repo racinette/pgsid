@@ -141,13 +141,14 @@ export type RoutineResolver = (
   argumentTypes: readonly (string | null)[],
 ) => UserRoutine | null
 
+const builtinNames: ReadonlySet<string> = new Set(
+  builtinCallables().flatMap((callable) => (callable.kind === 'operator' ? [] : [callable.name])),
+)
+
 export function snapshotRoutineResolver(
   functions: readonly FunctionInfo[],
   searchPath: readonly string[],
 ): RoutineResolver {
-  const builtinNames = new Set(
-    builtinCallables().flatMap((callable) => (callable.kind === 'operator' ? [] : [callable.name])),
-  )
   return (names, argumentTypes) => {
     const name = names.at(-1)
     if (name === undefined || names.length > 2) return null

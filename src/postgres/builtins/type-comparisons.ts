@@ -58,12 +58,44 @@ export async function readBuiltinTypeComparisons(pg: PGlite): Promise<BuiltinTyp
   return comparisons.map(({ equalityImplementation: _implementation, ...comparison }) => comparison)
 }
 
+// What an operator class gives values of its type: the equality of its family and its support
+// functions.
+async function readClassSupport(pg: Pick<PGlite, 'query'>, opclass: string): Promise<Support> {
+  const result = await pg.query<Support>(
+    `SELECT ${identifier('n.nspname')}||'.'||${identifier('c.opcname')} AS opclass,
+    en.nspname AS equality_schema,e.oprname AS equality_name,
+    (${typeIdentity} e.oprleft) AS equality_left,(${typeIdentity} e.oprright) AS equality_right,
+    efn.nspname AS equality_function_schema,ef.proname AS equality_function_name,
+    (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(ef.proargtypes) WITH ORDINALITY u(t,o)) AS equality_function_args,
+    pn.nspname AS comparator_schema,p.proname AS comparator_name,
+    (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(p.proargtypes) WITH ORDINALITY u(t,o)) AS comparator_args,
+    xn.nspname AS extended_schema,x.proname AS extended_name,
+    (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(x.proargtypes) WITH ORDINALITY u(t,o)) AS extended_args
+    FROM pg_opclass c JOIN pg_namespace n ON n.oid=c.opcnamespace
+    JOIN pg_am a ON a.oid=c.opcmethod
+    LEFT JOIN pg_amop o ON o.amopfamily=c.opcfamily AND o.amoplefttype=c.opcintype AND o.amoprighttype=c.opcintype AND o.amoppurpose='s' AND o.amopstrategy=CASE WHEN a.amname='btree' THEN 3 ELSE 1 END
+    LEFT JOIN pg_operator e ON e.oid=o.amopopr LEFT JOIN pg_namespace en ON en.oid=e.oprnamespace
+    LEFT JOIN pg_proc ef ON ef.oid=e.oprcode LEFT JOIN pg_namespace efn ON efn.oid=ef.pronamespace
+    LEFT JOIN pg_amproc ap ON ap.amprocfamily=c.opcfamily AND ap.amproclefttype=c.opcintype AND ap.amprocrighttype=c.opcintype AND ap.amprocnum=1
+    LEFT JOIN pg_proc p ON p.oid=ap.amproc LEFT JOIN pg_namespace pn ON pn.oid=p.pronamespace
+    LEFT JOIN pg_amproc xp ON a.amname='hash' AND xp.amprocfamily=c.opcfamily AND xp.amproclefttype=c.opcintype AND xp.amprocrighttype=c.opcintype AND xp.amprocnum=2
+    LEFT JOIN pg_proc x ON x.oid=xp.amproc LEFT JOIN pg_namespace xn ON xn.oid=x.pronamespace
+    WHERE c.oid=$1::oid`,
+    [opclass],
+  )
+  if (result.rows.length !== 1)
+    throw new Error(`Expected one description of the operator class ${opclass}`)
+  return result.rows[0]!
+}
+
 export async function readTypeComparisons(
   pg: PGlite,
   types: readonly { identity: string; collation: string | null }[],
   captureAvailability = false,
 ): Promise<CapturedTypeComparison[]> {
   const rows: CapturedTypeComparison[] = []
+  // Types share operator classes: every row type has the one of record.
+  const classSupports = new Map<string, Support>()
   for (const { identity, collation } of types) {
     const supports: Record<string, Support | null> = { btree: null, hash: null }
     let equalityAvailable: boolean | undefined, comparisonAvailable: boolean | undefined
@@ -135,32 +167,17 @@ export async function readTypeComparisons(
           await tx.exec(
             `CREATE INDEX _pgsid_type_comparison_index ON _pgsid_type_comparison_probe USING ${method}(value)`,
           )
-          const result =
-            await tx.query<Support>(`SELECT ${identifier('n.nspname')}||'.'||${identifier('c.opcname')} AS opclass,
-            en.nspname AS equality_schema,e.oprname AS equality_name,
-            (${typeIdentity} e.oprleft) AS equality_left,(${typeIdentity} e.oprright) AS equality_right,
-            efn.nspname AS equality_function_schema,ef.proname AS equality_function_name,
-            (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(ef.proargtypes) WITH ORDINALITY u(t,o)) AS equality_function_args,
-            pn.nspname AS comparator_schema,p.proname AS comparator_name,
-            (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(p.proargtypes) WITH ORDINALITY u(t,o)) AS comparator_args,
-            xn.nspname AS extended_schema,x.proname AS extended_name,
-            (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.o) FROM unnest(x.proargtypes) WITH ORDINALITY u(t,o)) AS extended_args
-            FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
-            JOIN pg_opclass c ON c.oid=i.indclass[0] JOIN pg_namespace n ON n.oid=c.opcnamespace
-            JOIN pg_am a ON a.oid=c.opcmethod
-            LEFT JOIN pg_amop o ON o.amopfamily=c.opcfamily AND o.amoplefttype=c.opcintype AND o.amoprighttype=c.opcintype AND o.amoppurpose='s' AND o.amopstrategy=CASE WHEN a.amname='btree' THEN 3 ELSE 1 END
-            LEFT JOIN pg_operator e ON e.oid=o.amopopr LEFT JOIN pg_namespace en ON en.oid=e.oprnamespace
-            LEFT JOIN pg_proc ef ON ef.oid=e.oprcode LEFT JOIN pg_namespace efn ON efn.oid=ef.pronamespace
-            LEFT JOIN pg_amproc ap ON ap.amprocfamily=c.opcfamily AND ap.amproclefttype=c.opcintype AND ap.amprocrighttype=c.opcintype AND ap.amprocnum=1
-            LEFT JOIN pg_proc p ON p.oid=ap.amproc LEFT JOIN pg_namespace pn ON pn.oid=p.pronamespace
-            LEFT JOIN pg_amproc xp ON a.amname='hash' AND xp.amprocfamily=c.opcfamily AND xp.amproclefttype=c.opcintype AND xp.amprocrighttype=c.opcintype AND xp.amprocnum=2
-            LEFT JOIN pg_proc x ON x.oid=xp.amproc LEFT JOIN pg_namespace xn ON xn.oid=x.pronamespace
-            WHERE i.indrelid='pg_temp._pgsid_type_comparison_probe'::regclass`)
-          if (result.rows.length !== 1)
+          const index = await tx.query<{ opclass: string }>(
+            `SELECT indclass[0]::text AS opclass FROM pg_index WHERE indrelid='pg_temp._pgsid_type_comparison_probe'::regclass`,
+          )
+          if (index.rows.length !== 1)
             throw new Error(
               `Default comparison index did not select one operator class: ${identity}/${method}`,
             )
-          supports[method] = result.rows[0]!
+          const { opclass } = index.rows[0]!
+          const support = classSupports.get(opclass) ?? (await readClassSupport(tx, opclass))
+          classSupports.set(opclass, support)
+          supports[method] = support
         })
       } catch (error) {
         if (!error || typeof error !== 'object' || !('code' in error) || error.code !== '42704')

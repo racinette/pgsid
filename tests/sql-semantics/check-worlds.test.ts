@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { Node } from 'libpg-query'
@@ -92,12 +92,18 @@ import {
   catalogCircleType,
   catalogBoxType,
 } from '../../src/sql-semantics/catalog-types.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
-import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
-import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
+import { createCodegenTargets } from '../../src/codegen/registry.js'
+import type { CodegenSchemaInput, CodegenTarget } from '../../src/codegen/target.js'
+import type { GoEvaluatorUse } from '../../src/codegen/go/evaluator.js'
+import { goSchemaDirectory } from '../../src/codegen/go/names.js'
+import { renderTypescriptEvaluator } from '../../src/codegen/typescript/evaluator.js'
+import { typescriptSchemaDirectory } from '../../src/codegen/typescript/paths.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { typeName } from '../../src/codegen/typescript/type-mapping.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
+import { createExpressionEvaluator } from '../../src/query/expression-evaluation.js'
+import { analyzeSchemaDomains, analyzeSchemaRelations } from '../../src/schema-analysis.js'
 import { worldPurpose } from '../unit/query/world-purpose.js'
 import { deparseWorldSql, worldSourceDigest } from '../../scripts/check-measurements/worlds.js'
 import {
@@ -351,10 +357,64 @@ for (const world of worlds) {
   }
 }
 
+// The evaluator functions that build the evaluator's own value of an input.
+const evaluatorFunctions = {
+  'checkruntime/runtime.js': [
+    'arrayElementFromEnum',
+    'arrayElementFromJson',
+    'arrayElementFromJsonb',
+    'boolUnknown',
+    'makeArrayValue',
+    'makeBoolValue',
+    'makeBoxBits',
+    'makeCidValue',
+    'makeCircleBits',
+    'makeCoercedMultirangeValue',
+    'makeCoercedRangeValue',
+    'makeCompositeValue',
+    'makeEnumValue',
+    'makeFloat4Bits',
+    'makeFloat8Bits',
+    'makeInternalCharValue',
+    'makeIntervalValue',
+    'makeJsonValue',
+    'makeJsonbValue',
+    'makeLsegBits',
+    'makeMoneyValue',
+    'makeNumericValue',
+    'makeOidValue',
+    'makePathValue',
+    'makePgLsnBits',
+    'makePointBits',
+    'makePolygonValue',
+    'makeSnapshotValue',
+    'makeStoredDateValue',
+    'makeStoredLineBits',
+    'makeStoredTimestampValue',
+    'makeStoredTimestamptzValue',
+    'makeTextValue',
+    'makeTidValue',
+    'makeTimeValue',
+    'makeTimetzValue',
+    'makeXid8Bits',
+    'makeXidValue',
+    'makeXmlValue',
+    'rangeBuiltinSupport',
+  ],
+  'pg_catalog/operations.js': ['jsonpathFromStoredText'],
+} as const
+type EvaluatorFunctions<Module extends keyof typeof evaluatorFunctions> = Record<
+  (typeof evaluatorFunctions)[Module][number],
+  (...args: any[]) => any
+>
+const evaluatorValueSource = Object.entries(evaluatorFunctions)
+  .map(([module, names]) => `export { ${names.join(', ')} } from './evaluator/${module}'\n`)
+  .join('')
+
 const checkOracles = new WorldCheckOracles()
-// Built-in types parse to JavaScript values unless told otherwise; other types arrive as text.
-const serverText: Record<number, (value: string) => string> = {}
-for (let oid = 1; oid < 16384; oid++) serverText[oid] = (value) => value
+// Every type the client has a parser or a serializer for, left as the server's text; it copies the
+// map for each query. Other types are text already.
+const serverText: Record<string, (value: string) => string> = {}
 
 // The generated CHECK API takes public values, the shapes generated queries read from the server's
 // output text. The runner reads each input as a query would, through the generated codecs, and
@@ -493,6 +553,8 @@ describe('world CHECK INSERT parity', () => {
     }
     await progress('database-start')
     pg = await PGlite.create({ extensions: { plpgsql_check } })
+    for (const oid of [...Object.keys(pg.parsers), ...Object.keys(pg.serializers)])
+      serverText[oid] = (value) => value
     expect(
       (
         await pg.query(
@@ -562,19 +624,7 @@ describe('world CHECK INSERT parity', () => {
     const tables = catalog.tables.filter((table) =>
       cases.some((item) => item.schema === table.schema && item.relation === table.name),
     )
-    for (const table of tables) {
-      expect(table.writeRewritesTree.beforeRow).toEqual([])
-      expect(
-        catalogCheckGroups(
-          [table],
-          catalog.domains,
-          [],
-          catalog.enums,
-          catalog.rangeTypes,
-          catalog.compositeTypeGraph,
-        ).length,
-      ).toBe(1)
-    }
+    for (const table of tables) expect(table.writeRewritesTree.beforeRow).toEqual([])
     await progress('typescript-generation')
     const byteaOutput = (
       await pg.query<{ mode: string }>("SELECT current_setting('bytea_output') mode")
@@ -644,45 +694,87 @@ describe('world CHECK INSERT parity', () => {
       xpathRecursionLimit: 5000,
       xpathPowerOfTenBits,
     }
-    const ts = renderTypescriptSchemaCheckArtifacts(tables, catalog.domains, [], {
-      executionContext,
-      enums: catalog.enums,
-      rangeTypes: catalog.rangeTypes,
-      compositeTypeGraph: catalog.compositeTypeGraph,
-    })
-    await progress('go-generation')
-    const go = renderGoSchemaArtifacts(
-      { ...catalog, tables, views: [], materializedViews: [] },
-      parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    checks: ${JSON.stringify(executionContext)}\n    go:\n      schema: { outDir: schema }\n`,
-      ),
-      {},
-      join(directory, 'schema'),
-      'worldchecks/schema',
-    )
-    await progress('typescript-source-write')
-    expect(go.diagnostics).toEqual([])
-    expect(ts.rustFiles).not.toBeNull()
     await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await symlink(
       fileURLToPath(new URL('../../node_modules/', import.meta.url)),
       join(directory, 'node_modules'),
       'dir',
     )
-    await writeFile(join(directory, 'checks.ts'), ts.checks)
-    await writeFile(join(directory, 'public-values.ts'), publicValueSource)
-    // Numerics decode into the numeric module's value, as a generated query reads them.
-    for (const artifact of typescriptNumericArtifacts()) {
-      const path = join(directory, 'pgsid', artifact.path)
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, artifact.content)
+    await writeFile(
+      join(directory, 'go.mod'),
+      'module worldchecks\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
+    )
+    await writeFile(
+      join(directory, 'go.sum'),
+      await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
+    )
+    const write = async (files: readonly { path: string; content: string }[]) => {
+      for (const { path, content } of files) {
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, content)
+      }
     }
-    await writeFile(join(directory, 'checks-substitutable.ts'), substitutableChecks(ts.checks))
-    for (const artifact of checkTypescriptArtifacts(ts.rustFiles!)) {
-      const path = join(directory, 'checks-rust', artifact.path)
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, artifact.content)
+    const config = parseConfigString(
+      `schema: schema.sql\nsql:\n  codegen:\n    checks: ${JSON.stringify(executionContext)}\n    typescript:\n      schema: { outDir: typescript }\n    go:\n      schema: { outDir: schema }\n`,
+    )
+    const queryCatalog = await buildNullabilityCatalog(catalog, {
+      searchPath: config.sql.searchPath,
+    })
+    const input: CodegenSchemaInput = {
+      catalog,
+      relations: await analyzeSchemaRelations(catalog, queryCatalog, {
+        evaluate: createExpressionEvaluator(),
+        materializedViews: config.sql.analysis.nullability.materializedViews,
+      }),
+      domains: analyzeSchemaDomains(catalog, queryCatalog),
     }
+    const targets = createCodegenTargets(
+      config,
+      {},
+      { baseDirectory: directory, catalog, checkCases: queryCatalog },
+    )
+    const renderSchema = (id: string) => {
+      const target = targets.find((item) => item.id === id)! as CodegenTarget<GoEvaluatorUse>
+      const rendered = target.renderSchema!(input)
+      // Triggers of tables without cases are the only thing to warn of.
+      expect(rendered.diagnostics.filter((item) => item.code !== 'check-before-trigger')).toEqual(
+        [],
+      )
+      return { target, rendered }
+    }
+    const typescript = renderSchema('typescript').rendered.artifacts
+    await progress('go-generation')
+    const go = renderSchema('go')
+    await progress('typescript-source-write')
+    const typescriptDirectory = join(directory, 'typescript')
+    await write(typescript)
+    await write(go.rendered.artifacts)
+    const checkSources = [...new Set(tables.map((table) => table.schema))].map((schema) => {
+      const path = join(typescriptDirectory, typescriptSchemaDirectory(schema), 'checks.ts')
+      return { schema, path, source: typescript.find((file) => file.path === path)!.content }
+    })
+    const substitutablePath = (path: string) => join(dirname(path), 'checks-substitutable.ts')
+    const valuesDirectory = join(typescriptDirectory, 'values')
+    await write([
+      ...checkSources.map(({ path, source }) => ({
+        path: substitutablePath(path),
+        content: substitutableChecks(source),
+      })),
+      // Numerics decode into the numeric module's value, as a generated query reads them.
+      ...typescriptNumericArtifacts().map((file) => ({
+        path: join(valuesDirectory, 'pgsid', file.path),
+        content: file.content,
+      })),
+      { path: join(valuesDirectory, 'public-values.ts'), content: publicValueSource },
+      { path: join(valuesDirectory, 'evaluator-values.ts'), content: evaluatorValueSource },
+      ...renderTypescriptEvaluator(
+        [],
+        [{ source: evaluatorValueSource, prefix: './evaluator/' }],
+      ).map((file) => ({
+        path: join(valuesDirectory, 'evaluator', file.path),
+        content: file.content,
+      })),
+    ])
     await progress('typescript-compile')
     await run('node_modules/.bin/tsc', [
       '--strict',
@@ -693,42 +785,58 @@ describe('world CHECK INSERT parity', () => {
       'nodenext',
       '--moduleResolution',
       'nodenext',
+      '--rootDir',
+      typescriptDirectory,
       '--outDir',
       join(directory, 'js'),
-      join(directory, 'checks.ts'),
-      join(directory, 'public-values.ts'),
-      join(directory, 'checks-substitutable.ts'),
+      join(valuesDirectory, 'public-values.ts'),
+      join(valuesDirectory, 'evaluator-values.ts'),
+      ...checkSources.flatMap(({ path }) => [path, substitutablePath(path)]),
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
     await progress('typescript-load')
-    generated = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
-    const publicValues = (await import(
-      pathToFileURL(join(directory, 'js/public-values.js')).href
-    )) as {
-      publicDecoder(codec: TypescriptCodec): (value: string | null) => unknown
-      publicEncoder(codec: TypescriptCodec): (value: unknown, name: string) => string | null
-    }
-    // The same checks with each evaluator entry call open to substituted inputs.
-    const substitutable = (await import(
-      pathToFileURL(join(directory, 'js/checks-substitutable.js')).href
-    )) as Record<
+    const load = <T>(path: string): Promise<T> =>
+      import(
+        pathToFileURL(
+          join(directory, 'js', relative(typescriptDirectory, path).replace(/\.ts$/u, '.js')),
+        ).href
+      )
+    type Checks = Record<
       string,
       (row: Record<string, unknown>) => { constraint: string; result: CheckResult }[]
-    > & {
-      setCheckWorldSubstitute(
-        substitute: ((owner: string, constraint: string, args: unknown[]) => unknown[]) | undefined,
-        supplied?: readonly string[],
-      ): void
-    }
-    const entryInputs = checkEntryInputs(ts.checks)
-    const undecidedColumns = undecidedPublicColumns(ts.checks)
-    const runtime = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/checkruntime/runtime.js')).href
+    >
+    generated = {}
+    for (const { path } of checkSources) Object.assign(generated, await load<Checks>(path))
+    for (const table of tables)
+      expect(
+        generated[`evaluate${typeName(table.schema + '_' + table.name)}Checks`],
+        `${table.schema}.${table.name}`,
+      ).toBeTypeOf('function')
+    const publicValues = await load<{
+      publicDecoder(codec: TypescriptCodec): (value: string | null) => unknown
+      publicEncoder(codec: TypescriptCodec): (value: unknown, name: string) => string | null
+    }>(join(valuesDirectory, 'public-values.ts'))
+    // The same checks with each evaluator entry call open to substituted inputs.
+    const substitutable = new Map<
+      string,
+      Checks & {
+        setCheckWorldSubstitute(
+          substitute:
+            ((owner: string, constraint: string, args: unknown[]) => unknown[]) | undefined,
+          supplied?: readonly string[],
+        ): void
+      }
+    >()
+    for (const { schema, path } of checkSources)
+      substitutable.set(schema, await load(substitutablePath(path)))
+    const entryInputs = new Map(checkSources.flatMap(({ source }) => [...checkEntryInputs(source)]))
+    const undecidedColumns = new Set(
+      checkSources.flatMap(({ source }) => [...undecidedPublicColumns(source)]),
     )
-    const operations = await import(
-      pathToFileURL(join(directory, 'js/checks-rust/pg_catalog/operations.js')).href
-    )
+    const runtime = await load<
+      EvaluatorFunctions<'checkruntime/runtime.js'> & EvaluatorFunctions<'pg_catalog/operations.js'>
+    >(join(valuesDirectory, 'evaluator-values.ts'))
     const nullness = entryNullness(runtime)
     // Each column type's binary output function, which shows bits its text may not.
     const sendFunctions = new Map<string, ((value: string) => string) | null>()
@@ -745,18 +853,6 @@ describe('world CHECK INSERT parity', () => {
             : cell,
         ),
       }) as unknown as T & OwnedArrayInputPayload
-    for (const artifact of go.artifacts) {
-      await mkdir(dirname(artifact.path), { recursive: true })
-      await writeFile(artifact.path, artifact.content)
-    }
-    await writeFile(
-      join(directory, 'go.mod'),
-      'module worldchecks\n\ngo 1.25\n\nrequire (\n github.com/jackc/pgx/v5 v5.10.0\n)\n',
-    )
-    await writeFile(
-      join(directory, 'go.sum'),
-      await readFile('tests/fixtures/codegen/project/go.sum', 'utf8'),
-    )
     let inputWorld: string | undefined
     for (const item of cases) {
       if (item.schema !== inputWorld) {
@@ -1444,7 +1540,7 @@ describe('world CHECK INSERT parity', () => {
         ).rows[0]!.source
         goRow[name] = source
         internalRow[name] =
-          source === null ? NULL : operations.jsonpathFromStoredText(runtime.makeTextValue(source))
+          source === null ? NULL : runtime.jsonpathFromStoredText(runtime.makeTextValue(source))
       }
       for (const name of jsonbColumns) {
         const source = (
@@ -1905,7 +2001,8 @@ describe('world CHECK INSERT parity', () => {
       const runEntries = (
         values: ReadonlyMap<string, string>,
       ): { constraint: string; result: CheckResult }[] => {
-        substitutable.setCheckWorldSubstitute(
+        const checks = substitutable.get(item.schema)!
+        checks.setCheckWorldSubstitute(
           (checkOwner, constraint, args) => {
             const reads = entryInputs.get(`${checkOwner}\0${constraint}`)
             if (reads?.length !== args.length)
@@ -1919,11 +2016,11 @@ describe('world CHECK INSERT parity', () => {
           [...values.keys()],
         )
         try {
-          return substitutable[evaluate]!(
+          return checks[evaluate]!(
             Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),
           )
         } finally {
-          substitutable.setCheckWorldSubstitute(undefined)
+          checks.setCheckWorldSubstitute(undefined)
         }
       }
       const generatedEntryResults = runEntries(entryValues),
@@ -2017,14 +2114,34 @@ describe('world CHECK INSERT parity', () => {
       goCases.set(item.schema, schemaCases)
     }
     await progress('go-test-source-write')
-    for (const [schema, schemaCases] of goCases)
-      await writeFile(
-        join(directory, 'schema', schema, 'checks_test.go'),
-        renderGoCheckTests(schema, schemaCases, {
-          values: 'worldchecks/pgsid',
-          dateRuntime: `worldchecks/schema/${schema}/checkrust/checkruntime`,
-        }),
-      )
+    const uses = go.rendered.shared!
+    const goTests = new Map(
+      [...goCases].map(([schema, schemaCases]) => {
+        const packageDirectory = join(directory, 'schema', goSchemaDirectory(schema))
+        const use = uses.find((item) => item.checks.path.startsWith(packageDirectory + sep))!
+        return [
+          use,
+          {
+            path: join(packageDirectory, 'checks_test.go'),
+            content: renderGoCheckTests(schema, schemaCases, {
+              values: 'worldchecks/pgsid',
+              dateRuntime: `${use.location.importPath}/checkruntime`,
+            }),
+          },
+        ] as const
+      }),
+    )
+    await write([...goTests.values()])
+    // The packages' one evaluator holds what their checks and their tests reach.
+    await progress('go-evaluator')
+    const evaluator = go.target.renderShared!(
+      uses.map((use) => {
+        const test = goTests.get(use)
+        return test ? { ...use, sources: [...use.sources, test.content] } : use
+      }),
+    )
+    expect(evaluator.diagnostics).toEqual([])
+    await write(evaluator.artifacts)
     await progress('go-test')
     await run('go', ['test', '-mod=mod', './...'], {
       cwd: directory,

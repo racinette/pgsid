@@ -49,6 +49,12 @@ again on every run.
       translates only the project's own checks. The generated code stays byte-identical.
 - [x] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
       as TypeScript and Rust already do.
+- [ ] Large projects. The test worlds as one project (51 schemas, 727 tables, 3043 CHECKs) take 181 s and
+      3.7 GB for TypeScript and Go together, 120 s for TypeScript alone, 111 s for Go alone. Known waste:
+      each target binds every CHECK again (about 20 s each) and parses the checks' Rust again (about 17 s
+      each); finding composite types scans every definition (8 s, growing with tables times types).
+- [ ] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
+      a query instead of 0.2 ms. Pass only the types PGlite converts.
 - [ ] Re-measure time and memory on an idle machine. Most of what is left is the embedded PostgreSQL:
       creating its database alone takes about three quarters of a Rust-only project's 0.9 GB.
 
@@ -108,6 +114,8 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Reading a table's CHECK constraints turns any thrown error into "undecided": when the SQL parser
       has not been loaded yet, every check comes out undecided, depending on what ran before. Load the
       parser before use, and let defects crash instead of being swallowed.
+- [ ] One column whose type is a table's row type fails the whole Rust schema output, with "no mapping for
+      PostgreSQL type". Map it, as TypeScript and Go do, or leave out only what uses it and say so.
 - [ ] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
 - [ ] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's

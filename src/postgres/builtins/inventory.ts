@@ -84,8 +84,12 @@ export function builtinCast(source: string, target: string): BuiltinCastMetadata
   return casts[JSON.stringify([source, target])] ?? null
 }
 
-export function builtinCallables(): BuiltinCallable[] {
-  return PG18_BUILTIN_GROUPS.flatMap(({ inventory }) => Object.values(inventory))
+const callables: readonly BuiltinCallable[] = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
+  Object.values(inventory),
+)
+
+export function builtinCallables(): readonly BuiltinCallable[] {
+  return callables
 }
 
 export function builtinMetadata(signature: string): BuiltinCallable {
