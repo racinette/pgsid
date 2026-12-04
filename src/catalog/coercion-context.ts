@@ -1119,6 +1119,20 @@ export function captureArrayConstructorContext(
   return captureExpressionCoercions(source, definition, rows, identities).arrays
 }
 
+// Whether the length coercion a stored conversion ends with was told its cast is explicit, the
+// constant the parser passes last; null where no length coercion records it. A field of a row cast
+// is converted explicitly with nothing printed for it.
+const explicitLength = (node: Tree | null): boolean | null => {
+  if (node?.kind === 'COERCETODOMAIN') return explicitLength(tree(node.fields['arg']?.[0]))
+  if (node?.kind === 'ARRAYCOERCEEXPR') return explicitLength(tree(node.fields['elemexpr']?.[0]))
+  if (node?.kind !== 'FUNCEXPR' || scalar(node, 'funcformat') !== '2') return null
+  const args = node.fields['args']?.[0],
+    flag = Array.isArray(args) && args.length === 3 ? tree(args[2]) : null
+  if (flag?.kind !== 'CONST' || scalar(flag, 'constlen') !== '1') return null
+  const bytes = flag.fields['constvalue']?.[1]
+  return Array.isArray(bytes) ? bytes.some((byte) => byte !== '0') : null
+}
+
 export function captureDomainCoercionContext(
   source: string | null,
   definition: string,
@@ -1153,7 +1167,7 @@ export function captureDomainCoercionContext(
         schema: identity.schema,
         name: identity.name,
         array: identity.array,
-        input: format === '2',
+        input: format === '2' && explicitLength(node) !== true,
         constant,
       })
       return true

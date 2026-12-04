@@ -1,4 +1,8 @@
-import { builtinMetadata, builtinCallables } from '../../postgres/builtins/inventory.js'
+import {
+  builtinCallables,
+  builtinCastLengthCoercion,
+  builtinMetadata,
+} from '../../postgres/builtins/inventory.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import type { EvalExpression } from '../../sql-semantics/eval-expressions.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
@@ -218,12 +222,17 @@ function prepare(expression: EvalExpression): Preparation | null {
   if (expression.kind === 'array-coerce') {
     const operand = prepare(expression.operand)
     if (!operand) return null
-    const metadata =
-      expression.conversion.signature === null
-        ? null
-        : builtinMetadata(expression.conversion.signature)
-    const immutable =
-      metadata === null || (metadata.kind === 'function' && metadata.volatility === 'i')
+    const immutable = [
+      expression.conversion.signature,
+      builtinCastLengthCoercion(
+        expression.elementType,
+        expression.conversion.signature,
+        expression.modifier,
+      ),
+    ].every((signature) => {
+      const metadata = signature === null ? null : builtinMetadata(signature)
+      return metadata === null || (metadata.kind === 'function' && metadata.volatility === 'i')
+    })
     return immutable && operand.constant
       ? constant(expression, operand.null)
       : { constant: false, null: operand.null, expressions: operand.expressions }

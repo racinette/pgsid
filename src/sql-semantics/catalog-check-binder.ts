@@ -2743,6 +2743,52 @@ function bindCatalogCheckTree(
       ],
     }
   }
+  // A cast from another type whose function takes the target's modifier, bound without one, as the
+  // parser calls the function: with the modifier, which a length coercion after a call without one
+  // does not stand for. None where the cast's function takes no modifier.
+  const castWithModifier = (
+    value: EvalExpression,
+    source: ScalarType | null,
+    type: ScalarType,
+    modifier: number,
+  ): EvalExpression | null => {
+    if (source === null || source === type) return null
+    const taking = (signature: string | null): boolean =>
+      signature !== null && builtinMetadata(signature).args.length > 1
+    if (value.kind === 'array-coerce')
+      return value.sourceElementType !== value.elementType && taking(value.conversion.signature)
+        ? { ...value, modifier }
+        : null
+    // A constructor whose members were cast in place of the array it makes.
+    if (value.kind === 'array-constructor' && source.startsWith('array:')) {
+      const from = value.multidimensional ? source : arrayElementBaseType(source.slice(6))
+      const to = value.multidimensional ? type : arrayElementBaseType(type.slice(6))
+      const operands = value.operands.map((operand) =>
+        castWithModifier(operand, from as ScalarType, to as ScalarType, modifier),
+      )
+      return operands.some((operand) => operand !== null)
+        ? {
+            ...value,
+            operands: operands.map((operand, index) => operand ?? value.operands[index]!),
+          }
+        : null
+    }
+    if (value.kind !== 'call' || value.operands.length < 2) return null
+    const cast = builtinCast(source, type)
+    if (cast?.method !== 'f' || value.call.signature !== cast.implementation) return null
+    return {
+      ...value,
+      ...(parseFacts ? { parsed: { form: 'length' as const, typmod: modifier } } : {}),
+      operands: [
+        value.operands[0]!,
+        {
+          kind: 'certain',
+          expression: { kind: 'integer', type: 'pg_catalog.int4', value: String(modifier) },
+        },
+        ...value.operands.slice(2),
+      ],
+    }
+  }
   // What coerce_type_typmod leaves where a cast's target has a type modifier: nothing when the
   // operand already has it, otherwise the length-coercion call.
   const lengthForm = (operand: EvalExpression, typmod: number): CastForm => {
@@ -2944,7 +2990,13 @@ function bindCatalogCheckTree(
           }).value
           for (const modifier of target.modifiers) {
             if (!value) return null
-            value = { kind: 'array-typmod', type, elementType: element, modifier, operand: value }
+            value = {
+              kind: 'array-typmod',
+              type,
+              elementType: element,
+              modifier,
+              operand: castWithModifier(value, boundType(args[index]!), type, modifier) ?? value,
+            }
           }
           return value
         }
@@ -2975,9 +3027,12 @@ function bindCatalogCheckTree(
       if (arg.literal?.kind === 'string' && element !== 'pg_catalog.text')
         arg = bind({ TypeCast: { arg: member, typeName: elementTypeName(element) } })
       let value = coerceBound(arg, arrayElementBaseType(element) as ScalarType, member, definition)
+      const base = arrayElementBaseType(element) as ScalarType
       for (const modifier of target?.modifiers ?? []) {
         if (!value) return null
-        value = modifyScalar(value, arrayElementBaseType(element) as ScalarType, modifier, true)
+        value =
+          castWithModifier(value, boundType(args[index]!), base, modifier) ??
+          modifyScalar(value, base, modifier, true)
       }
       return value
     })
@@ -7082,8 +7137,13 @@ function bindCatalogCheckTree(
         }
         let bound: Bound
         const constructor = fields(fields(cast['arg'])?.['A_ArrayExpr'])
+        // A constructor bound to the casts the server stored over it is converted by those.
+        const converted =
+          rowFieldBindings?.get(cast['arg'])?.kind === 'coercion' &&
+          !activeCoercions.has(cast['arg'])
         if (
           constructor &&
+          !converted &&
           (literalOrigin === 'source' ||
             constructor['elements'] === undefined ||
             (Array.isArray(constructor['elements']) && constructor['elements'].length === 0))
@@ -7318,17 +7378,28 @@ function bindCatalogCheckTree(
             if (modifier === -1) continue
             if (scalarType.startsWith('array:')) {
               if (pushModifiers) continue
-              if (castInput) {
-                if (preparedArrayDomainInput === identity) continue
+              if (castInput && preparedArrayDomainInput === identity) continue
+              const sized = castWithModifier(value, boundType(operand), scalarType, modifier)
+              // An implicit coercion of an array to a length differs from this explicit one only
+              // where the element type's length coercion is told which it is.
+              if (
+                castInput &&
+                !sized &&
+                (!isArrayLikeType(boundType(operand)) || modifierNeedsContext(scalarType))
+              )
                 return unbound()
-              }
               value = {
                 kind: 'array-typmod',
                 type: scalarType as ArrayType,
                 elementType: scalarType.slice(6) as ArrayElementType,
                 modifier,
-                operand: value,
+                operand: sized ?? value,
               }
+              continue
+            }
+            const sized = castWithModifier(value, boundType(operand), scalarType, modifier)
+            if (sized) {
+              value = sized
               continue
             }
             const modified = modifyScalar(value, scalarType, modifier, !(castInput ?? false))
@@ -7545,14 +7616,21 @@ function bindCatalogCheckTree(
             if (!value.value || value.type !== type) return unbound()
             let operand = value.value
             if (modified) {
+              const sized = castWithModifier(
+                operand,
+                boundType(bind(args[index])),
+                type,
+                field.typeMod,
+              )
               if (type.startsWith('array:'))
                 operand = {
                   kind: 'array-typmod',
                   type: type as ArrayType,
                   elementType: type.slice(6) as ArrayElementType,
                   modifier: field.typeMod,
-                  operand,
+                  operand: sized ?? operand,
                 }
+              else if (sized) operand = sized
               else {
                 const coerced = modifyScalar(operand, type, field.typeMod, true)
                 if (!coerced) return unbound()

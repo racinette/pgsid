@@ -21,6 +21,7 @@ import {
   builtinBtreeComparisons,
   builtinCallables,
   builtinCast,
+  builtinCastLengthCoercion,
   builtinMetadata,
   builtinTypeComparison,
   builtinTypeResolution,
@@ -377,9 +378,40 @@ export function rustArrayCastAlwaysValid(
   node: Extract<EvalExpression, { kind: 'array-coerce' }>,
   context: ValidityContext = {},
 ): boolean {
-  if (!rustCallCanFail(node.conversion, [node.sourceElementType], context)) return true
+  const length = builtinCastLengthCoercion(
+    node.elementType,
+    node.conversion.signature,
+    node.modifier,
+  )
+  return (
+    elementConversionAlwaysValid(node, context) &&
+    (length === null ||
+      elementConversionAlwaysValid(
+        {
+          ...node,
+          sourceElementType: node.elementType,
+          conversion: { kind: 'cast', signature: length, type: node.elementType },
+        },
+        context,
+      ))
+  )
+}
+
+function elementConversionAlwaysValid(
+  node: Extract<EvalExpression, { kind: 'array-coerce' }>,
+  context: ValidityContext,
+): boolean {
   const from = node.sourceElementType,
     to = node.elementType
+  // A character type's length coercion rejects a longer value unless the cast is explicit.
+  if (
+    from === to &&
+    ['pg_catalog."varchar"', 'pg_catalog.bpchar'].includes(to) &&
+    !node.explicit &&
+    node.modifier >= 0
+  )
+    return false
+  if (!rustCallCanFail(node.conversion, [from], context)) return true
   // Integer-to-bit casts size their result to any modifier, while the bit length coercions reject a
   // mismatched length unless the cast is explicit or the modifier sets no length.
   if (
@@ -388,6 +420,17 @@ export function rustArrayCastAlwaysValid(
     (['pg_catalog.int4', 'pg_catalog.int8'].includes(from) ||
       (['pg_catalog."bit"', 'pg_catalog.varbit'].includes(from) &&
         (node.explicit || node.modifier <= 0)))
+  )
+    return true
+  // Rounding a time or a finite timestamp to a precision keeps it in range.
+  if (
+    from === to &&
+    [
+      'pg_catalog."time"',
+      'pg_catalog.timetz',
+      'pg_catalog."timestamp"',
+      'pg_catalog.timestamptz',
+    ].includes(to)
   )
     return true
   return (

@@ -885,7 +885,12 @@ export function storedRowExpression(value: Value, input: StoredRowExpressionInpu
       sourceBase = baseType(sourceOid),
       targetBase = baseType(targetOid),
       arg = convert(node.fields['arg']?.[0])
-    if (node.kind !== 'RELABELTYPE' || sourceStorage?.kind === 'd' || targetStorage?.kind === 'd') {
+    // A domain's value relabelled as another built-in type is the base type's binary cast.
+    if (
+      node.kind !== 'RELABELTYPE' ||
+      targetStorage?.kind === 'd' ||
+      (sourceStorage?.kind === 'd' && sourceBase === targetBase)
+    ) {
       const row = node.kind === 'CONVERTROWTYPEEXPR'
       if (
         arg === undefined ||

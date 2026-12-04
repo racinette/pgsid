@@ -60,9 +60,9 @@ again on every run.
 
 ## 3. Possible wrong answer
 
-- [ ] Casting a constant `varbit[]` to `bit(n)[]` loses the length: `'{10}'::varbit[]::bit(3)[]` is `{100}`
-      in PostgreSQL and `{10}` here. Fix it for every cast between types stored alike whose target has a
-      length, and compare each such pair with the server.
+- [x] Casting a constant `varbit[]` to `bit(n)[]` lost the length, as did every cast of a constant array
+      whose own function takes none (text to varchar, int4 to numeric, time to interval and others), and
+      int4 and int8 to a domain over `bit(n)`. Every supported pair is now compared with the server.
 - [x] One CHECK's generated code differs depending on which other checks the same process handled before
       it: harmless there (equal trees), but a process kept running wrote validators from an old routine
       body or old CHECK settings. Both fixed.
@@ -187,6 +187,9 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Split the Rust output into items.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.
+- [ ] The check translator crashes on one module with about 200 very large CHECKs, and the error shown is
+      that of its clean-up, which hides the first. Find the cause (a long expression may nest too deep for
+      its stack), show the first error, and make a long CHECK either work or be refused with a reason.
 
 ## 10. Release
 

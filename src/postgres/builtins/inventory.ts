@@ -84,6 +84,20 @@ export function builtinCast(source: string, target: string): BuiltinCastMetadata
   return casts[JSON.stringify([source, target])] ?? null
 }
 
+// The length coercion that follows a cast to the type with a type modifier, which is the function
+// of the type's cast to itself; none where the cast's own function is passed the modifier. A null
+// function is a relabelling.
+export function builtinCastLengthCoercion(
+  target: string,
+  implementation: string | null,
+  modifier: number,
+): string | null {
+  if (modifier < 0) return null
+  if (implementation !== null && builtinMetadata(implementation).args.length > 1) return null
+  const length = builtinCast(target, target)
+  return length?.method === 'f' ? length.implementation : null
+}
+
 const callables: readonly BuiltinCallable[] = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
   Object.values(inventory),
 )

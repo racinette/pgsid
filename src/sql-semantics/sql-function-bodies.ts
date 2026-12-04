@@ -3,6 +3,7 @@ import type { FunctionInfo } from '../catalog/types.js'
 import {
   builtinCallables,
   builtinCast,
+  builtinCastLengthCoercion,
   builtinMetadata,
   builtinSqlFunction,
   builtinTypeIO,
@@ -609,12 +610,12 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
         if (node.kind === 'array-coerce' && node.conversion.signature !== null)
           conversions.push(node.conversion.signature)
         if (node.kind === 'array-io-coerce') conversions.push(node.output, node.input)
-        if (node.modifier >= 0) {
-          const length = builtinCast(node.elementType, node.elementType)
-          if (length?.method === 'f' && length.implementation)
-            conversions.push(length.implementation)
-          else if (length !== null) return fail('the length coercion of an array element')
-        }
+        const length = builtinCastLengthCoercion(
+          node.elementType,
+          node.kind === 'array-coerce' ? node.conversion.signature : null,
+          node.modifier,
+        )
+        if (length !== null) conversions.push(length)
         return visit(node.operand)
       }
       case 'composite-coerce':

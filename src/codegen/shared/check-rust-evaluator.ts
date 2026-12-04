@@ -171,6 +171,7 @@ import { rangeConstructorImplementation } from '../../sql-semantics/range-callab
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import {
   builtinCast,
+  builtinCastLengthCoercion,
   builtinMetadata,
   builtinTypeIO,
   builtinTypeComparison,
@@ -7442,10 +7443,16 @@ export function emitCheckRustEvaluator(
       const scalar = fresh('array_coercion_scalar'),
         converted = fresh('array_coercion_converted')
       const lines = block()
+      const length = builtinCastLengthCoercion(
+        node.elementType,
+        node.conversion.signature,
+        node.modifier,
+      )
       let conversion: Value
       try {
-        if (node.conversion.signature !== null) {
-          const callable = builtinMetadata(node.conversion.signature)
+        for (const signature of [node.conversion.signature, length]) {
+          if (signature === null) continue
+          const callable = builtinMetadata(signature)
           if (callable.kind !== 'function' || !checkRustCallableNames().has(callable.rustName))
             throw new UnsupportedCheckRustExpression(
               'Array element cast implementation is unavailable',
@@ -7453,31 +7460,36 @@ export function emitCheckRustEvaluator(
         }
         const sourcePrefix = rustValuePrefix(rustType(node.sourceElementType))
         lines.let(scalar, invoke(`array_element_to_${sourcePrefix}`, cloned(element)))
-        const args = [{ name: scalar, type: node.sourceElementType as string }]
-        const signature =
-          node.conversion.signature === null ? null : builtinMetadata(node.conversion.signature)
-        if (signature && signature.args.length > 1) {
-          const modifier = fresh('array_coercion_modifier')
-          lines.let(modifier, invoke('make_int4_value', int(node.modifier)))
-          args.push({ name: modifier, type: 'pg_catalog.int4' })
+        const convert = (
+          signature: string | null,
+          input: { name: string; type: string },
+        ): { name: string; type: string } => {
+          const args = [input]
+          const parameters = signature === null ? 0 : builtinMetadata(signature).args.length
+          if (parameters > 1) {
+            const modifier = fresh('array_coercion_modifier')
+            lines.let(modifier, invoke('make_int4_value', int(node.modifier)))
+            args.push({ name: modifier, type: 'pg_catalog.int4' })
+          }
+          if (parameters > 2) {
+            const explicit = fresh('array_coercion_explicit')
+            lines.let(explicit, invoke('make_bool_value', bool(node.explicit)))
+            args.push({ name: explicit, type: 'pg_catalog.bool' })
+          }
+          return emitCall(
+            { ...scope, validity: null },
+            signature !== null && parameters > 1
+              ? { kind: 'function', signature, type: node.elementType }
+              : node.conversion,
+            args,
+            lines,
+          )
         }
-        if (signature && signature.args.length > 2) {
-          const explicit = fresh('array_coercion_explicit')
-          lines.let(explicit, invoke('make_bool_value', bool(node.explicit)))
-          args.push({ name: explicit, type: 'pg_catalog.bool' })
-        }
-        const call =
-          signature && signature.args.length > 1
-            ? {
-                kind: 'function' as const,
-                signature: node.conversion.signature!,
-                type: node.elementType,
-              }
-            : node.conversion
-        const value =
+        const relabelled =
           castLink?.method === 'b' && arrayElementFamily(node.sourceElementType) === family
             ? { name: scalar, type: node.elementType }
-            : emitCall({ ...scope, validity: null }, call, args, lines)
+            : convert(node.conversion.signature, { name: scalar, type: node.sourceElementType })
+        const value = length === null ? relabelled : convert(length, relabelled)
         const targetPrefix = rustValuePrefix(rustType(node.elementType))
         conversion = invoke(`array_element_from_${targetPrefix}`, ownedOperand(value))
       } catch (error) {
