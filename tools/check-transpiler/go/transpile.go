@@ -126,6 +126,10 @@ type Options struct {
 	// need only their declarations. EmitFacts records those facts from a whole split.
 	RuntimeFacts *RuntimeFacts `json:"runtimeFacts,omitempty"`
 	EmitFacts    bool          `json:"emitFacts,omitempty"`
+	// A whole split emits the runtime's declarations one by one in place of its files.
+	EmitDeclarations bool `json:"emitDeclarations,omitempty"`
+	// The package name of the checks; "generated" when empty.
+	ChecksPackage string `json:"checksPackage,omitempty"`
 }
 
 // What a checks-only split needs from the whole split of a runtime: the module and item
@@ -667,11 +671,16 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 		"langruntime": "langruntime", "checkruntime": "checkruntime",
 		"regex_engine": "regexengine", "pg_catalog": "pg_catalog", "checks": "generated",
 	}
+	if options.ChecksPackage != "" {
+		packages["checks"] = options.ChecksPackage
+	}
 	keys := map[string]string{
 		"langruntime": "language", "checkruntime": "runtime", "regex_engine": "regex",
 		"pg_catalog": "operations", "checks": "checks",
 	}
 	files := make(map[string]*ast.File)
+	// The maintained source each of a module's declarations was translated from.
+	sources := make(map[string][]string)
 	owned := make(map[string]map[string]bool)
 	for _, module := range moduleOrder {
 		files[module] = &ast.File{Name: ast.NewIdent(packages[module])}
@@ -712,6 +721,7 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 		}
 	} else {
 		files["langruntime"].Decls = runtime.Decls
+		sources["langruntime"] = make([]string, len(runtime.Decls))
 		if err := declare(runtime.Decls, "langruntime", "prelude"); err != nil {
 			return nil, err
 		}
@@ -726,6 +736,9 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 		}
 		declarations := generator.goItem(item)
 		file.Decls = append(file.Decls, declarations...)
+		for range declarations {
+			sources[item.cold().Module] = append(sources[item.cold().Module], item.cold().SourceFile)
+		}
 		if err := declare(declarations, item.cold().Module, item.cold().Name); err != nil {
 			return nil, err
 		}
@@ -758,20 +771,24 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 		}
 	}
 	dependencies := make(map[string]map[string]bool)
-	references := make(map[*ast.Object][]*ast.Ident)
 	exports := make(map[*ast.Object]bool)
+	// What each declaration names, read before qualification rewrites the trees.
+	named := make(map[ast.Decl]map[string]bool)
+	external := make(map[string]bool)
 	for _, module := range moduleOrder {
 		dependencies[module] = make(map[string]bool)
 		for _, declaration := range files[module].Decls {
+			named[declaration] = make(map[string]bool)
 			inspectModuleIdentifiers(declaration, func(identifier *ast.Ident) {
 				owner, ok := owners[identifier.Obj]
 				if !ok {
 					return
 				}
-				references[identifier.Obj] = append(references[identifier.Obj], identifier)
+				named[declaration][identifier.Name] = true
 				if owner != module {
 					dependencies[module][owner] = true
 					exports[identifier.Obj] = true
+					external[identifier.Name] = true
 				}
 			})
 		}
@@ -783,7 +800,8 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			return nil, fmt.Errorf("%s is referenced from another package but declared unexported in %s", object.Name, owners[object])
 		}
 	}
-	result := make(map[string]string)
+	result := make(map[string]any)
+	var emitted []Declaration
 	for _, module := range moduleOrder {
 		file := files[module]
 		if options.RuntimeFacts != nil && module != "checks" {
@@ -810,6 +828,14 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 				Path: &ast.BasicLit{Kind: token.STRING, Value: fmt.Sprintf("%q", path)},
 			})
 		}
+		if options.EmitDeclarations && module != "checks" {
+			declarations, err := moduleDeclarations(fset, file, packages[module], sources[module], named)
+			if err != nil {
+				return nil, err
+			}
+			emitted = append(emitted, declarations...)
+			continue
+		}
 		if len(imports) > 0 {
 			file.Decls = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Specs: imports}}, file.Decls...)
 		}
@@ -818,6 +844,12 @@ func transpileDocument(document *document, options Options) (output []byte, err 
 			return nil, err
 		}
 		result[keys[module]] = output.String()
+	}
+	if options.EmitDeclarations {
+		result["declarations"] = emitted
+	}
+	if options.RuntimeFacts != nil {
+		result["references"] = sortedNames(external)
 	}
 	if options.EmitFacts {
 		facts := RuntimeFacts{Declarers: make(map[string]string)}

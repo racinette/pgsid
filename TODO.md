@@ -46,9 +46,8 @@ generation time is parsing the evaluator and translating it to TypeScript and Go
 
 - [ ] Parse and translate the evaluator when the package is built and ship the result, so generation
       translates only the project's own checks. The generated code stays byte-identical.
-- [ ] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
-      as TypeScript and Rust already do. Today the public schema and the queries each get the whole
-      evaluator: about 256,000 of the 264,000 generated Go lines in the project above.
+- [x] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
+      as TypeScript and Rust already do.
 - [ ] Re-measure time and memory on an idle machine, and find what uses the 1 GB that a Rust-only
       project, which translates nothing, still needs.
 

@@ -4,6 +4,12 @@ import picomatch from 'picomatch'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
 import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
+import {
+  goEvaluatorLocation,
+  renderGoEvaluators,
+  type GoEvaluatorUse,
+  type GoValuePackage,
+} from './evaluator.js'
 import { normalizeQueryName } from '../../query-file.js'
 import {
   goPackageName,
@@ -52,7 +58,7 @@ export function createGoCodegenTarget(
   config: Config,
   schemas: Readonly<Record<string, JsonSchemaDocument>>,
   options: CreateGoCodegenTargetOptions,
-): CodegenTarget | undefined {
+): CodegenTarget<GoEvaluatorUse> | undefined {
   const target = config.sql.codegen?.go
   if (!target) return undefined
   const baseDirectory = resolve(options.baseDirectory)
@@ -86,9 +92,35 @@ export function createGoCodegenTarget(
 
   for (const route of expressionRoutes) roots.push(resolve(baseDirectory, route.output))
 
+  // The schema's value package serves every output; without a schema each query or expression
+  // output has its own. An output whose import path is unknown fails where it is rendered.
+  const valuePackages: GoValuePackage[] = schemaOutDir
+    ? [
+        {
+          directory: goNullsOutDir(schemaOutDir),
+          importPath: goNullsImportPath(schemaImportPath!),
+          module: goModuleDirectory(schemaOutDir),
+        },
+      ]
+    : [...routes, ...expressionRoutes].flatMap((route) => {
+        const root = resolve(baseDirectory, route.output)
+        try {
+          const importPath = (route.importPath ?? discoverGoImportPath(root)).replace(/\/$/u, '')
+          return [
+            {
+              directory: join(root, 'pgsid'),
+              importPath: `${importPath}/pgsid`,
+              module: goModuleDirectory(root),
+            },
+          ]
+        } catch {
+          return []
+        }
+      })
+
   return {
     id: 'go',
-    key: JSON.stringify([options.key, typeContext, [...helpers]]),
+    key: JSON.stringify([options.key, typeContext, [...helpers], valuePackages]),
     outputRoots: roots,
     routeQuery(path) {
       if (excluded(path)) return undefined
@@ -127,6 +159,7 @@ export function createGoCodegenTarget(
           packageName: goPackageName(basename(directory)),
           importPath,
           valueImportPath,
+          evaluator: goEvaluatorLocation(valueDirectory, valuePackages),
           context:
             typeContext ??
             (usesGoNullStructs(config) ? localContext : localGoTypeContext(localContext)),
@@ -150,6 +183,17 @@ export function createGoCodegenTarget(
               : []),
           ],
           diagnostics: rendered.diagnostics,
+          shared: rendered.evaluatorUse
+            ? [
+                {
+                  ...rendered.evaluatorUse,
+                  checks: {
+                    ...rendered.evaluatorUse.checks,
+                    path: join(directory, rendered.evaluatorUse.checks.path),
+                  },
+                },
+              ]
+            : [],
         }
       } catch (error) {
         return {
@@ -169,7 +213,9 @@ export function createGoCodegenTarget(
       ? {
           renderSupport() {
             try {
+              const shared: GoEvaluatorUse[] = []
               return {
+                shared,
                 artifacts: [...helpers.values()].flatMap((helper) => {
                   const checkContext =
                     typeContext ??
@@ -187,6 +233,7 @@ export function createGoCodegenTarget(
                   const valueImportPath = schemaImportPath
                     ? goNullsImportPath(schemaImportPath)
                     : helper.importPath.replace(/\/pgx$/u, '')
+                  const evaluator = goEvaluatorLocation(valueDirectory, valuePackages)
                   const checkSupport = options.catalog
                     ? renderGoSchemaCheckArtifacts(
                         options.catalog.tables,
@@ -200,8 +247,18 @@ export function createGoCodegenTarget(
                         false,
                         [],
                         valueImportPath,
+                        evaluator.importPath,
                       )
-                    : { checks: '', rust: null, values: new Set<string>() }
+                    : { checks: '', parts: null, values: new Set<string>() }
+                  if (checkSupport.parts)
+                    shared.push({
+                      location: evaluator,
+                      checks: {
+                        path: join(dirname(helper.path), 'checkrust', 'checks.go'),
+                        parts: checkSupport.parts,
+                      },
+                      sources: [checkSupport.checks],
+                    })
                   return [
                     {
                       kind: 'helpers',
@@ -218,58 +275,6 @@ export function createGoCodegenTarget(
                             path: join(dirname(helper.path), 'checks.go'),
                             content: checkSupport.checks,
                           },
-                        ]
-                      : []),
-                    ...(checkSupport.rust
-                      ? [
-                          {
-                            kind: 'helpers' as const,
-                            path: join(dirname(helper.path), 'checkrust', 'checks.go'),
-                            content: checkSupport.rustFiles?.checks ?? checkSupport.rust,
-                          },
-                          ...(checkSupport.rustFiles
-                            ? [
-                                ...(
-                                  [
-                                    ['checkruntime', checkSupport.rustFiles.runtime],
-                                    ['langruntime', checkSupport.rustFiles.language],
-                                  ] as const
-                                ).map(([module, content]) => ({
-                                  kind: 'helpers' as const,
-                                  path: join(
-                                    dirname(helper.path),
-                                    'checkrust',
-                                    module,
-                                    'runtime.go',
-                                  ),
-                                  content,
-                                })),
-                                {
-                                  kind: 'helpers' as const,
-                                  path: join(
-                                    dirname(helper.path),
-                                    'checkrust',
-                                    'pg_catalog',
-                                    'operations.go',
-                                  ),
-                                  content: checkSupport.rustFiles.operations,
-                                },
-                                ...(checkSupport.rustFiles.regex
-                                  ? [
-                                      {
-                                        kind: 'helpers' as const,
-                                        path: join(
-                                          dirname(helper.path),
-                                          'checkrust',
-                                          'regexengine',
-                                          'regex.go',
-                                        ),
-                                        content: checkSupport.rustFiles.regex,
-                                      },
-                                    ]
-                                  : []),
-                              ]
-                            : []),
                         ]
                       : []),
                     // Dimensions a query declares beside its name need these as much as a
@@ -482,9 +487,29 @@ export function createGoCodegenTarget(
         diagnostics: results.flatMap((result) => result.diagnostics),
       }
     },
+    renderShared(uses) {
+      try {
+        return {
+          artifacts: renderGoEvaluators(uses).map((file) => ({ kind: 'helpers', ...file })),
+          diagnostics: [],
+        }
+      } catch (error) {
+        return {
+          artifacts: [],
+          diagnostics: [
+            {
+              code: 'invalid-type-mapping',
+              severity: 'error',
+              queryId: '<helpers>',
+              message: error instanceof Error ? error.message : String(error),
+            },
+          ],
+        }
+      }
+    },
     ...(schemaOutDir
       ? {
-          renderSchema(input): CodegenRenderResult {
+          renderSchema(input): CodegenRenderResult<GoEvaluatorUse> {
             const rendered = renderGoSchemaArtifacts(
               input.catalog,
               config,
@@ -492,8 +517,10 @@ export function createGoCodegenTarget(
               schemaOutDir,
               schemaImportPath!,
               input.relations,
+              goEvaluatorLocation(goNullsOutDir(schemaOutDir), valuePackages),
             )
             return {
+              shared: rendered.evaluatorUses ?? [],
               artifacts: rendered.artifacts.map((artifact) => ({
                 ...artifact,
                 kind: 'schema',
@@ -568,23 +595,28 @@ const normalizePath = (path: string): string => {
   return isAbsolute(normalized) ? normalized : posix.normalize(normalized).replace(/^\.\//u, '')
 }
 
-const discoverGoImportPath = (outputDirectory: string): string => {
+// The directory of the module an output belongs to, which the nearest go.mod decides.
+const goModuleDirectory = (outputDirectory: string): string | undefined => {
   let directory = outputDirectory
-  while (true) {
-    const file = join(directory, 'go.mod')
-    if (existsSync(file)) {
-      const source = readFileSync(file, 'utf8')
-      const module = /^\s*module\s+(?:"([^"\n]+)"|([^\s]+))/mu.exec(source)
-      const modulePath = module?.[1] ?? module?.[2]
-      if (!modulePath) throw new Error(`Cannot read a module path from ${file}`)
-      const tail = relative(directory, outputDirectory).split(sep).join('/')
-      return tail ? `${modulePath}/${tail}` : modulePath
-    }
+  while (!existsSync(join(directory, 'go.mod'))) {
     const parent = dirname(directory)
-    if (parent === directory)
-      throw new Error(
-        'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
-      )
+    if (parent === directory) return undefined
     directory = parent
   }
+  return directory
+}
+
+const discoverGoImportPath = (outputDirectory: string): string => {
+  const directory = goModuleDirectory(outputDirectory)
+  if (directory === undefined)
+    throw new Error(
+      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
+    )
+  const file = join(directory, 'go.mod')
+  const source = readFileSync(file, 'utf8')
+  const module = /^\s*module\s+(?:"([^"\n]+)"|([^\s]+))/mu.exec(source)
+  const modulePath = module?.[1] ?? module?.[2]
+  if (!modulePath) throw new Error(`Cannot read a module path from ${file}`)
+  const tail = relative(directory, outputDirectory).split(sep).join('/')
+  return tail ? `${modulePath}/${tail}` : modulePath
 }

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { buildProject } from '../../src/project-runtime.js'
 
 const run = promisify(execFile)
@@ -99,7 +100,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
 )
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{0x3f,0xf0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0}
@@ -113,6 +114,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
  if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicPointWritesChecks(input) }});err==nil {t.Fatal("portable point CHECK did not reject wrong wire bytes")}
 }
 `,
+    )
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/pgsid/pgx/point_payload_test.go'),
     )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {

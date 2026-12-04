@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
@@ -112,7 +113,7 @@ func TestPublicSnapshotInputs(t *testing.T){
 import (
  "encoding/hex"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
 )
 func TestCoercedSnapshotInputs(t *testing.T){
  wire,err:=hex.DecodeString("000000020000000000000001000000000000000900000000000000030000000000000005");if err!=nil{t.Fatal(err)}
@@ -141,6 +142,10 @@ func TestCoercedSnapshotInputs(t *testing.T){
  if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicSnapshotWritesChecks(input) }});err!=nil{t.Fatal("SQL-coerced binary endpoint snapshot rejected",err)}
 }
 `,
+      )
+      await writeGoEvaluatorFor(
+        built,
+        join(root, 'generated/queries/pgsid/pgx/snapshot_payload_test.go'),
       )
       await promisify(execFile)('go', ['test', '-mod=mod', '-p', '1', './...'], {
         cwd: root,

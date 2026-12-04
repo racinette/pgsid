@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 const run = promisify(execFile)
 const roots: string[] = []
@@ -116,7 +117,7 @@ func TestPublicValuesStillValidate(t *testing.T) {
         `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
 )
 func TestStoredPayloadStillValidates(t *testing.T) {
  wire:=[]byte{255,255,255,255,255,255}
@@ -159,6 +160,10 @@ func TestStoredPayloadStillValidates(t *testing.T) {
 
 }
 `,
+      )
+      await writeGoEvaluatorFor(
+        built,
+        join(root, 'generated/queries/pgsid/pgx/heap_pointer_payload_test.go'),
       )
       await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
         (error: { stdout: string; stderr: string }) => {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { PGlite } from '@electric-sql/pglite'
 
@@ -290,7 +291,7 @@ func TestJSONBRelationWrites(t *testing.T){
 import (
  "encoding/json"
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
  schema "example.com/pgsid-fixture/generated/schema/public"
 )
 func (o CheckOptional[T]) MarshalJSON() ([]byte, error) {return json.Marshal(struct{V T;Set,Null bool}{o.value,o.set,o.null})}
@@ -412,6 +413,10 @@ func TestJSONBRelationWrites(t *testing.T){
  bypass=true;if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicJsonbRelationWritesChecks(input) }});err!=nil{t.Fatal("skipped JSONB relation failed",err)}
 }
 `,
+    )
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/pgsid/pgx/jsonb_payload_test.go'),
     )
     await promisify(execFile)('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (e: { stdout: string; stderr: string }) => {

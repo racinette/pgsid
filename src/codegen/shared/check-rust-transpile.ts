@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
-import { transpileGo } from '../../../tools/check-transpiler/typescript/go-wasm.js'
+import { goReferences, transpileGo } from '../../../tools/check-transpiler/typescript/go-wasm.js'
 import { transpile } from '../../../tools/check-transpiler/typescript/transpile.js'
 export {
   checkTypescriptArtifacts,
@@ -447,6 +447,16 @@ function goChecks(
   runtime: GoRuntimeTranslation,
   schemaImportPath: string,
 ): CheckRustFileParts {
+  return { ...runtime.go, checks: translateGoChecks(source, runtime, schemaImportPath).checks }
+}
+
+// The checks' Go file, and the runtime names it uses.
+function translateGoChecks(
+  source: CheckRustSource,
+  runtime: Omit<GoRuntimeTranslation, 'go'>,
+  schemaImportPath: string,
+  checksPackage?: string,
+): { checks: string; references: readonly string[] } {
   const modules = source.modules.filter((module) => module.name === 'checks')
   const checks = JSON.parse(
     parseRust(
@@ -467,12 +477,91 @@ function goChecks(
     transpileGo(Buffer.from(ast, 'utf8'), checkRustAsset('check-go-transpiler.wasm'), {
       ...options,
       runtimeFacts: runtime.goFacts,
+      ...(checksPackage ? { checksPackage } : {}),
     }),
-  ) as { checks: string }
+  ) as { checks: string; references: string[] }
   return {
-    ...runtime.go,
     checks: sourceNotices({ schemaVersion: 1, modules }, 'checks') + go.checks,
+    references: go.references,
   }
+}
+
+// One top-level declaration of the translated evaluator: the evaluator names it uses, which are
+// unique over its packages, the packages it imports, and the maintained source it comes from.
+export type GoEvaluatorDeclaration = {
+  package: string
+  file?: string
+  names: readonly string[]
+  references: readonly string[]
+  imports: readonly string[]
+  source: string
+}
+
+// The evaluator translated alone, as plain data: its declarations, each named source's copyright
+// notice, and what translating checks against it needs.
+export type GoEvaluatorTranslation = Omit<GoRuntimeTranslation, 'go'> & {
+  evaluator: readonly GoEvaluatorDeclaration[]
+  notices: Readonly<Record<string, string>>
+}
+
+// No declaration holds an import path, so the translation serves every place the evaluator is
+// written to.
+const evaluatorImportPath = 'evaluator/pg_catalog'
+
+function translateGoDeclarations({
+  modules,
+  document,
+  parserFacts,
+  options,
+}: ReturnType<typeof parseCheckRustRuntime>): GoEvaluatorTranslation {
+  const go = JSON.parse(
+    transpileGo(
+      Buffer.from(JSON.stringify(document), 'utf8'),
+      checkRustAsset('check-go-transpiler.wasm'),
+      { ...options, emitFacts: true, emitDeclarations: true },
+    ),
+  ) as { declarations: GoEvaluatorDeclaration[]; facts: string }
+  return {
+    modules: document.modules!,
+    items: document.items,
+    declarations: JSON.stringify(declarationsOnly(document.items)),
+    parserFacts,
+    goFacts: JSON.parse(go.facts) as unknown,
+    evaluator: go.declarations,
+    notices: Object.fromEntries(
+      modules.flatMap((module) =>
+        module.files.flatMap((file) => {
+          const notice = sourceNotices(file.source)
+          return notice ? [[file.path, notice.trimEnd()] as const] : []
+        }),
+      ),
+    ),
+  }
+}
+
+const goEvaluators = new Map<string, GoEvaluatorTranslation>()
+
+export function goEvaluator(source: CheckRustSource): GoEvaluatorTranslation {
+  return keptRuntime(goEvaluators, source, evaluatorImportPath, translateGoDeclarations)
+}
+
+// The Go file of checks written against an evaluator at the import path, and the evaluator names
+// it uses.
+export function translateGoEvaluatorChecks(
+  source: CheckRustSource,
+  evaluator: GoEvaluatorTranslation,
+  importPath: string,
+  checksPackage: string,
+): { checks: string; references: readonly string[] } {
+  return translateGoChecks(source, evaluator, `${importPath}/pg_catalog`, checksPackage)
+}
+
+// The names Go files select from the evaluator at the import path, each with its package.
+export function goEvaluatorReferences(
+  sources: readonly string[],
+  importPath: string,
+): { package: string; name: string }[] {
+  return goReferences(sources, importPath, checkRustAsset('check-go-transpiler.wasm'))
 }
 
 // The TypeScript half alone: a runtime translated once, and checks translated against it.

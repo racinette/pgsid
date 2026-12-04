@@ -39,6 +39,17 @@ func transpileConfigured() uint32 {
 	return 0
 }
 
+//go:wasmexport references
+func references() uint32 {
+	var err error
+	output, err = transpiler.References(input)
+	if err != nil {
+		output = []byte(err.Error())
+		return 1
+	}
+	return 0
+}
+
 //go:wasmexport output_ptr
 func outputPtr() uint32 {
 	if len(output) == 0 {

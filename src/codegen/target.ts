@@ -34,12 +34,14 @@ export interface CodegenDiagnostic {
   message: string
 }
 
-export interface CodegenRenderResult {
+// `Shared` is what a render leaves for files the target writes once for all its renders.
+export interface CodegenRenderResult<Shared = unknown> {
   artifacts: readonly CodegenArtifact[]
   diagnostics: readonly CodegenDiagnostic[]
+  shared?: readonly Shared[]
 }
 
-export interface CodegenTarget {
+export interface CodegenTarget<Shared = unknown> {
   id: string
   key: string
   outputRoots: readonly string[]
@@ -47,12 +49,14 @@ export interface CodegenTarget {
   renderQueries(
     analyses: readonly QueryAnalysisItem[],
     route: QueryCodegenRoute,
-  ): CodegenRenderResult
+  ): CodegenRenderResult<Shared>
   routeExpression?(path: string): QueryCodegenRoute | undefined
   renderExpressions?(
     analyses: readonly QueryAnalysisItem[],
     route: QueryCodegenRoute,
-  ): CodegenRenderResult
-  renderSupport?(): CodegenRenderResult
-  renderSchema?(input: CodegenSchemaInput): CodegenRenderResult
+  ): CodegenRenderResult<Shared>
+  renderSupport?(): CodegenRenderResult<Shared>
+  renderSchema?(input: CodegenSchemaInput): CodegenRenderResult<Shared>
+  // The files built from what the other renders left, in any order.
+  renderShared?(shared: readonly Shared[]): CodegenRenderResult
 }

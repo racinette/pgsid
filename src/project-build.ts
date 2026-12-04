@@ -45,12 +45,11 @@ export type ProjectDiagnostic =
 export interface ProjectRenderCacheEntry {
   artifacts: readonly CodegenArtifact[]
   diagnostics: readonly CodegenDiagnostic[]
+  shared?: readonly unknown[]
 }
 
-export interface ProjectSchemaRenderCacheEntry {
+export interface ProjectSchemaRenderCacheEntry extends ProjectRenderCacheEntry {
   key: string
-  artifacts: readonly CodegenArtifact[]
-  diagnostics: readonly CodegenDiagnostic[]
 }
 
 export interface ProjectBuildState {
@@ -137,6 +136,8 @@ export async function reconcileProjectBuild(
   let renderCacheMisses = 0
   const schemaRenderCache: Record<string, ProjectSchemaRenderCacheEntry> = {}
   const targets = targetIndex(options.targets)
+  // What each target's renders left for the files it writes once for all of them.
+  const shared = new Map<string, unknown[]>(options.targets.map((target) => [target.id, []]))
 
   for (const target of options.targets) {
     if (!target.renderSupport) continue
@@ -159,6 +160,7 @@ export async function reconcileProjectBuild(
     if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
     for (const artifact of rendered.artifacts)
       addArtifact(artifacts, artifact, options.schema?.sourcePath ?? '<codegen>', target.id)
+    shared.get(target.id)!.push(...(rendered.shared ?? []))
   }
 
   if (options.schema) {
@@ -199,6 +201,7 @@ export async function reconcileProjectBuild(
       for (const artifact of rendered.artifacts) {
         addArtifact(artifacts, artifact, options.schema.sourcePath, target.id)
       }
+      shared.get(target.id)!.push(...(rendered.shared ?? []))
     }
   }
 
@@ -244,7 +247,33 @@ export async function reconcileProjectBuild(
       for (const artifact of rendered.artifacts) {
         addArtifact(artifacts, artifact, file.path, target.id)
       }
+      shared.get(target.id)!.push(...(rendered.shared ?? []))
     }
+  }
+
+  for (const target of options.targets) {
+    const parts = shared.get(target.id)!
+    if (!target.renderShared || !parts.length) continue
+    const cacheKey = `${target.id}:shared`
+    const renderKey = hash(JSON.stringify([target.key, parts]))
+    let rendered = previous.schemaRenderCache[cacheKey]
+    if (rendered?.key === renderKey) renderCacheHits++
+    else {
+      rendered = { key: renderKey, ...target.renderShared(parts) }
+      renderCacheMisses++
+    }
+    schemaRenderCache[cacheKey] = rendered
+    diagnostics.push(
+      ...rendered.diagnostics.map((diagnostic) => ({
+        source: 'codegen' as const,
+        target: target.id,
+        queryId: diagnostic.queryId,
+        diagnostic,
+      })),
+    )
+    if (rendered.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) continue
+    for (const artifact of rendered.artifacts)
+      addArtifact(artifacts, artifact, options.schema?.sourcePath ?? '<codegen>', target.id)
   }
 
   diagnostics.sort((left, right) => compareText(diagnosticKey(left), diagnosticKey(right)))

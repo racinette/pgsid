@@ -16,9 +16,8 @@ import { normalizeQueryName } from '../../query-file.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
-import { transpileCheckRustGoFiles } from '../shared/check-rust-transpile.js'
-import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
 import { go, goValueNames, printGoFile, type GoExpression, type GoStatement } from './ast.js'
+import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { normalizeGoImports } from './imports.js'
 import { assertUniqueGoNames, goName } from './names.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
@@ -39,6 +38,9 @@ export interface GoExpressionDiagnostic {
 export interface GoExpressionPackage {
   // Files relative to the package directory.
   files: readonly { path: string; content: string }[]
+  // The expressions' entries, for the caller to write with the evaluator they use; their path is
+  // relative to the package directory too.
+  evaluatorUse: GoEvaluatorUse | null
   // The pgsid value package's types the package names.
   values: ReadonlySet<string>
   diagnostics: readonly GoExpressionDiagnostic[]
@@ -51,7 +53,7 @@ export interface GoExpressionPackage {
 const supportSource = (
   packageName: string,
   valueImportPath: string,
-  importPath: string,
+  evaluatorImportPath: string,
 ) => `package ${packageName}
 
 import (
@@ -63,7 +65,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "${valueImportPath}"
-	checkruntime "${importPath}/checkrust/checkruntime"
+	checkruntime "${evaluatorImportPath}/checkruntime"
 )
 
 var expressionTypes = expressionTypeMap()
@@ -191,6 +193,7 @@ export function renderGoExpressionPackage(
     packageName: string
     importPath: string
     valueImportPath: string
+    evaluator: GoEvaluatorLocation
     context: GoTypeContext | undefined
   },
 ): GoExpressionPackage {
@@ -203,6 +206,7 @@ export function renderGoExpressionPackage(
     queryId: string,
   ): GoExpressionPackage => ({
     files: [],
+    evaluatorUse: null,
     values: new Set(),
     diagnostics: [{ code, severity: 'error', queryId, message }],
   })
@@ -278,7 +282,7 @@ export function renderGoExpressionPackage(
         ordered[index]!.query.id,
       )
   }
-  if (!group.parts) return { files: [], values: new Set(), diagnostics: [] }
+  if (!group.parts) return { files: [], evaluatorUse: null, values: new Set(), diagnostics: [] }
 
   const structs = config.sql.codegen?.go?.nulls === 'structs'
   const values = new Set<string>(supportValues)
@@ -576,31 +580,29 @@ export function renderGoExpressionPackage(
           throw new Error(`No codec registration for ${type.name}`)
       }
     })
-  const rust = transpileCheckRustGoFiles(
-    combineCheckRustParts([group.parts]),
-    `${options.importPath}/checkrust/pg_catalog`,
-  )
-  files.push(
-    {
-      path: 'pgsid.go',
-      content: printGoFile({
-        package: options.packageName,
-        imports: normalizeGoImports([{ path: 'github.com/jackc/pgx/v5/pgtype' }]),
-        declarations: [
-          go.function(
-            'expressionTypeMap',
-            [],
-            [{ type: go.pointer(go.selector(id('pgtype'), 'Map')) }],
-            [
-              go.assign([id('m')], [go.call(go.selector(id('pgtype'), 'NewMap'))]),
-              ...registrations,
-              go.return(id('m')),
-            ],
-          ),
+  const support = printGoFile({
+    package: options.packageName,
+    imports: normalizeGoImports([{ path: 'github.com/jackc/pgx/v5/pgtype' }]),
+    declarations: [
+      go.function(
+        'expressionTypeMap',
+        [],
+        [{ type: go.pointer(go.selector(id('pgtype'), 'Map')) }],
+        [
+          go.assign([id('m')], [go.call(go.selector(id('pgtype'), 'NewMap'))]),
+          ...registrations,
+          go.return(id('m')),
         ],
-        source: supportSource(options.packageName, options.valueImportPath, options.importPath),
-      }),
-    },
+      ),
+    ],
+    source: supportSource(
+      options.packageName,
+      options.valueImportPath,
+      options.evaluator.importPath,
+    ),
+  })
+  files.push(
+    { path: 'pgsid.go', content: support },
     // The array dimension checks queries use, for entries that declare dimensions.
     ...(arrays
       ? [
@@ -613,14 +615,15 @@ export function renderGoExpressionPackage(
           },
         ]
       : []),
-    {
-      path: 'checkrust/checks.go',
-      content: rust.checks.replace(/^package generated\b/u, 'package checkrust'),
-    },
-    { path: 'checkrust/checkruntime/runtime.go', content: rust.runtime },
-    { path: 'checkrust/langruntime/runtime.go', content: rust.language },
-    { path: 'checkrust/pg_catalog/operations.go', content: rust.operations },
-    ...(rust.regex ? [{ path: 'checkrust/regexengine/regex.go', content: rust.regex }] : []),
   )
-  return { files, values, diagnostics: [] }
+  return {
+    files,
+    evaluatorUse: {
+      location: options.evaluator,
+      checks: { path: 'checkrust/checks.go', parts: group.parts },
+      sources: [support],
+    },
+    values,
+    diagnostics: [],
+  }
 }

@@ -2,8 +2,8 @@ package pgsidpgx
 
 import (
 	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
+	checkruntime "example.com/pgsid-fixture/generated/go/pgsid/checkrust/checkruntime"
 	checkrust "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx/checkrust"
-	checkruntime "example.com/pgsid-fixture/generated/go/queries/pgsid/pgx/checkrust/checkruntime"
 	public "example.com/pgsid-fixture/generated/go/schema/public"
 	"reflect"
 	"strconv"

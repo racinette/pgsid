@@ -2,6 +2,8 @@ package transpiler
 
 import (
 	"encoding/json"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 )
@@ -147,5 +149,82 @@ func TestSplitReferencesNeedDeclaredExports(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "hidden is referenced from another package but declared unexported in checkruntime") {
 		t.Fatalf("expected an unexported reference error, got %v", err)
+	}
+}
+
+func splitDocument(items ...*node) *document { return &document{SchemaVersion: 1, Items: items} }
+
+func TestDeclarationsCarryWhatTheyReach(t *testing.T) {
+	indexType := &node{Kind: "path", Segments: []string{"usize"}}
+	call := func(name string, arguments ...*node) *node {
+		return &node{Kind: "expression", Value: &node{Kind: "call", Callee: &node{Kind: "path", Segments: []string{name}}, Arguments: arguments}}
+	}
+	function := func(module, file, name string, body ...*node) *node {
+		return &node{Kind: "function", NodeDetail: &NodeDetail{Module: module, SourceFile: file, Visibility: "public", Name: name, ReturnType: indexType, Body: body}}
+	}
+	one := &node{Kind: "expression", Value: &node{Kind: "integer", Digits: "1"}}
+	output, err := transpileDocument(splitDocument(
+		&node{Kind: "enum", NodeDetail: &NodeDetail{Module: "checkruntime", SourceFile: "values.rs", Visibility: "public", Name: "State", Variants: []variant{{Name: "Set"}, {Name: "Unset"}}}},
+		function("checkruntime", "values.rs", "count", one),
+		function("pg_catalog", "operations.rs", "shadow",
+			&node{Kind: "local", Binding: binding{Name: "count"}, Type: indexType, Initializer: one.Value},
+			&node{Kind: "expression", Value: &node{Kind: "path", Segments: []string{"count"}}}),
+		function("pg_catalog", "operations.rs", "recount", call("count")),
+	), Options{Split: true, SchemaImportPath: "example.com/pg_catalog", EmitDeclarations: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ Declarations []Declaration }
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatal(err)
+	}
+	found := make(map[string]Declaration)
+	for _, declaration := range result.Declarations {
+		for _, name := range declaration.Names {
+			if _, ok := found[name]; ok {
+				t.Errorf("%s is declared twice", name)
+			}
+			found[name] = declaration
+		}
+	}
+	for _, expected := range []struct {
+		name, owner, file, references, imports, source string
+	}{
+		{"StateSet", "checkruntime", "values.rs", "StateKind", "", "const (\n\tStateSet StateKind = iota\n\tStateUnset\n)"},
+		{"State", "checkruntime", "values.rs", "StateKind", "", "type State struct {\n\tKind StateKind\n}"},
+		{"Shadow", "pg_catalog", "operations.rs", "", "", "func Shadow() int {\n\tcount := 1\n\treturn count\n}"},
+		{"Recount", "pg_catalog", "operations.rs", "Count", "", "func Recount() int {\n\treturn checkruntime.Count()\n}"},
+		{"F64Abs", "langruntime", "", "", "math", "func F64Abs(value float64) float64 { return math.Abs(value) }"},
+		{"KernelDigitsFactorial", "langruntime", "", "kernelDigitsFromText", "math/big", ""},
+	} {
+		actual := found[expected.name]
+		if actual.Package != expected.owner || actual.File != expected.file ||
+			strings.Join(actual.References, " ") != expected.references ||
+			strings.Join(actual.Imports, " ") != expected.imports ||
+			(expected.source != "" && actual.Source != expected.source) {
+			t.Errorf("unexpected declaration of %s: %+v", expected.name, actual)
+		}
+	}
+	if strings.Join(found["StateUnset"].Names, " ") != "StateSet StateUnset" {
+		t.Errorf("a counting constant group was divided: %v", found["StateUnset"].Names)
+	}
+}
+
+func TestDeclarationsRefuseWhatNamesDoNotReach(t *testing.T) {
+	for source, expected := range map[string]string{
+		"package p\ntype V int\nfunc (V) String() string { return \"\" }": "reached without its name",
+		"package p\nfunc init() {}":                                       "takes effect without being named",
+		"package p\nvar _ = panic":                                        "takes effect without being named",
+		"package p\nimport . \"math\"":                                    "hides which names",
+	} {
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, "p.go", source, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = moduleDeclarations(files, file, "p", make([]string, len(file.Decls)), nil)
+		if err == nil || !strings.Contains(err.Error(), expected) {
+			t.Errorf("%s: %v", source, err)
+		}
 	}
 }

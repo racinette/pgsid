@@ -11,6 +11,7 @@ import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from './ast.js'
+import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import {
   usesGoNullStructs,
@@ -51,6 +52,8 @@ import {
 
 export interface GoSchemaArtifacts {
   artifacts: readonly { path: string; content: string }[]
+  // The packages' checks, for the caller to write with the evaluator they share.
+  evaluatorUses?: readonly GoEvaluatorUse[]
   diagnostics: readonly {
     code: 'generated-name-collision' | 'invalid-type-mapping' | 'check-before-trigger'
     severity: 'error' | 'warning'
@@ -65,6 +68,9 @@ export function renderGoSchemaArtifacts(
   outDir: string,
   importPath: string,
   relations: SchemaRelationAnalyses = {},
+  // Where the evaluator the packages share is written; without one each package with checks holds
+  // its own whole evaluator.
+  evaluator?: GoEvaluatorLocation,
 ): GoSchemaArtifacts {
   const target = config.sql.codegen?.go
   if (!target?.schema) return { artifacts: [], diagnostics: [] }
@@ -81,6 +87,7 @@ export function renderGoSchemaArtifacts(
       },
     )
     const artifacts: { path: string; content: string }[] = []
+    const evaluatorUses: GoEvaluatorUse[] = []
     // The pgsid value package's types the schema's files name.
     const values = new Set<string>()
     const dependencies = new Map<string, string[]>()
@@ -238,10 +245,20 @@ export function renderGoSchemaArtifacts(
         config,
         context,
         currentPath,
+        false,
+        [],
+        undefined,
+        evaluator?.importPath,
       )
       for (const name of checks.values) values.add(name)
       if (checks.checks)
         artifacts.push({ path: join(outDir, directory, 'checks.go'), content: checks.checks })
+      if (evaluator && checks.parts)
+        evaluatorUses.push({
+          location: evaluator,
+          checks: { path: join(outDir, directory, 'checkrust', 'checks.go'), parts: checks.parts },
+          sources: [checks.checks],
+        })
       if (checks.rust)
         artifacts.push({
           path: join(outDir, directory, 'checkrust', 'checks.go'),
@@ -287,6 +304,7 @@ export function renderGoSchemaArtifacts(
           usesGoNullStructs(config),
         ),
       ],
+      ...(evaluator ? { evaluatorUses } : {}),
       diagnostics,
     }
   } catch (error) {

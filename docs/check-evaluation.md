@@ -64,6 +64,16 @@ Generated TypeScript queries share their evaluator: the queries written to one
 runtime directory have their checks lowered together, translated once, and
 pruned to what any of them calls, so a check two queries write appears once.
 
+Generated Go packages share theirs too. It sits beneath the value package that
+every package of an output already imports, and a package with checks holds
+only its own. The evaluator is translated alone, as declarations that each
+list the others they name; generation keeps the declarations that the checks
+and the code around them reach by those lists, so what it keeps does not
+depend on how much of the evaluator was translated. Outputs that cannot import
+each other, because they are in different modules, nothing shows that they are
+in one, or an internal directory hides one from the other, each have an
+evaluator of their own.
+
 The generator lowers each constraint separately. A constraint outside the
 supported expression or value subset is unsupported, saying why, and keeps its
 place in the result order. An operation that waits only

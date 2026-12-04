@@ -6,9 +6,21 @@ interface Bridge {
   alloc(size: number): number
   transpile(): number
   transpile_configured(): number
+  references(): number
   output_ptr(): number
   output_len(): number
   dispose(): void
+}
+
+// The names Go files select from the packages beneath an import path.
+export function goReferences(
+  sources: readonly string[],
+  importPath: string,
+  wasmBytes: Buffer,
+): { package: string; name: string }[] {
+  return JSON.parse(
+    call(wasmBytes, Buffer.from(JSON.stringify({ sources, importPath })), 'references'),
+  ) as { package: string; name: string }[]
 }
 
 export function transpileGo(
@@ -21,7 +33,25 @@ export function transpileGo(
     schemaImportPath?: string
     runtimeFacts?: unknown
     emitFacts?: boolean
+    emitDeclarations?: boolean
+    checksPackage?: string
   },
+): string {
+  return options
+    ? call(
+        wasmBytes,
+        Buffer.from(
+          JSON.stringify({ ast: JSON.parse(Buffer.from(ast).toString('utf8')), options }),
+        ),
+        'transpile_configured',
+      )
+    : call(wasmBytes, ast, 'transpile')
+}
+
+function call(
+  wasmBytes: Buffer,
+  input: Uint8Array,
+  operation: 'transpile' | 'transpile_configured' | 'references',
 ): string {
   const bytes = new Uint8Array(wasmBytes.length)
   bytes.set(wasmBytes)
@@ -40,13 +70,10 @@ export function transpileGo(
   const instance = new wasm.Instance(module)
   const bridge = instance.exports as unknown as Bridge
   bridge._initialize()
-  const input = options
-    ? Buffer.from(JSON.stringify({ ast: JSON.parse(Buffer.from(ast).toString('utf8')), options }))
-    : ast
   const pointer = bridge.alloc(input.length) >>> 0
   try {
     new Uint8Array(bridge.memory.buffer, pointer, input.length).set(input)
-    const status = options ? bridge.transpile_configured() : bridge.transpile()
+    const status = bridge[operation]()
     const result = Buffer.from(
       new Uint8Array(bridge.memory.buffer, bridge.output_ptr() >>> 0, bridge.output_len() >>> 0),
     ).toString('utf8')

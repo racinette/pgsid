@@ -6,6 +6,7 @@ import type { CodegenTarget } from '../../src/codegen/target.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import {
   reconcileProjectBuild,
+  type ProjectBuildState,
   type ReconcileProjectBuildOptions,
 } from '../../src/project-build.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
@@ -323,5 +324,63 @@ describe('reconcileProjectBuild', () => {
       content: 'package queries\n// GetEvent\n',
     })
     expect(update.stats.renderCacheMisses).toBe(2)
+  })
+
+  it('writes the files a target builds from what all its renders leave', async () => {
+    const calls: (readonly string[])[] = []
+    const target: CodegenTarget<string> = {
+      id: 'go',
+      key: 'go-1',
+      outputRoots: ['/generated'],
+      routeQuery: () => undefined,
+      renderQueries: (analyses, route) => ({
+        artifacts: [],
+        diagnostics: [],
+        ...(route.outputs[0]!.path.endsWith('plain.go')
+          ? {}
+          : { shared: analyses.map((item) => item.query.name) }),
+      }),
+      renderSupport: () => ({ artifacts: [], diagnostics: [], shared: ['support'] }),
+      renderShared(parts) {
+        calls.push(parts)
+        return {
+          artifacts: [
+            { kind: 'helpers', path: '/generated/shared.go', content: [...parts].sort().join(' ') },
+          ],
+          diagnostics: [],
+        }
+      },
+    }
+    const query = (name: string) => ({
+      path: `queries/${name}.sql`,
+      content: `-- name: ${name} :one\nSELECT id FROM events;`,
+      routes: [{ target: 'go', outputs: [{ kind: 'queries', path: `/generated/${name}.go` }] }],
+    })
+    const build = (names: string[], previous?: ProjectBuildState) =>
+      reconcileProjectBuild(names.map(query), { ...options, targets: [target] }, previous)
+    const first = await build(['First', 'Second', 'plain'])
+    expect(first.state.artifacts['/generated/shared.go']).toMatchObject({
+      target: 'go',
+      content: 'First Second support',
+    })
+    // The files follow what is left: kept while nothing changes, written again when a part goes.
+    const same = await build(['First', 'Second', 'plain'], first.state)
+    expect(calls).toHaveLength(1)
+    expect(same.events).toEqual([])
+    const fewer = await build(['Second'], same.state)
+    expect(calls).toHaveLength(2)
+    expect(fewer.events).toMatchObject([
+      { kind: 'artifact-changed', artifact: { content: 'Second support' } },
+    ])
+    // Without any part there is no file, and one written before is removed.
+    const { renderSupport: _, ...withoutSupport } = target
+    const none = await reconcileProjectBuild(
+      [],
+      { ...options, targets: [withoutSupport] },
+      fewer.state,
+    )
+    expect(none.events).toMatchObject([
+      { kind: 'artifact-removed', artifact: { path: '/generated/shared.go' } },
+    ])
   })
 })

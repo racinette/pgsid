@@ -54,7 +54,11 @@ import {
 } from '../../../sql-semantics/expressions.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
-import { checkRustCallableNames, prepareCheckRustGroup } from '../../shared/check-rust-source.js'
+import {
+  checkRustCallableNames,
+  prepareCheckRustGroupParts,
+  type CheckRustParts,
+} from '../../shared/check-rust-source.js'
 import { checkRustValueType } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
 import { arrayDimensionsMapping } from '../../shared/array-dimensions.js'
@@ -224,10 +228,15 @@ export function renderGoSchemaCheckArtifacts(
   // The pgsid value package the results name: the type context's, else one beneath the check
   // file's own package.
   valueImportPath?: string,
+  // The import path of an evaluator the caller writes for several packages. The checks are then
+  // returned as parts for it; without one the package holds its own whole evaluator.
+  evaluatorImportPath?: string,
 ): {
   checks: string
   // The pgsid value package's types the checks name.
   values: ReadonlySet<string>
+  // What the checks are translated from, where the caller writes the evaluator.
+  parts?: CheckRustParts | null
   rust: string | null
   rustFiles: {
     regex: string
@@ -363,8 +372,9 @@ export function renderGoSchemaCheckArtifacts(
       regex,
       callables,
       valueImportPath,
+      evaluatorImportPath,
     )
-  const rustGroup = prepareCheckRustGroup(
+  const { group: rustGroup, parts } = prepareCheckRustGroupParts(
     groups.flatMap((group) =>
       group.checks.map(({ plan, source }) => ({
         expression: portableCheckAtoms(plan.expression),
@@ -1208,6 +1218,7 @@ export function renderGoSchemaCheckArtifacts(
         regex || containers.jsonpathReached,
         [...callables, ...new Set(missing)],
         valueImportPath,
+        evaluatorImportPath,
       )
   }
   const containerDeclarations =
@@ -1429,16 +1440,26 @@ export function renderGoSchemaCheckArtifacts(
   ])
   const inputSource = goCheckInputSource(inputHelpers)
   if (inputSource.reflect) imports.push({ path: 'reflect' })
-  const rustFiles = rustGroup.source
-    ? (Object.fromEntries(
-        Object.entries(
-          transpileCheckRustGoFiles(rustGroup.source, `${rustImportPath}/checkrust/pg_catalog`),
-        ).map(([name, source]) => [
-          name,
-          name === 'checks' ? source.replace(/^package generated\b/u, 'package checkrust') : source,
-        ]),
-      ) as { regex: string; operations: string; runtime: string; language: string; checks: string })
-    : null
+  const rustFiles =
+    rustGroup.source && evaluatorImportPath === undefined
+      ? (Object.fromEntries(
+          Object.entries(
+            transpileCheckRustGoFiles(rustGroup.source, `${rustImportPath}/checkrust/pg_catalog`),
+          ).map(([name, source]) => [
+            name,
+            name === 'checks'
+              ? source.replace(/^package generated\b/u, 'package checkrust')
+              : source,
+          ]),
+        ) as {
+          regex: string
+          operations: string
+          runtime: string
+          language: string
+          checks: string
+        })
+      : null
+  const evaluator = evaluatorImportPath ?? `${rustImportPath}/checkrust`
   const checkDeclarations: GoDeclaration[] = [
     ...containerDeclarations,
     ...readFunctions,
@@ -1582,7 +1603,7 @@ export function renderGoSchemaCheckArtifacts(
         ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
         ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
         ...(publicPackages.has('operations')
-          ? [{ path: `${rustImportPath}/checkrust/pg_catalog`, as: 'pg_catalog' }]
+          ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
           : []),
         ...(['checkPublicTextValue', 'checkPublicInternalChar'].some((name) =>
           publicConverters.has(name),
@@ -1590,9 +1611,7 @@ export function renderGoSchemaCheckArtifacts(
           ? [{ path: 'unicode/utf8' }]
           : []),
         ...(rustGroup.source ? [{ path: `${rustImportPath}/checkrust`, as: 'checkrust' }] : []),
-        ...(rustGroup.source
-          ? [{ path: `${rustImportPath}/checkrust/checkruntime`, as: 'checkruntime' }]
-          : []),
+        ...(rustGroup.source ? [{ path: `${evaluator}/checkruntime`, as: 'checkruntime' }] : []),
       ]),
       source: `${goSqlRuntime(inputSource.runtime, packageName)}
 ${publicSource.source}
@@ -1616,6 +1635,7 @@ ${rustGroup.source ? goCheckInputErrorSource : ''}
 ${goCheckValidationSource}`,
       declarations: checkDeclarations,
     }),
+    ...(evaluatorImportPath === undefined ? {} : { parts }),
     rust: rustFiles?.checks ?? null,
     rustFiles,
     values: goValueNames(checkDeclarations),

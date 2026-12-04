@@ -35,6 +35,7 @@ import {
 } from '../../tools/check-rust/composite-input.js'
 import { go, printGoFile } from '../../src/codegen/go/ast.js'
 import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
@@ -739,10 +740,11 @@ func TestPublicACLInputs(t *testing.T){entry:="acl_writer=r/acl_owner";domain:=s
     await writeFile(
       join(root, 'generated/queries/pgsid/pgx/acl_payload_test.go'),
       `package pgsidpgx
-import("testing";checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime")
+import("testing";checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime")
 func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,0);input:=publicAclWritesCheckInput{Entry:KnownCheckValue(v),DomainEntry:KnownCheckValue(v),Reference:KnownCheckValue(v)};if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err!=nil{t.Fatal(err)};input.Entry=KnownCheckValue(checkruntime.MakeAclitemValue(1,2,1,0));if err:=checkFirstFailure(checkStage{evaluate: func() ([]CheckEvaluation, error) { return evaluatePublicAclWritesChecks(input) }});err==nil{t.Fatal("portable ACL mismatch did not reject")};input.Entry=KnownCheckValue(checkruntime.MakeAclitemValue(4294967295,4294967295,2,0));found:=false;for _,c:=range func() []CheckEvaluation {r, e := evaluatePublicAclWritesChecks(input); if e != nil {panic(e)}; return r}(){if c.Constraint()=="checked_entry"{found=true;if resultCode(c)!="23514"{t.Fatalf("domain failure lost: %+v",c)}}};if !found{t.Fatal("missing checked ACL cast")}}
 `,
     )
+    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/acl_payload_test.go'))
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr)

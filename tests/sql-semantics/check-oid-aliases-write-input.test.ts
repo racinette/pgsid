@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { oidAliasTypes } from '../../src/sql-semantics/expressions.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 const run = promisify(execFile)
@@ -142,7 +143,7 @@ func TestPublicAliases(t *testing.T) {
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
 )
 func TestPortableAliases(t *testing.T) {
  wire:=[]byte{0,0,0,125}
@@ -169,6 +170,10 @@ func TestPortableAliases(t *testing.T) {
    .join('\n')}
 }
 `,
+    )
+    await writeGoEvaluatorFor(
+      built,
+      join(root, 'generated/queries/pgsid/pgx/alias_payload_test.go'),
     )
     await run('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (error: { stdout: string; stderr: string }) => {

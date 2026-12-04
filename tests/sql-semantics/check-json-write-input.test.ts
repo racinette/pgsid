@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { buildProject } from '../../src/project-runtime.js'
+import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 
 it('preserves raw JSON query parameters and validates SQL-coerced Go wrappers without trusting cached type metadata', async () => {
@@ -138,7 +139,7 @@ func TestJSONFieldValues(t *testing.T){
       `package pgsidpgx
 import (
  "testing"
- checkruntime "example.com/pgsid-fixture/generated/queries/pgsid/pgx/checkrust/checkruntime"
+ checkruntime "example.com/pgsid-fixture/generated/pgsid/checkrust/checkruntime"
 )
 func TestCoercedJSONInputs(t *testing.T){
  source:="{\\"a\\":9007199254740993,\\"a\\":2}";kind:="object";value:=checkruntime.MakeJsonValue(source)
@@ -159,6 +160,7 @@ func TestCoercedJSONInputs(t *testing.T){
 }
 `,
     )
+    await writeGoEvaluatorFor(built, join(root, 'generated/queries/pgsid/pgx/json_payload_test.go'))
     await promisify(execFile)('go', ['test', '-mod=mod', '-p', '1', './...'], { cwd: root }).catch(
       (e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })
