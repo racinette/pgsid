@@ -1,36 +1,28 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { loadModule } from 'libpg-query'
 import { createVitest } from 'vitest/node'
-import { decode, fingerprint } from './generation-codec.js'
 import { generationEntry, generationEntryPoints } from './generation-entries.js'
-import {
-  callFingerprint,
-  maintainedRuntime,
-  type CallFingerprint,
-} from './generation-fingerprint.js'
+import { maintainedRuntime } from './generation-fingerprint.js'
 import {
   fileStore,
-  loadBlob,
   loadRecord,
   loadTree,
   observeKey,
   repoPath,
   treeHashes,
-  type RecordedCall,
 } from './generation-record.js'
+import { recordSharer } from './record-parts.js'
+import { replayThread } from './replay-thread.js'
 import { runtimeJudge } from './runtime-items.js'
 import { moduleGraph } from './suite-graph.js'
-import { judgeSuite, type SelectionInputs } from './suite-selection.js'
+import { judgeSuites, type SelectionInputs } from './suite-selection.js'
 
 // Prints the suites whose result can differ from their last recorded run on the current tree, one
 // per line, with the reason for each and a total on stderr. The suites are the files Vitest's
-// configuration includes. A suite with no recorded
-// run, or whose last run failed, is always printed; a run of the suite records it again. A runtime
-// variant whose items changed only outside every reach is printed through one suite carrying it,
-// so that the variant is compiled whole once.
+// configuration includes. A suite with no recorded run, or whose last run failed, is always printed;
+// a run of the suite records it again. A runtime variant whose items changed only outside every
+// reach is printed through one suite carrying it, so that the variant is compiled whole once.
 // --replay-all replays every recorded call twice instead, and reports the time and any call whose
 // fingerprint differs from its record or between the two passes.
 
@@ -41,7 +33,13 @@ const suites = (await vitest.globTestSpecifications())
   .flatMap((specification) => repoPath(root, specification.moduleId) ?? [])
   .sort()
 await vitest.close()
-const records = new Map(suites.map((suite) => [suite, loadRecord(store, suite)]))
+const shared = recordSharer()
+const records = new Map(
+  suites.map((suite) => {
+    const record = loadRecord(store, suite)
+    return [suite, record && shared(record)] as const
+  }),
+)
 
 const version = (command: string, args: string[]) => {
   try {
@@ -56,54 +54,9 @@ const toolchain = {
   go: version('go', ['version']),
 }
 
-let sources: ReturnType<typeof maintainedRuntime> | undefined
-const maintained = () => (sources ??= maintainedRuntime())
+const maintained = maintainedRuntime()
 
-// The generator parses CHECK text with the parser's synchronous entry points, which work only
-// once the parser's module is loaded. A call made in a run before that is recorded opaque, so
-// every replayed call was made with it loaded.
-await loadModule()
-
-const loaded = new Map<string, Promise<Record<string, unknown>>>()
-const load = (module: string) => {
-  let pending = loaded.get(module)
-  if (!pending) {
-    pending = import(pathToFileURL(join(root, module)).href) as Promise<Record<string, unknown>>
-    loaded.set(module, pending)
-  }
-  return pending
-}
-
-const timing = new Map<string, number>()
-async function replayFresh(call: RecordedCall): Promise<CallFingerprint> {
-  const { entry, name } = generationEntry(call.entry)
-  const started = performance.now()
-  try {
-    const module = await load(entry.module)
-    const args = decode(JSON.parse(loadBlob(store, call.args!)), (key) =>
-      loadBlob(store, key),
-    ) as unknown[]
-    let outcome: { value: unknown } | { thrown: unknown }
-    try {
-      let value = (module[name] as (...a: unknown[]) => unknown)(...args)
-      if (value instanceof Promise) value = await value
-      outcome = { value: entry.shape ? entry.shape(value) : value }
-    } catch (error) {
-      outcome = { thrown: error }
-    }
-    return callFingerprint(args, outcome, maintained().files, call.runtime)
-  } finally {
-    timing.set(entry.module, (timing.get(entry.module) ?? 0) + performance.now() - started)
-  }
-}
-
-const replays = new Map<string, Promise<CallFingerprint>>()
-const replay = (call: RecordedCall) => {
-  const key = `${call.entry} ${call.args} ${fingerprint(JSON.stringify(call.runtime))}`
-  let pending = replays.get(key)
-  if (!pending) replays.set(key, (pending = replayFresh(call)))
-  return pending
-}
+const replays = replayThread(store)
 
 const seconds = (milliseconds: number) => (milliseconds / 1000).toFixed(1) + ' s'
 
@@ -112,14 +65,18 @@ if (process.argv.includes('--replay-all')) {
     (record?.calls ?? []).filter((call) => !call.opaque),
   )
   const unique = [...new Map(calls.map((call) => [`${call.entry} ${call.args}`, call])).values()]
+  unique.sort((left, right) => (left.entry < right.entry ? -1 : left.entry > right.entry ? 1 : 0))
   const passes: string[][] = []
   for (const pass of [1, 2]) {
-    timing.clear()
+    const timing = new Map<string, number>()
     const started = performance.now()
     const fingerprints: string[] = []
     let mismatched = 0
     for (const call of unique) {
-      const result = await replayFresh(call)
+      const before = performance.now()
+      const result = await replays.replay(call)
+      const { entry } = generationEntry(call.entry)
+      timing.set(entry.module, (timing.get(entry.module) ?? 0) + performance.now() - before)
       fingerprints.push(result.fingerprint)
       if (result.fingerprint !== call.fingerprint) {
         mismatched++
@@ -139,7 +96,7 @@ if (process.argv.includes('--replay-all')) {
 }
 
 const started = performance.now()
-const judge = runtimeJudge(store, maintained().text)
+const judge = runtimeJudge(store, maintained.text)
 const parsed = judge.prepare()
 process.stderr.write(
   `The runtime's ${parsed.items} items ${parsed.stored ? 'were read from a stored parse' : 'were parsed'} in ${seconds(parsed.milliseconds)}.\n`,
@@ -153,20 +110,29 @@ for (const record of records.values())
     ...(record?.processModules ?? []),
   ])
     if (existsSync(join(root, path))) graphRoots.add(path)
+// What is judged is the tree as the tool finds it, each path read once.
+const once = <T>(read: (key: string) => T): ((key: string) => T) => {
+  const known = new Map<string, T>()
+  return (key) => {
+    if (!known.has(key)) known.set(key, read(key))
+    return known.get(key)!
+  }
+}
+let replayedCalls = 0
 const inputs: SelectionInputs = {
   graph: moduleGraph(root, graphRoots),
   entries: generationEntryPoints,
   hashes,
-  observe: (key) => observeKey(root, key),
+  observe: once((key) => observeKey(root, key)),
   toolchain,
   runtime: (record) => judge.change(record),
-  tree: (id) => loadTree(store, id),
-  replay,
-  load: async (module) => {
-    await load(module)
+  tree: once((id) => loadTree(store, id)),
+  replay: (call) => {
+    replayedCalls++
+    return replays.replay(call)
   },
+  load: replays.load,
 }
-const closures = new Map<string, Set<string>>()
 const selected = new Set<string>()
 let replayed = 0
 const choose = (suite: string, reason: string) => {
@@ -174,11 +140,21 @@ const choose = (suite: string, reason: string) => {
   process.stdout.write(suite + '\n')
   process.stderr.write(`${suite}: ${reason}\n`)
 }
-for (const suite of suites) {
-  const verdict = await judgeSuite(suite, records.get(suite), inputs, closures)
-  if (verdict.selected) choose(suite, verdict.reason)
-  else replayed += verdict.replayed
-}
+let reported = performance.now()
+await judgeSuites(
+  records,
+  inputs,
+  (suite, verdict) => {
+    if (verdict.selected) choose(suite, verdict.reason)
+    else replayed += verdict.replayed
+  },
+  (calls, total) => {
+    if (performance.now() - reported < 60_000) return
+    reported = performance.now()
+    process.stderr.write(`At call ${calls} of ${total} after ${seconds(reported - started)}.\n`)
+  },
+)
+await replays.close()
 const carriers = new Map<string, Set<string>>()
 const witnessed = new Set<string>()
 const unwitnessed = new Set<string>()
@@ -211,5 +187,5 @@ while (unwitnessed.size) {
   for (const key of best!.keys) unwitnessed.delete(key)
 }
 process.stderr.write(
-  `Selected ${selected.size} of ${suites.length} suites; ${replays.size} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
+  `Selected ${selected.size} of ${suites.length} suites; ${replayedCalls} distinct generation calls replayed for ${replayed} calls of unselected suites, in ${seconds(performance.now() - started)}.\n`,
 )

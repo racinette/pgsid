@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { goValueArtifacts } from '../../src/codegen/go/nulls.js'
 import {
   createEncoder,
   decode,
@@ -17,10 +18,14 @@ import {
   type CallFingerprint,
 } from '../../tools/check-rust/generation-fingerprint.js'
 import {
+  fileStore,
   pathObserver,
+  storeBlob,
+  storeEncoded,
   type RecordedCall,
   type SuiteRecord,
 } from '../../tools/check-rust/generation-record.js'
+import { generationReplayer } from '../../tools/check-rust/generation-replay.js'
 import {
   candidatePaths,
   observe,
@@ -29,13 +34,20 @@ import {
   tracedEnvironment,
   type TraceLine,
 } from '../../tools/check-rust/process-reads.js'
+import { recordSharer } from '../../tools/check-rust/record-parts.js'
 import {
   moduleGraph,
   moduleImports,
   suiteBoundary,
   type ModuleGraph,
 } from '../../tools/check-rust/suite-graph.js'
-import { judgeSuite, type SelectionInputs } from '../../tools/check-rust/suite-selection.js'
+import { replayThread } from '../../tools/check-rust/replay-thread.js'
+import {
+  judgeSuite,
+  judgeSuites,
+  type SelectionInputs,
+  type Verdict,
+} from '../../tools/check-rust/suite-selection.js'
 
 const roundTrip = (value: unknown): unknown => {
   const blobs = new Map<string, string>()
@@ -338,6 +350,202 @@ describe('recorded generation values', () => {
   })
 })
 
+describe('recorded calls replayed', () => {
+  const maintained = new Map([['crates/a.rs', 'fn a() {}']])
+  const runtime = { 'crates/a.rs': 'unused' }
+  const table = () => ({
+    name: 'items',
+    columns: Array.from({ length: 100 }, (_, index) => ({ name: `c${index}`, notNull: false })),
+    constraints: [{ name: 'positive' }],
+  })
+  type Table = ReturnType<typeof table>
+
+  // Records each call's arguments as a run does, then replays the calls on the same function and
+  // hands back the arguments each replay gave it.
+  async function replayed(
+    calls: unknown[][],
+    run: (...args: never[]) => unknown,
+  ): Promise<{ given: unknown[][]; same: boolean[] }> {
+    const directory = mkdtempSync(join(tmpdir(), 'pgsid-replay-'))
+    try {
+      const store = fileStore(directory)
+      const encoder = createEncoder({ blob: (key, text) => storeBlob(store, key, text) })
+      const recorded = calls.map((args): RecordedCall => {
+        const key = storeEncoded(store, encoder.encode(args, args))
+        const outcome = { value: run(...(args as never[])) }
+        const { fingerprint } = callFingerprint(args, outcome, maintained)
+        const entry = 'src/codegen/shared/check-rust-source.ts#prepareCheckRust'
+        return { entry, args: key, fingerprint, runtime, sources: [] }
+      })
+      const given: unknown[][] = []
+      const replay = generationReplayer(store, maintained, async () => ({
+        prepareCheckRust: (...args: never[]) => {
+          given.push(args)
+          return run(...args)
+        },
+      }))
+      const same: boolean[] = []
+      for (const call of recorded) same.push((await replay(call)).fingerprint === call.fingerprint)
+      return { given, same }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  }
+
+  it('share a large argument while the calls leave it as it was', async () => {
+    const held = table()
+    const { given, same } = await replayed(
+      [
+        [held, held.constraints[0], { zone: 'UTC' }],
+        [held, held.constraints[0], { zone: 'UTC' }],
+        [{ held: held.columns[7] }, held],
+        [held],
+      ],
+      (first: Table) => first.name,
+    )
+    expect(same).toEqual([true, true, true, true])
+    expect(given[1]![0]).toBe(given[0]![0])
+    expect(given[3]![0]).toBe(given[0]![0])
+    expect((given[0]![0] as Table).constraints[0]).toBe(given[0]![1])
+    expect(given[1]![2]).not.toBe(given[0]![2])
+    expect(given[2]).toStrictEqual([{ held: held.columns[7] }, held])
+  })
+
+  it('read an argument again after a call changed it, itself or through another argument', async () => {
+    const { given, same } = await replayed([[table()], [table()], [table()]], (value: Table) =>
+      value.columns.push({ name: 'added', notNull: true }),
+    )
+    expect(same).toEqual([true, true, true])
+    expect(given[1]![0]).not.toBe(given[0]![0])
+    const through = () => {
+      const held = table()
+      return [held, held.constraints[0]]
+    }
+    const second = await replayed(
+      [through(), through()],
+      (_: Table, constraint: { name: string }) => (constraint.name += '!'),
+    )
+    expect(second.same).toEqual([true, true])
+    expect((second.given[1]![1] as { name: string }).name).toBe('positive!')
+  })
+
+  it('share a frozen argument, with the references other arguments hold into it', async () => {
+    const freeze = <T>(value: T): T => {
+      if (typeof value === 'object' && value !== null) {
+        Object.values(value).forEach(freeze)
+        Object.freeze(value)
+      }
+      return value
+    }
+    for (const extra of [0, -0]) {
+      const held = freeze({ ...table(), extra })
+      const { given, same } = await replayed(
+        [[held], [held, held.columns[99]], [held.columns[3], held]],
+        (value: object) => Object.isFrozen(value),
+      )
+      expect(same).toEqual([true, true, true])
+      expect(given[1]![0]).toBe(given[0]![0])
+      expect((given[1]![0] as Table).columns[99]).toBe(given[1]![1])
+      expect(given[2]).toStrictEqual([held.columns[3], held])
+    }
+  })
+
+  it('keep two equal arguments of one call apart, and what maps and sets hold in order', async () => {
+    const value = () => ({
+      padding: Array.from({ length: 300 }, (_, index) => index),
+      bytes: new Uint8Array([1]),
+      date: new Date(0),
+      map: new Map<unknown, unknown>([[{ key: 1 }, new Set([{ entry: 2 }])]]),
+      last: { name: 'last' },
+    })
+    const left = value()
+    const { given, same } = await replayed(
+      [
+        [left, value()],
+        [left, left.last],
+      ],
+      (first: { last: object }, second: object) => first.last === second,
+    )
+    expect(same).toEqual([true, true])
+    expect(given[0]![0]).not.toBe(given[0]![1])
+    expect((given[1]![0] as typeof left).last).toBe(given[1]![1])
+    expect(given[1]![0]).toStrictEqual(left)
+  })
+
+  it('return on a thread what they returned in the run, also on a new thread for each', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pgsid-replay-'))
+    const store = fileStore(directory)
+    const recordedCall = (names: string[]): RecordedCall => {
+      const args = ['generated', new Set(names), 'example.com/values'] as const
+      return {
+        entry: 'src/codegen/go/nulls.ts#goValueArtifacts',
+        args: storeEncoded(store, encode(args)),
+        fingerprint: callFingerprint([...args], { value: goValueArtifacts(...args) }, new Map())
+          .fingerprint,
+        runtime: {},
+        sources: [],
+      }
+    }
+    const calls = [recordedCall(['Box']), recordedCall(['Box', 'Point', 'Null'])]
+    try {
+      for (const thread of [replayThread(store), replayThread(store, 0)])
+        try {
+          await thread.load('src/codegen/go/nulls.ts')
+          for (const recorded of [...calls, ...calls])
+            expect(await thread.replay(recorded)).toEqual({ fingerprint: recorded.fingerprint })
+          await expect(thread.load('src/codegen/go/absent.ts')).rejects.toThrow('absent.ts')
+          await expect(thread.replay({ ...calls[0]!, args: 'absent' })).rejects.toThrow(
+            'Missing replay blob absent',
+          )
+          expect(await thread.replay(calls[1]!)).toEqual({ fingerprint: calls[1]!.fingerprint })
+        } finally {
+          await thread.close()
+        }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('are told the runtime of their own call on a thread where a call before failed', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pgsid-replay-'))
+    const store = fileStore(directory)
+    const carrying = (source: string): RecordedCall => {
+      const path = 'crates/carried.rs'
+      const args = ['generated', new Set(['Box']), 'example.com/values', false] as const
+      const carried = [...args, { path, source }]
+      const outcome = { value: goValueArtifacts(...args) }
+      return {
+        entry: 'src/codegen/go/nulls.ts#goValueArtifacts',
+        args: storeEncoded(store, encode(carried)),
+        ...callFingerprint(carried, outcome, new Map([[path, source]])),
+        sources: [],
+      }
+    }
+    const first = carrying('fn a() {}')
+    const other = carrying('fn b() {}')
+    expect(other.runtime).not.toEqual(first.runtime)
+    const thread = replayThread(store)
+    try {
+      expect(await thread.replay(first)).toEqual({ fingerprint: first.fingerprint })
+      await expect(thread.replay({ ...other, args: 'absent' })).rejects.toThrow('absent')
+      expect(await thread.replay(first)).toEqual({ fingerprint: first.fingerprint })
+      expect(await thread.replay(other)).toEqual({ fingerprint: other.fingerprint })
+    } finally {
+      await thread.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('differ from the record when the code returns something else', async () => {
+    let suffix = ''
+    const { same } = await replayed([[table()], [table()]], (value: Table) => {
+      suffix += '.'
+      return value.name + suffix
+    })
+    expect(same).toEqual([false, false])
+  })
+})
+
 describe('module imports', () => {
   it('take the names an import binds at run time', () => {
     const { imports } = moduleImports(
@@ -634,6 +842,99 @@ describe('suite selection', () => {
       selected: true,
       reason: `the last run could not be recorded: ${problem}`,
     })
+  })
+})
+
+describe('the suites of a tree', () => {
+  const second: RecordedCall = { ...call, args: 'others', fingerprint: 'output-2' }
+  const judged = async (
+    records: Record<string, SuiteRecord | undefined>,
+    given: SelectionInputs,
+  ): Promise<Record<string, Verdict>> => {
+    const share = recordSharer()
+    const shared = new Map(
+      Object.entries(records).map(([suite, item]) => [suite, item && share(item)]),
+    )
+    const verdicts = new Map<string, Verdict>()
+    await judgeSuites(shared, given, (suite, verdict) => {
+      expect(verdicts.has(suite)).toBe(false)
+      verdicts.set(suite, verdict)
+    })
+    return Object.fromEntries(verdicts)
+  }
+  const suiteRecord = (calls: RecordedCall[]): SuiteRecord => ({ ...record, calls })
+
+  it('replay a call they share once, each compared with its own record', async () => {
+    const given = inputs({ hashes: { 'emit.ts': 'e2' } })
+    expect(
+      await judged(
+        {
+          'kept.ts': suiteRecord([call]),
+          'again.ts': suiteRecord([structuredClone(call), call]),
+          'other.ts': suiteRecord([{ ...call, fingerprint: 'output-2' }]),
+          'unrecorded.ts': undefined,
+        },
+        given,
+      ),
+    ).toEqual({
+      'kept.ts': { selected: false, replayed: 1 },
+      'again.ts': { selected: false, replayed: 2 },
+      'other.ts': { selected: true, reason: 'gen.ts#prepare output changed' },
+      'unrecorded.ts': { selected: true, reason: 'no recorded run' },
+    })
+    expect(given.replays).toEqual([call])
+  })
+
+  it('replay no call that only suites already selected made', async () => {
+    const third: RecordedCall = { ...call, args: 'third' }
+    const given = inputs({ hashes: { 'emit.ts': 'e2' } })
+    expect(
+      await judged(
+        { 'a.ts': suiteRecord([second, call]), 'b.ts': suiteRecord([second, third]) },
+        given,
+      ),
+    ).toMatchObject({ 'a.ts': { selected: true }, 'b.ts': { selected: true } })
+    expect(given.replays).toEqual([second])
+  })
+
+  it('select every suite that made a call whose replay fails', async () => {
+    const given = {
+      ...inputs({ hashes: { 'emit.ts': 'e2' } }),
+      replay: () => Promise.reject(new Error('Missing replay blob')),
+    }
+    const reason = 'replaying gen.ts#prepare failed: Missing replay blob'
+    expect(
+      await judged({ 'a.ts': suiteRecord([call]), 'b.ts': suiteRecord([call]) }, given),
+    ).toEqual({ 'a.ts': { selected: true, reason }, 'b.ts': { selected: true, reason } })
+  })
+})
+
+describe('records kept together', () => {
+  it('hold what they held, their equal parts the same objects', () => {
+    const graph = (checks: string): RecordedCall['sources'][number] => [
+      { name: 'checkruntime', dependencies: [], files: ['crates/a.rs', 'crates/b.rs'] },
+      {
+        name: 'checks',
+        dependencies: ['checkruntime'],
+        files: [{ path: 'checks.rs', blob: checks }],
+      },
+    ]
+    const carrying = (checks: string): RecordedCall => ({ ...call, sources: [graph(checks)] })
+    const records = [
+      { ...record, calls: [carrying('one'), carrying('two'), { ...call, runtime: {} }] },
+      { ...record, suite: 'other.ts', calls: [carrying('one')] },
+    ]
+    const expected = structuredClone(records)
+    const share = recordSharer()
+    const [first, other] = records.map((item) => share(structuredClone(item)))
+    expect([first, other]).toEqual(expected)
+    const [one, two, bare] = first!.calls
+    const again = other!.calls[0]!
+    expect(again.runtime).toBe(one!.runtime)
+    expect(again.sources[0]).toBe(one!.sources[0])
+    expect(two!.sources[0]).not.toBe(one!.sources[0])
+    expect(two!.sources[0]![0]).toBe(one!.sources[0]![0])
+    expect(bare!.runtime).not.toBe(one!.runtime)
   })
 })
 

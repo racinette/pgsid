@@ -23,22 +23,127 @@ export type SelectionInputs = {
   // Why the maintained runtime the record's calls carried may now change the suite's result.
   runtime: (record: SuiteRecord) => string | undefined
   tree: (id: string) => Readonly<Record<string, string>> | undefined
-  replay: (call: RecordedCall) => Promise<CallFingerprint>
+  replay: (call: RecordedCall) => Promise<Pick<CallFingerprint, 'fingerprint'>>
   // Loads an entry module of the current tree, failing as an import of it would.
   load: (module: string) => Promise<void>
 }
 
 export type Verdict = { selected: true; reason: string } | { selected: false; replayed: number }
 
+type Selected = Extract<Verdict, { selected: true }>
+
+const select = (reason: string): Selected => ({ selected: true, reason })
+
 const moduleOf = (entry: string): string => entry.slice(0, entry.indexOf('#'))
+
+const numbered = (): ((part: object) => number) => {
+  const numbers = new Map<object, number>()
+  return (part) => {
+    const number = numbers.get(part) ?? numbers.size
+    numbers.set(part, number)
+    return number
+  }
+}
+
+// Every suite's verdict, handed to `decided` as it is reached. A call that several suites made is
+// replayed once, and only while one of them is undecided.
+export async function judgeSuites(
+  records: ReadonlyMap<string, SuiteRecord | undefined>,
+  inputs: SelectionInputs,
+  decided: (suite: string, verdict: Verdict) => void,
+  progress: (calls: number, total: number) => void = () => {},
+): Promise<void> {
+  const closures = new Map<string, Set<string>>()
+  const closureOf = (module: string) => {
+    let closure = closures.get(module)
+    if (!closure) closures.set(module, (closure = moduleClosure(inputs.graph, module)))
+    return closure
+  }
+  const runtimeNumber = numbered()
+  const moduleNumber = numbered()
+  // The source graphs of calls without their checks, which is what translation keeps between calls.
+  const variant = (calls: readonly RecordedCall[]): string =>
+    [
+      ...new Set(
+        [...new Set(calls.flatMap((call) => call.sources))].map((graph) =>
+          graph
+            .filter((module) => module.name !== 'checks')
+            .map(moduleNumber)
+            .join(' '),
+        ),
+      ),
+    ]
+      .sort()
+      .join(', ')
+  type Replay = {
+    call: RecordedCall
+    order: [closure: number, entry: string, variant: string]
+    callers: { suite: string; fingerprint: string | undefined }[]
+  }
+  const replays = new Map<string, Replay>()
+  const undecided = new Map<string, number>()
+  for (const [suite, record] of records) {
+    const stale = await staleCalls(suite, record, inputs, closureOf)
+    if ('selected' in stale) {
+      decided(suite, stale)
+      continue
+    }
+    undecided.set(suite, stale.calls.length)
+    const suiteVariant = stale.calls.length ? variant(record!.calls) : ''
+    for (const call of stale.calls) {
+      const key = `${call.entry} ${call.args} ${runtimeNumber(call.runtime)}`
+      let replay = replays.get(key)
+      if (!replay) {
+        const closure = closureOf(moduleOf(call.entry)).size
+        const order: Replay['order'] = [closure, call.entry, variant([call]) || suiteVariant]
+        replays.set(key, (replay = { call, order, callers: [] }))
+      }
+      replay.callers.push({ suite, fingerprint: call.fingerprint })
+    }
+  }
+  // The less code an entry point runs the sooner its calls are replayed, since a suite they select
+  // needs no others, and calls whose translation shares a runtime follow one another.
+  const ordered = [...replays.values()].sort(({ order: left }, { order: right }) => {
+    const at = left.findIndex((part, index) => part !== right[index])
+    return at < 0 ? 0 : left[at]! < right[at]! ? -1 : 1
+  })
+  for (const [index, { call, callers }] of ordered.entries()) {
+    progress(index, ordered.length)
+    const waiting = callers.filter(({ suite }) => undecided.has(suite))
+    if (!waiting.length) continue
+    let result: Pick<CallFingerprint, 'fingerprint'> | Selected
+    try {
+      result = await inputs.replay(call)
+    } catch (error) {
+      result = select(`replaying ${call.entry} failed: ${(error as Error).message.split('\n')[0]}`)
+    }
+    for (const { suite, fingerprint } of waiting) {
+      if (!undecided.has(suite)) continue
+      if (!('selected' in result) && result.fingerprint === fingerprint) continue
+      undecided.delete(suite)
+      decided(suite, 'selected' in result ? result : select(`${call.entry} output changed`))
+    }
+  }
+  for (const [suite, replayed] of undecided) decided(suite, { selected: false, replayed })
+}
 
 export async function judgeSuite(
   suite: string,
   record: SuiteRecord | undefined,
   inputs: SelectionInputs,
-  closures = new Map<string, Set<string>>(),
 ): Promise<Verdict> {
-  const select = (reason: string): Verdict => ({ selected: true, reason })
+  let reached: Verdict | undefined
+  await judgeSuites(new Map([[suite, record]]), inputs, (_, verdict) => (reached = verdict))
+  return reached!
+}
+
+// The recorded calls of a suite to replay, unless something else selects it.
+async function staleCalls(
+  suite: string,
+  record: SuiteRecord | undefined,
+  inputs: SelectionInputs,
+  closureOf: (module: string) => Set<string>,
+): Promise<Selected | { calls: RecordedCall[] }> {
   if (!record) return select('no recorded run')
   if (record.problem) return select(`the last run could not be recorded: ${record.problem}`)
   if (!record.passed) return select('the last recorded run did not pass')
@@ -95,11 +200,6 @@ export async function judgeSuite(
   const runtime = inputs.runtime(record)
   if (runtime) return select(runtime)
 
-  const closureOf = (module: string) => {
-    let closure = closures.get(module)
-    if (!closure) closures.set(module, (closure = moduleClosure(inputs.graph, module)))
-    return closure
-  }
   const insideChanged = [...boundary.closure].filter(
     (path) => !boundary.outside.has(path) && changed(path),
   )
@@ -118,26 +218,19 @@ export async function judgeSuite(
   const changedReads = Object.entries(record.insideReads).filter(
     ([key, read]) => read.observation === 'unstable' || inputs.observe(key) !== read.observation,
   )
-  let replayed = 0
-  for (const call of record.calls) {
-    if (call.opaque) continue
-    const closure = closureOf(moduleOf(call.entry))
-    // Content one call read can be kept by a module and handed to a later call of any entry
-    // point whose code shares that module.
-    const stale =
+  // Content one call read can be kept by a module and handed to a later call of any entry
+  // point whose code shares that module.
+  const keepers = new Set(
+    changedReads.flatMap(([, read]) => read.modules.flatMap((module) => [...closureOf(module)])),
+  )
+  const stale = new Map<string, boolean>()
+  for (const module of new Set(record.calls.map((call) => moduleOf(call.entry)))) {
+    const closure = closureOf(module)
+    stale.set(
+      module,
       insideChanged.some((path) => closure.has(path)) ||
-      changedReads.some(([, read]) =>
-        read.modules.some((module) => [...closureOf(module)].some((path) => closure.has(path))),
-      )
-    if (!stale) continue
-    replayed++
-    let result: CallFingerprint
-    try {
-      result = await inputs.replay(call)
-    } catch (error) {
-      return select(`replaying ${call.entry} failed: ${(error as Error).message.split('\n')[0]}`)
-    }
-    if (result.fingerprint !== call.fingerprint) return select(`${call.entry} output changed`)
+        [...closure].some((path) => keepers.has(path)),
+    )
   }
-  return { selected: false, replayed }
+  return { calls: record.calls.filter((call) => !call.opaque && stale.get(moduleOf(call.entry))) }
 }

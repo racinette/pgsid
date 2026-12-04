@@ -29,12 +29,15 @@ Everything up to section 10 is in scope for the first release except section 2, 
         harness, selected by the same records.
   - [x] Narrow where it over-selects: the small predicates other modules import from the emitter, the
         CHECK lowering, and the TypeScript schema renderer's function option.
-  - [ ] Only if the validation shows it matters: query folding through the expression evaluator
-        (about 110 suites; it answers through catalog callbacks), the probe binder (21), and the
-        project-build suites (36; the build asks the server while it generates). These are still
-        selected by their imports.
-  - [ ] Validate against past fixes once a full run has recorded every suite: the tool picks every
-        suite that failed in those gates.
+  - [x] ~~Query folding, the probe binder and the project-build suites, selected by their imports~~: two
+        past generator fixes select 161 and 135 of 1067 suites as it is. Not narrowed.
+  - [x] Validate against past fixes on a full run's records: five past defects put back, each selecting
+        the suites it concerned. It answers in 13 s when nothing the generator runs changed, and in
+        42–48 min when code that nearly every call runs did; pre-translating the evaluator (2a) should
+        shorten that.
+  - [ ] Just before the next full run: the recorder hides its own read of the evaluator's sources, as it
+        hides its others. Until then any change to the evaluator selects 916 suites, which is safe but
+        far too many. Changing the recorder makes every existing record stale, so not earlier.
 
 ## 2a. Generation speed and the size of the Go output (release)
 

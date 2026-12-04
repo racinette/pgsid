@@ -43,36 +43,66 @@ type Runtime = { failure: string } | Parsed
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-const hashes = new WeakMap<Item, string>()
-const itemHash = (item: Item): string => {
-  let hash = hashes.get(item)
-  if (hash === undefined) {
-    const { sourceFile: _file, ...parsed } = item
-    hashes.set(item, (hash = sha256(JSON.stringify(parsed))))
+const memoized = <K extends object, V>(compute: (key: K) => V): ((key: K) => V) => {
+  const known = new WeakMap<K, { value: V }>()
+  return (key) => {
+    let entry = known.get(key)
+    if (!entry) known.set(key, (entry = { value: compute(key) }))
+    return entry.value
   }
-  return hash
 }
 
-// Every name an item's parsed form holds: identifiers are values of the form, and keys are kept
-// too so that a name the form ever holds as a key is not missed.
-const mentions = new WeakMap<Item, Set<string>>()
-const itemMentions = (item: Item): Set<string> => {
-  let found = mentions.get(item)
-  if (!found) {
-    const names = new Set<string>()
-    const walk = (value: unknown): void => {
-      if (typeof value === 'string') names.add(value)
-      else if (Array.isArray(value)) for (const element of value) walk(element)
-      else if (value && typeof value === 'object')
-        for (const [key, element] of Object.entries(value)) {
-          names.add(key)
-          walk(element)
-        }
+const itemHash = memoized((item: Item): string => {
+  const { sourceFile: _file, ...parsed } = item
+  return sha256(JSON.stringify(parsed))
+})
+
+// Every name a parsed form holds: identifiers are values of the form, and keys are kept too so
+// that a name the form ever holds as a key is not missed.
+const collectMentions = (form: unknown, names: Set<string>): void => {
+  if (typeof form === 'string') names.add(form)
+  else if (Array.isArray(form)) for (const element of form) collectMentions(element, names)
+  else if (form && typeof form === 'object')
+    for (const [key, element] of Object.entries(form)) {
+      names.add(key)
+      collectMentions(element, names)
     }
-    walk(item)
-    mentions.set(item, (found = names))
-  }
-  return found
+}
+const itemMentions = memoized((item: Item): Set<string> => {
+  const names = new Set<string>()
+  collectMentions(item, names)
+  return names
+})
+
+type ContractItem = Parameters<typeof checkValueOptions>[0][number]
+// The value contract is read from what items declare, so an item stands for it without these. A key
+// the contract comes to read stops being one of them.
+const implementation: readonly Exclude<'body' | 'value', keyof ContractItem>[] = ['body', 'value']
+const declaration = memoized((item: Item): Item => {
+  const declared: Item & { [key in (typeof implementation)[number]]?: unknown } = { ...item }
+  for (const key of implementation) delete declared[key]
+  return declared
+})
+const declarationHash = memoized((item: Item): string => itemHash(declaration(item)))
+const itemVectors = memoized((item: Item): Set<string> => vectorElementTypes([item]))
+const vectorsOf = (items: Iterable<Item>): Set<string> => {
+  const elements = new Set<string>()
+  for (const item of items) for (const name of itemVectors(item)) elements.add(name)
+  return elements
+}
+
+const sameHashes = (left: Item[], right: Item[], hash: (item: Item) => string): boolean =>
+  left.length === right.length && left.every((item, index) => hash(item) === hash(right[index]!))
+
+// What the judgement reads of the files a graph carries that are not maintained: the generated
+// checks, and runtime files a suite brings or changes. Their text is part of the recorded
+// fingerprint.
+type Pieces = {
+  empty: boolean
+  mentions: ReadonlySet<string>
+  declarations: Item[]
+  // The element types of the vectors the pieces outside the checks name.
+  vectors: ReadonlySet<string>
 }
 
 const identifier = /^[\p{L}_][\p{L}\p{N}_]*$/u
@@ -145,72 +175,137 @@ export function runtimeJudge(store: Store, current: string): RuntimeJudge {
     return runtime
   }
 
-  const recordedTexts = new Map<string, string>()
+  let currentRuntime: Runtime | undefined
+  const runtimeNow = (): Runtime => (currentRuntime ??= runtimeOf(current))
+
+  const recordedRuntimes = new Map<string, Runtime>()
   const recordedRuntime = (record: SuiteRecord): Runtime => {
     const key = record.runtimeSources!
-    let text = recordedTexts.get(key)
-    if (text === undefined) recordedTexts.set(key, (text = loadBlob(store, key)))
-    return runtimeOf(text)
+    let runtime = recordedRuntimes.get(key)
+    if (!runtime) recordedRuntimes.set(key, (runtime = runtimeOf(loadBlob(store, key))))
+    return runtime
   }
 
-  // The items of the files a graph carries that are not maintained: the generated checks, and
-  // runtime files a suite brings or changes. Their text is part of the recorded fingerprint.
-  const pieceItems = new Map<string, Item[] | { error: string }>()
-  const piecesOf = (graph: RecordedSource): Item[] | { error: string } => {
-    const modules = graph
+  // How a maintained file of a recorded runtime differs from the current one, for all that
+  // selection reads of a file: its items, what they declare, the vectors they name and its notice.
+  type FileDifference = {
+    items: boolean
+    declarations: boolean
+    vectors: boolean
+    notice: boolean
+  }
+  const same: FileDifference = { items: false, declarations: false, vectors: false, notice: false }
+  const differences = new WeakMap<Parsed, Map<string, FileDifference>>()
+  const difference = (then: Parsed, now: Parsed, path: string): FileDifference => {
+    if (then === now) return same
+    let known = differences.get(then)
+    if (!known) differences.set(then, (known = new Map()))
+    let found = known.get(path)
+    if (!found) {
+      const before = then.files.get(path) ?? []
+      const after = now.files.get(path) ?? []
+      const held = vectorsOf(after)
+      found = {
+        items: !sameHashes(before, after, itemHash),
+        declarations: !sameHashes(before, after, declarationHash),
+        vectors: [...vectorsOf(before)].some((name) => !held.has(name)),
+        notice:
+          sourceNotices(then.texts.get(path) ?? '') !== sourceNotices(now.texts.get(path) ?? ''),
+      }
+      known.set(path, found)
+    }
+    return found
+  }
+
+  const names = new Map<string, string>()
+  // Each name once, so that the sets of many pieces share it.
+  const kept = (name: string): string => {
+    const known = names.get(name)
+    if (known === undefined) names.set(name, name)
+    return known ?? name
+  }
+  const knownPieces = new Map<string, Pieces | { error: string }>()
+  const piecesOf = memoized((graph: RecordedSource): Pieces | { error: string } => {
+    const carried = graph
       .map((module) => ({
         name: module.name,
-        dependencies: [],
-        files: module.files.flatMap((file) =>
-          typeof file === 'string' ? [] : [{ path: file.path, source: loadBlob(store, file.blob) }],
-        ),
+        files: module.files.filter((file) => typeof file !== 'string'),
       }))
       .filter((module) => module.files.length)
-    if (!modules.length) return []
-    const key = sha256(JSON.stringify(modules))
-    let items = pieceItems.get(key)
-    if (!items) {
-      items = attempt(
-        () =>
-          JSON.parse(
-            parseRust(JSON.stringify({ schemaVersion: 1, modules, validate: false }), parser),
-          ).items as Item[],
-      )
-      pieceItems.set(key, items)
+    const key = JSON.stringify(carried)
+    let pieces = knownPieces.get(key)
+    if (!pieces) {
+      const items = carried.length
+        ? attempt(() => {
+            const modules = carried.map((module) => ({
+              name: module.name,
+              dependencies: [],
+              files: module.files.map((file) => ({
+                path: file.path,
+                source: loadBlob(store, file.blob),
+              })),
+            }))
+            const source = JSON.stringify({ schemaVersion: 1, modules, validate: false })
+            return JSON.parse(parseRust(source, parser)).items as Item[]
+          })
+        : []
+      if ('error' in items) pieces = items
+      else {
+        const mentions = new Set<string>()
+        for (const item of items) collectMentions(item, mentions)
+        pieces = {
+          empty: !items.length,
+          mentions: new Set([...mentions].map(kept)),
+          declarations: items.map(declaration),
+          vectors: vectorsOf(items.filter((item) => item.module !== 'checks')),
+        }
+      }
+      knownPieces.set(key, pieces)
     }
-    return items
-  }
+    return pieces
+  })
+
+  const maintainedPaths = memoized((graph: RecordedSource): string[] =>
+    graph.flatMap((module) =>
+      module.files.filter((file): file is string => typeof file === 'string'),
+    ),
+  )
 
   const maintainedItems = (runtime: Parsed, paths: Iterable<string>) =>
     [...paths].flatMap((path) => runtime.files.get(path) ?? [])
 
-  const graphItems = (graph: RecordedSource, runtime: Parsed, pieces: Item[]) =>
-    graph.flatMap((module) =>
+  // What translation derives from the whole runtime is compared for the names mentioned; a compound
+  // type such as a vector of vectors is kept whole.
+  const restrict = (found: Iterable<string>, mentioned: Set<string>) =>
+    [...found].filter((name) => mentioned.has(name) || !identifier.test(name)).sort()
+
+  const contract = (
+    graph: RecordedSource,
+    runtime: Parsed,
+    pieces: Pieces,
+    mentioned: Set<string>,
+  ): string => {
+    const items = graph.flatMap((module) =>
       module.files.flatMap((file) =>
         typeof file === 'string'
-          ? (runtime.files.get(file) ?? [])
-          : pieces.filter((item) => item.module === module.name && item.sourceFile === file.path),
+          ? (runtime.files.get(file) ?? []).map(declaration)
+          : pieces.declarations.filter(
+              (item) => item.module === module.name && item.sourceFile === file.path,
+            ),
       ),
     )
-
-  // What translation derives from the whole runtime, for the names mentioned; a compound type
-  // such as a vector of vectors is kept whole.
-  const facts = (items: Item[], mentioned: Set<string>) => {
-    const restrict = (names: Iterable<string>) =>
-      [...names].filter((name) => mentioned.has(name) || !identifier.test(name)).sort()
-    const contract = (selected: Item[]) =>
+    const options = (selected: Item[]) =>
       attempt(() => {
-        const options = checkValueOptions(selected as Parameters<typeof checkValueOptions>[0])
+        const found = checkValueOptions(selected as ContractItem[])
         return {
-          immutable: restrict(options.immutableValueTypes),
-          readonly: restrict(options.readonlyValueTypes),
+          immutable: restrict(found.immutableValueTypes, mentioned),
+          readonly: restrict(found.readonlyValueTypes, mentioned),
         }
       })
-    const runtimeItems = items.filter((item) => item.module !== 'checks')
-    return {
-      contract: JSON.stringify([contract(runtimeItems), contract(items)]),
-      vectors: restrict(vectorElementTypes(runtimeItems)),
-    }
+    return JSON.stringify([
+      options(items.filter((item) => item.module !== 'checks')),
+      options(items),
+    ])
   }
 
   const notices = (graph: RecordedSource, runtime: Parsed): string => {
@@ -229,143 +324,148 @@ export function runtimeJudge(store: Store, current: string): RuntimeJudge {
     return JSON.stringify(graph.map((module) => sourceNotices(source, module.name)))
   }
 
-  const judged = new WeakMap<SuiteRecord, string | undefined>()
-  const judge = (record: SuiteRecord): string | undefined => {
+  const judge = memoized((record: SuiteRecord): string | undefined => {
     const recordedHashes = new Map<string, string>()
-    for (const call of record.calls)
-      for (const [path, hash] of Object.entries(call.runtime)) recordedHashes.set(path, hash)
+    for (const runtime of new Set(record.calls.map((call) => call.runtime)))
+      for (const [path, hash] of Object.entries(runtime)) recordedHashes.set(path, hash)
     if (!recordedHashes.size) return undefined
-    const loose = new Set(recordedHashes.keys())
     if (!record.runtimeSources) return 'the recorded runtime sources are missing'
-    const now = runtimeOf(current)
+    const now = runtimeNow()
     if ('failure' in now) return `the runtime is outside the CHECK transpiler: ${now.failure}`
     const then = recordedRuntime(record)
     if ('failure' in then)
       return `the recorded runtime is outside the CHECK transpiler: ${then.failure}`
+    // The carried files are those of the recorded runtime, and everything below compares it with
+    // the current one.
+    if (then === now) return undefined
 
-    const graphs = new Map<string, RecordedSource>()
-    for (const call of record.calls)
-      for (const graph of call.sources) graphs.set(JSON.stringify(graph), graph)
+    const graphs = new Set(record.calls.flatMap((call) => call.sources))
     const carried = new Set<string>()
-    const roots: Item[] = []
-    const pieces = new Map<RecordedSource, Item[]>()
-    for (const graph of graphs.values()) {
-      const items = piecesOf(graph)
-      if ('error' in items) return `the carried generated sources do not parse: ${items.error}`
-      pieces.set(graph, items)
-      roots.push(...items)
-      const paths = graph.flatMap((module) =>
-        module.files.filter((file): file is string => typeof file === 'string'),
-      )
-      for (const path of paths) {
-        carried.add(path)
-        loose.delete(path)
-      }
-      // Without checks of its own a graph's runtime reaches the suite whole.
-      if (!items.length) roots.push(...maintainedItems(then, paths))
-    }
+    for (const graph of graphs) for (const path of maintainedPaths(graph)) carried.add(path)
+    const loose = [...recordedHashes.keys()].filter((path) => !carried.has(path))
     // A maintained file carried outside any source graph may be used as text.
     for (const path of loose) {
       const text = now.texts.get(path)
       if (text === undefined || fingerprint(text) !== recordedHashes.get(path))
         return `runtime file ${path} changed`
       carried.add(path)
-      roots.push(...maintainedItems(then, [path]))
+    }
+    // All that follows is read from the carried files' items and notices.
+    const differs = (path: string) => {
+      const { items, notice } = difference(then, now, path)
+      return items || notice
+    }
+    if (![...carried].some(differs)) return undefined
+
+    const pieces = new Map<RecordedSource, Pieces>()
+    const roots = maintainedItems(then, loose)
+    const mentioned = new Set<string>()
+    for (const graph of graphs) {
+      const local = piecesOf(graph)
+      if ('error' in local) return `the carried generated sources do not parse: ${local.error}`
+      pieces.set(graph, local)
+      for (const name of local.mentions) mentioned.add(name)
+      // Without checks of its own a graph's runtime reaches the suite whole.
+      if (local.empty) roots.push(...maintainedItems(then, maintainedPaths(graph)))
     }
 
     const byName = (items: Item[]) => new Map(items.map((item) => [item.name, item]))
     const before = byName(maintainedItems(then, carried))
     const after = byName(maintainedItems(now, carried))
+    for (const item of roots) for (const name of itemMentions(item)) mentioned.add(name)
     const reached = new Set<Item>()
-    const pending = [...roots]
-    while (pending.length)
-      for (const name of itemMentions(pending.pop()!)) {
-        const item = before.get(name)
-        if (item && !reached.has(item)) {
-          reached.add(item)
-          pending.push(item)
-        }
-      }
-    const mentioned = new Set<string>()
-    for (const item of [...roots, ...reached])
-      for (const name of itemMentions(item)) mentioned.add(name)
+    // A set's iteration takes up the names added to it meanwhile.
+    for (const name of mentioned) {
+      const item = before.get(name)
+      if (!item || reached.has(item)) continue
+      reached.add(item)
+      for (const inner of itemMentions(item)) mentioned.add(inner)
+    }
 
     for (const item of reached) {
       const changed = after.get(item.name)
       if (!changed) return `${item.name} was removed`
       if (itemHash(changed) !== itemHash(item)) return `${item.name} changed`
     }
-    const spelled = new Set([...mentioned].map(spelling))
-    for (const [name, item] of after)
-      if (!before.has(name)) {
-        if (spelled.has(spelling(name))) return `${name} was added`
-        if (isType(item) && lowercase(name)) return `type ${name} was added`
-      }
+    const added = [...after].filter(([name]) => !before.has(name))
+    const spelled = new Set(added.length ? [...mentioned].map(spelling) : [])
+    for (const [name, item] of added) {
+      if (spelled.has(spelling(name))) return `${name} was added`
+      if (isType(item) && lowercase(name)) return `type ${name} was added`
+    }
     for (const [name, item] of before)
       if (!after.has(name) && isType(item) && lowercase(name)) return `type ${name} was removed`
-    for (const graph of graphs.values()) {
+    for (const graph of graphs) {
       const local = pieces.get(graph)!
-      const derived = facts(graphItems(graph, then, local), mentioned)
-      const current = facts(graphItems(graph, now, local), mentioned)
-      if (derived.contract !== current.contract) return 'the value contract of the runtime changed'
+      const paths = maintainedPaths(graph)
+      const changes = paths.map((path) => difference(then, now, path))
+      if (
+        changes.some((change) => change.declarations) &&
+        contract(graph, then, local, mentioned) !== contract(graph, now, local, mentioned)
+      )
+        return 'the value contract of the runtime changed'
       // A type that comes to be held in vectors gains a copy helper that no reached code calls;
       // one that no longer is loses the helper that checks copying its vectors need.
-      const lost = derived.vectors.find((name) => !current.vectors.includes(name))
-      if (lost !== undefined) return `the runtime no longer holds ${lost} in vectors`
-      if (notices(graph, then) !== notices(graph, now)) return 'a runtime file notice changed'
+      if (changes.some((change) => change.vectors)) {
+        const held = (runtime: Parsed) =>
+          new Set([
+            ...vectorsOf(
+              maintainedItems(runtime, paths).filter((item) => item.module !== 'checks'),
+            ),
+            ...local.vectors,
+          ])
+        const current = held(now)
+        const lost = restrict(held(then), mentioned).find((name) => !current.has(name))
+        if (lost !== undefined) return `the runtime no longer holds ${lost} in vectors`
+      }
+      if (changes.some((change) => change.notice) && notices(graph, then) !== notices(graph, now))
+        return 'a runtime file notice changed'
     }
     return undefined
-  }
+  })
 
-  const digest = (runtime: Runtime, graph: RecordedSource): string =>
-    'failure' in runtime
-      ? 'failure'
-      : sha256(
-          JSON.stringify(
-            graph.map((module) => [
-              module.name,
-              module.dependencies,
-              module.files.flatMap((file) =>
-                typeof file === 'string'
-                  ? [file, (runtime.files.get(file) ?? []).map(itemHash)]
-                  : [],
-              ),
-            ]),
-          ),
-        )
+  // A graph's maintained files by module: the runtime variant it carries.
+  const variantOf = memoized((graph: RecordedSource): string =>
+    JSON.stringify(
+      graph.map((module) => [
+        module.name,
+        module.dependencies,
+        module.files.filter((file) => typeof file === 'string'),
+      ]),
+    ),
+  )
+  const variantKeys = new Map<string, string>()
+  const variantKey = (entry: string, variant: string): string => {
+    const name = `${entry} ${variant}`
+    let key = variantKeys.get(name)
+    if (key === undefined) variantKeys.set(name, (key = sha256(name)))
+    return key
+  }
 
   return {
     prepare() {
       const started = performance.now()
-      const runtime = runtimeOf(current)
+      const runtime = runtimeNow()
       return {
         milliseconds: performance.now() - started,
         stored,
         items: 'failure' in runtime ? 0 : [...runtime.files.values()].flat().length,
       }
     },
-    change(record) {
-      if (!judged.has(record)) judged.set(record, judge(record))
-      return judged.get(record)
-    },
+    change: judge,
     variants(record, call) {
       if (!record.runtimeSources) return []
+      const now = runtimeNow()
+      const then = recordedRuntime(record)
+      const changed = (graph: RecordedSource): boolean => {
+        if ('failure' in now || 'failure' in then) return 'failure' in now !== 'failure' in then
+        return maintainedPaths(graph).some((path) => difference(then, now, path).items)
+      }
       return call.sources
-        .filter((graph) =>
-          graph.some((module) => module.files.some((file) => typeof file === 'string')),
-        )
+        .filter((graph) => maintainedPaths(graph).length)
         .map((graph) => ({
-          key: sha256(
-            JSON.stringify([
-              call.entry,
-              graph.map((module) => [
-                module.name,
-                module.dependencies,
-                module.files.filter((file) => typeof file === 'string'),
-              ]),
-            ]),
-          ),
-          changed: digest(recordedRuntime(record), graph) !== digest(runtimeOf(current), graph),
+          key: variantKey(call.entry, variantOf(graph)),
+          changed: changed(graph),
         }))
     },
   }

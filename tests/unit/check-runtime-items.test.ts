@@ -139,6 +139,62 @@ describe('runtime item reach', () => {
     expect(judged(values)).toEqual({ change: undefined, changed: [false] })
   })
 
+  it('judges each runtime variant by the files it carries', () => {
+    const other = 'crates/fixture/src/other.rs'
+    const source = (text: string) => {
+      const parsed = JSON.parse(runtimeText(values)) as { modules: { files: object[] }[] }
+      parsed.modules[0]!.files.push({ path: other, source: text })
+      return JSON.stringify(parsed)
+    }
+    const twice = 'pub fn twice(value: i64) -> i64 {\n    value + value\n}\n'
+    const store = memoryStore()
+    const narrow = recorded(store, values)
+    const [graph] = narrow.calls[0]!.sources
+    const [runtime, generated] = graph!
+    const wide = [{ ...runtime!, files: [...runtime!.files, other] }, generated!]
+    const hash = callFingerprint(
+      [],
+      { value: { path: other, source: twice } },
+      new Map([[other, twice]]),
+    ).runtime
+    const record: SuiteRecord = {
+      ...narrow,
+      calls: [
+        narrow.calls[0]!,
+        {
+          ...narrow.calls[0]!,
+          runtime: { ...narrow.calls[0]!.runtime, ...hash },
+          sources: [wide, graph!],
+        },
+      ],
+      runtimeSources: storeText(store, source(twice)),
+    }
+    const judge = runtimeJudge(store, source(twice.replace('value + value', 'value * 2i64')))
+    expect(judge.change(record)).toBe(undefined)
+    const [first, second] = record.calls.map((call) => judge.variants(record, call))
+    expect(first!.map((variant) => variant.changed)).toEqual([false])
+    expect(second!.map((variant) => variant.changed)).toEqual([true, false])
+    expect(second![1]!.key).toBe(first![0]!.key)
+    expect(second![0]!.key).not.toBe(first![0]!.key)
+    expect(judge.change({ ...record, calls: record.calls.slice(0, 1) })).toBe(undefined)
+  })
+
+  it('selects a suite whose generated sources do not parse once the runtime they carried changed', () => {
+    const store = memoryStore()
+    const record = recorded(store, values)
+    const [graph] = record.calls[0]!.sources
+    const unparsable = { path: 'checks/checks.rs', blob: storeText(store, 'fn (') }
+    const call = {
+      ...record.calls[0]!,
+      sources: [[graph![0]!, { ...graph![1]!, files: [unparsable] }]],
+    }
+    const broken = { ...record, calls: [call] }
+    expect(runtimeJudge(store, runtimeText(values)).change(broken)).toBe(undefined)
+    expect(
+      runtimeJudge(store, runtimeText(edit('value < 0i64', 'value <= 0i64'))).change(broken),
+    ).toMatch(/^the carried generated sources do not parse: /u)
+  })
+
   it('selects a suite when a function its checks reach changed', () => {
     expect(judged(edit('value > limit', 'value >= limit')).change).toBe('positive changed')
   })
