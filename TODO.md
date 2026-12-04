@@ -141,6 +141,10 @@ generation time is parsing the evaluator and translating it to TypeScript and Go
 - [ ] User-facing docs: a README and documentation of every config key (today's docs are for
       maintainers).
 - [ ] Package metadata: supported Node versions, description.
+- [ ] The built wasm files hold absolute paths of the machine they were built on, which publishes the
+      builder's directories and makes the same source build differently in another directory. Build them
+      with the paths remapped; do it just before a full run, since it makes the grammar parser's
+      dependants stale.
 - [ ] Re-measure generation speed and memory (35 s and 2.2 GB for a 3-file project when last measured).
 - [ ] A fresh release-readiness assessment once the above are done.
 
