@@ -66,9 +66,15 @@ again on every run.
 Most wrong answers found lately were two parts each right alone and wrong together, or one form of an
 expression handled and another not; the suites mostly take one feature at a time.
 
-- [ ] Two levels, whole: every cast, operator and function the evaluator supports, read from PostgreSQL's
-      catalog and not from a list, over each one whose result fits it (about 211,000 pairs by exact type),
-      over edge values (including lengths and precisions, NULL, empty and multidimensional arrays).
+- [ ] The steps an expression is made of, all read from PostgreSQL: functions, operators and casts from its
+      catalog (1771, 789 and 235 supported), and the constructs that have no catalog entry from its parser's
+      expression nodes (CASE, COALESCE, NULLIF, GREATEST, IN, ANY, IS NULL, AND, ARRAY, ROW, field access,
+      subscripts, COLLATE and the rest). A cast is taken each way it is applied: written out, implicit, on
+      assignment, with a length or precision, through text, element by element for arrays, to a domain. An
+      operator is written as one, not as a call of the function behind it.
+- [ ] Two levels, whole: every step over each one whose result fits it (about 419,000 pairs of functions,
+      operators and casts by exact type; implicit casts, polymorphic arguments and the constructs add to
+      it), over edge values (including lengths and precisions, NULL, empty and multidimensional arrays).
 - [ ] Three levels, by kind: the code that rewrites expressions (planner port, binder, emitter) looks at
       several levels but mostly at what kind of step each is. Every combination of kinds, with a few
       functions of each; the kinds are read from what that code does with a function, not written by hand.
