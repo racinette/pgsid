@@ -75,9 +75,16 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
       compiled in every target.
 - [ ] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
-- [ ] Every wrong answer found is kept for good in one readable file: the expression, the form it was in,
-      the server's answer and the cause. The file runs after every fix, directly in the evaluator. The
-      wrong answers already fixed go in as well, collected from the commit history.
+- [ ] Built like the query generator that checks nullability, and simpler: constructed expressions, the
+      server as the answer key, every case in exactly one bucket (agrees, left to the database,
+      unsupported, wrong, refused by the server, a fault of the tool), and wrong ones grouped by cause, so
+      one bug is one finding and not a thousand. What that generator taught holds here: new kinds of
+      expression find bugs, more of the same do not.
+- [ ] Each finding becomes a fixture: one entry in one readable file with the expression, the form it was
+      in, the server's answer and the cause. An open one is marked as known to be wrong, and the suite
+      fails when a marked one starts to agree, so the mark goes with the fix and the entry stays for good.
+      The file runs after every fix, directly in the evaluator. The wrong answers already fixed go in as
+      well, collected from the commit history.
 - [ ] Its result as a number: how many combinations are decided, undecided for a reason the database
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 
