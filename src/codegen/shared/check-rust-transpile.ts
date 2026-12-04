@@ -7,6 +7,7 @@ export {
   typescriptRuntimeName,
 } from '../../../tools/check-transpiler/typescript/split.js'
 import {
+  checkTypescriptArtifacts,
   splitCheckTypescript,
   splitCheckTypescriptChecks,
   splitCheckTypescriptRuntime,
@@ -115,7 +116,8 @@ function valueOptions(items: RustItem[]): {
       ),
     ].every((field) => immutable(field, next))
   }
-  for (const type of roots) {
+  // Thousands of signatures name the same few types.
+  for (const type of new Map(roots.map((type) => [JSON.stringify(type), type])).values()) {
     if (immutable(type, new Set())) continue
     const declaration =
       type.segments?.length === 1 ? declarations.get(type.segments[0]!) : undefined
@@ -173,7 +175,7 @@ export function transpileCheckRust(source: string | CheckRustSource): {
   }
 }
 
-type CheckRustFileParts = {
+export type CheckRustFileParts = {
   regex: string
   operations: string
   runtime: string
@@ -201,6 +203,20 @@ function withSourceNotices(source: CheckRustSource, parts: CheckRustFileParts): 
     noticed[part] = sourceNotices(source, module) + noticed[part]
   return noticed
 }
+
+// The notices each TypeScript file of the evaluator's sources begins with.
+export const checkTypescriptNotices = (source: CheckRustSource): ReadonlyMap<string, string> =>
+  new Map(
+    checkTypescriptArtifacts(
+      withSourceNotices(source, {
+        regex: '',
+        operations: '',
+        runtime: '',
+        language: '',
+        checks: '',
+      }),
+    ).map((file) => [file.path, file.content.trim()]),
+  )
 
 // Each target translates separately so that TypeScript generation, which places every schema in
 // one group, never pays for a Go translation of the whole corpus that it would discard.
@@ -261,17 +277,18 @@ export type CheckRustRuntimeTranslation = {
   go: CheckRustFileParts
 }
 
-// The Go emitter needs only the runtime's declarations, and decoding the bodies would cost
-// as much as translating them.
-function declarationsOnly(items: DocumentItem[]): unknown[] {
-  return items.map((item) =>
-    item.kind === 'function'
-      ? { ...item, body: [] }
-      : item.kind === 'constant'
-        ? { ...item, value: { kind: 'integer', digits: '0' } }
-        : item,
+// The runtime's declarations as the Go emitter reads them; decoding the bodies too would cost as
+// much as translating them.
+const goDeclarations = (items: readonly DocumentItem[]): string =>
+  JSON.stringify(
+    items.map((item) =>
+      item.kind === 'function'
+        ? { ...item, body: [] }
+        : item.kind === 'constant'
+          ? { ...item, value: { kind: 'integer', digits: '0' } }
+          : item,
+    ),
   )
-}
 
 function parseCheckRustRuntime(source: CheckRustSource, schemaImportPath: string) {
   const modules = source.modules.filter((module) => module.name !== 'checks')
@@ -424,7 +441,7 @@ function translateGoRuntime({
   return {
     modules: document.modules!,
     items: document.items,
-    declarations: JSON.stringify(declarationsOnly(document.items)),
+    declarations: goDeclarations(document.items),
     parserFacts,
     goFacts: JSON.parse(goFacts) as unknown,
     go: withSourceNotices({ schemaVersion: 1, modules }, go),
@@ -447,14 +464,22 @@ function goChecks(
   runtime: GoRuntimeTranslation,
   schemaImportPath: string,
 ): CheckRustFileParts {
-  return { ...runtime.go, checks: translateGoChecks(source, runtime, schemaImportPath).checks }
+  const { checks } = translateGoChecks(
+    source,
+    runtime,
+    schemaImportPath,
+    () => runtime.declarations,
+  )
+  return { ...runtime.go, checks }
 }
 
-// The checks' Go file, and the runtime names it uses.
+// The checks' Go file, and the runtime names it uses. `declarations` gives the runtime's, which the
+// checks and the value types named by the options are translated against.
 function translateGoChecks(
   source: CheckRustSource,
-  runtime: Omit<GoRuntimeTranslation, 'go'>,
+  runtime: Omit<GoRuntimeTranslation, 'go' | 'declarations'>,
   schemaImportPath: string,
+  declarations: (roots: readonly unknown[]) => string,
   checksPackage?: string,
 ): { checks: string; references: readonly string[] } {
   const modules = source.modules.filter((module) => module.name === 'checks')
@@ -469,10 +494,12 @@ function translateGoChecks(
     split: true,
     schemaImportPath,
   }
+  const items = [declarations([...checks.items, options]), JSON.stringify(checks.items)]
+    .map((list) => list.slice(1, -1))
+    .filter(Boolean)
   const ast =
     `{"schemaVersion":1,"modules":${JSON.stringify([...runtime.modules, ...checks.modules!])},` +
-    `"items":${runtime.declarations.slice(0, -1)}${checks.items.length ? ',' : ''}` +
-    `${JSON.stringify(checks.items).slice(1)}}`
+    `"items":[${items.join(',')}]}`
   const go = JSON.parse(
     transpileGo(Buffer.from(ast, 'utf8'), checkRustAsset('check-go-transpiler.wasm'), {
       ...options,
@@ -499,7 +526,7 @@ export type GoEvaluatorDeclaration = {
 
 // The evaluator translated alone, as plain data: its declarations, each named source's copyright
 // notice, and what translating checks against it needs.
-export type GoEvaluatorTranslation = Omit<GoRuntimeTranslation, 'go'> & {
+export type GoEvaluatorTranslation = Omit<GoRuntimeTranslation, 'go' | 'declarations'> & {
   evaluator: readonly GoEvaluatorDeclaration[]
   notices: Readonly<Record<string, string>>
 }
@@ -524,7 +551,6 @@ function translateGoDeclarations({
   return {
     modules: document.modules!,
     items: document.items,
-    declarations: JSON.stringify(declarationsOnly(document.items)),
     parserFacts,
     goFacts: JSON.parse(go.facts) as unknown,
     evaluator: go.declarations,
@@ -549,11 +575,18 @@ export function goEvaluator(source: CheckRustSource): GoEvaluatorTranslation {
 // it uses.
 export function translateGoEvaluatorChecks(
   source: CheckRustSource,
-  evaluator: GoEvaluatorTranslation,
+  evaluator: Omit<GoEvaluatorTranslation, 'evaluator' | 'notices'>,
   importPath: string,
   checksPackage: string,
+  reachedOnly = true,
 ): { checks: string; references: readonly string[] } {
-  return translateGoChecks(source, evaluator, `${importPath}/pg_catalog`, checksPackage)
+  return translateGoChecks(
+    source,
+    evaluator,
+    `${importPath}/pg_catalog`,
+    (roots) => goDeclarations(reachedOnly ? reachedItems(evaluator.items, roots) : evaluator.items),
+    checksPackage,
+  )
 }
 
 // The names Go files select from the evaluator at the import path, each with its package.
@@ -584,6 +617,15 @@ export function translateCheckRustTypescriptChecks(
     schemaImportPath,
     reachedOnly,
   ).checks
+}
+
+// The whole evaluator for both targets, as the package ships it.
+export function translateCheckRustEvaluator(source: CheckRustSource): {
+  typescript: TypescriptRuntimeTranslation
+  go: GoEvaluatorTranslation
+} {
+  const parsed = parseCheckRustRuntime(source, evaluatorImportPath)
+  return { typescript: translateTypescriptRuntime(parsed), go: translateGoDeclarations(parsed) }
 }
 
 export function translateCheckRustRuntime(

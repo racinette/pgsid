@@ -60,19 +60,24 @@ target language. Go and TypeScript modules contain that transpiled program,
 while row adapters convert public input values and results at the boundary.
 The generated entry names are internal to the adapters.
 
+The maintained operations are translated when the package is built, so a
+generation parses and translates only the project's own checks. The package
+ships the whole evaluator for each target as declarations that each list the
+others they name, with the facts about them that translating checks needs.
+Generation keeps the declarations that the checks and the code around them
+reach by those lists, so what it keeps does not depend on how much of the
+evaluator was translated.
+
 Generated TypeScript queries share their evaluator: the queries written to one
-runtime directory have their checks lowered together, translated once, and
-pruned to what any of them calls, so a check two queries write appears once.
+runtime directory have their checks lowered and translated together, and one
+evaluator holds what any of them calls, so a check two queries write appears
+once.
 
 Generated Go packages share theirs too. It sits beneath the value package that
 every package of an output already imports, and a package with checks holds
-only its own. The evaluator is translated alone, as declarations that each
-list the others they name; generation keeps the declarations that the checks
-and the code around them reach by those lists, so what it keeps does not
-depend on how much of the evaluator was translated. Outputs that cannot import
-each other, because they are in different modules, nothing shows that they are
-in one, or an internal directory hides one from the other, each have an
-evaluator of their own.
+only its own. Outputs that cannot import each other, because they are in
+different modules, nothing shows that they are in one, or an internal directory
+hides one from the other, each have an evaluator of their own.
 
 The generator lowers each constraint separately. A constraint outside the
 supported expression or value subset is unsupported, saying why, and keeps its

@@ -7,11 +7,7 @@ import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.j
 import { checkRustAsset } from './check-rust-assets.js'
 import { emitCheckRustEvaluator, type CheckExecutionContext } from './check-rust-evaluator.js'
 import { UnsupportedCheckRustExpression } from './check-rust-unsupported.js'
-import {
-  createCheckRustSourceCache,
-  checkRustSourceCallables,
-  checkRustSourceFunctions,
-} from './check-rust-source-cache.js'
+import { checkRustSourceCallables, checkRustSourceFunctions } from './check-rust-source-cache.js'
 import {
   printItem,
   rustBareExpressionNames,
@@ -43,12 +39,56 @@ export type CheckRustParts = {
 export const printCheckRustItems = (items: readonly RustItem[]): string =>
   items.map((item) => printItem(item)).join('\n\n')
 
-const maintainedSources = createCheckRustSourceCache(() =>
-  checkRustAsset('check-rust-sources.json'),
-)
+type CheckRustFile = CheckRustSource['modules'][number]['files'][number]
+
+// What the last source seen at each path defines. Every evaluator's assembly asks this of every
+// maintained file, so a file is scanned again only when its source is another.
+const definitions = new Map<
+  string,
+  { source: string; callables: ReadonlySet<string>; functions: ReadonlySet<string> }
+>()
+function definedIn(file: CheckRustFile) {
+  const known = definitions.get(file.path)
+  if (known?.source === file.source) return known
+  const alone: CheckRustSource = {
+    schemaVersion: 1,
+    modules: [{ name: '', dependencies: [], files: [file] }],
+  }
+  const defined = {
+    source: file.source,
+    callables: checkRustSourceCallables(alone),
+    functions: checkRustSourceFunctions(alone),
+  }
+  definitions.set(file.path, defined)
+  return defined
+}
+
+const filesOf = (source: Pick<CheckRustSource, 'modules'>): CheckRustFile[] =>
+  source.modules.flatMap((module) => module.files)
+
+const defines = (
+  files: readonly CheckRustFile[],
+  kind: 'callables' | 'functions',
+  name: string,
+): boolean => files.some((file) => definedIn(file)[kind].has(name))
+
+const callablesOf = (source: CheckRustSource): Set<string> =>
+  new Set(filesOf(source).flatMap((file) => [...definedIn(file).callables]))
+
+// The maintained sources, read once.
+let read: { source: CheckRustSource; callables: ReadonlySet<string> } | undefined
+function maintained(): NonNullable<typeof read> {
+  if (!read) {
+    const source = JSON.parse(
+      checkRustAsset('check-rust-sources.json').toString('utf8'),
+    ) as CheckRustSource
+    read = { source, callables: callablesOf(source) }
+  }
+  return read
+}
 
 export function checkRustCallableNames(source?: CheckRustSource): Set<string> {
-  return source ? checkRustSourceCallables(source) : maintainedSources.callables()
+  return source ? callablesOf(source) : new Set(maintained().callables)
 }
 
 // What assembly takes beside the evaluators file: the runtime callables the evaluators and their
@@ -63,24 +103,17 @@ type CheckRustAssemblyOptions = {
 // The timezone family of the maintained sources: all of it is kept or dropped together.
 const timezoneFile = /\/timezone(?:_|\.rs$)/u
 
-// The functions the timezone family defines; an evaluator calling one by name needs the family.
-function timezoneFunctions(): Set<string> {
-  const maintained = maintainedSources.source()
-  return checkRustSourceFunctions({
-    ...maintained,
-    modules: maintained.modules.map((module) => ({
-      ...module,
-      files: module.files.filter(
-        (file) => module.name === 'pg_catalog' && timezoneFile.test(file.path),
-      ),
-    })),
-  })
-}
+const catalogFiles = (path: RegExp): CheckRustFile[] =>
+  maintained().source.modules.flatMap((module) =>
+    module.name === 'pg_catalog' ? module.files.filter((file) => path.test(file.path)) : [],
+  )
 
-// Whether items call or pass, by name, one of the functions. Read from the tree, so a call is found
-// wherever the emitter placed it.
-const callsAny = (items: readonly RustItem[], functions: ReadonlySet<string>): boolean =>
-  [...rustBareExpressionNames(items)].some((name) => functions.has(name))
+// Whether items call or pass, by name, a function of the timezone family, which they then need. Read
+// from the tree, so a call is found wherever the emitter placed it.
+const callsTimezone = (items: readonly RustItem[]): boolean => {
+  const files = catalogFiles(timezoneFile)
+  return [...rustBareExpressionNames(items)].some((name) => defines(files, 'functions', name))
+}
 
 const sharedItems = (declarations: readonly CheckRustSharedDeclaration[] = []): RustItem[] =>
   declarations.flatMap((declaration) => declaration.items)
@@ -118,50 +151,24 @@ function assemble(
   calls: { items: readonly RustItem[]; stated: boolean },
   evaluator: CheckRustAssemblyOptions,
 ): CheckRustSource {
-  const maintained = maintainedSources.source()
-  const timezoneDefinitions = timezoneFunctions()
-  const unicodeCallables = checkRustCallableNames({
-    ...maintained,
-    modules: maintained.modules.map((module) => ({
-      ...module,
-      files: module.files.filter(
-        (file) => module.name === 'pg_catalog' && /\/text_unicode\.rs$/u.test(file.path),
-      ),
-    })),
-  })
-  const requiresUnicode = evaluator.callables.some((name) => unicodeCallables.has(name))
-  const executionSource = /\/jsonpath_execute\.rs$/u
+  const callsCatalog = (path: RegExp, kind: 'callables' | 'functions' = 'callables') => {
+    const files = catalogFiles(path)
+    return evaluator.callables.some((name) => defines(files, kind, name))
+  }
+  const requiresUnicode = callsCatalog(/\/text_unicode\.rs$/u)
   const executionFiles =
     /\/jsonpath_(?:execute|arithmetic|conversions|keyvalue|methods|predicates|regex|timezone|abbreviations)\.rs$/u
-  const executionCallables = checkRustCallableNames({
-    ...maintained,
-    modules: maintained.modules.map((module) => ({
-      ...module,
-      files: module.files.filter(
-        (file) => module.name === 'pg_catalog' && executionSource.test(file.path),
-      ),
-    })),
-  })
-  const requiresJsonpathExecution = evaluator.callables.some((name) => executionCallables.has(name))
+  const requiresJsonpathExecution = callsCatalog(/\/jsonpath_execute\.rs$/u)
   const requiresTimezone =
     requiresJsonpathExecution ||
     calls.stated ||
-    callsAny(calls.items, timezoneDefinitions) ||
-    evaluator.callables.some((name) => timezoneDefinitions.has(name))
-  const regexCallables = checkRustCallableNames({
-    ...maintained,
-    modules: maintained.modules.map((module) => ({
-      ...module,
-      files: module.files.filter(
-        (file) => module.name === 'pg_catalog' && /\/regex(?:_|\.rs$)/u.test(file.path),
-      ),
-    })),
-  })
+    callsTimezone(calls.items) ||
+    callsCatalog(timezoneFile, 'functions')
   const requiresRegex =
     requiresJsonpathExecution ||
     evaluator.requiresRegex === true ||
-    evaluator.callables.some((name) => regexCallables.has(name))
-  const modules = maintained.modules.flatMap((module) => {
+    callsCatalog(/\/regex(?:_|\.rs$)/u)
+  const modules = maintained().source.modules.flatMap((module) => {
     if (module.name === 'regex_engine' && !requiresRegex) return []
     return [
       {
@@ -201,14 +208,18 @@ function assemble(
       },
     ]
   })
-  const available = checkRustCallableNames({ schemaVersion: 1, modules })
+  const available = filesOf({ modules })
   for (const name of evaluator.callables)
-    if (!available.has(name))
+    if (!defines(available, 'callables', name))
       throw new UnsupportedCheckRustExpression(`Rust CHECK callable has no implementation: ${name}`)
   return {
     schemaVersion: 1,
     modules: [
-      ...modules,
+      // A caller may edit what it is given.
+      ...modules.map((module) => ({
+        ...module,
+        files: module.files.map((file) => ({ ...file })),
+      })),
       {
         name: 'checks',
         dependencies: ['checkruntime', 'pg_catalog'],
@@ -344,10 +355,7 @@ export function prepareCheckRustGroupParts(
       evaluatorSource,
       sharedDeclarations: [...declarations.values()],
       requiresRegex,
-      callsTimezone: callsAny(
-        [...evaluatorItems, ...sharedItems([...declarations.values()])],
-        timezoneFunctions(),
-      ),
+      callsTimezone: callsTimezone([...evaluatorItems, ...sharedItems([...declarations.values()])]),
       source,
     },
     parts:

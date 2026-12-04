@@ -33,7 +33,7 @@ Everything up to section 10 is in scope for the first release except section 2, 
         past generator fixes select 161 and 135 of 1067 suites as it is. Not narrowed.
   - [x] Validate against past fixes on a full run's records: five past defects put back, each selecting
         the suites it concerned. It answers in 13 s when nothing the generator runs changed, and in
-        42–48 min when code that nearly every call runs did; pre-translating the evaluator (2a) should
+        42–105 min when code that nearly every call runs did. Pre-translating the evaluator (2a) did not
         shorten that.
   - [ ] Just before the next full run: the recorder hides its own read of the evaluator's sources, as it
         hides its others. Until then any change to the evaluator selects 916 suites, which is safe but
@@ -41,20 +41,23 @@ Everything up to section 10 is in scope for the first release except section 2, 
 
 ## 2a. Generation speed and the size of the Go output (release)
 
-Measured on a project with one migration, two query files and one simple CHECK: three quarters of the
-generation time is parsing the evaluator and translating it to TypeScript and Go, again on every run.
+Measured on a project with one migration, two query files and one simple CHECK before the work below:
+three quarters of the generation time was parsing the evaluator and translating it to TypeScript and Go,
+again on every run.
 
-- [ ] Parse and translate the evaluator when the package is built and ship the result, so generation
+- [x] Parse and translate the evaluator when the package is built and ship the result, so generation
       translates only the project's own checks. The generated code stays byte-identical.
 - [x] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
       as TypeScript and Rust already do.
-- [ ] Re-measure time and memory on an idle machine, and find what uses the 1 GB that a Rust-only
-      project, which translates nothing, still needs.
+- [ ] Re-measure time and memory on an idle machine. Most of what is left is the embedded PostgreSQL:
+      creating its database alone takes about three quarters of a Rust-only project's 0.9 GB.
 
 ## 3. Possible wrong answer
 
 - [ ] Casting `varbit[]` to `bit(n)[]` may skip the length check that PostgreSQL applies, accepting a
       value the server rejects. Investigate; fix if real.
+- [ ] One CHECK's generated code differs depending on which other checks the same process handled before
+      it. Find the cause, whether it can decide wrongly, and make the result depend on the check alone.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 

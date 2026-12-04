@@ -1,5 +1,8 @@
 import { join } from 'node:path'
-import { checkRustAsset } from '../shared/check-rust-assets.js'
+import {
+  checkEvaluatorTextAssets,
+  readCheckEvaluatorTexts,
+} from '../shared/check-evaluator-assets.js'
 import type { CheckRustSource } from '../shared/check-rust-source.js'
 
 // The CHECK evaluator's Rust source, carried by generated Rust as modules of its own, pruned to
@@ -139,18 +142,59 @@ export function splitRustItems(source: string): RustSourceItem[] {
   return items
 }
 
-let maintained: RustSourceModule[] | undefined
+// The maintained modules as the package ships them, split when it is built.
+type EvaluatorIndex = {
+  name: string
+  dependencies: readonly string[]
+  items: { name: string | null; names: string[] }[]
+}[]
 
-// The evaluator's maintained modules, each file split once per process.
-export function rustEvaluatorModules(): readonly RustSourceModule[] {
-  maintained ??= (
-    JSON.parse(checkRustAsset('check-rust-sources.json').toString('utf8')) as CheckRustSource
-  ).modules.map((module) => ({
-    name: module.name,
-    dependencies: module.dependencies,
+export function rustEvaluatorAssets(source: CheckRustSource): Record<string, Buffer> {
+  const modules = source.modules.map((module) => ({
+    ...module,
     items: module.files.flatMap((file) => splitRustItems(file.source)),
   }))
-  return maintained
+  // Names an item can reach; the rest of what it holds keeps nothing.
+  const declared = new Map(
+    modules.map((module) => [module.name, new Set(module.items.map((item) => item.name))]),
+  )
+  return checkEvaluatorTextAssets(
+    'rust',
+    modules.map(({ name, dependencies, items }) => {
+      const seen = [name, ...dependencies].map((module) => declared.get(module)!)
+      return {
+        name,
+        dependencies,
+        items: items.map((item) => ({
+          name: item.name,
+          names: [...item.names].filter((name) => seen.some((names) => names.has(name))),
+        })),
+      }
+    }) satisfies EvaluatorIndex,
+    modules.flatMap((module) => module.items.map((item) => item.text)),
+  )
+}
+
+let shipped: RustSourceModule[] | undefined
+export function rustEvaluatorModules(): readonly RustSourceModule[] {
+  if (!shipped) {
+    const { index, text } = readCheckEvaluatorTexts<EvaluatorIndex>('rust')
+    let position = 0
+    shipped = index.map((module) => ({
+      ...module,
+      items: module.items.map((item) => {
+        const own = position++
+        return {
+          name: item.name,
+          names: new Set(item.names),
+          get text() {
+            return text(own)
+          },
+        }
+      }),
+    }))
+  }
+  return shipped
 }
 
 /**

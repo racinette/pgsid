@@ -1,9 +1,14 @@
 import { join, posix, relative, sep } from 'node:path'
-import { assembleCheckRust, type CheckRustParts } from '../shared/check-rust-source.js'
 import {
-  goEvaluator,
+  checkEvaluatorRuntime,
+  checkEvaluatorTextAssets,
+  readCheckEvaluatorTexts,
+} from '../shared/check-evaluator-assets.js'
+import type { CheckRustParts } from '../shared/check-rust-source.js'
+import {
   goEvaluatorReferences,
   translateGoEvaluatorChecks,
+  type GoEvaluatorDeclaration,
   type GoEvaluatorTranslation,
 } from '../shared/check-rust-transpile.js'
 import { combineCheckRustParts } from '../typescript/sql/check-rust-parts.js'
@@ -90,18 +95,48 @@ const evaluatorFiles: Readonly<Record<string, string>> = {
   pg_catalog: 'pg_catalog/operations.go',
 }
 
-// The evaluator's source files every use needs, as the checks of all of them select it.
-const combinedSource = (parts: readonly CheckRustParts[]) =>
-  assembleCheckRust({
-    items: parts.flatMap((part) => part.evaluatorItems),
-    callables: [...new Set(parts.flatMap((part) => part.callables))],
-    requiresRegex: parts.some((part) => part.requiresRegex),
-    sharedDeclarations: [
-      ...new Map(
-        parts.flatMap((part) => part.sharedDeclarations.map((item) => [item.name, item] as const)),
-      ).values(),
-    ],
-  })
+// The evaluator's Go translation as the package ships it, beside what checks of any target are
+// translated with.
+type EvaluatorIndex = Pick<GoEvaluatorTranslation, 'modules' | 'goFacts' | 'notices'> & {
+  evaluator: Omit<GoEvaluatorDeclaration, 'source'>[]
+}
+
+export const goEvaluatorAssets = ({
+  modules,
+  goFacts,
+  notices,
+  evaluator,
+}: GoEvaluatorTranslation): Record<string, Buffer> =>
+  checkEvaluatorTextAssets(
+    'go',
+    {
+      modules,
+      goFacts,
+      notices,
+      evaluator: evaluator.map(({ source: _source, ...declaration }) => declaration),
+    } satisfies EvaluatorIndex,
+    evaluator.map((declaration) => declaration.source),
+  )
+
+let shipped: GoEvaluatorTranslation | undefined
+export function shippedGoEvaluator(): GoEvaluatorTranslation {
+  if (!shipped) {
+    const { index, text } = readCheckEvaluatorTexts<EvaluatorIndex>('go')
+    const { items, parserFacts } = checkEvaluatorRuntime()
+    shipped = {
+      ...index,
+      items,
+      parserFacts,
+      evaluator: index.evaluator.map((declaration, position) => ({
+        ...declaration,
+        get source() {
+          return text(position)
+        },
+      })),
+    }
+  }
+  return shipped
+}
 
 /**
  * Each use's checks, and at each location one evaluator holding what the uses there reach. The
@@ -111,7 +146,7 @@ export function renderGoEvaluators(
   uses: readonly GoEvaluatorUse[],
 ): { path: string; content: string }[] {
   if (!uses.length) return []
-  const evaluator = goEvaluator(combinedSource(uses.map((use) => use.checks.parts)))
+  const evaluator = shippedGoEvaluator()
   const located = new Map(uses.map((use) => [use.location.directory, use.location]))
   return [...located.values()].flatMap(({ directory, importPath }) => {
     const group = uses.filter((use) => use.location.directory === directory)

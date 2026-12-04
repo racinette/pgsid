@@ -1,4 +1,3 @@
-import { checkTypescriptArtifacts } from '../shared/check-rust-transpile.js'
 import { join, dirname } from 'node:path'
 import ts from 'typescript'
 import type { CatalogSnapshot, ColumnInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
@@ -6,6 +5,7 @@ import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
+import { renderTypescriptEvaluator } from './evaluator.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { withTypescriptJsonValue } from './sql/codecs.js'
 import { typescriptNumericArtifacts } from './numeric-module.js'
@@ -189,6 +189,7 @@ export function renderTypescriptSchemaArtifacts(
       ])
       const checks = renderTypescriptSchemaCheckArtifacts(tables, catalog.domains, domains, {
         typedInputs: true,
+        deferRust: true,
         executionContext: config.sql.codegen?.checks,
         enums: catalog.enums,
         rangeTypes: catalog.rangeTypes,
@@ -226,19 +227,15 @@ export function renderTypescriptSchemaArtifacts(
       for (const [name, content] of exported) {
         artifacts.push({ path: join(outDir, schemaDirectory(schema), name), content })
       }
-      if (checks.rustFiles)
-        for (const artifact of checkTypescriptArtifacts(checks.rustFiles, [
-          { source: checks.checks, prefix: './checks-rust/' },
-        ]))
+      if (checks.rustParts)
+        for (const artifact of renderTypescriptEvaluator(
+          [checks.rustParts],
+          [{ source: checks.checks, prefix: './checks-rust/' }],
+        ))
           artifacts.push({
             ...artifact,
             path: join(outDir, schemaDirectory(schema), 'checks-rust', artifact.path),
           })
-      else if (checks.rust)
-        artifacts.push({
-          path: join(outDir, schemaDirectory(schema), 'checks-rust', 'checks.ts'),
-          content: checks.rust,
-        })
       artifacts.push({
         path: join(outDir, schemaDirectory(schema), 'index.d.ts'),
         content: printFile(

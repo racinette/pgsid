@@ -61,15 +61,33 @@ function namespaceUses(root: ts.Node, alias: string): Set<string> | null {
   return whole ? null : members
 }
 
-type Parsed = {
-  source: ts.SourceFile
-  // Namespace imports of other runtime files: alias to path.
-  namespaces: Map<string, string>
-  // Top-level declarations by name; overloads and merged declarations share a name.
-  declarations: Map<string, ts.Statement[]>
-  // Names re-exported from another runtime file: local name to [path, name].
-  reexports: Map<string, [string, string]>
+// A runtime file as pruning reads it: plain data, so a file described once can be pruned by runs
+// that never parse it.
+export type DescribedCheckTypescript = {
+  path: string
+  // What precedes the first statement, such as the file's license notices.
+  header: string
+  statements: readonly DescribedStatement[]
 }
+
+export type DescribedStatement =
+  | { kind: 'import'; text: string; namespace?: { alias: string; path: string } }
+  // Names re-exported from another runtime file.
+  | {
+      kind: 'export'
+      text: string
+      typeOnly: boolean
+      specifier: string
+      elements: readonly { name: string; typeOnly: boolean; target: readonly [string, string] }[]
+    }
+  // A top-level declaration, and every name it mentions, as a file and a name in it. Overloads and
+  // merged declarations share a name.
+  | {
+      kind: 'declaration'
+      name: string
+      text: string
+      references: readonly (readonly [path: string, name: string])[]
+    }
 
 function declaredNames(statement: ts.Statement): string[] {
   if (
@@ -93,35 +111,95 @@ function resolve(from: string, specifier: string, paths: ReadonlySet<string>): s
   return paths.has(path) ? path : null
 }
 
-function parse(file: File, paths: ReadonlySet<string>): Parsed {
-  const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.ES2022, true)
-  const parsed: Parsed = {
-    source,
-    namespaces: new Map(),
-    declarations: new Map(),
-    reexports: new Map(),
+// Every name a declaration mentions, in its own file or through a namespace, in the order it
+// first mentions them.
+function references(
+  path: string,
+  statement: ts.Statement,
+  namespaces: ReadonlyMap<string, string>,
+  declared: ReadonlySet<string>,
+): [string, string][] {
+  const found = new Map<Key, [string, string]>()
+  const add = (target: string, name: string) => {
+    found.set(key(target, name), [target, name])
   }
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && !namesMember(node)) {
+      const target = namespaces.get(node.text)
+      if (target) {
+        const parent = node.parent
+        if (ts.isPropertyAccessExpression(parent) && parent.expression === node)
+          add(target, parent.name.text)
+        else if (ts.isQualifiedName(parent) && parent.left === node) add(target, parent.right.text)
+        else add(target, '*')
+      } else if (declared.has(node.text)) add(path, node.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(statement)
+  return [...found.values()]
+}
+
+// The files as pruning reads them. `paths` names every file of the runtime the files may import.
+export function describeCheckTypescript(
+  files: readonly File[],
+  paths: ReadonlySet<string> = new Set(files.map((file) => file.path)),
+): DescribedCheckTypescript[] {
+  return files.map((file) => describeFile(file, paths))
+}
+
+function describeFile(file: File, paths: ReadonlySet<string>): DescribedCheckTypescript {
+  const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.ES2022, true)
+  const first = source.statements[0]
+  const text = (statement: ts.Statement): string =>
+    source.text
+      .slice(
+        statement === first ? statement.getStart() : statement.getFullStart(),
+        statement.getEnd(),
+      )
+      .replace(/^\n+/u, '')
+  const namespaces = new Map<string, string>()
+  const declared = new Set<string>()
+  const described: (DescribedStatement | { kind: 'pending'; name: string; node: ts.Statement })[] =
+    []
   for (const statement of source.statements) {
     if (ts.isImportDeclaration(statement)) {
-      const target = resolve(file.path, (statement.moduleSpecifier as ts.StringLiteral).text, paths)
+      const path = resolve(file.path, (statement.moduleSpecifier as ts.StringLiteral).text, paths)
       const bindings = statement.importClause?.namedBindings
-      if (!target) continue
-      if (!bindings || !ts.isNamespaceImport(bindings) || statement.importClause?.name)
+      if (path && (!bindings || !ts.isNamespaceImport(bindings) || statement.importClause?.name))
         throw new Error(`${file.path} imports the CHECK runtime other than as a namespace`)
-      parsed.namespaces.set(bindings.name.text, target)
+      const alias = path && (bindings as ts.NamespaceImport).name.text
+      if (alias) namespaces.set(alias, path)
+      described.push({
+        kind: 'import',
+        text: text(statement),
+        ...(alias ? { namespace: { alias, path } } : {}),
+      })
       continue
     }
     if (ts.isExportDeclaration(statement)) {
-      const target =
-        statement.moduleSpecifier &&
-        resolve(file.path, (statement.moduleSpecifier as ts.StringLiteral).text, paths)
-      if (!target || !statement.exportClause || !ts.isNamedExports(statement.exportClause))
+      const specifier = (statement.moduleSpecifier as ts.StringLiteral | undefined)?.text
+      const target = specifier && resolve(file.path, specifier, paths)
+      if (
+        !target ||
+        !statement.exportClause ||
+        !ts.isNamedExports(statement.exportClause) ||
+        statement.attributes
+      )
         throw new Error(`${file.path} has an export the CHECK runtime pruner cannot follow`)
-      for (const element of statement.exportClause.elements)
-        parsed.reexports.set(element.name.text, [
-          target,
-          (element.propertyName ?? element.name).text,
-        ])
+      const elements = statement.exportClause.elements.map((element) => ({
+        name: element.name.text,
+        typeOnly: element.isTypeOnly,
+        target: [target, (element.propertyName ?? element.name).text] as const,
+      }))
+      for (const element of elements) declared.add(element.name)
+      described.push({
+        kind: 'export',
+        text: text(statement),
+        typeOnly: statement.isTypeOnly,
+        specifier,
+        elements,
+      })
       continue
     }
     const names = declaredNames(statement)
@@ -129,168 +207,173 @@ function parse(file: File, paths: ReadonlySet<string>): Parsed {
     // generated runtime; failing keeps pruning from dropping it unnoticed.
     if (names.length !== 1)
       throw new Error(`${file.path} has a top-level statement the CHECK runtime pruner cannot name`)
-    const existing = parsed.declarations.get(names[0]!)
-    if (existing) existing.push(statement)
-    else parsed.declarations.set(names[0]!, [statement])
+    declared.add(names[0]!)
+    described.push({ kind: 'pending', name: names[0]!, node: statement })
   }
-  return parsed
-}
-
-// Every name a declaration mentions, in its own file or through a namespace.
-function references(parsed: Parsed, path: string, statement: ts.Statement, out: Key[]): void {
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && !namesMember(node)) {
-      const target = parsed.namespaces.get(node.text)
-      if (target) {
-        const parent = node.parent
-        if (ts.isPropertyAccessExpression(parent) && parent.expression === node)
-          out.push(key(target, parent.name.text))
-        else if (ts.isQualifiedName(parent) && parent.left === node)
-          out.push(key(target, parent.right.text))
-        else out.push(key(target, '*'))
-      } else if (parsed.declarations.has(node.text) || parsed.reexports.has(node.text))
-        out.push(key(path, node.text))
-    }
-    ts.forEachChild(node, visit)
+  return {
+    path: file.path,
+    header: first ? source.text.slice(0, first.getStart()).trim() : '',
+    statements: described.map((item) =>
+      item.kind === 'pending'
+        ? {
+            kind: 'declaration',
+            name: item.name,
+            text: text(item.node),
+            references: references(file.path, item.node, namespaces, declared),
+          }
+        : item,
+    ),
   }
-  visit(statement)
 }
 
 // A kept statement keeps its own text; only a re-export that loses names is printed anew.
 function printed(
-  parsed: Parsed,
-  path: string,
+  file: DescribedCheckTypescript,
   kept: ReadonlySet<Key>,
-  usedNamespaces: ReadonlySet<string>,
+  usedPaths: ReadonlySet<string>,
 ): string {
-  const { source } = parsed
-  const first = source.statements[0]
-  const original = (statement: ts.Statement): string =>
-    source.text
-      .slice(
-        statement === first ? statement.getStart() : statement.getFullStart(),
-        statement.getEnd(),
-      )
-      .replace(/^\n+/u, '')
-  const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed })
   const statements: string[] = []
   let declarations = 0
-  for (const statement of source.statements) {
-    if (ts.isImportDeclaration(statement)) {
-      const bindings = statement.importClause?.namedBindings
-      if (
-        !bindings ||
-        !ts.isNamespaceImport(bindings) ||
-        !parsed.namespaces.has(bindings.name.text) ||
-        usedNamespaces.has(bindings.name.text)
-      )
-        statements.push(original(statement))
+  for (const statement of file.statements) {
+    if (statement.kind === 'import') {
+      if (!statement.namespace || usedPaths.has(statement.namespace.path))
+        statements.push(statement.text)
       continue
     }
-    if (ts.isExportDeclaration(statement)) {
-      const clause = statement.exportClause as ts.NamedExports
-      const elements = clause.elements.filter((element) => kept.has(key(path, element.name.text)))
+    if (statement.kind === 'export') {
+      const elements = statement.elements.filter((element) =>
+        kept.has(key(file.path, element.name)),
+      )
       if (!elements.length) continue
       declarations++
       statements.push(
-        elements.length === clause.elements.length
-          ? original(statement)
-          : printer.printNode(
-              ts.EmitHint.Unspecified,
-              ts.factory.updateExportDeclaration(
-                statement,
-                statement.modifiers,
-                statement.isTypeOnly,
-                ts.factory.updateNamedExports(clause, elements),
-                statement.moduleSpecifier,
-                statement.attributes,
-              ),
-              source,
-            ),
+        elements.length === statement.elements.length
+          ? statement.text
+          : printedExport(statement, elements),
       )
       continue
     }
-    if (kept.has(key(path, declaredNames(statement)[0]!))) {
+    if (kept.has(key(file.path, statement.name))) {
       declarations++
-      statements.push(original(statement))
+      statements.push(statement.text)
     }
   }
   if (!declarations) return ''
-  // What precedes the first statement heads the file, such as its license notices.
-  const header = first ? source.text.slice(0, first.getStart()).trim() : ''
-  return (header ? header + '\n' : '') + statements.join('\n') + '\n'
+  return (file.header ? file.header + '\n' : '') + statements.join('\n') + '\n'
+}
+
+function printedExport(
+  statement: Extract<DescribedStatement, { kind: 'export' }>,
+  elements: (typeof statement)['elements'],
+): string {
+  const factory = ts.factory
+  return ts
+    .createPrinter({ newLine: ts.NewLineKind.LineFeed })
+    .printNode(
+      ts.EmitHint.Unspecified,
+      factory.createExportDeclaration(
+        undefined,
+        statement.typeOnly,
+        factory.createNamedExports(
+          elements.map((element) =>
+            factory.createExportSpecifier(
+              element.typeOnly,
+              element.target[1] === element.name ? undefined : element.target[1],
+              element.name,
+            ),
+          ),
+        ),
+        factory.createStringLiteral(statement.specifier),
+      ),
+      ts.createSourceFile('export.ts', '', ts.ScriptTarget.ES2022),
+    )
 }
 
 export function pruneCheckTypescript(
   files: readonly File[],
   consumers: readonly CheckTypescriptConsumer[],
 ): File[] {
+  return pruneDescribedCheckTypescript(describeCheckTypescript(files), consumers)
+}
+
+export function pruneDescribedCheckTypescript(
+  files: readonly DescribedCheckTypescript[],
+  consumers: readonly CheckTypescriptConsumer[],
+): File[] {
   const paths = new Set(files.map((file) => file.path))
-  const parsed = new Map(files.map((file) => [file.path, parse(file, paths)]))
-  const pending: Key[] = []
-  for (const consumer of consumers) {
-    const source = ts.createSourceFile('consumer.ts', consumer.source, ts.ScriptTarget.ES2022, true)
-    for (const statement of source.statements) {
-      if (
-        !(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) ||
-        !statement.moduleSpecifier
-      )
-        continue
-      const specifier = (statement.moduleSpecifier as ts.StringLiteral).text
-      if (!specifier.startsWith(consumer.prefix)) continue
-      const path = specifier.slice(consumer.prefix.length).replace(/\.js$/u, '.ts')
-      if (!paths.has(path)) throw new Error(`${specifier} names no CHECK runtime file`)
-      const bindings = ts.isImportDeclaration(statement)
-        ? statement.importClause?.namedBindings
-        : statement.exportClause
-      if (ts.isImportDeclaration(statement) && statement.importClause?.name)
-        throw new Error(`${specifier} is imported by default, which the runtime has no export for`)
-      if (!bindings) {
-        pending.push(key(path, '*'))
-      } else if (ts.isNamespaceImport(bindings)) {
-        const members = namespaceUses(source, bindings.name.text)
-        if (members === null) pending.push(key(path, '*'))
-        else for (const name of members) pending.push(key(path, name))
-      } else if (ts.isNamespaceExport(bindings)) {
-        pending.push(key(path, '*'))
-      } else {
-        for (const element of bindings.elements)
-          pending.push(key(path, (element.propertyName ?? element.name).text))
-      }
-    }
-  }
+  const named = new Map(
+    files.map((file) => {
+      const names = new Map<string, { references: (readonly [string, string])[]; own: boolean }>()
+      for (const statement of file.statements)
+        if (statement.kind === 'export')
+          for (const element of statement.elements)
+            names.set(element.name, { references: [element.target], own: false })
+        else if (statement.kind === 'declaration') {
+          const existing = names.get(statement.name)
+          if (existing) existing.references.push(...statement.references)
+          else names.set(statement.name, { references: [...statement.references], own: true })
+        }
+      return [file.path, names] as const
+    }),
+  )
+  const pending: Key[] = consumers.flatMap((consumer) => consumed(consumer, paths))
   const kept = new Set<Key>()
-  const usedNamespaces = new Map<string, Set<string>>(files.map((file) => [file.path, new Set()]))
+  const usedPaths = new Map<string, Set<string>>(files.map((file) => [file.path, new Set()]))
   while (pending.length) {
     const next = pending.pop()!
     if (kept.has(next)) continue
     kept.add(next)
     const [path, name] = next.split('\0') as [string, string]
-    const file = parsed.get(path)!
+    const declared = named.get(path)!
     if (name === '*') {
-      for (const declared of file.declarations.keys()) pending.push(key(path, declared))
-      for (const declared of file.reexports.keys()) pending.push(key(path, declared))
+      for (const name of declared.keys()) pending.push(key(path, name))
       continue
     }
-    const reexport = file.reexports.get(name)
-    if (reexport) {
-      pending.push(key(...reexport))
-      continue
-    }
-    const statements = file.declarations.get(name)
-    if (!statements) throw new Error(`The CHECK runtime has no ${name} in ${path}`)
-    const found: Key[] = []
-    for (const statement of statements) references(file, path, statement, found)
-    for (const reference of found) {
-      const [target] = reference.split('\0') as [string]
-      if (target !== path)
-        for (const [alias, aliased] of file.namespaces)
-          if (aliased === target) usedNamespaces.get(path)!.add(alias)
-      pending.push(reference)
+    const declaration = declared.get(name)
+    if (!declaration) throw new Error(`The CHECK runtime has no ${name} in ${path}`)
+    for (const [target, name] of declaration.references) {
+      // A re-export names its file itself, so it uses no namespace import.
+      if (declaration.own) usedPaths.get(path)!.add(target)
+      pending.push(key(target, name))
     }
   }
   return files.flatMap((file) => {
-    const content = printed(parsed.get(file.path)!, file.path, kept, usedNamespaces.get(file.path)!)
+    const content = printed(file, kept, usedPaths.get(file.path)!)
     return content ? [{ path: file.path, content }] : []
   })
+}
+
+// What a module importing the runtime uses of it.
+function consumed(consumer: CheckTypescriptConsumer, paths: ReadonlySet<string>): Key[] {
+  const used: Key[] = []
+  const source = ts.createSourceFile('consumer.ts', consumer.source, ts.ScriptTarget.ES2022, true)
+  for (const statement of source.statements) {
+    if (
+      !(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) ||
+      !statement.moduleSpecifier
+    )
+      continue
+    const specifier = (statement.moduleSpecifier as ts.StringLiteral).text
+    if (!specifier.startsWith(consumer.prefix)) continue
+    const path = specifier.slice(consumer.prefix.length).replace(/\.js$/u, '.ts')
+    if (!paths.has(path)) throw new Error(`${specifier} names no CHECK runtime file`)
+    const bindings = ts.isImportDeclaration(statement)
+      ? statement.importClause?.namedBindings
+      : statement.exportClause
+    if (ts.isImportDeclaration(statement) && statement.importClause?.name)
+      throw new Error(`${specifier} is imported by default, which the runtime has no export for`)
+    if (!bindings) {
+      used.push(key(path, '*'))
+    } else if (ts.isNamespaceImport(bindings)) {
+      const members = namespaceUses(source, bindings.name.text)
+      if (members === null) used.push(key(path, '*'))
+      else for (const name of members) used.push(key(path, name))
+    } else if (ts.isNamespaceExport(bindings)) {
+      used.push(key(path, '*'))
+    } else {
+      for (const element of bindings.elements)
+        used.push(key(path, (element.propertyName ?? element.name).text))
+    }
+  }
+  return used
 }

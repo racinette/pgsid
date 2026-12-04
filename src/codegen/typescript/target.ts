@@ -1,8 +1,4 @@
-import {
-  checkTypescriptArtifacts,
-  transpileCheckRustTypescriptFiles,
-} from '../shared/check-rust-transpile.js'
-import { combineCheckRustParts } from './sql/check-rust-parts.js'
+import { renderTypescriptEvaluator } from './evaluator.js'
 import picomatch from 'picomatch'
 import ts from 'typescript'
 import { dirname, isAbsolute, posix, resolve, sep, join } from 'node:path'
@@ -164,10 +160,8 @@ export function createTypescriptCodegenTarget(
         const checkRust = results.flatMap((result) => (result.checkRust ? [result.checkRust] : []))
         const usesNumeric = results.some((result) => result.usesNumeric)
         const sharedCheckRust = checkRust.length
-          ? checkTypescriptArtifacts(
-              transpileCheckRustTypescriptFiles(
-                combineCheckRustParts(checkRust.map((item) => item.parts)),
-              ),
+          ? renderTypescriptEvaluator(
+              checkRust.map((item) => item.parts),
               [
                 ...checkRust.map((item) => ({
                   source: item.consumer,
@@ -365,10 +359,8 @@ export function createTypescriptCodegenTarget(
         const usesNumeric = results.some((result) => result.usesNumeric)
         const sharedCheckRust =
           runtimeDirectory && checkRust.length
-            ? checkTypescriptArtifacts(
-                transpileCheckRustTypescriptFiles(
-                  combineCheckRustParts(checkRust.map((item) => item.parts)),
-                ),
+            ? renderTypescriptEvaluator(
+                checkRust.map((item) => item.parts),
                 [
                   ...checkRust.map((item) => ({
                     source: item.consumer,

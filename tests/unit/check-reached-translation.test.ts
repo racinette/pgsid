@@ -4,7 +4,11 @@ import { parseSync } from 'libpg-query'
 import { checkRustAsset } from '../../src/codegen/shared/check-rust-assets.js'
 import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
-import { translateCheckRustTypescriptChecks } from '../../src/codegen/shared/check-rust-transpile.js'
+import { shippedGoEvaluator } from '../../src/codegen/go/evaluator.js'
+import {
+  translateCheckRustTypescriptChecks,
+  translateGoEvaluatorChecks,
+} from '../../src/codegen/shared/check-rust-transpile.js'
 import { bindCatalogValue } from '../../src/sql-semantics/catalog-check-binder.js'
 
 // An evaluator module translated against the runtime's declarations reads only the ones it
@@ -21,11 +25,8 @@ const expressions = [
   '2::numeric / 3',
 ]
 
-it('translates an evaluator module identically against reached and all declarations', () => {
-  const runtime = JSON.parse(
-    gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
-  ) as Parameters<typeof translateCheckRustTypescriptChecks>[1]
-  const group = prepareCheckRustValueGroup(
+const evaluators = () =>
+  prepareCheckRustValueGroup(
     expressions.map((sql, index) => {
       const node = (
         parseSync(`SELECT ${sql}`) as {
@@ -40,10 +41,24 @@ it('translates an evaluator module identically against reached and all declarati
         ...checkRustValueEntryNames('reached', String(index)),
       }
     }),
-  )
-  const source = group.source!
+  ).source!
+
+it('translates an evaluator module identically against reached and all declarations', () => {
+  const runtime = JSON.parse(
+    gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
+  ) as Parameters<typeof translateCheckRustTypescriptChecks>[1]
+  const source = evaluators()
   const all = translateCheckRustTypescriptChecks(source, runtime, undefined, false)
   const reached = translateCheckRustTypescriptChecks(source, runtime)
   expect(reached).toBe(all)
   expect(translateCheckRustTypescriptChecks(source, runtime)).toBe(reached)
+}, 120_000)
+
+it('translates a Go checks package identically against reached and all declarations', () => {
+  const evaluator = shippedGoEvaluator()
+  const translate = (reachedOnly: boolean) =>
+    translateGoEvaluatorChecks(evaluators(), evaluator, 'example.com/e', 'checkrust', reachedOnly)
+  const reached = translate(true)
+  expect(reached.references.length).toBeGreaterThan(0)
+  expect(reached).toEqual(translate(false))
 }, 120_000)
