@@ -35,7 +35,7 @@ Everything up to section 10 is in scope for the first release except section 2, 
         the suites it concerned. It answers in 13 s when nothing the generator runs changed, and in
         42–105 min when code that nearly every call runs did. Pre-translating the evaluator (2a) did not
         shorten that.
-  - [ ] Just before the next full run: the recorder hides its own read of the evaluator's sources, as it
+  - [x] Just before the next full run: the recorder hides its own read of the evaluator's sources, as it
         hides its others. Until then any change to the evaluator selects 916 suites, which is safe but
         far too many. Changing the recorder makes every existing record stale, so not earlier.
 
@@ -202,7 +202,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] User-facing docs: a README and documentation of every config key (today's docs are for
       maintainers).
 - [ ] Package metadata: supported Node versions, description.
-- [ ] The built wasm files hold absolute paths of the machine they were built on, which publishes the
+- [x] The built wasm files hold absolute paths of the machine they were built on, which publishes the
       builder's directories and makes the same source build differently in another directory. Build them
       with the paths remapped; do it just before a full run, since it makes the grammar parser's
       dependants stale.

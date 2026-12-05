@@ -288,7 +288,9 @@ function recordCall(
     try {
       if (opaque) throw new UnrecordableValue(opaque)
       const shaped = 'value' in outcome && shape ? { value: shape(outcome.value) } : outcome
-      fingerprinter ??= callFingerprinter(maintainedSources().files, {}, argumentEncoder)
+      fingerprinter ??= quiet(state, () =>
+        callFingerprinter(maintainedSources().files, {}, argumentEncoder),
+      )
       const result = quiet(state, () => fingerprinter!(args, shaped))
       const sources = quiet(state, () => storeSources(blobs, result.sources))
       call = { entry, args: argsKey, ...result, sources }

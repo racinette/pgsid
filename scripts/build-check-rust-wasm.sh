@@ -7,6 +7,8 @@ node "$repo_dir/tools/check-jsonpath-grammar/generate.mjs" --check
 bash "$repo_dir/scripts/generate-check-timezone-data.sh"
 bash "$repo_dir/scripts/generate-check-unicode-data.sh"
 target_dir=/tmp/pgsid-check-rust-transpiler-target
+# The built files keep no path of the machine they were built on.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo_dir=/pgsid --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
 wasm_lib_dir=$(rustc --print target-libdir --target wasm32-unknown-unknown)
 
 if [[ ! -d "$wasm_lib_dir" ]]; then
