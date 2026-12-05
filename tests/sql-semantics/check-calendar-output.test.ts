@@ -17,6 +17,16 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 
+// Reading text back looks each word, day and month names and BC among them, up among the session
+// zone's abbreviations and the abbreviation table before the keywords, so both are declared, as
+// the PGlite session has them.
+const wordContext: CheckExecutionContext = {
+  defaultCollation: 'C',
+  serverEncoding: 'UTF8',
+  timeZone: 'UTC',
+  timeZoneAbbreviations: 'Default',
+  maxIdentifierBytes: 63,
+}
 const input = (value: string | number | bigint | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (cause: unknown): Outcome => {
@@ -136,7 +146,7 @@ it('renders calendar text for every DateStyle with scalar, domain, container, JS
               }
             }),
           ),
-          { defaultCollation: 'C', serverEncoding: 'UTF8', ...(dateStyle ? { dateStyle } : {}) },
+          { ...wordContext, ...(dateStyle ? { dateStyle } : {}) },
         ),
       ),
       evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
@@ -336,7 +346,7 @@ it('retains calendar output nullness and reached parsing errors without DateStyl
           )!.expression,
         })),
       ),
-      group = prepareCheckRustGroup(plans),
+      group = prepareCheckRustGroup(plans, wordContext),
       fixtures: { name: string; row: Row; expected: Outcome }[] = []
     for (const [operation, sql] of Object.entries(sqls))
       for (const payload of [

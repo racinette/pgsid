@@ -64,7 +64,7 @@ it('renders timestamptz across declared zones, DateStyles, containers and JSON w
       domain: 'domain_value::text',
       parsed: 'payload::timestamptz::text',
       width: 'value::varchar(13)::text',
-      literal: "'2001-02-03T01:02:03Z'::timestamptz::text",
+      literal: "'2001-02-03T01:02:03+00'::timestamptz::text",
       array: 'ARRAY[value,NULL]::text',
       record: 'ROW(value,ARRAY[value,NULL])::output_record::text',
       range: "tstzrange(value,value,'[]')::text",
@@ -144,7 +144,15 @@ it('renders timestamptz across declared zones, DateStyles, containers and JSON w
               }
             }),
           ),
-          { ...profile, defaultCollation: 'C', serverEncoding: 'UTF8' },
+          // Reading text back looks its words up among the session zone's abbreviations and the
+          // abbreviation table first; the table is declared as shipped.
+          {
+            ...profile,
+            defaultCollation: 'C',
+            serverEncoding: 'UTF8',
+            timeZoneAbbreviations: 'Default',
+            maxIdentifierBytes: 63,
+          },
         ),
       ),
       evaluatorSource = groups.map((g) => g.evaluatorSource!).join('\n'),
@@ -204,9 +212,12 @@ it('renders timestamptz across declared zones, DateStyles, containers and JSON w
                 (value !== null && value !== 'infinity' && value !== '-infinity'),
               json = ['json', 'key'].includes(operation),
               missing =
-                finite &&
-                operation !== 'presence' &&
-                (!profile.timeZone || (!profile.dateStyle && !json)),
+                (finite &&
+                  operation !== 'presence' &&
+                  (!profile.timeZone || (!profile.dateStyle && !json))) ||
+                // Without the session zone a word of the text, infinity among them, may be one of
+                // its abbreviations.
+                (operation === 'parsed' && value !== null && !profile.timeZone),
               expected: Outcome =
                 observation.kind === 'Error'
                   ? observation

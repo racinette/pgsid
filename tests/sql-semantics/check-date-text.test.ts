@@ -5,8 +5,15 @@ import {
   eraUnknownText,
   numericTailUnknownText,
   clockTailUnknownText,
+  zoneFileText,
 } from './check-temporal-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  checkDeclaredTemporalInput,
+  platformAtoi,
+  castTableDecides,
+  zoneFiles,
+} from './check-declared-temporal-input.js'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -53,6 +60,18 @@ const outcome = (value: boolean | null): Outcome => ({
 })
 const run = promisify(execFile)
 
+// The session's date order, the platform's atoi past int's range and what the session's
+// abbreviation table makes of a word decide these; the rest read as the server reads them.
+const undecidedText = [
+  '00-001',
+  '7-001',
+  '2000-01-01 12:00 BCZ',
+  '0 01 12:00',
+  '42949692960101',
+  '2000-01-01 junk',
+  'J2451545 junk',
+]
+
 describe('Rust text-to-date CHECK casts', () => {
   let pg: PGlite
   let directory: string
@@ -88,7 +107,9 @@ describe('Rust text-to-date CHECK casts', () => {
     const cast = prepare('raw::date = anchor')
     expect(cast.checks[0]!.kind).toBe('supported')
     expect(cast.evaluatorSource).toContain('date_from_text_zone(input_raw.clone(),')
-    expect(prepare("anchor = DATE '2000-01-01'").evaluatorSource).toContain('date_from_text(')
+    expect(prepare("anchor = DATE '2000-01-01'").evaluatorSource).toContain(
+      'date_from_constant_text(',
+    )
     expect(prepare('raw::date IS NULL').checks[0]!.kind).toBe('supported')
     expect(prepare('flag::date IS NULL').evaluatorSource).not.toContain('date_from_text(')
     const expression = lowerTableCheck(table, {
@@ -113,10 +134,26 @@ describe('Rust text-to-date CHECK casts', () => {
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index]).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    // Without the session's zone and abbreviation table declared, a word of the text may be an
+    // abbreviation, which the checks that read the text then leave open.
+    const byTableCast = castTableDecides(pg, 'date')
+    const byTable = async (raw: string | null) =>
+      raw !== null && (zoneFileText.includes(raw) || (await byTableCast(raw)))
+    const reads = (name: string, flag: boolean) =>
+      name === 'lazy'
+        ? !flag
+        : name === 'scalar_case' || name === 'text_case'
+          ? flag
+          : !name.endsWith('literal')
     const oracle = async (raw: string | null, flag: boolean) => {
       const row: Row = { raw: input(raw), anchor: input(0), flag: input(flag) }
+      const open = await byTable(raw)
       for (const [name, sql] of Object.entries(expressions)) {
         let expected: Outcome
+        if (open && reads(name, flag)) {
+          fixtures.push({ name, row, expected: { kind: 'Unknown' } })
+          continue
+        }
         try {
           const result = (
             await pg.query<{ value: boolean | null }>(
@@ -134,6 +171,18 @@ describe('Rust text-to-date CHECK casts', () => {
         fixtures.push({ name, row, expected })
       }
     }
+    const settledText = [
+      ...ordinalUnknownText,
+      ...eraUnknownText,
+      ...numericTailUnknownText,
+      ...clockTailUnknownText,
+      'not a date',
+      'λ',
+      'epochbc',
+      'epochad',
+      'infinitybc',
+      'J+1',
+    ].filter((raw) => !undecidedText.includes(raw))
     for (const style of ['MDY', 'DMY', 'YMD']) {
       await pg.exec(`SET DateStyle = 'ISO, ${style}'`)
       for (const raw of supportedText) {
@@ -154,12 +203,16 @@ describe('Rust text-to-date CHECK casts', () => {
                 anchor: input(Buffer.from(hex, 'hex').readInt32BE()),
                 flag: input(false),
               },
-              expected: { kind: 'True' },
+              expected: (await byTable(raw)) ? { kind: 'Unknown' } : { kind: 'True' },
             })
           } catch (error) {
             expect(['22007', '22008', '22009']).toContain((error as { code: string }).code)
           }
         }
+      }
+      for (const raw of settledText) {
+        await oracle(raw, false)
+        await oracle(raw, true)
       }
       for (const raw of unsupportedText) {
         if (style === 'MDY') await pg.query('SELECT $1::date', [raw])
@@ -171,21 +224,7 @@ describe('Rust text-to-date CHECK casts', () => {
           })
       }
     }
-    for (const raw of [
-      ...ordinalUnknownText,
-      ...eraUnknownText,
-      ...numericTailUnknownText,
-      ...clockTailUnknownText,
-      '42949692960101',
-      'not a date',
-      '2000-01-01 junk',
-      'λ',
-      'epochbc',
-      'epochad',
-      'infinitybc',
-      'J+1',
-      'J2451545 junk',
-    ])
+    for (const raw of undecidedText)
       fixtures.push({
         name: 'null_test',
         row: { raw: input(raw), anchor: input(0), flag: input(false) },
@@ -234,50 +273,17 @@ describe('Rust text-to-date CHECK casts', () => {
       ['probe'],
       [{ name: 'probe', row: { anchor: input(0) }, expected: { kind: 'Unknown' } }],
     )
-    // Deterministic forms the evaluator does not parse yet: they defer for a missing computation.
-    const grammarGaps = new Set<string>([
-      '2000-01--01',
-      '2000-01-01-',
-      'J1e2',
-      '00-001',
-      '7-001',
-      '2147483647-001',
-      '5874899-001',
-      '5888000-001 BC',
-      '2000-01-01 B.C. 12:00',
-      '2000-13-01 BC BC',
-      '2000-01-01+16 BC BC',
-      '2000-01-01 25:00 BC BC',
-      '2000-01-01 BC 12:00+16 AD',
-      '2000-01-01-BC',
-      '2000-01-01.BC',
-      '2000-01-01 BC.',
-      '2000-01-01 12:00 BC:00',
-      '2000 . 060',
-      '2000 - 060',
-      '0 01 12:00',
-      '2000 /01/01',
-      '2000-01-01 +05 01',
-      '2000-01-01 +16 01',
-      '99999999999-01-01 01',
-      '2000-01-01 1230 01',
-      '2000-01-01 24:00 01',
-      '2000 01 Tue',
-      '42949692960101',
-      'λ',
-      'J+1',
-    ])
-    for (const fixture of fixtures) {
-      const raw = fixture.row.raw
-      if (
-        fixture.expected.kind === 'Unknown' &&
-        raw?.kind === 'Value' &&
-        grammarGaps.has(String(raw.value))
-      )
-        fixture.expected = { kind: 'Unimplemented' }
-    }
     await runCheckParity(directory, 'datetext', group, names, fixtures)
-  }, 120_000)
+  }, 900_000)
+
+  it('decides where the session settings are declared what they leave open where they are not', async () => {
+    await checkDeclaredTemporalInput(pg, directory, 'date', undecidedText, {
+      '42949692960101': platformAtoi,
+      '2000-01-01 12:00 BCZ': zoneFiles,
+      '2000-01-01 junk': zoneFiles,
+      'J2451545 junk': zoneFiles,
+    })
+  }, 240_000)
 
   it('checks real INSERTs through the generated Go and TypeScript public row APIs', async () => {
     await pg.exec(`CREATE TABLE date_text_rows (
@@ -312,11 +318,17 @@ describe('Rust text-to-date CHECK casts', () => {
     const runtime = await import(
       pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
     )
+    const operations = await import(
+      pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
+    )
     const { evaluatePublicDateTextRowsChecks: evaluate } = await import(
       pathToFileURL(join(root, 'js/checks.js')).href
     )
     const cases: GoCheckCase[] = []
-    for (const [raw, skip, code, result] of [
+    const byTableCast = castTableDecides(pg, 'date')
+    const byTable = async (raw: string | null) =>
+      raw !== null && (zoneFileText.includes(raw) || (await byTableCast(raw)))
+    for (const [raw, skip, code, stated] of [
       ['2000-01-01', false, null, { ok: true, value: true }],
       ['1999-12-31', false, '23514', { ok: true, value: false }],
       ['J2451545', false, null, { ok: true, value: true }],
@@ -439,6 +451,11 @@ describe('Rust text-to-date CHECK casts', () => {
       } finally {
         await pg.exec('ROLLBACK')
       }
+      // No setting is declared here, so a word that may be an abbreviation leaves the row open.
+      const result: GoCheckCase['results'][number]['result'] =
+        !skip && (await byTable(raw))
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+          : stated
       const wrapped = { raw, anchor: '2000-01-01', skip }
       expect(evaluate(wrapped)[0].result).toEqual(result)
       cases.push({
@@ -452,7 +469,7 @@ describe('Rust text-to-date CHECK casts', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(runtime.dateFromText(runtime.makeTextValue('2000-01-01'))).toEqual({
+    expect(operations.dateFromText(runtime.makeTextValue('2000-01-01'))).toEqual({
       kind: 'Value',
       value: 0,
     })
@@ -493,5 +510,5 @@ describe('Rust text-to-date CHECK casts', () => {
     }).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-  }, 120_000)
+  }, 900_000)
 })

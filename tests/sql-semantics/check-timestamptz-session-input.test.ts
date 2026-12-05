@@ -11,6 +11,7 @@ import {
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { sendOf, tableDecides } from './check-declared-temporal-input.js'
 import {
   runCheckParity,
   type Input,
@@ -22,7 +23,7 @@ const expressions = {
   equal: 'raw::timestamptz = anchor',
   null_test: 'raw::timestamptz IS NULL',
   lazy: 'CASE WHEN flag THEN true ELSE raw::timestamptz = anchor END',
-  text_case: "(CASE WHEN flag THEN raw ELSE '2000-01-01 00:00:00Z' END)::timestamptz = anchor",
+  text_case: "(CASE WHEN flag THEN raw ELSE '2000-01-01 00:00:00+00' END)::timestamptz = anchor",
 }
 type DateOrder = 'MDY' | 'DMY' | 'YMD'
 type Profile = { zone?: string; order?: DateOrder; abbreviations?: boolean }
@@ -43,6 +44,7 @@ const contextFor = (profile: Profile): CheckExecutionContext => ({
 // Trailing abbreviations of the session zone or the Default table, fixed or dynamic; Dublin's
 // own IST takes precedence over the Default table's.
 const abbreviated = [
+  '2000-01-01 00:00:00Z',
   '2000-01-01 12:00 UTC',
   '2000-07-01 12:00 edt',
   '2021-03-14 02:30 EST',
@@ -102,25 +104,23 @@ const definite = [
   '294276-12-31 09:00',
   '294276-12-31 23:00 America/New_York',
   '4714-11-24 00:30 BC Asia/Tokyo',
-  // A letter-led field joined with digits names a zone database or POSIX zone, which an earlier
-  // offset rejects.
-  '2000-01-01 e2',
+  // A letter-led field joined with digits names a zone, which an earlier offset rejects.
   '2000-01-01 00:00+05 America/New_York',
-  'J2451545e2',
-  '2000-07-01 12:00 e2x',
   '2000-01-01 EST5EDT',
-]
-// Runtime words, unknown words and zones that are not trailing still defer.
-const deferred = [
-  'today',
-  '2000-01-01 00:00 America/Nowhere',
-  '2000-01-01 12:00 XYZ',
   '2000-01-01 12:00+05 UTC',
   '2000-01-01 America/New_York 12:00',
 ]
-// The current date, the server's zone database and the session's abbreviation table decide
-// these; the rest of the deferred forms are parser gaps.
-const deferredByDatabase = ['today', '2000-01-01 00:00 America/Nowhere', '2000-01-01 12:00 XYZ']
+// The current date and the deployment's zone files decide these: pg_tzset looks a zone name the
+// bundled data lack up among those files before it reads it as a rule, which e2 and e2x spell.
+const deferred = [
+  'today',
+  '2000-01-01 00:00 America/Nowhere',
+  '2000-01-01 e2',
+  'J2451545e2',
+  '2000-07-01 12:00 e2x',
+]
+// A word no table names and no bundled zone, so the table or the deployment's zone files decide it.
+const unnamed = '2000-01-01 12:00 XYZ'
 const input = (value: string | bigint | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const outcome = (value: boolean | null): Outcome => ({
@@ -191,7 +191,9 @@ it('resolves timestamptz text through the configured session time zone and date 
     for (const [index, profile] of profiles.entries()) {
       await pg.query("SELECT set_config('TimeZone', $1, false)", [profile.zone])
       await pg.exec(`SET DateStyle = 'ISO, ${profile.order ?? 'MDY'}'`)
-      for (const raw of [...definite, ...ordered, ...abbreviated, ...deferred, null]) {
+      // Where the profile declares no abbreviation table, a word may be an abbreviation.
+      const byTable = (raw: string) => tableDecides(pg, raw, () => sendOf(pg, 'timestamptz', raw))
+      for (const raw of [...definite, ...ordered, ...abbreviated, ...deferred, unnamed, null]) {
         let anchor = 0n
         // The anchor is the session's own reading of the text, so the oracle can pass the text.
         let anchorText = '2000-01-01 00:00:00+00'
@@ -218,13 +220,11 @@ it('resolves timestamptz text through the configured session time zone and date 
             const defers =
               raw !== null &&
               (deferred.includes(raw) ||
+                raw === unnamed ||
                 (ordered.includes(raw) && profile.order === undefined) ||
-                (abbreviated.includes(raw) && !profile.abbreviations))
+                (!profile.abbreviations && (await byTable(raw))))
             if (defers && readsRaw) {
-              expected =
-                deferred.includes(raw) && !deferredByDatabase.includes(raw)
-                  ? { kind: 'Unimplemented' }
-                  : { kind: 'Unknown' }
+              expected = { kind: 'Unknown' }
             } else {
               try {
                 expected = outcome(
@@ -255,7 +255,7 @@ it('resolves timestamptz text through the configured session time zone and date 
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 240_000)
+}, 900_000)
 
 it('reads short leading date fields in the configured date order for date and timestamp text', async () => {
   const pg = await PGlite.create()
@@ -314,7 +314,9 @@ it('reads short leading date fields in the configured date order for date and ti
             ),
           }
         }),
-        contextFor({ order }),
+        // The zone and the abbreviation table are declared too, so the words read as the server
+        // reads them.
+        contextFor({ zone: 'UTC', order, abbreviations: true }),
       ),
     )
     expect(groups[0]!.evaluatorSource).toContain('date_from_text_zone(')
@@ -334,6 +336,7 @@ it('reads short leading date fields in the configured date order for date and ti
     }
     group.checks.forEach((check, i) => expect(check.kind, names[i]).toBe('supported'))
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    await pg.exec("SET TimeZone = 'UTC'")
     for (const [index, order] of orders.entries()) {
       await pg.exec(`SET DateStyle = 'ISO, ${order}'`)
       for (const raw of inputs)
@@ -362,7 +365,7 @@ it('reads short leading date fields in the configured date order for date and ti
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 240_000)
+}, 900_000)
 
 it('gives timetz text without a zone the offset of a fixed session zone', async () => {
   const pg = await PGlite.create()
@@ -372,9 +375,10 @@ it('gives timetz text without a zone the offset of a fixed session zone', async 
     clock_null: 'raw::timetz IS NULL',
   }
   const zones = ['UTC', '+02:30', 'America/New_York']
-  // Zones with DST resolve against the transaction date, so zone-less text defers there.
-  const zoneless = ['12:00', '1200', '12:00 pm', '24:00', 'T12:00', '2000-01-01 12:00']
-  const inputs = [...zoneless, '12:00+05', '12:00-00', '25:00', null]
+  // Zones with DST resolve against the transaction date, so zone-less text without a date defers
+  // there.
+  const zoneless = ['12:00', '1200', '12:00 pm', '24:00', 'T12:00']
+  const inputs = [...zoneless, '2000-01-01 12:00', '12:00+05', '12:00-00', '25:00', null]
   try {
     await pg.exec(`CREATE TABLE timetz_input (raw text,
       ${Object.entries(casts)
@@ -402,7 +406,7 @@ it('gives timetz text without a zone the offset of a fixed session zone', async 
             ),
           }
         }),
-        contextFor({ zone }),
+        contextFor({ zone, abbreviations: true }),
       ),
     )
     expect(groups[0]!.evaluatorSource).toContain('timetz_from_text_context(')
@@ -453,4 +457,4 @@ it('gives timetz text without a zone the offset of a fixed session zone', async 
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 240_000)
+}, 900_000)

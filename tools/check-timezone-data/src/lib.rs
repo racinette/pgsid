@@ -318,7 +318,7 @@ fn integer(value: i64, wide: bool) -> Expr {
     }
 }
 
-fn parse_default_abbreviations(source: &str) -> BTreeMap<String, (i32, String)> {
+fn parse_default_abbreviations(source: &str) -> BTreeMap<String, (i32, String, bool)> {
     let mut entries = BTreeMap::new();
     for line in source.lines() {
         let fields: Vec<_> = line.split('#').next().unwrap().split_whitespace().collect();
@@ -332,11 +332,11 @@ fn parse_default_abbreviations(source: &str) -> BTreeMap<String, (i32, String)> 
             if fields.len() == 3 {
                 assert_eq!(fields[2], "D");
             }
-            (seconds, String::new())
+            (seconds, String::new(), fields.len() == 3)
         } else {
             assert_eq!(fields.len(), 2);
             assert!(fields[1].contains('/'));
-            (0, fields[1].to_owned())
+            (0, fields[1].to_owned(), false)
         };
         assert!(entries
             .insert(fields[0].to_ascii_lowercase(), value)
@@ -521,11 +521,15 @@ pub fn generate(root: &Path, output: &Path) {
     let default_names: Vec<_> = default_abbreviations.keys().cloned().collect();
     let default_seconds: Vec<_> = default_abbreviations
         .values()
-        .map(|(seconds, _)| integer(i64::from(*seconds), false))
+        .map(|(seconds, _, _)| integer(i64::from(*seconds), false))
         .collect();
     let default_zones: Vec<_> = default_abbreviations
         .values()
-        .map(|(_, zone)| zone.clone())
+        .map(|(_, zone, _)| zone.clone())
+        .collect();
+    let default_daylight: Vec<_> = default_abbreviations
+        .values()
+        .map(|(_, _, daylight)| integer(i64::from(*daylight), false))
         .collect();
     let numeric_table_bytes = forced_seconds.len() * 8
         + forced_type_ids.len() * size_of::<u16>()
@@ -538,6 +542,7 @@ pub fn generate(root: &Path, output: &Path) {
         + type_starts.len() * 2 * size_of::<usize>()
         + type_offsets.len() * (size_of::<usize>() + 12)
         + default_seconds.len() * 4
+        + default_daylight.len() * 4
         + (indexes.len() + zones.len() * 7 + checkpoint_seconds.len() * 3 + offset_ids.len())
             * size_of::<usize>();
     let offset_dictionary_entries = offsets.len();
@@ -653,6 +658,7 @@ pub fn generate(root: &Path, output: &Path) {
         const ZONE_DEFAULT_ABBREVIATION_NAMES: &[&str] = &[#(#default_names),*];
         const ZONE_DEFAULT_ABBREVIATION_SECONDS: &[i32] = &[#(#default_seconds),*];
         const ZONE_DEFAULT_ABBREVIATION_ZONES: &[&str] = &[#(#default_zones),*];
+        const ZONE_DEFAULT_ABBREVIATION_DAYLIGHT: &[i32] = &[#(#default_daylight),*];
         const ZONE_ABBREVIATIONS: &[&str] = &[#(#abbreviations),*];
         const ZONE_INITIAL_ABBREVIATION_IDS: &[usize] = &[#(#initial_abbreviation_ids),*];
         const ZONE_ABBREVIATION_IDS: &[u16] = &[#(#abbreviation_ids),*];
@@ -790,9 +796,10 @@ mod tests {
             "../../../vendor/postgresql-timezone/Default"
         ));
         assert_eq!(profile.len(), 195);
-        assert_eq!(profile["utc"], (0, String::new()));
-        assert_eq!(profile["est"], (-18000, String::new()));
-        assert_eq!(profile["msk"], (0, "Europe/Moscow".into()));
+        assert_eq!(profile["utc"], (0, String::new(), false));
+        assert_eq!(profile["est"], (-18000, String::new(), false));
+        assert_eq!(profile["edt"], (-14400, String::new(), true));
+        assert_eq!(profile["msk"], (0, "Europe/Moscow".into(), false));
         assert!(profile.keys().all(|key| key.len() < 10));
     }
 

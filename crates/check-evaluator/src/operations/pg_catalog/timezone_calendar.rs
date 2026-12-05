@@ -254,32 +254,40 @@ fn timezone_lookup_classify(
                     name.as_str(),
                 );
             };
-            let fixed = timezone_fixed_offset(name.as_str());
-            if let Int4Value::Value(west) = fixed {
-                return timezone_lookup_class(
-                    timezone_lookup_fixed(0 - west),
-                    0,
-                    0 - west,
-                    name.as_str(),
-                );
-            };
-            if let Int4Value::Error(error) = fixed {
-                return timezone_lookup_class(TextValue::Error(error), 0, 0, name.as_str());
-            };
             let named = find_zone_name(name.as_str(), false);
             if named < ZONE_NAMES.len() {
                 return timezone_lookup_class(TextValue::Value(name.clone()), 0, 0, name.as_str());
             };
-            let upper_name = timezone_lookup_ascii(name.as_str(), true);
-            let text = ZoneRuleText {
-                chars: upper_name.chars().collect(),
-            };
-            let start = skip_zone_rule_name(&text, 0);
-            let standard = read_zone_rule_clock(&text, start);
-            if standard.valid
-                && (standard.next == text.chars.len()
-                    || parse_recurring_zone(upper_name.as_str()).valid)
+            // pg_tzset looks a name up as a file of the deployment's zone directory before it
+            // reads it as a rule; only a name no file can have is decided here, and the session's
+            // own zone, which it finds first in its cache under the name in capitals.
+            let mut set = dt_zone_set(name.as_str());
+            if session != ""
+                && timezone_lookup_ascii(name.as_str(), true) == timezone_lookup_ascii(session, true)
             {
+                set = 1;
+            };
+            if set == 0 {
+                return timezone_lookup_class(
+                    TextValue::Error(make_sql_error(INVALID_TIMEZONE_NAME)),
+                    0,
+                    0,
+                    name.as_str(),
+                );
+            };
+            if set == 1 {
+                let fixed = timezone_fixed_offset(name.as_str());
+                if let Int4Value::Value(west) = fixed {
+                    return timezone_lookup_class(
+                        timezone_lookup_fixed(0 - west),
+                        0,
+                        0 - west,
+                        name.as_str(),
+                    );
+                };
+                if let Int4Value::Error(error) = fixed {
+                    return timezone_lookup_class(TextValue::Error(error), 0, 0, name.as_str());
+                };
                 let profile = session_timezone_profile(name.as_str(), 0i64, false);
                 if profile.valid {
                     return timezone_lookup_class(

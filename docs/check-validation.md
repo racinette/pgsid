@@ -122,6 +122,23 @@ shared by both sign rules. Direct text-input precision and input/output/input
 round trips compare their final values across the applicable styles. Stored constants retain their
 captured components independently of later session changes.
 
+Date, time and timestamp text input follows PostgreSQL's own parser step by step.
+Where the session decides a step, the text is read under each possibility and
+only an answer they all give is definite: the field order of short numbers
+(`dateStyle`), and what the session zone (`timeZone`) and the abbreviation table
+(`timeZoneAbbreviations: Default`) make of a word and its offset. The session
+zone's abbreviations and the table are consulted before the built-in keywords,
+and a table can name any word, so without both declared every word of the text,
+month names, `infinity` and `BC` among them, leaves the answer uncertain. A zone
+name the bundled data lack is looked up among the deployment's zone files before
+it is read as a POSIX rule, so its meaning stays uncertain; only a name no file
+can have (an empty path component, or one led by a dot) is decided, by the
+leading-colon rule and the POSIX rule grammar. A literal is the catalog's text of
+a constant PostgreSQL already read, so its words are not looked up again. The
+transaction time behind `now` and `today` stays uncertain, and so does a year
+past `int`'s range in a run of six or more digits, which the platform's `atoi`
+reads.
+
 Calendar SQL output uses an explicit `dateStyle: { format: ISO, order: MDY }`
 profile matching the PostgreSQL session. SQL, Postgres and German formats use
 the same shared calendar formatter. Direct date and timestamp conversion to

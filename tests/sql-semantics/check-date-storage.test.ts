@@ -34,10 +34,16 @@ const forms: Record<string, string> = {
   reparsed: "encode(date_send((d::text)::date),'hex')",
   arithmetic: "encode(date_send(d+0),'hex')",
 }
+// Reading a date's text back looks infinity and BC up among the session zone's abbreviations and
+// the abbreviation table first, so both are declared. The sessions below change the zone only to
+// project instants, and none of their zones names those words.
 const context = {
   defaultCollation: 'C' as const,
   serverEncoding: 'UTF8' as const,
   dateStyle: { format: 'ISO' as const, order: 'MDY' as const },
+  timeZone: 'UTC',
+  timeZoneAbbreviations: 'Default' as const,
+  maxIdentifierBytes: 63,
 }
 const parameters = [
   ...['UTC', 'Etc/GMT+12', '-48', '-72', '-96', '-120', '-144', '-167.999'].map((zone) => ({
@@ -315,7 +321,7 @@ it('admits projected dates through generated public row adapters and checked rec
     const generated = renderGoSchemaArtifacts(
       c,
       parseConfigString(
-        'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, dateStyle: { format: ISO, order: MDY } }\n    go:\n      schema: { outDir: schema }\n',
+        'schema: schema.sql\nsql:\n  codegen:\n    checks: { defaultCollation: C, serverEncoding: UTF8, dateStyle: { format: ISO, order: MDY }, timeZone: UTC, timeZoneAbbreviations: Default, maxIdentifierBytes: 63 }\n    go:\n      schema: { outDir: schema }\n',
       ),
       {},
       join(goRoot, 'schema'),

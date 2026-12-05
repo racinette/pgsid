@@ -13,6 +13,11 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
+import {
+  checkDeclaredTemporalInput,
+  sendOf,
+  tableDecides,
+} from './check-declared-temporal-input.js'
 
 const input = (value: string | bigint | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -36,7 +41,7 @@ describe('temporal epoch and fractional input rounding', () => {
         parse: `raw::${type} IS NOT DISTINCT FROM anchor`,
         lazy: `CASE WHEN skip THEN true ELSE raw::${type} IS NOT DISTINCT FROM anchor END`,
         epoch: `anchor IS NOT DISTINCT FROM 'epoch'::${type}`,
-        literal: `anchor IS NOT DISTINCT FROM '2000-01-01 00:00:00.1234567Z'::${type}`,
+        literal: `anchor IS NOT DISTINCT FROM '2000-01-01 00:00:00.1234567+00'::${type}`,
       }
       const tableName = 'input_rounding_' + type
       await pg.exec(`CREATE TABLE ${tableName} (raw text,anchor ${type},skip boolean,
@@ -111,10 +116,13 @@ describe('temporal epoch and fractional input rounding', () => {
       for (const clock of ['23:59:59', '23:59:60', '24:00:00', '00:00:60'])
         for (const fraction of ['0000004', '0000005', '0000006', '9999995'])
           samples.push(`2000-01-01 ${clock}.${fraction}${suffix}`)
+      // Z is the abbreviation table's, which these checks do not declare, so timestamptz text
+      // writes the offset.
       for (const date of ['1999-12-31', '2000-02-29', '0001-12-31', '294276-12-31'])
-        for (const offset of ['Z', '+01:00', '-01:00'])
+        for (const offset of [type === 'timestamptz' ? '+00' : 'Z', '+01:00', '-01:00'])
           samples.push(`${date} 23:59:59.9999999${offset}`)
       samples.push('epoch', ' EPOCH ', 'epoch BC', 'epoch AD')
+      const byTable = (raw: string) => tableDecides(pg, raw, () => sendOf(pg, type, raw), false)
       for (const settings of [
         { zone: 'UTC', style: 'ISO, MDY' },
         { zone: 'America/Los_Angeles', style: 'ISO, DMY' },
@@ -141,6 +149,8 @@ describe('temporal epoch and fractional input rounding', () => {
             expect(['22007', '22008', '22009']).toContain(code)
             expected = error(code)
           }
+          // No setting is declared here, so a word that may be an abbreviation leaves the text open.
+          if (await byTable(raw)) expected = { kind: 'Unknown' }
           const row: Row = { raw: input(raw), anchor: input(anchor), skip: input(false) }
           add('parse', row, expected)
           add('lazy', row, expected)
@@ -161,6 +171,8 @@ describe('temporal epoch and fractional input rounding', () => {
         add('parse', row, raw.kind === 'Null' ? { kind: 'True' } : raw)
         add('lazy', { ...row, skip: input(true) }, { kind: 'True' })
       }
+      // The transaction start decides now, and the session's abbreviation table, which these checks
+      // do not declare, what a word may be; a value is never NULL.
       for (const raw of [
         'epochbc',
         'epochad',
@@ -168,28 +180,32 @@ describe('temporal epoch and fractional input rounding', () => {
         'epoch Z',
         'now',
         '2000-01-01 00:00:00 America/New_York',
-      ])
-        add(
-          'parse',
-          { raw: input(raw), anchor: input(null), skip: input(false) },
-          // A leading sign and a zone after epoch are parser gaps, while the words are looked up
-          // in the session; a timestamp checks a zone name and ignores it, so its value is never
-          // NULL.
-          {
-            kind:
-              raw === '+epoch' || raw === 'epoch Z'
-                ? 'Unimplemented'
-                : type === 'timestamp' && raw.endsWith('America/New_York')
-                  ? 'False'
-                  : 'Unknown',
-          },
-        )
+      ]) {
+        let expected: Outcome = { kind: 'False' }
+        if (raw === 'now' || (await byTable(raw))) expected = { kind: 'Unknown' }
+        else
+          try {
+            await pg.query(`SELECT $1::${type}`, [raw])
+          } catch (exception) {
+            expected = error((exception as { code: string }).code)
+          }
+        add('parse', { raw: input(raw), anchor: input(null), skip: input(false) }, expected)
+      }
       for (const fixture of fixtures)
         for (const name of ['raw', 'anchor', 'skip']) fixture.row[name] ??= { kind: 'Unknown' }
       const target = join(directory, type)
       await mkdir(target)
       await runCheckParity(target, 'temporalrounding' + type, group, names, fixtures)
     },
-    180_000,
+    900_000,
   )
+
+  it('rounds timestamptz text with a zone abbreviation where the session settings are declared', async () => {
+    await checkDeclaredTemporalInput(pg, directory, 'timestamptz', [
+      '2000-01-01 00:00:00.1234567Z',
+      ...['1999-12-31', '2000-02-29', '0001-12-31', '294276-12-31'].map(
+        (date) => `${date} 23:59:59.9999999Z`,
+      ),
+    ])
+  }, 240_000)
 })

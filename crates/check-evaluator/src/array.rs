@@ -282,7 +282,28 @@ pub(crate) fn array_conversion_arguments(
     element_kind: i32,
 ) -> ArrayArguments {
     let unresolved_flavor: i32 = 0;
+    // Elements convert in order, so one whose reading is unresolved could have failed before the
+    // one that did. A name's reading cannot fail.
     if input.state == -2 {
+        let mut earlier_flavor: i32 = 0;
+        if element_type != "pg_catalog.name" {
+            let mut index: usize = 0;
+            while index < input.elements.len() {
+                let earlier = input.elements[index].clone();
+                if let ArrayElement::Unknown = earlier {
+                    if earlier_flavor < 1 {
+                        earlier_flavor = 1;
+                    };
+                };
+                if let ArrayElement::Unimplemented = earlier {
+                    earlier_flavor = 2;
+                };
+                index += 1;
+            }
+        };
+        if earlier_flavor > 0 {
+            return array_arguments_unresolved(earlier_flavor);
+        };
         return ArrayArguments::Error(input.error);
     };
     if input.state != 1 {
@@ -1841,6 +1862,13 @@ pub fn finish_array_text(plan: ArrayTextPlan, converted: ArrayArguments) -> Arra
     };
     if let ArrayTextPlan::Null = plan {
         return ArrayValue::Null;
+    };
+    // The text after an unresolved element is read only once that element has read.
+    if let ArrayArguments::Unknown = converted {
+        return array_unresolved(unresolved_flavor);
+    };
+    if let ArrayArguments::Unimplemented = converted {
+        return array_unresolved(unresolved_flavor);
     };
     if let ArrayTextPlan::Value(payload) = plan {
         let mut index: usize = 0;

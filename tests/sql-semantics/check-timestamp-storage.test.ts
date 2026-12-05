@@ -239,13 +239,19 @@ it('preserves stored timestamps across scalar and container consumers with nativ
             for (const profile of [0, 1])
               for (const origin of ['source', 'stored']) {
                 const missing =
-                    profile === 1 &&
-                    finite &&
-                    ((!below &&
-                      ['rendered', 'cells', 'record_text', 'reparsed', 'attach'].includes(
-                        operation,
-                      )) ||
-                      ['named_zone', 'numeric_zone'].includes(operation)),
+                    (profile === 1 &&
+                      finite &&
+                      ((!below &&
+                        ['rendered', 'cells', 'record_text', 'reparsed', 'attach'].includes(
+                          operation,
+                        )) ||
+                        ['named_zone', 'numeric_zone'].includes(operation))) ||
+                    // pg_tzset looks -48 up among the deployment's zone files before it reads it
+                    // as a rule, and an infinite time is returned before the name is looked up.
+                    (finite && operation === 'numeric_zone') ||
+                    // Reading infinity back looks the word up among the session zone's
+                    // abbreviations first, which the second profile does not declare.
+                    (profile === 1 && operation === 'reparsed' && payload !== null && !finite),
                   expected: Outcome = !bypass && missing ? { kind: 'Unknown' } : reference
                 fixtures.push({
                   name: `p${profile}_${operation}_${origin}`,

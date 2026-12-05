@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
@@ -111,6 +112,7 @@ it('resolves explicit truncation zones before unit decoding with source/stored, 
         requiresRegex: false,
       }
     group.checks.forEach((g, i) => expect(g.kind, names[i]).toBe('supported'))
+    const filesDecide = await zoneFilesDecide(pg, true)
     for (const [index, session] of profiles.entries()) {
       await pg.exec("SET TimeZone='GMT'")
       await pg.query("SELECT set_config('TimeZone',$1,false)", [session ?? 'UTC'])
@@ -184,8 +186,14 @@ it('resolves explicit truncation zones before unit decoding with source/stored, 
                     ? '23514'
                     : undefined,
               )
+              // The zone is looked up first, and the deployment's zone files decide a name the
+              // bundled data lack.
               const expected: Outcome =
-                !bypass && v !== null && unit !== null && zone !== null && !session
+                !bypass &&
+                v !== null &&
+                unit !== null &&
+                zone !== null &&
+                (!session || filesDecide(zone))
                   ? { kind: 'Unknown' }
                   : reference
               native.push({
@@ -356,6 +364,7 @@ it('preserves accepted maximum POSIX clock forms when explicit arithmetic reuses
         },
       ),
       fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    const filesDecide = await zoneFilesDecide(pg, true)
     for (const zone of ['+167:59:60', '-167:59:60', '+168:00', '-168:00'])
       for (const v of ['2001-01-25 23:30+00', '2001-01-31 23:30+00', 'infinity', null]) {
         const wire = (
@@ -385,7 +394,12 @@ it('preserves accepted maximum POSIX clock forms when explicit arithmetic reuses
               fixtures.push({
                 name: operation + '_' + origin,
                 row: { v: known(timestamp), zone: known(zone), expected: known(expectedText) },
-                expected: error ?? { kind: output === expectedText ? 'True' : 'False' },
+                // The zone is looked up before the time is read, among the deployment's zone
+                // files before as a rule.
+                expected:
+                  v !== null && filesDecide(zone)
+                    ? { kind: 'Unknown' }
+                    : (error ?? { kind: output === expectedText ? 'True' : 'False' }),
               })
         }
       }

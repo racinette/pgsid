@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -194,6 +195,50 @@ const grammar = [
   '+' + '0'.repeat(300),
   '+' + '9'.repeat(300),
 ]
+// strtol in base ten from `at`: blanks, a sign, then digits; where no digit is read the end is
+// where reading started. `range` is false past int's range.
+const strtol = (text: string, at: number) => {
+  let index = at
+  while (index < text.length && ' \t\n\r\f\v'.includes(text[index]!)) index++
+  const negative = text[index] === '-'
+  if (text[index] === '+' || text[index] === '-') index++
+  const digits = index
+  while (index < text.length && text[index]! >= '0' && text[index]! <= '9') index++
+  if (index === digits) return { end: at, value: 0, range: true }
+  const magnitude = BigInt(text.slice(digits, index))
+  const value = negative ? -magnitude : magnitude
+  return {
+    end: index,
+    value: Number(value),
+    range: value >= -2147483648n && value <= 2147483647n,
+  }
+}
+// Whether make_timestamptz's numeric zone reading (DecodeTimezone) leaves the name to the zone
+// lookup: a name with no leading sign that no digit leads, or one whose numbers are in range but
+// are followed by more text.
+const reachesZoneLookup = (zone: string): boolean => {
+  if (zone[0] !== '+' && zone[0] !== '-') return !(zone[0]! >= '0' && zone[0]! <= '9')
+  const hour = strtol(zone, 1)
+  if (!hour.range) return false
+  let end = hour.end,
+    minute = 0,
+    second = 0
+  if (zone[end] === ':') {
+    const read = strtol(zone, end + 1)
+    if (!read.range) return false
+    minute = read.value
+    end = read.end
+    if (zone[end] === ':') {
+      const seconds = strtol(zone, end + 1)
+      if (!seconds.range) return false
+      second = seconds.value
+      end = seconds.end
+    }
+  } else if (end === zone.length) return false
+  if (hour.value < 0 || hour.value > 15 || minute < 0 || minute >= 60) return false
+  if (second < 0 || second >= 60) return false
+  return end < zone.length
+}
 const unresolvedGrammar = new Set(['+2junk', '+1:2:3junk', '+1.2', 'UTC' + ' '.repeat(300)])
 const role = (value: string | null, type: string) =>
   value === null ? `NULL::${type}` : `'${value}'::${type}`
@@ -358,6 +403,7 @@ it('matches native local and instant constructors with numeric timezone grammar,
       for (const [operation, { sql }] of selectedForms(index))
         await pg.exec(`CREATE TABLE oracle_${operation}(${columns},CHECK(${check(sql)}));`)
       await pg.query("SELECT set_config('TimeZone',$1,false)", [profile.session])
+      const filesDecide = await zoneFilesDecide(pg, true)
       const selected = inputs.filter(
         (input) =>
           input.kind === 'pair' ||
@@ -443,6 +489,12 @@ it('matches native local and instant constructors with numeric timezone grammar,
               if (zone === 'LMT' && !profile.lmt) {
                 defer = true
                 reason = 'uncaptured-zone-definition'
+              }
+              // pg_tzset looks a name the bundled data lack up among the deployment's zone files
+              // before it reads it as a rule.
+              if (reachesZoneLookup(zone) && filesDecide(zone)) {
+                defer = true
+                reason = 'zone-files'
               }
               if (unresolvedGrammar.has(zone)) {
                 defer = true

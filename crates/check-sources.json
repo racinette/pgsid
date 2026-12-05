@@ -42,9 +42,6 @@
         },
         "check-evaluator/src/unicode.rs",
         "check-evaluator/src/date.rs",
-        "check-evaluator/src/timestamp.rs",
-        "check-evaluator/src/timestamptz.rs",
-        "check-evaluator/src/time.rs",
         "check-evaluator/src/interval.rs",
         "check-evaluator/src/logic.rs",
         "check-evaluator/src/constants.rs"

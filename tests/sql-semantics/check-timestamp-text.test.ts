@@ -5,8 +5,15 @@ import {
   eraUnknownText,
   numericTailUnknownText,
   clockTailUnknownText,
+  zoneFileText,
 } from './check-temporal-input-forms.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import {
+  checkDeclaredTemporalInput,
+  platformAtoi,
+  castTableDecides,
+  zoneFiles,
+} from './check-declared-temporal-input.js'
 import { PGlite } from '@electric-sql/pglite'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -36,16 +43,16 @@ const expressions = {
   greater: 'raw::pg_catalog."timestamp" > anchor',
   null_test: 'raw::timestamp IS NULL',
   between:
-    "raw::timestamp BETWEEN TIMESTAMP '1999-12-31 23:59:59Z' AND TIMESTAMP '2000-02-29 00:00:00Z'",
+    "raw::timestamp BETWEEN TIMESTAMP '1999-12-31 23:59:59+00' AND TIMESTAMP '2000-02-29 00:00:00+00'",
   membership: "raw::timestamp IN (TIMESTAMP '2000-01-01 00:00:00+00', TIMESTAMP 'infinity', NULL)",
   lazy: 'CASE WHEN flag THEN true ELSE raw::timestamp = anchor END',
   regex_guard: `CASE WHEN (raw COLLATE "C") ~ '^skip$' THEN true ELSE raw::timestamp = anchor END`,
   scalar_case:
     "(CASE WHEN flag THEN raw::timestamp ELSE TIMESTAMP '2000-01-01 00:00:00+00' END) = anchor",
-  text_case: "(CASE WHEN flag THEN raw ELSE '2000-01-01 00:00:00Z' END)::timestamp = anchor",
+  text_case: "(CASE WHEN flag THEN raw ELSE '2000-01-01 00:00:00+00' END)::timestamp = anchor",
   literal: "anchor = ' 2000-1-1 00:00:00+00 ad '::timestamp",
-  typed_text_literal: "anchor = ('2000-01-01 00:00:00Z'::text)::timestamp",
-  bc_literal: "anchor >= TIMESTAMP '4714-11-24 00:00:00Z bc'",
+  typed_text_literal: "anchor = ('2000-01-01 00:00:00+00'::text)::timestamp",
+  bc_literal: "anchor >= TIMESTAMP '4714-11-24 00:00:00+00 bc'",
   infinity_literal: "anchor < TIMESTAMP '+INFINITY'",
 }
 const input = (value: string | bigint | boolean | null): Input =>
@@ -54,6 +61,19 @@ const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
 })
 const run = promisify(execFile)
+
+// The session's date order, the platform's atoi past int's range and what the session's zone
+// and abbreviation table make of a word decide these; the rest read as the server reads them.
+const undecidedText = [
+  '00-001',
+  '7-001',
+  '2000-01-01 12:00 BCZ',
+  '0 01 12:00',
+  '42949692960101 000000Z',
+  '2000-01-01 junk',
+  '2000-01-01T00:00:00ZBC',
+  '2000-01-01T00:00:00ZAD',
+]
 
 describe('Rust text-to-timestamp CHECK casts', () => {
   let pg: PGlite
@@ -93,7 +113,7 @@ describe('Rust text-to-timestamp CHECK casts', () => {
     expect(cast.checks[0]!.kind).toBe('supported')
     expect(cast.evaluatorSource).toContain('timestamp_from_text_zone(input_raw.clone(),')
     expect(prepare("anchor = TIMESTAMP '2000-01-01 00:00:00+00'").evaluatorSource).toContain(
-      'timestamp_from_text(',
+      'timestamp_from_constant_text(',
     )
     expect(prepare('raw::timestamp IS NULL').checks[0]!.kind).toBe('supported')
     expect(prepare('flag::timestamp IS NULL').evaluatorSource).not.toContain('timestamp_from_text(')
@@ -122,10 +142,26 @@ describe('Rust text-to-timestamp CHECK casts', () => {
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index]).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    // Without the session's zone and abbreviation table declared, a word of the text may be an
+    // abbreviation, which the checks that read the text then leave open.
+    const byTableCast = castTableDecides(pg, 'timestamp')
+    const byTable = async (raw: string | null) =>
+      raw !== null && (zoneFileText.includes(raw) || (await byTableCast(raw)))
+    const reads = (name: string, flag: boolean) =>
+      name === 'lazy'
+        ? !flag
+        : name === 'scalar_case' || name === 'text_case'
+          ? flag
+          : !name.endsWith('literal')
     const oracle = async (raw: string | null, flag: boolean) => {
       const row: Row = { raw: input(raw), anchor: input(0n), flag: input(flag) }
+      const open = await byTable(raw)
       for (const [name, sql] of Object.entries(expressions)) {
         let expected: Outcome
+        if (open && reads(name, flag)) {
+          fixtures.push({ name, row, expected: { kind: 'Unknown' } })
+          continue
+        }
         try {
           const result = (
             await pg.query<{ value: boolean | null }>(
@@ -143,6 +179,15 @@ describe('Rust text-to-timestamp CHECK casts', () => {
         fixtures.push({ name, row, expected })
       }
     }
+    const settledText = [
+      ...ordinalUnknownText,
+      ...eraUnknownText,
+      ...numericTailUnknownText,
+      ...clockTailUnknownText,
+      'not a timestamp',
+      'λ',
+      'infinitybc',
+    ].filter((raw) => !undecidedText.includes(raw))
     for (const [style, zone] of [
       ['MDY', 'UTC'],
       ['DMY', 'America/New_York'],
@@ -167,12 +212,16 @@ describe('Rust text-to-timestamp CHECK casts', () => {
                 anchor: input(Buffer.from(hex, 'hex').readBigInt64BE()),
                 flag: input(false),
               },
-              expected: { kind: 'True' },
+              expected: (await byTable(raw)) ? { kind: 'Unknown' } : { kind: 'True' },
             })
           } catch (error) {
             expect(['22007', '22008', '22009']).toContain((error as { code: string }).code)
           }
         }
+      }
+      for (const raw of settledText) {
+        await oracle(raw, false)
+        await oracle(raw, true)
       }
       for (const raw of unsupportedText) {
         if (style === 'MDY') await pg.query('SELECT $1::timestamp', [raw])
@@ -184,34 +233,11 @@ describe('Rust text-to-timestamp CHECK casts', () => {
           })
       }
     }
-    for (const raw of [
-      ...ordinalUnknownText,
-      ...eraUnknownText,
-      ...numericTailUnknownText,
-      ...clockTailUnknownText,
-      '42949692960101 000000Z',
-      'not a timestamp',
-      '2000-01-01 junk',
-      'λ',
-      '2000-01-01T00:00:00ZBC',
-      '2000-01-01T00:00:00ZAD',
-      'infinitybc',
-    ])
+    for (const raw of undecidedText)
       fixtures.push({
         name: 'null_test',
         row: { raw: input(raw), anchor: input(0n), flag: input(false) },
-        // A word the grammar does not claim is looked up in the session's zone abbreviations; the
-        // other spellings are parser gaps.
-        expected: {
-          kind: [
-            'not a timestamp',
-            '2000-01-01 junk',
-            'infinitybc',
-            '2000-01-01 12:00 BCZ',
-          ].includes(raw)
-            ? 'Unknown'
-            : 'Unimplemented',
-        },
+        expected: { kind: 'Unknown' },
       })
     const error: Input = { kind: 'Error', value: { state: Number.parseInt('22012', 36) } }
     for (const raw of [{ kind: 'Unknown' } as Input, { kind: 'Null' } as Input, error]) {
@@ -256,7 +282,7 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       [
         ['session_literal', "anchor = TIMESTAMP 'now'"],
         ['precision_cast', 'raw::timestamp(3) = anchor'],
-        ['compact_literal', "anchor = TIMESTAMP '000101 000000Z'"],
+        ['compact_literal', "anchor = TIMESTAMP '000101 000000+00'"],
       ].map(([name, sql]) => ({
         expression: lowerTableCheck(table, {
           name: name!,
@@ -274,12 +300,24 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       ['session_literal', 'precision_cast', 'compact_literal'],
       ['session_literal', 'precision_cast', 'compact_literal'].map((name) => ({
         name,
-        row: { anchor: input(0n), raw: input('2000-01-01 00:00:00.000001Z') },
+        row: { anchor: input(0n), raw: input('2000-01-01 00:00:00.000001+00') },
         expected: { kind: name === 'session_literal' ? 'Unknown' : 'True' },
       })),
     )
     await runCheckParity(directory, 'timestamptext', group, names, fixtures)
-  }, 300_000)
+  }, 900_000)
+
+  it('decides where the session settings are declared what they leave open where they are not', async () => {
+    // With the text above, the zone abbreviations the other cases here spell as offsets.
+    const texts = [...undecidedText, '000101 000000Z', '2000-01-01 00:00:00Z']
+    await checkDeclaredTemporalInput(pg, directory, 'timestamp', texts, {
+      '42949692960101 000000Z': platformAtoi,
+      '2000-01-01 12:00 BCZ': zoneFiles,
+      '2000-01-01 junk': zoneFiles,
+      '2000-01-01T00:00:00ZBC': zoneFiles,
+      '2000-01-01T00:00:00ZAD': zoneFiles,
+    })
+  }, 240_000)
 
   it('checks real INSERTs through the generated Go and TypeScript public row APIs', async () => {
     await pg.exec(`CREATE TABLE timestamp_text_rows (
@@ -314,6 +352,9 @@ describe('Rust text-to-timestamp CHECK casts', () => {
     const runtime = await import(
       pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
     )
+    const operations = await import(
+      pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
+    )
     const { evaluatePublicTimestampTextRowsChecks: evaluate } = await import(
       pathToFileURL(join(root, 'js/checks.js')).href
     )
@@ -328,7 +369,10 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       ),
     }
     const cases: GoCheckCase[] = []
-    for (const [raw, skip, code, result] of [
+    const byTableRowCast = castTableDecides(pg, 'timestamp')
+    const byTableRow = async (raw: string | null) =>
+      raw !== null && (zoneFileText.includes(raw) || (await byTableRowCast(raw)))
+    for (const [raw, skip, code, stated] of [
       ['2000-01-01', false, null, { ok: true, value: true }],
       ['1999-12-31', false, '23514', { ok: true, value: false }],
       ['2000-01-01 00:00:00', false, null, { ok: true, value: true }],
@@ -374,12 +418,7 @@ describe('Rust text-to-timestamp CHECK casts', () => {
         { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22009' }) },
       ],
       ['2000-01-01 00:00:00 America/New_York', false, null, { ok: true, value: true }],
-      [
-        '2000-01-01 00:00:00 utc',
-        false,
-        null,
-        { ok: false, error: expect.objectContaining({ kind: 'database' }) },
-      ],
+      ['2000-01-01 00:00:00 utc', false, null, { ok: true, value: true }],
       // Shapes the temporal field rules decide, against real INSERTs.
       ['2000-01-01 12:00.5', false, null, { ok: true, value: true }],
       ['1999-12-31 23:59:59.', false, '23514', { ok: true, value: false }],
@@ -426,6 +465,11 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       } finally {
         await pg.exec('ROLLBACK')
       }
+      // No setting is declared here, so a word that may be an abbreviation leaves the row open.
+      const result: GoCheckCase['results'][number]['result'] =
+        !skip && (await byTableRow(raw))
+          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+          : stated
       const wrapped = { raw, anchor, skip }
       expect(evaluate(wrapped)[0].result, String(raw)).toEqual(result)
       cases.push({
@@ -440,7 +484,7 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(runtime.timestampFromText(runtime.makeTextValue('2000-01-01 00:00:00Z'))).toEqual({
+    expect(operations.timestampFromText(runtime.makeTextValue('2000-01-01 00:00:00+00'))).toEqual({
       kind: 'Value',
       value: 0n,
     })
@@ -481,5 +525,5 @@ describe('Rust text-to-timestamp CHECK casts', () => {
     }).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-  }, 300_000)
+  }, 900_000)
 })

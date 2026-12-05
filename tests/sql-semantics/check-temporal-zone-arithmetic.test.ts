@@ -77,6 +77,8 @@ const profiles: {
     session: '<+02>-03',
     context: { ...common, timeZone: '<+02>-03' },
     zones: ['+02', '-02', '02:30', 'UTC'],
+    // The session zone names +02; the deployment's zone files decide the other two.
+    unknown: (z) => z === '-02' || z === '02:30',
   },
   {
     session: 'ABC3DEF3,M3.2.0,M11.1.0',
@@ -159,19 +161,19 @@ it('resolves explicit timezone names in native session, registry and tzdb order 
       .map((l) => l.split('#')[0]!.trim().split(/\s+/u)[0]!)
       .filter(Boolean)
     expect(abbreviations).toHaveLength(195)
+    // pg_tzset looks a name the bundled zone data lack up as a file of the deployment's zone
+    // directory before it reads it as a rule, so the deployment's zone files decide these.
+    const deploymentNames = ['+02', '-02', '02:30', 'UTC+5:30', 'ABC3DEF3,M3.2.0,M11.1.0']
     profiles[0]!.zones = [
       ...abbreviations,
       'America/New_York',
       'Australia/Lord_Howe',
       'Pacific/Apia',
-      '+02',
-      '-02',
-      '02:30',
-      'UTC+5:30',
-      'ABC3DEF3,M3.2.0,M11.1.0',
+      ...deploymentNames,
       '',
       null,
     ]
+    profiles[0]!.unknown = (zone) => zone !== null && deploymentNames.includes(zone)
     await pg.exec(`CREATE DOMAIN instant_zone_domain AS timestamptz CHECK(VALUE IS NULL OR VALUE IS NOT NULL);CREATE TYPE instant_zone_record AS(v timestamptz);
 CREATE TABLE explicit_zone_arithmetic(v timestamptz,span interval,zone text,expected text COLLATE "C",bypass boolean,${Object.entries(
       forms,

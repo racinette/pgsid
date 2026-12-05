@@ -9,6 +9,7 @@ struct FloatInputLayout {
     weight: i32,
     digits: String,
     text: String,
+    trailing: bool,
 }
 
 fn float_input_terminal(kind: i32) -> FloatInputLayout {
@@ -19,6 +20,7 @@ fn float_input_terminal(kind: i32) -> FloatInputLayout {
         weight: 0,
         digits: String::new(),
         text: String::new(),
+        trailing: false,
     }
 }
 
@@ -112,38 +114,40 @@ fn decode_float_input(value: &str) -> FloatInputLayout {
     if any == false {
         return float_input_terminal(5);
     }
+    // strtod takes an exponent only where a digit follows its letter and sign; otherwise the
+    // number ends before the letter.
     let mut exponent: i32 = 0;
     if index < end && chars[index].to_ascii_lowercase() == 'e' {
-        index += 1;
+        let mut cursor = index + 1;
         let mut minus = false;
-        if index < end && (chars[index] == '-' || chars[index] == '+') {
-            minus = chars[index] == '-';
-            index += 1;
+        if cursor < end && (chars[cursor] == '-' || chars[cursor] == '+') {
+            minus = chars[cursor] == '-';
+            cursor += 1;
         }
-        let first = index;
-        while index < end {
-            let code = chars[index] as i32;
+        let first = cursor;
+        while cursor < end {
+            let code = chars[cursor] as i32;
             if code < 48 || code > 57 {
                 break;
             }
             if exponent < 100000000 {
                 exponent = exponent * 10 + code - 48;
             }
-            index += 1;
+            cursor += 1;
         }
-        if index == first {
-            return float_input_terminal(5);
-        }
-        if minus {
-            exponent = 0 - exponent;
-        }
+        if cursor > first {
+            index = cursor;
+            if minus {
+                exponent = 0 - exponent;
+            }
+        } else {
+            exponent = 0;
+        };
     }
-    if index != end {
-        return float_input_terminal(5);
-    }
+    let number_end = index;
     index = begin;
     let mut text = String::new();
-    while index < end {
+    while index < number_end {
         text.push(chars[index]);
         index += 1;
     }
@@ -154,6 +158,7 @@ fn decode_float_input(value: &str) -> FloatInputLayout {
         weight: before - leading - 1 + exponent,
         digits: digits,
         text: text,
+        trailing: number_end != end,
     }
 }
 
@@ -280,8 +285,17 @@ pub fn float4_from_text(input: TextValue) -> Float4Value {
         if layout.kind == 4 {
             return float4_unresolved(resolution_context(unresolved_flavor));
         }
+        // The number strtod read is checked for its range before the text after it.
         if layout.kind == 0 {
-            return float_input_single(layout);
+            let trailing = layout.trailing;
+            let single = float_input_single(layout);
+            if let Float4Value::Error(_) = single {
+                return single;
+            };
+            if trailing {
+                return Float4Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+            };
+            return single;
         }
     };
     float4_unresolved(unresolved_flavor)
@@ -316,8 +330,12 @@ pub fn float8_from_text(input: TextValue) -> Float8Value {
         if layout.kind == 4 {
             return float8_unresolved(resolution_context(unresolved_flavor));
         }
+        // The number strtod read is checked for its range before the text after it.
         if layout.kind == 0 {
             if layout.zero {
+                if layout.trailing {
+                    return Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
+                }
                 let mut bits: i64 = 0i64;
                 if layout.negative {
                     bits = -9223372036854775808i64;
@@ -328,6 +346,9 @@ pub fn float8_from_text(input: TextValue) -> Float8Value {
             let infinity = 1.0f64 / 0.0f64;
             if value == 0.0f64 || value.abs() == infinity {
                 return Float8Value::Error(make_sql_error(FLOAT_INPUT_RANGE));
+            }
+            if layout.trailing {
+                return Float8Value::Error(make_sql_error(FLOAT_INPUT_INVALID));
             }
             return make_float8_value(value);
         }

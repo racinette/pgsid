@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { selectCheckFunctions } from './check-function-selection.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -345,6 +346,7 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
       expect(result, name).toBe(expected.kind === 'Null' ? null : expected.kind === 'True')
       add(name, {}, expected)
     }
+    const filesDecide = await zoneFilesDecide(pg, true)
     for (const fn of functions) {
       let baseline: Row | undefined
       let baselineArgs: (string | null)[] | undefined
@@ -367,6 +369,11 @@ describe('explicit-zone calendar arithmetic and non-strict temporal overlaps', (
           row.expected = value('')
           expected = error(code)
         }
+        // The zone, the last argument, is looked up before anything else is read; pg_tzset looks
+        // a name the bundled data lack up among the deployment's zone files first.
+        const zone = family(fn.args.at(-1)!) === 'text' ? args.at(-1)! : null
+        if (zone !== null && args.every((arg) => arg !== null) && filesDecide(zone))
+          expected = { kind: 'Unknown' }
         if (!baseline && expected.kind === 'True') {
           baseline = row
           baselineArgs = args

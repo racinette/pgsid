@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -193,6 +194,7 @@ describe('explicit timezone truncation CHECKs', () => {
           for (const form of ['raw', 'stored'])
             fixtures.push({ name: name + '_' + form, row: { ...row }, expected })
       }
+      const filesDecide = await zoneFilesDecide(pg, true)
       let count = 0
       const execute = async (
         unit: string | null,
@@ -208,6 +210,12 @@ describe('explicit timezone truncation CHECKs', () => {
         row.unit_name = value(unit)
         row.instant = value(encoded.get(timestamp)!)
         row.zone_name = value(zone)
+        // The zone is looked up first, and pg_tzset looks a name the bundled data lack up among the
+        // deployment's zone files before it reads it as a rule.
+        if (unit !== null && timestamp !== null && zone !== null && filesDecide(zone)) {
+          record(row, { kind: 'Unknown' })
+          return
+        }
         let result: bigint | null
         try {
           result = wire(

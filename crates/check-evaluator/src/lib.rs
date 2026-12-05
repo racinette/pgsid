@@ -32,9 +32,6 @@ pub mod checkruntime {
     include!(concat!(env!("OUT_DIR"), "/unicode-tables.rs"));
     include!("unicode.rs");
     include!("date.rs");
-    include!("timestamp.rs");
-    include!("timestamptz.rs");
-    include!("time.rs");
     include!("interval.rs");
     include!("logic.rs");
     include!("constants.rs");
@@ -204,9 +201,12 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/timezone_trunc.rs");
     include!("operations/pg_catalog/timezone.rs");
     include!("operations/pg_catalog/timezone_named.rs");
+    include!("operations/pg_catalog/zone_rules.rs");
     include!("operations/pg_catalog/timezone_recurring.rs");
     include!("operations/pg_catalog/timezone_output.rs");
     include!("operations/pg_catalog/timezone_casts.rs");
+    include!("operations/pg_catalog/datetime_input.rs");
+    include!("operations/pg_catalog/timezone_input.rs");
     include!("operations/pg_catalog/timezone_interval.rs");
     include!("operations/pg_catalog/timezone_age.rs");
     include!(concat!(env!("OUT_DIR"), "/timezone-tables.rs"));

@@ -50,6 +50,9 @@ const profiles: {
       '',
       null,
     ],
+    // pg_tzset looks a name the bundled zone data lack up among the deployment's zone files before
+    // it reads it as a rule.
+    defer: (z) => z === '+02' || z === '+167:59:60' || z === '-167:59:60',
   },
   {
     session: 'America/New_York',
@@ -386,8 +389,8 @@ it('keeps first-slot POSIX abbreviations fixed for calendar callers and retains 
   try {
     const names = ['calendar', 'truncate', 'attach', 'project', 'rescue', 'full_zone_error'],
       expressions = [
-        "date_add(instant,interval '1 month','ABC') IS NOT DISTINCT FROM date_add(instant,interval '1 month','UTC+03')",
-        "date_trunc('day',instant,'ABC') IS NOT DISTINCT FROM date_trunc('day',instant,'UTC+03')",
+        "date_add(instant,interval '1 month','ABC') IS NOT DISTINCT FROM date_add(instant,interval '1 month','Etc/GMT+3')",
+        "date_trunc('day',instant,'ABC') IS NOT DISTINCT FROM date_trunc('day',instant,'Etc/GMT+3')",
         'timezone(v::text,stamp) IS NOT DISTINCT FROM expected_instant',
         'timezone(v::text,instant) IS NOT DISTINCT FROM expected_stamp',
         "timezone('UTC',v) IS NOT DISTINCT FROM expected_instant",
@@ -516,10 +519,12 @@ it('keeps first-slot POSIX abbreviations fixed for calendar callers and retains 
       row: { v: known(sourceBits), expected_instant: known(resultBits) },
       expected: { kind: 'True' },
     })
+    // The server reads +167:59:60 as a rule, but only once its zone directory has no file of the
+    // name, which the deployment's zone files decide.
     fixtures.push({
       name: 'full_zone_error',
       row: { v: known(sourceBits), expected_instant: known(resultBits) },
-      expected: { kind: 'Error', value: { state: parseInt('22008', 36) } },
+      expected: { kind: 'Unknown' },
     })
     await runCheckParity(root, 'timezone_facets', group, names, fixtures)
   } finally {

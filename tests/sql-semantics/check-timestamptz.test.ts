@@ -278,6 +278,13 @@ describe('portable Rust CHECK timestamptz', () => {
         "SELECT '2000-01-01 00:00:00+00'::timestamptz > '2000-01-01+00'::timestamptz AS value",
       )
     ).rows[0]!.value
+    // A literal is a constant the catalog holds, read once with the zone it names, which the
+    // bundled data have.
+    const named = (
+      await pg.query<{ value: boolean }>(
+        "SELECT '2000-01-01 00:00:00+00'::timestamptz > '2000-01-01 00:00:00 America/New_York'::timestamptz AS value",
+      )
+    ).rows[0]!.value
     const literalDirectory = join(directory, 'literal')
     await mkdir(literalDirectory)
     await runCheckParity(
@@ -286,7 +293,11 @@ describe('portable Rust CHECK timestamptz', () => {
       literals,
       ['named_zone_literal', 'attached_zone_literal'],
       [
-        { name: 'named_zone_literal', row: { a: value(0n) }, expected: { kind: 'Unknown' } },
+        {
+          name: 'named_zone_literal',
+          row: { a: value(0n) },
+          expected: { kind: named ? 'True' : 'False' },
+        },
         {
           name: 'attached_zone_literal',
           row: { a: value(0n) },

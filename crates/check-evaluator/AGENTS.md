@@ -111,20 +111,19 @@ import them. Keep schema-only helpers with their callables.
   Infinity uses PostgreSQL's reserved component triples. Arithmetic preserves
   component overflow, infinity errors and clock wrapping. Public clock and
   interval inputs use checked payload wrappers rather than host date objects.
-  Clock input accepts colon-separated and compact fields, fractional two-field
-  minute/second forms, AM/PM with numeric offsets, and validated year-first dates
-  separated by whitespace. Missing timetz offsets and named zones defer for
-  context; other grammar remains separately visible in input-form measurements.
+  Date, time, timestamp and interval text follow ParseDateTime and the Decode
+  routines step by step, errors in their order included. Where the session zone,
+  its abbreviation table, the date order, the IntervalStyle, the deployment's
+  zone files or the platform decide a step, each choice is read and the answer
+  is the one they all give. Nothing is assumed of what is not declared: without
+  the session zone and the table any word may be an abbreviation, keywords
+  included, and a zone name the bundled data lack may be a file of the
+  deployment unless no file can have its name.
   Clock output preserves fractional seconds and numeric offsets across DateStyle
   settings. SQL-coerced timetz payloads preserve the complete stored offset;
   text parsing applies its own narrower bounds. Fixed interval timezone conversion
   preserves stored-width arithmetic, including offset extraction and unsigned
-  output components at the signed minimum. Interval text accepts unit, clock,
-  compact year-month, ISO designator and alternative forms. Alternative fields
-  retain numeric widths and field-specific fractional rounding; unit fractions
-  and clock fractions retain distinct rounding rules.
-  General fields accumulate in reverse, ISO fields in input order. Leading-negative
-  general forms without further signs require IntervalStyle. Scaling cascades
+  output components at the signed minimum. Scaling cascades
   fractional months and days downward; justification carries units upward and
   aligns signs. Precision truncates lower fields then rounds signed fractional
   seconds, preserving intermediate overflow. Typed interval precision controls

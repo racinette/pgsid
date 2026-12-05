@@ -56,7 +56,20 @@ const profiles: {
       '',
       null,
     ],
-    deferred: (z) => ['MSK', 'America/New_York', 'Europe/Moscow'].includes(z),
+    // pg_tzset looks a name the bundled zone data lack up among the deployment's zone files before
+    // it reads it as a rule, so those files decide the last six.
+    deferred: (z) =>
+      [
+        'MSK',
+        'America/New_York',
+        'Europe/Moscow',
+        '+02',
+        'UTC+02',
+        'AAA2',
+        '+167:59:60',
+        '-167:59:60',
+        '+168',
+      ].includes(z),
   },
   {
     session: 'America/New_York',

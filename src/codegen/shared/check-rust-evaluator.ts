@@ -30,6 +30,7 @@ import {
   validGeometryConstantStorage,
 } from '../../catalog/geometry-constant-storage.js'
 import { moneyTextCLocale, moneyContextFractionDigits } from './check-money-context.js'
+import { temporalLiteralNeedsZones } from './check-temporal-literals.js'
 import {
   checkRustValueType as rustType,
   oidAliasGrammar,
@@ -9258,19 +9259,48 @@ export function emitCheckRustEvaluator(
               'timetz_from_text_context',
               ownedOperand(operand),
               str(executionContext.timeZone),
+              bool(executionContext.timeZoneAbbreviations === 'Default'),
             ),
           ),
           type: node.type,
         }
-      // A trailing zone field after a full date is checked through the zone tables and ignored.
+      // Zone names and abbreviations in the text are read through the zone tables, with the
+      // session's zone and abbreviation table where they are declared.
+      const sessionZone = scope.storedArrayInput ? '' : (executionContext.timeZone ?? '')
+      const sessionAbbreviations = () =>
+        bool(!scope.storedArrayInput && executionContext.timeZoneAbbreviations === 'Default')
       if (node.kind === 'text-to-date' || node.kind === 'text-to-timestamp')
         return {
-          name: bindValue(invoke(`${helper}_zone`, ownedOperand(operand), int(dateOrder))),
+          name: bindValue(
+            invoke(
+              `${helper}_zone`,
+              ownedOperand(operand),
+              int(dateOrder),
+              str(sessionZone),
+              sessionAbbreviations(),
+            ),
+          ),
           type: node.type,
         }
-      if (dateOrder > 0 && node.kind === 'text-to-timestamptz')
+      if (node.kind === 'text-to-clock')
         return {
-          name: bindValue(invoke(`${helper}_order`, ownedOperand(operand), int(dateOrder))),
+          name: bindValue(
+            node.type === 'pg_catalog.timetz'
+              ? invoke(`${helper}_zone`, ownedOperand(operand), sessionAbbreviations())
+              : invoke(
+                  `${helper}_zone`,
+                  ownedOperand(operand),
+                  str(sessionZone),
+                  sessionAbbreviations(),
+                ),
+          ),
+          type: node.type,
+        }
+      if (node.kind === 'text-to-timestamptz')
+        return {
+          name: bindValue(
+            invoke(`${helper}_zone`, ownedOperand(operand), int(dateOrder), sessionAbbreviations()),
+          ),
           type: node.type,
         }
       return {
@@ -9432,7 +9462,21 @@ export function emitCheckRustEvaluator(
                     : 'timestamptz'
         if (value.value === null)
           return { name: bindValue(invoke(`${prefix}_null`)), type: value.type }
-        return { name: fromText(value.value, `${prefix}_from_text`), type: value.type }
+        if (prefix === 'interval')
+          return { name: fromText(value.value, 'interval_from_text'), type: value.type }
+        // A literal is the text the catalog prints of a constant: it is read with the zone tables,
+        // the session's zone and its date order only where the reading without them is undecided.
+        if (temporalLiteralNeedsZones(prefix, value.value)) {
+          const text = bindValue(invoke('make_text_value', str(value.value))),
+            dateOrder = int(scope.storedArrayInput ? 0 : dateStyleOrderCode(executionContext)),
+            zone = str((scope.storedArrayInput ? undefined : executionContext.timeZone) ?? '')
+          const read =
+            prefix === 'time' || prefix === 'timetz'
+              ? invoke(`${prefix}_from_constant_text_zone`, text, zone)
+              : invoke(`${prefix}_from_constant_text_zone`, text, dateOrder, zone)
+          return { name: bindValue(read), type: value.type }
+        }
+        return { name: fromText(value.value, `${prefix}_from_constant_text`), type: value.type }
       }
       if (value.kind === 'enum') {
         if (value.type !== enumType(value.enum))

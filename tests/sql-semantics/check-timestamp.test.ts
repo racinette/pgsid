@@ -23,6 +23,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 
 const run = promisify(execFile)
 const lookupContext = {
@@ -253,8 +254,10 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
           date === 'infinity' ||
           zone === 'Europe/Paris' ||
           zone.toLowerCase() === 'utc'
-        const expected: Outcome = definite
-          ? outcome(
+        let expected: Outcome = { kind: 'Unknown' }
+        if (definite)
+          try {
+            expected = outcome(
               (
                 await pg.query<{ value: boolean | null }>(
                   "SELECT timezone($1,$2::timestamp) = timezone('UTC',$2::timestamp) AS value",
@@ -262,7 +265,12 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
                 )
               ).rows[0]!.value,
             )
-          : { kind: 'Unknown' }
+          } catch (exception) {
+            expected = {
+              kind: 'Error',
+              value: { state: Number.parseInt((exception as { code: string }).code, 36) },
+            }
+          }
         for (const name of ['zone_to_utc', 'zone_from_utc']) fixtures.push({ name, row, expected })
       }
     const fixedZones = [
@@ -298,6 +306,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       'UTC1:2:',
       'UTC--2',
     ]
+    const filesDecide = await zoneFilesDecide(pg, true)
     for (const session of ['UTC', 'America/New_York', 'Asia/Tokyo']) {
       await pg.exec(`SET timezone = '${session}'`)
       for (const zone of fixedZones)
@@ -327,8 +336,12 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
               instant: value(toInstant ? converted : microseconds.get(date)!),
               zone: value(zone),
             }
-            fixtures.push({ name, row, expected })
+            // An infinite timestamp is returned before the zone is looked up.
+            const decides =
+              filesDecide(zone) && date !== null && date !== 'infinity' && date !== '-infinity'
+            fixtures.push({ name, row, expected: decides ? { kind: 'Unknown' } : expected })
             if (
+              !decides &&
               expected.kind === 'True' &&
               converted !== null &&
               converted !== -9223372036854775808n &&
@@ -360,7 +373,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       'UTC' + '0'.repeat(129),
     ]) {
       for (const name of ['zone_to_utc', 'zone_from_utc']) {
-        const unresolved = ['+1:02:03:04'].includes(zone)
+        const unresolved = filesDecide(zone)
         const expected: Outcome = unresolved
           ? { kind: 'Unknown' }
           : outcome(
@@ -565,6 +578,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
         results,
       })
     }
+    const filesDecide = await zoneFilesDecide(pg, true)
     for (const [zone, local, instant, active] of [
       ['UTC+2', 0n, 7200000000n, true],
       ['-02:30:45', 1n, -9044999999n, true],
@@ -607,8 +621,18 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       } finally {
         await pg.exec('ROLLBACK')
       }
-      const result: GoCheckCase['results'][number]['result'] =
-        sqlstate && sqlstate !== '23514'
+      // The deployment's zone files decide a name the bundled data lack; an infinite or NULL time
+      // is returned before the name is looked up.
+      const decides =
+        active &&
+        zone !== null &&
+        local !== null &&
+        local !== 9223372036854775807n &&
+        local !== -9223372036854775808n &&
+        filesDecide(zone)
+      const result: GoCheckCase['results'][number]['result'] = decides
+        ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
+        : sqlstate && sqlstate !== '23514'
           ? { ok: false, error: expect.objectContaining({ kind: 'sql', code: sqlstate }) }
           : {
               ok: true,

@@ -55,6 +55,8 @@ export const clockInputForms: (string | null)[] = [
   '12:30PM',
   '13:00PM',
   '12:00Z',
+  '12:00 UTC',
+  '12:00 America/New_York',
   '12:00+02',
   '12:00-05:30',
   '12:00+15:59:59',
@@ -114,20 +116,27 @@ export const timetzInputForms = clockInputForms.filter(
     text === null ||
     text.trim() === '' ||
     /^[+-]/u.test(text) ||
-    /(?:[zZ]|[+-]\d{1,6}(?::\d{1,2}){0,2})(?:\s*(?:AM|PM))?$/iu.test(
+    /[+-]\d{1,6}(?::\d{1,2}){0,2}(?:\s*(?:AM|PM))?$/iu.test(
       text.replace(/^\d{4,}-\d{1,2}-\d{1,2}\s+/u, ''),
     ),
 )
-timetzInputForms.push('allballs')
+// A zone whose offset changes needs a date, which a clock lacks.
+timetzInputForms.push('allballs', '12:00 America/New_York')
 
+// Clock text with a zone abbreviation whose offset the session's zone and its abbreviation table
+// give.
+export const timetzAbbreviationForms = ['12:00Z']
+
+// The session zone and its abbreviation table decide what a zone abbreviation, Z among them,
+// means; the session zone gives a clock without one its offset.
 export const deferredClockContextForms = {
-  time: ['now', '12:00 UTC'],
+  time: ['now'],
   timetz: [
     '12:00',
     '12:30AM',
     'now',
     '12:00 UTC',
-    '12:00 America/New_York',
+    ...timetzAbbreviationForms,
     '0405',
     '2000-01-01 12:00',
   ],

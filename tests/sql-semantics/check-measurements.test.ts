@@ -809,10 +809,9 @@ describe('CHECK measurement boundaries', () => {
         'yesterday',
         'now',
       ])
-      expect('unimplementedGrammar' in forms && forms.unimplementedGrammar.length).toBeGreaterThan(
-        0,
-      )
-      expect('unimplementedGrammar' in forms && forms.unimplementedGrammar).not.toContain('now')
+      expect('unimplementedGrammar' in forms && forms.unimplementedGrammar).toEqual([])
+      expect('contextRequired' in forms && forms.contextRequired.length).toBeGreaterThan(0)
+      expect('contextRequired' in forms && forms.contextRequired).not.toContain('now')
     }
     const temporalCasts = report.casts.filter((cast) =>
       cast.valueRequirements?.some(
@@ -1344,7 +1343,9 @@ describe('CHECK measurement boundaries', () => {
     expect(temporal.deferred).toContain('2000-01-01 00:00:00')
     expect(temporal.handled).toContain('epoch')
     expect(temporal.deferred).not.toContain('epoch')
-    expect(temporal.handled).toContain('2000-01-01 00:00:00.1234567Z')
+    // Z is a word of the session's abbreviation table.
+    expect(temporal.deferred).toContain('2000-01-01 00:00:00.1234567Z')
+    expect(temporal.handled).not.toContain('2000-01-01 00:00:00.1234567Z')
     expect(
       (
         await pg.query<{ count: number }>(

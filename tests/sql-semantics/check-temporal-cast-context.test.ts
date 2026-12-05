@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
+import { castTableDecides, checkDeclaredTemporalInput } from './check-declared-temporal-input.js'
 import {
   assembleWrittenCheckRust,
   prepareCheckRustGroup,
@@ -548,6 +549,9 @@ it('preserves calendar and clock errors before unknown timestamptz timezone reso
       '294277-01-01 00:00:00',
       '4714-11-23 23:59:59 BC',
     ]
+    // The session's zone and abbreviation table, which these checks do not declare, give Z.
+    const abbreviated = ['2000-01-01 00:00:00Z']
+    const byTable = castTableDecides(pg, 'timestamptz')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       observations: unknown[] = []
     for (const zone of ['UTC', 'Etc/GMT-15', 'Etc/GMT+15'])
@@ -559,7 +563,8 @@ it('preserves calendar and clock errors before unknown timestamptz timezone reso
         for (const raw of [
           ...invalid,
           ...missing,
-          '2000-01-01 00:00:00Z',
+          ...abbreviated,
+          '2000-01-01 00:00:00+00',
           '2024-02-29 12:34:56+05:30',
           null,
         ])
@@ -577,7 +582,13 @@ it('preserves calendar and clock errors before unknown timestamptz timezone reso
               expected = error(cause)
             }
             if (raw !== null && invalid.includes(raw)) expect(expected.kind, raw).toBe('Error')
-            if (raw !== null && missing.includes(raw)) expected = { kind: 'Unknown' }
+            // No zone or table is declared, so a word such as BC may be an abbreviation, even one
+            // of a zone that does not load.
+            if (
+              raw !== null &&
+              ([...missing, ...abbreviated].includes(raw) || (await byTable(raw)))
+            )
+              expected = { kind: 'Unknown' }
             observations.push({ zone, style, raw, expression, expected })
             for (const origin of ['source', 'stored'])
               fixtures.push({
@@ -615,6 +626,17 @@ it('preserves calendar and clock errors before unknown timestamptz timezone reso
       constraints.map((constraint) => constraint.identity.constraint),
       fixtures,
     )
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 240_000)
+
+it('reads the zone abbreviations it leaves open where the session settings are declared', async () => {
+  const pg = await PGlite.create(),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-temporal-calendar-declared-'))
+  try {
+    await checkDeclaredTemporalInput(pg, root, 'timestamptz', ['2000-01-01 00:00:00Z'])
   } finally {
     await pg.close()
     await rm(root, { recursive: true, force: true })

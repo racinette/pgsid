@@ -16,8 +16,14 @@ import {
   clockInputForms,
   timetzInputForms,
   deferredClockContextForms,
+  timetzAbbreviationForms,
   unimplementedClockGrammarForms,
 } from './check-time-input-forms.js'
+import {
+  checkDeclaredTemporalInput,
+  sendOf,
+  tableDecides,
+} from './check-declared-temporal-input.js'
 
 const value = (value: string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -96,6 +102,9 @@ describe('clock text input', () => {
           expect(['22007', '22008', '22009']).toContain(code)
           expected = error(code)
         }
+        // No setting is declared here, so a word that may be an abbreviation leaves the text open.
+        if (text !== null && (await tableDecides(pg, text, () => sendOf(pg, family, text), false)))
+          expected = { kind: 'Unknown' }
         const row = { source: value(text), expected: value(hex), skip: value(false) }
         for (const suffix of ['', '_varchar', '_lazy']) add(family + suffix, row, expected)
         add(family + '_lazy', { ...row, skip: value(true) }, { kind: 'True' })
@@ -127,7 +136,7 @@ describe('clock text input', () => {
       constraints.map((constraint) => constraint.name),
       fixtures,
     )
-  }, 120_000)
+  }, 900_000)
   it('prepares typed clock literals before branches while runtime text casts stay lazy', async () => {
     await pg.exec('CREATE TABLE clock_literal_checks (skip bool, CONSTRAINT witness CHECK (skip))')
     const catalog = await snapshotCatalog(pg)
@@ -190,4 +199,7 @@ describe('clock text input', () => {
       fixtures,
     )
   }, 120_000)
+  it('decides where the session settings are declared what they leave open where they are not', async () => {
+    await checkDeclaredTemporalInput(pg, directory, 'timetz', timetzAbbreviationForms)
+  }, 240_000)
 })
