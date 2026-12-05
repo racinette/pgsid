@@ -2,7 +2,6 @@ import { everyForm, type CombinationFixture } from '../../../tools/check-combina
 
 const over = (operands: string): string[] => everyForm.filter((form) => form.endsWith(operands))
 
-const as = (origin: string): string[] => everyForm.filter((form) => form.startsWith(origin))
 const wrong = (ours: string, forms: readonly string[] = everyForm): Record<string, string> =>
   Object.fromEntries(forms.map((form) => [form, ours]))
 
@@ -203,24 +202,18 @@ const mended: readonly CombinationFixture[] = [
     operands: [['text', '2000-01-02-03']],
     server: 'error 22007',
   },
-]
-
-// Expressions that are answered wrongly today, each with what is answered.
-const open: readonly CombinationFixture[] = [
   {
     cause:
       'The cast of blank-padded elements to xml drops their padding, which the cast of one value keeps.',
     expression: '$1::xml[]',
     operands: [['char(3)[]', '{b}']],
     server: 'value {"b  "}',
-    open: wrong('value {b}'),
   },
   {
     cause: 'The same for a cast to "char", which takes the first blank.',
     expression: '$1::"char"[]',
     operands: [['char(2)[]', '{" "}']],
     server: 'value {" "}',
-    open: wrong('value {""}'),
   },
   {
     cause:
@@ -231,7 +224,6 @@ const open: readonly CombinationFixture[] = [
       ['timetz[]', '{12:34:56+02,00:00:00+00,23:59:59-03:30}'],
     ],
     server: 'value 2',
-    open: wrong('value 3'),
   },
   {
     cause:
@@ -239,14 +231,12 @@ const open: readonly CombinationFixture[] = [
     expression: '$1::varbit(2)[]::two_bits[]',
     operands: [['bit[]', '{1}']],
     server: 'value {1}',
-    open: wrong('value {10}'),
   },
   {
     cause: 'The same for one value.',
     expression: '$1::varbit(2)::two_bits',
     operands: [['bit', '1']],
     server: 'value 1',
-    open: wrong('value 10'),
   },
   {
     cause:
@@ -254,7 +244,6 @@ const open: readonly CombinationFixture[] = [
     expression: 'ARRAY[pg_catalog.bpchar($1)]',
     operands: [['bpchar', 'a ']],
     server: 'value {"a "}',
-    open: wrong('value {a}', as('written')),
   },
   {
     cause:
@@ -262,16 +251,83 @@ const open: readonly CombinationFixture[] = [
     expression: 'pg_catalog.xml($1)',
     operands: [['bpchar', 'a ']],
     server: 'value a',
-    open: wrong('value a ', as('written')),
   },
   {
     cause:
-      'A byte that is no character fails where the padding of the text made of it is dropped, though nothing is joined by that text.',
+      'A call of a type’s name is a cast where one needs no function, so that an integer keeps its bits and is not read as the longer one the function of that name takes.',
+    expression: 'pg_catalog.oid($1)',
+    operands: [['int4', '-1']],
+    server: 'value 4294967295',
+  },
+  {
+    cause: 'The subscripts of a container that is NULL are not computed.',
+    expression: '($1)[COLLATION FOR ($2)]',
+    operands: [
+      ['jsonb', null],
+      ['int4', '1'],
+    ],
+    server: 'null',
+  },
+  {
+    cause: 'An operand after one that decides is not computed while the server plans.',
+    expression: '($1) AND ($2)::bool',
+    operands: [
+      ['bool', 'f'],
+      ['text', 'b'],
+    ],
+    server: 'value false',
+  },
+  {
+    cause: 'The same of an OR.',
+    expression: '($1) OR ($2)::bool',
+    operands: [
+      ['bool', 't'],
+      ['text', 'b'],
+    ],
+    server: 'value true',
+  },
+  {
+    cause: 'No code can be made for a computed element that is looked for in a multirange.',
+    setup: 'CREATE TYPE text_spans AS RANGE (subtype = text)',
+    expression: "concat_ws('-', VARIADIC $1) <@ $2",
+    operands: [
+      ['int4[]', '{1}'],
+      ['text_spans_multirange', '{[a,c]}'],
+    ],
+    server: 'value false',
+  },
+  {
+    cause: 'The same where the range is read from text.',
+    expression: '$1 <@ $2::numrange',
+    operands: [
+      ['numeric', 'Infinity'],
+      ['text', '(1,2)'],
+    ],
+    server: 'value false',
+  },
+  {
+    cause: 'The same of an enum.',
+    setup:
+      "CREATE TYPE mood AS ENUM ('ok', 'sad'); CREATE TYPE mood_spans AS RANGE (subtype = mood)",
+    expression: 'enum_first($1) <@ $2',
+    operands: [
+      ['mood', 'sad'],
+      ['mood_spans_multirange', '{[ok,sad]}'],
+    ],
+    server: 'value true',
+  },
+]
+
+// Expressions that are answered wrongly today, each with what is answered.
+const open: readonly CombinationFixture[] = [
+  {
+    cause:
+      'A byte that is no character fails where the padding of the text made of it is dropped, though nothing is joined by that text. The runtime holds text as characters and does not compute that text; the join no longer answers past the delimiter it lacks.',
     expression: "array_to_string('{}'::int4[], pg_catalog.bpchar($1))",
     operands: [['"char"', '\\351']],
     server: 'error 22021',
     forms: over('columns'),
-    open: wrong('value ', over('columns')),
+    open: wrong('unimplemented', over('columns')),
   },
   {
     cause: 'A unit after a time, with no number of its own, is passed over.',
@@ -409,14 +465,6 @@ const open: readonly CombinationFixture[] = [
     open: wrong('error 22007'),
   },
   {
-    cause:
-      'A call of a type’s name is a cast where one needs no function, so that an integer keeps its bits and is not read as the longer one the function of that name takes.',
-    expression: 'pg_catalog.oid($1)',
-    operands: [['int4', '-1']],
-    server: 'value 4294967295',
-    open: wrong('error 22003', as('written')),
-  },
-  {
     cause: 'A number past what a field holds is out of range, not unreadable.',
     expression: '$1::time',
     operands: [['text', '9.007199254740992e+15']],
@@ -452,18 +500,8 @@ const open: readonly CombinationFixture[] = [
     open: wrong('error 22007'),
   },
   {
-    cause: 'The subscripts of a container that is NULL are not computed.',
-    expression: '($1)[COLLATION FOR ($2)]',
-    operands: [
-      ['jsonb', null],
-      ['int4', '1'],
-    ],
-    server: 'null',
-    open: wrong('error 42804', over('columns')),
-  },
-  {
     cause:
-      'Each array of a constructor is cast before they are put together, so an element that is no text fails before their shapes are compared.',
+      'Each array of a constructor is cast before they are put together, so an element that is no text fails before their shapes are compared. The runtime holds text as characters and does not compute the cast of a byte that begins none; the shapes are no longer compared past it.',
     expression: 'ARRAY[$1, $2]::char(2)[]',
     operands: [
       ['"char"[]', '{\\\\351}'],
@@ -471,7 +509,7 @@ const open: readonly CombinationFixture[] = [
     ],
     server: 'error 22021',
     forms: over('columns'),
-    open: wrong('error 2202E', over('columns')),
+    open: wrong('unimplemented', over('columns')),
   },
   {
     cause: 'A number out of range is told before what follows it is found to be more.',
@@ -488,70 +526,15 @@ const open: readonly CombinationFixture[] = [
     open: wrong('error 22P02'),
   },
   {
-    cause: 'An operand after one that decides is not computed while the server plans.',
-    expression: '($1) AND ($2)::bool',
-    operands: [
-      ['bool', 'f'],
-      ['text', 'b'],
-    ],
-    server: 'value false',
-    open: wrong('error 22P02', ['written, constants']),
-  },
-  {
-    cause: 'The same of an OR.',
-    expression: '($1) OR ($2)::bool',
-    operands: [
-      ['bool', 't'],
-      ['text', 'b'],
-    ],
-    server: 'value true',
-    open: wrong('error 22P02', ['written, constants']),
-  },
-  {
     cause:
-      'The generated code of a domain’s CHECK over a field of a stored row calls a function the runtime lacks.',
+      'The generated code of a domain’s CHECK over a field of a stored row called a function the runtime lacks. It runs now, and the value is the database’s: the stored row holds a routine’s OID, which only the catalog gives.',
     setup:
       'CREATE TYPE regproc_row AS (a regproc, b text); CREATE DOMAIN checked_integer AS int8 CHECK (VALUE > 0)',
     expression: '($1).a::checked_integer',
     operands: [['regproc_row', '(pg_backend_pid,x)']],
     server: 'value 2026',
     forms: ['stored, constants'],
-    open: wrong('threw Error: evaluators.rs:1:1: unknown function composite_unresolved', [
-      'stored, constants',
-    ]),
-  },
-  {
-    cause: 'No code can be made for a computed element that is looked for in a multirange.',
-    setup: 'CREATE TYPE text_spans AS RANGE (subtype = text)',
-    expression: "concat_ws('-', VARIADIC $1) <@ $2",
-    operands: [
-      ['int4[]', '{1}'],
-      ['text_spans_multirange', '{[a,c]}'],
-    ],
-    server: 'value false',
-    open: wrong('threw Error: evaluators.rs:1:1: method receiver has no type', over('constants')),
-  },
-  {
-    cause: 'The same where the range is read from text.',
-    expression: '$1 <@ $2::numrange',
-    operands: [
-      ['numeric', 'Infinity'],
-      ['text', '(1,2)'],
-    ],
-    server: 'value false',
-    open: wrong('threw Error: evaluators.rs:1:1: method receiver has no type', over('constants')),
-  },
-  {
-    cause: 'The same of an enum.',
-    setup:
-      "CREATE TYPE mood AS ENUM ('ok', 'sad'); CREATE TYPE mood_spans AS RANGE (subtype = mood)",
-    expression: 'enum_first($1) <@ $2',
-    operands: [
-      ['mood', 'sad'],
-      ['mood_spans_multirange', '{[ok,sad]}'],
-    ],
-    server: 'value true',
-    open: wrong('threw Error: evaluators.rs:1:1: argument has no shared type', over('constants')),
+    open: wrong('unknown', ['stored, constants']),
   },
 ]
 

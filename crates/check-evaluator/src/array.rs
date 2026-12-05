@@ -2822,10 +2822,235 @@ const ARRAY_SEARCH_NULL_START: u32 = 3452548;
 const ARRAY_BUCKET_MULTIDIMENSIONAL: u32 = 3452630;
 const ARRAY_BUCKET_NULL_ELEMENT: u32 = 3452548;
 
+// A byte of an element's stored form.
+#[derive(Clone, Copy)]
+struct ArrayStorageByte {
+    value: i64,
+}
+
+// The stored bytes of an array's elements, each padded to the alignment.
+#[derive(Clone)]
+struct ArrayStorageImage {
+    bytes: Vec<ArrayStorageByte>,
+}
+
+// The elements a search reads, or with a flavor what stops them being known.
+#[derive(Clone)]
+struct ArrayStorageReads {
+    elements: Vec<ArrayElement>,
+    flavor: i32,
+}
+
+fn array_storage_low_word(value: i64) -> i64 {
+    let low = value % 4294967296i64;
+    if low < 0i64 {
+        return low + 4294967296i64;
+    };
+    low
+}
+
+fn array_storage_high_word(value: i64) -> i64 {
+    (value - array_storage_low_word(value)) / 4294967296i64
+}
+
+fn array_storage_signed_word(word: i64) -> i64 {
+    if word >= 2147483648i64 {
+        return word - 4294967296i64;
+    };
+    word
+}
+
+// The byte at `index` of a 32-bit word stored in the server's byte order: 2 is big-endian, any
+// other little-endian.
+fn array_storage_word_byte(word: i64, index: i32, byte_order: i32) -> ArrayStorageByte {
+    let mut place: i32 = index;
+    if byte_order == 2 {
+        place = 3 - index;
+    };
+    let mut rest = word;
+    while place > 0 {
+        rest = rest / 256i64;
+        place = place - 1;
+    }
+    ArrayStorageByte { value: rest % 256i64 }
+}
+
+fn array_storage_read_word(image: &ArrayStorageImage, from: usize, byte_order: i32) -> i64 {
+    let mut word: i64 = 0i64;
+    let mut index: i32 = 0;
+    while index < 4 {
+        let mut place: i32 = 3 - index;
+        if byte_order == 2 {
+            place = index;
+        };
+        let at = from + usize::try_from(place).unwrap_or(0);
+        word = word * 256i64 + image.bytes[at].value;
+        index = index + 1;
+    }
+    word
+}
+
+// The bytes a fixed-length element is stored as: a time with a time zone's int64 time then int32
+// zone, in the server's byte order, and a MAC address's six bytes. None for another kind.
+fn array_element_storage(element: ArrayElement, byte_order: i32) -> Vec<ArrayStorageByte> {
+    let mut bytes: Vec<ArrayStorageByte> = Vec::new();
+    if let ArrayElement::Timetz(value) = element {
+        let mut first = array_storage_low_word(value.time);
+        let mut second = array_storage_low_word(array_storage_high_word(value.time));
+        if byte_order == 2 {
+            first = second;
+            second = array_storage_low_word(value.time);
+        };
+        let zone = array_storage_low_word(value.zone as i64);
+        let mut index: i32 = 0;
+        while index < 4 {
+            bytes.push(array_storage_word_byte(first, index, byte_order));
+            index = index + 1;
+        }
+        index = 0;
+        while index < 4 {
+            bytes.push(array_storage_word_byte(second, index, byte_order));
+            index = index + 1;
+        }
+        index = 0;
+        while index < 4 {
+            bytes.push(array_storage_word_byte(zone, index, byte_order));
+            index = index + 1;
+        }
+    };
+    if let ArrayElement::Macaddr(address) = element {
+        bytes.push(ArrayStorageByte { value: (address.word0 / 256) as i64 });
+        bytes.push(ArrayStorageByte { value: (address.word0 % 256) as i64 });
+        bytes.push(ArrayStorageByte { value: (address.word1 / 256) as i64 });
+        bytes.push(ArrayStorageByte { value: (address.word1 % 256) as i64 });
+        bytes.push(ArrayStorageByte { value: (address.word2 / 256) as i64 });
+        bytes.push(ArrayStorageByte { value: (address.word2 % 256) as i64 });
+    };
+    bytes
+}
+
+// The element of the kind given (1 a time with a time zone, 2 a MAC address) whose bytes start at
+// `from`, as a fetch of the stored bytes reads it.
+fn array_element_from_storage(
+    kind: i32,
+    image: &ArrayStorageImage,
+    from: usize,
+    byte_order: i32,
+) -> ArrayElement {
+    if kind == 1 {
+        let first = array_storage_read_word(image, from, byte_order);
+        let second = array_storage_read_word(image, from + 4, byte_order);
+        let zone = array_storage_signed_word(array_storage_read_word(image, from + 8, byte_order));
+        let mut high = second;
+        let mut low = first;
+        if byte_order == 2 {
+            high = first;
+            low = second;
+        };
+        return ArrayElement::Timetz(TimetzPayload {
+            time: array_storage_signed_word(high) * 4294967296i64 + low,
+            zone: zone as i32,
+        });
+    };
+    ArrayElement::Macaddr(MacAddress {
+        word0: (image.bytes[from].value * 256i64 + image.bytes[from + 1].value) as i32,
+        word1: (image.bytes[from + 2].value * 256i64 + image.bytes[from + 3].value) as i32,
+        word2: (image.bytes[from + 4].value * 256i64 + image.bytes[from + 5].value) as i32,
+        word3: 0,
+    })
+}
+
+// What width_bucket_array_fixed reads at each position of thresholds of the given length and
+// alignment: the length's bytes from the position times the length, which is no element's start
+// where the alignment pads each element to more. Every way an array is made zeroes that padding.
+// None where an element's bytes are not known.
+fn array_bucket_stored_reads(
+    thresholds: &ArrayStorageReads,
+    length: i32,
+    alignment: i32,
+    byte_order: i32,
+) -> Vec<ArrayElement> {
+    let mut reads: Vec<ArrayElement> = Vec::new();
+    let width = usize::try_from(length).unwrap_or(0);
+    let stride = usize::try_from((length + alignment - 1) / alignment * alignment).unwrap_or(0);
+    let mut kind: i32 = 0;
+    let mut image: Vec<ArrayStorageByte> = Vec::new();
+    let mut position: usize = 0;
+    while position < thresholds.elements.len() {
+        let element = thresholds.elements[position].clone();
+        let mut own: i32 = 0;
+        if let ArrayElement::Timetz(_value) = element {
+            own = 1;
+        };
+        if let ArrayElement::Macaddr(_address) = element {
+            own = 2;
+        };
+        if own == 0 || (kind != 0 && own != kind) {
+            return reads;
+        };
+        kind = own;
+        let bytes = array_element_storage(element, byte_order);
+        if bytes.len() != width {
+            return reads;
+        };
+        let mut index: usize = 0;
+        while index < stride {
+            if index < width {
+                image.push(bytes[index]);
+            } else {
+                image.push(ArrayStorageByte { value: 0i64 });
+            };
+            index += 1;
+        }
+        position += 1;
+    }
+    let stored = ArrayStorageImage { bytes: image };
+    position = 0;
+    while position < thresholds.elements.len() {
+        let from = usize::try_from((position as i32) * length).unwrap_or(0);
+        reads.push(array_element_from_storage(kind, &stored, from, byte_order));
+        position += 1;
+    }
+    reads
+}
+
+// The thresholds width_bucket_array_fixed reads: the elements themselves where the type's length is
+// a multiple of its alignment, otherwise what it reads across them in the server's byte order (2
+// big-endian, any other little-endian).
+fn array_bucket_thresholds(
+    elements: Vec<ArrayElement>,
+    length: i32,
+    alignment: i32,
+    byte_order: i32,
+) -> ArrayStorageReads {
+    let stored = ArrayStorageReads { elements: elements, flavor: 0 };
+    if length <= 0 || length % alignment == 0 {
+        return stored;
+    };
+    let reads = array_bucket_stored_reads(&stored, length, alignment, byte_order);
+    if reads.len() != stored.elements.len() {
+        let unknown: Vec<ArrayElement> = Vec::new();
+        return ArrayStorageReads { elements: unknown, flavor: 2 };
+    };
+    ArrayStorageReads { elements: reads, flavor: 0 }
+}
+
+// The bucket a search finds in one byte order and in the other, where the server's is not told:
+// known where the two agree.
+pub(crate) fn array_bucket_orders_agree(little: Int4Value, big: Int4Value) -> Int4Value {
+    if little == big {
+        return little;
+    };
+    int4_unresolved(1)
+}
+
 pub(crate) fn prepare_array_bucket(
     needle: ArrayElement,
     input: ArrayValue,
     available: bool,
+    length: i32,
+    alignment: i32,
+    byte_order: i32,
 ) -> ArrayComparisonPayload {
     if let ArrayElement::Error(error) = needle {
         return array_comparison_state(-2, error, 0);
@@ -2883,9 +3108,13 @@ pub(crate) fn prepare_array_bucket(
         };
         let mut needles: Vec<ArrayElement> = Vec::new();
         needles.push(needle);
+        let thresholds = array_bucket_thresholds(array.elements, length, alignment, byte_order);
+        if thresholds.flavor != 0 {
+            return array_comparison_unresolved(thresholds.flavor, 0);
+        };
         return ArrayComparisonPayload {
-            limit: array.elements.len(),
-            left: array.elements,
+            limit: thresholds.elements.len(),
+            left: thresholds.elements,
             right: needles,
             state: 1,
             error: make_sql_error(0),

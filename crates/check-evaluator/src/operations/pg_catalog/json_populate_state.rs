@@ -306,10 +306,10 @@ pub(crate) fn finish_json_populate(input: JsonPopulateState) -> CompositeValue {
         return CompositeValue::Error(error);
     };
     if input.status != CheckOutcome::True {
-        return composite_row_unresolved(unresolved_flavor);
+        return composite_unresolved(unresolved_flavor);
     };
     if input.active && input.position != input.count {
-        return composite_row_unresolved(unresolved_flavor);
+        return composite_unresolved(unresolved_flavor);
     };
     input.output
 }
@@ -355,7 +355,7 @@ pub fn sql__pg_catalog__json_populate_record__qo9b(input: JsonPopulatePlan) -> C
     if let JsonPopulatePlan::Value(value) = input {
         return finish_json_populate(value);
     };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 pub fn sql__pg_catalog__jsonb_populate_record__f6m5(input: JsonPopulatePlan) -> CompositeValue {
@@ -363,7 +363,7 @@ pub fn sql__pg_catalog__jsonb_populate_record__f6m5(input: JsonPopulatePlan) -> 
     if let JsonPopulatePlan::Value(value) = input {
         return finish_json_populate(value);
     };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 fn finish_json_populate_valid(input: JsonPopulateState) -> BoolValue {

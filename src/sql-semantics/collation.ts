@@ -391,6 +391,10 @@ export function supportsTextCallableCollation(signature: string, collation?: str
         ['pg_catalog.text', 'pg_catalog.bpchar'].includes(metadata.result)))
   const characterText =
     builtinCast('pg_catalog.bpchar', 'pg_catalog.text')?.implementation === signature
+  // A cast's function from text reads its argument as the target type's input, as no collation.
+  const textCast =
+    metadata.kind === 'function' &&
+    builtinCast('pg_catalog.text', metadata.result)?.implementation === signature
   const asciiConversion =
     metadata.kind === 'function' &&
     metadata.schema === 'pg_catalog' &&
@@ -764,6 +768,7 @@ export function supportsTextCallableCollation(signature: string, collation?: str
     characterCode ||
     asciiConversion ||
     characterText ||
+    textCast ||
     internalCharCast ||
     byteCodec ||
     textDigest ||

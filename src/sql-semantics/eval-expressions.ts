@@ -557,6 +557,9 @@ type EvalNode =
       operands: readonly EvalExpression[]
       inputConversion?: EvalExpression
       strictNull?: true
+      // A jsonb subscript the call fetches as a SubscriptingRef: the container is computed first and
+      // the subscripts only where it is not NULL, and no NULL constant folds it while planning.
+      subscript?: true
       parsed?: CastForm
       // Among parse facts: the arguments as the parser passes them, where the bound operands
       // are their conversions to the text the call reads.

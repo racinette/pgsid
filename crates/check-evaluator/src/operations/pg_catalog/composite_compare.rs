@@ -143,7 +143,7 @@ pub fn record_anonymous_input(input: TextValue) -> CompositeValue {
     if let TextValue::Value(_) = input {
         return CompositeValue::Error(make_sql_error(RECORD_INPUT_ANONYMOUS));
     };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 fn record_array_input_with_nulls(input: TextValue, nulls: i32) -> ArrayValue {

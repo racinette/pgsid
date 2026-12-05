@@ -2410,6 +2410,7 @@ class Simplifier {
     // function, no node of the parser's.
     const call = node.call
     if (call.signature === null) return this.relabel(node, node.operands[0]!)
+    if (node.subscript) return this.fetch(node, call.signature)
     if (node.parsed?.form === 'none')
       return withOrigins(this.simplify(this.passThrough(node, node.operands[0]!)), [node])
     if (node.parsed?.form === 'unknown' || node.parsed?.form === 'coerce-via-io')
@@ -4161,6 +4162,29 @@ class Simplifier {
     return this.andOr(
       node.operation,
       parts.map((part): Source => ({ kind: 'done', node: run(part) })),
+      [node],
+    )
+  }
+
+  // A jsonb subscript is a SubscriptingRef: its subscripts are simplified, then its container, and
+  // it is executed where every one is a constant. No function's strictness folds it.
+  private fetch(node: Extract<EvalExpression, { kind: 'call' }>, signature: string): Simplified {
+    const path = this.simplify(node.operands[1]!)
+    const container = this.simplify(node.operands[0]!)
+    const type = node.call.type
+    return this.generic(
+      [container, path],
+      (operands) => ({
+        kind: 'call',
+        type,
+        call: { ...node.call, signature } as SqlCallableExpression & {
+          readonly signature: string
+        },
+        operands,
+        origins: [node],
+        facts: this.callFacts(node, type, operands),
+      }),
+      type,
       [node],
     )
   }

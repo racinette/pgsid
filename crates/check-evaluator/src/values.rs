@@ -3686,7 +3686,7 @@ pub fn circle_unresolved(flavor: i32) -> CircleValue {
 }
 
 
-pub fn composite_row_unresolved(flavor: i32) -> CompositeValue {
+pub fn composite_unresolved(flavor: i32) -> CompositeValue {
     if flavor == 1 { return CompositeValue::Unknown; };
     CompositeValue::Unimplemented
 }

@@ -383,6 +383,9 @@ export function rustArrayCastAlwaysValid(
     node.conversion.signature,
     node.modifier,
   )
+  // A "char" holds any byte, which its conversion to a character type keeps unchecked; a length
+  // coercion after it reads the byte as a character, and fails where it begins none.
+  if (length !== null && node.sourceElementType === 'pg_catalog."char"') return false
   return (
     elementConversionAlwaysValid(node, context) &&
     (length === null ||

@@ -232,6 +232,9 @@ fn array_string_join(
             };
             position += 1;
         }
+        // An argument the runtime does not compute may have failed, though no element reaches it.
+        if let TextValue::Unimplemented = delimiter { known = false; };
+        if let TextValue::Unimplemented = marker { known = false; };
         if known {
             return TextValue::Value(output);
         };

@@ -21,16 +21,16 @@ pub fn composite_from_case_guard(input: CheckOutcome) -> CompositeValue {
     if let CheckOutcome::Unknown = input { unresolved_flavor = 1; };
     if let CheckOutcome::Unimplemented = input { unresolved_flavor = 2; };
     if let CheckOutcome::Error(error) = input { return CompositeValue::Error(error); };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 pub fn make_composite_value(input: CompositePayload) -> CompositeValue {
     let unresolved_flavor: i32 = 0;
     let identity: Vec<char> = input.type_name.chars().collect();
-    if identity.len() == 0 || input.fields.len() > 2147483647 { return composite_row_unresolved(unresolved_flavor); };
+    if identity.len() == 0 || input.fields.len() > 2147483647 { return composite_unresolved(unresolved_flavor); };
     let mut index: usize = 0;
     while index < identity.len() {
-        if identity[index] == '\0' { return composite_row_unresolved(unresolved_flavor); };
+        if identity[index] == '\0' { return composite_unresolved(unresolved_flavor); };
         index += 1;
     }
     let mut fields = input.fields;
@@ -44,7 +44,7 @@ pub fn make_composite_value(input: CompositePayload) -> CompositeValue {
         if let ArrayElement::Unimplemented = checked { checked_unresolved = true; };
         if checked_unresolved {
             let family = array_element_family(source);
-            if family >= 41 && family <= 44 { return composite_row_unresolved(unresolved_flavor); };
+            if family >= 41 && family <= 44 { return composite_unresolved(unresolved_flavor); };
         };
         fields[index] = checked;
         index += 1;
@@ -185,7 +185,7 @@ pub fn array_element_to_composite(input: ArrayElement) -> CompositeValue {
     if let ArrayElement::Error(error) = input { return CompositeValue::Error(error); };
     if let ArrayElement::Null = input { return CompositeValue::Null; };
     if let ArrayElement::Composite(value) = input { return CompositeValue::Value(value); };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 #[derive(Clone)]
@@ -413,11 +413,11 @@ pub fn composite_from_coerced_plan(input: CompositeValue, plan: CompositeTypePla
     if let CompositeValue::Unimplemented = input { unresolved_flavor = 2; };
     if let CompositeValue::Value(payload) = input {
         if let CompositeTypePlan::Value(context) = plan {
-            if composite_type_context_valid(&context) == false {return composite_row_unresolved(unresolved_flavor);};
-            if context.nodes[0].kind != 44 {return composite_row_unresolved(unresolved_flavor);};
+            if composite_type_context_valid(&context) == false {return composite_unresolved(unresolved_flavor);};
+            if context.nodes[0].kind != 44 {return composite_unresolved(unresolved_flavor);};
             return array_element_to_composite(composite_prepare_cell(ArrayElement::Composite(payload),&context,0));
         };
-        return composite_row_unresolved(unresolved_flavor);
+        return composite_unresolved(unresolved_flavor);
     };
     input
 }

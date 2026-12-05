@@ -401,7 +401,7 @@ pub fn record_receive_finish(
         return CompositeValue::Error(plan.error);
     };
     if plan.state == -1 {
-        return composite_row_unresolved(plan.flavor);
+        return composite_unresolved(plan.flavor);
     };
     let mut index: usize = 0;
     while index < plan.cells.len() && index < fields.len() {
@@ -410,10 +410,10 @@ pub fn record_receive_finish(
             return CompositeValue::Error(error);
         };
         if let ArrayElement::Unknown = field {
-            return composite_row_unresolved(1);
+            return composite_unresolved(1);
         };
         if let ArrayElement::Unimplemented = field {
-            return composite_row_unresolved(2);
+            return composite_unresolved(2);
         };
         index += 1;
     }

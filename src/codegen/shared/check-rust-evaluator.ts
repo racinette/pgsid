@@ -254,6 +254,17 @@ const ownedRustType = (kind: string): boolean => ownedRustTypes.has(kind)
 
 // The nullness test of a hoisted binding, whose type is a Rust type: a guard outcome reads as a
 // bool, a value through its type's null test.
+// pg_cast's function is called with the source value as it is, whatever its argument is declared
+// as, so a value of the source's own carrier reaches it unconverted.
+const castFunctionOver = (
+  source: string,
+  call: { readonly signature: string | null; readonly type: string },
+  parameter: string,
+): boolean =>
+  call.signature !== null &&
+  builtinCast(source, call.type)?.implementation === call.signature &&
+  rustType(source) === rustType(parameter)
+
 const preparedBindingNullness = (binding: { name: string; type: string }): Call =>
   invoke(
     binding.type === 'CheckOutcome'
@@ -4242,9 +4253,8 @@ export function emitCheckRustEvaluator(
                               : operands[index]?.type !== type &&
                                 !(
                                   call.kind === 'cast' &&
-                                  call.type === 'pg_catalog."char"' &&
-                                  type === 'pg_catalog.text' &&
-                                  operands[index]?.type === 'pg_catalog.bpchar'
+                                  index === 0 &&
+                                  castFunctionOver(operands[0]!.type, call, type)
                                 ),
         )
       )
@@ -4258,14 +4268,16 @@ export function emitCheckRustEvaluator(
         ((call.collationConflict && raisesOnCollationConflict(call.signature)) ||
           (call.collationNondeterministic && raisesOnNondeterministicCollation(call.signature)))
       ) {
-        let state = bindValue(invoke('collation_conflict_start'))
+        let state = destination.bind('value', invoke('collation_conflict_start'))
         for (const operand of operands) {
-          const nullness = bindValue(
+          const nullness = destination.bind(
+            'value',
             invoke(`${rustValuePrefix(rustType(operand.type))}_is_null`, ownedOperand(operand)),
           )
-          state = bindValue(invoke('collation_conflict_argument', state, nullness))
+          state = destination.bind('value', invoke('collation_conflict_argument', state, nullness))
         }
-        const finished = bindValue(
+        const finished = destination.bind(
+          'value',
           invoke(
             call.collationConflict
               ? 'collation_conflict_finish'
@@ -4324,7 +4336,8 @@ export function emitCheckRustEvaluator(
       if (rangeSubtype && implementation.args.includes('pg_catalog.anyelement')) {
         const args = operands.map((operand, index) =>
           implementation.args[index] === 'pg_catalog.anyelement'
-            ? bindValue(
+            ? destination.bind(
+                'value',
                 invoke(
                   `array_element_from_${rustValuePrefix(rustType(operand.type))}`,
                   ownedOperand(operand),
@@ -4333,7 +4346,10 @@ export function emitCheckRustEvaluator(
             : ownedOperand(operand),
         )
         callables.add(implementation.rustName)
-        return { name: bindValue(invoke(implementation.rustName, ...args)), type: call.type }
+        return {
+          name: destination.bind('value', invoke(implementation.rustName, ...args)),
+          type: call.type,
+        }
       }
       if (arrayBinarySend || recordBinarySend) {
         const bindBinary = (value: Value, lines = destination): string => {
@@ -5935,46 +5951,79 @@ export function emitCheckRustEvaluator(
           }
         }
         if (arrayBucket) {
-          const needle = fresh('array_bucket_needle'),
-            prefix = rustValuePrefix(rustType(elementType)),
-            payload = fresh('array_bucket'),
-            low = fresh('array_bucket_low'),
-            high = fresh('array_bucket_high'),
-            midpoint = fresh('array_bucket_midpoint'),
-            left = fresh('array_bucket_operand'),
-            right = fresh('array_bucket_threshold'),
-            compared = fresh('array_bucket_compared')
-          destination.let(
-            needle,
-            invoke(`array_element_from_${prefix}`, ownedOperand(operands[0]!)),
-          )
-          destination.let(
-            payload,
-            invoke('prepare_array_bucket', needle, ownedOperand(operands[1]!), bool(available)),
-          )
-          destination.declare(low, 'Int4Value', invoke('array_comparison_initial', borrow(payload)))
-          destination.declare(high, 'Int4Value', invoke('array_bucket_limit', borrow(payload)))
-          const scalarLines = block()
-          emitPair(left, right, compared, scalarLines)
-          const pair = fresh('array_bucket_pair')
+          const prefix = rustValuePrefix(rustType(elementType))
+          // width_bucket_array_fixed indexes the thresholds by the type's length: where it is no
+          // multiple of the alignment, what it reads crosses the stored elements, whose bytes are
+          // in the server's order. Where the order is not declared, the search is made in each and
+          // its result is known where the two agree.
+          const storage = builtinTypeResolution(arrayElementBaseType(elementType))
+          const length = storage?.length ?? -1,
+            alignment = { c: 1, s: 2, i: 4, d: 8 }[storage?.alignment ?? 'c']
+          const orders =
+            executionContext.nativeByteOrder !== undefined
+              ? [executionContext.nativeByteOrder === 'big' ? 2 : 1]
+              : length > 0 && length % alignment !== 0
+                ? [1, 2]
+                : [1]
+          const search = (order: number): string => {
+            const needle = fresh('array_bucket_needle'),
+              payload = fresh('array_bucket'),
+              low = fresh('array_bucket_low'),
+              high = fresh('array_bucket_high'),
+              midpoint = fresh('array_bucket_midpoint'),
+              left = fresh('array_bucket_operand'),
+              right = fresh('array_bucket_threshold'),
+              compared = fresh('array_bucket_compared')
+            destination.let(
+              needle,
+              invoke(`array_element_from_${prefix}`, ownedOperand(operands[0]!)),
+            )
+            destination.let(
+              payload,
+              invoke(
+                'prepare_array_bucket',
+                needle,
+                ownedOperand(operands[1]!),
+                bool(available),
+                int(length),
+                int(alignment),
+                int(order),
+              ),
+            )
+            destination.declare(
+              low,
+              'Int4Value',
+              invoke('array_comparison_initial', borrow(payload)),
+            )
+            destination.declare(high, 'Int4Value', invoke('array_bucket_limit', borrow(payload)))
+            const scalarLines = block()
+            emitPair(left, right, compared, scalarLines)
+            const pair = fresh('array_bucket_pair')
+            destination.loop(invoke('array_bucket_continues', low, high), (body) => {
+              body.let(midpoint, invoke('array_bucket_midpoint', low, high))
+              body.let(left, invoke('array_bucket_operand', borrow(payload)))
+              body.let(
+                right,
+                invoke('array_comparison_element_at', borrow(payload), midpoint, bool(false)),
+              )
+              body.let(
+                pair,
+                invoke('array_comparison_pair', cloned(left), cloned(right), bool(false)),
+              )
+              body.declare(compared, 'Int4Value', pair)
+              body.when(invoke('array_pair_requires_scalar', pair), scalarLines)
+              body.assign(low, invoke('array_bucket_lower', low, high, compared))
+              body.assign(high, invoke('array_bucket_upper', low, high, compared))
+            })
+            return low
+          }
+          const [first, second] = orders.map(search)
+          const found =
+            second === undefined
+              ? first!
+              : destination.bind('value', invoke('array_bucket_orders_agree', first!, second))
           const name = fresh('value')
-          destination.loop(invoke('array_bucket_continues', low, high), (body) => {
-            body.let(midpoint, invoke('array_bucket_midpoint', low, high))
-            body.let(left, invoke('array_bucket_operand', borrow(payload)))
-            body.let(
-              right,
-              invoke('array_comparison_element_at', borrow(payload), midpoint, bool(false)),
-            )
-            body.let(
-              pair,
-              invoke('array_comparison_pair', cloned(left), cloned(right), bool(false)),
-            )
-            body.declare(compared, 'Int4Value', pair)
-            body.when(invoke('array_pair_requires_scalar', pair), scalarLines)
-            body.assign(low, invoke('array_bucket_lower', low, high, compared))
-            body.assign(high, invoke('array_bucket_upper', low, high, compared))
-          })
-          destination.let(name, invoke(implementation.rustName, low))
+          destination.let(name, invoke(implementation.rustName, found))
           callables.add(implementation.rustName)
           return { name, type: call.type }
         }
@@ -10474,6 +10523,40 @@ export function emitCheckRustEvaluator(
           valueCall({ kind: 'function', signature: currentAge, type: node.call.type }),
           [emitScalar(scope, node.operands[1]!, bindings, used)],
         )
+      // A jsonb subscript computes its container first, and its subscripts only where that is not
+      // NULL; a constant subscript is computed while the server plans, whatever the container.
+      if (node.subscript && node.operands.length === 2) {
+        const container = emitScalar(scope, node.operands[0]!, bindings, used)
+        const kind = rustType(node.call.type)
+        const prefix = rustValuePrefix(kind)
+        const nullness = bindValue(
+          invoke(`${rustValuePrefix(rustType(container.type))}_is_null`, ownedOperand(container)),
+        )
+        const state = bindValue(invoke('check_from_bool', nullness))
+        const name = fresh('subscript_fetch')
+        const target = diagnostics.declared(name, bindings, codeReason(0))
+        bindings.declare(name, kind, invoke(`${prefix}_null`))
+        const selected = block()
+        const path = node.operands[1]!
+        const subscripts = emitPreparedOperand(
+          scope,
+          path,
+          scope.preparing && constantScalarExpression(path) ? bindings : selected,
+          used,
+        )
+        const value = emitCall(scope, valueCall(node.call), [container, subscripts], selected)
+        if (diagnostics.enabled)
+          selected.assign(
+            requirementBinding(target),
+            requirementValue(diagnostics.reason(value, selected)),
+          )
+        selected.assign(name, ownedOperand(value))
+        bindings.when(isFalse(invoke('case_guard_takes', state)), selected)
+        bindings.when(invoke('case_guard_stops', state), (stops) =>
+          stops.assign(name, invoke(`${prefix}_from_case_guard`, state)),
+        )
+        return { name, type: node.call.type }
+      }
       const preparation = strictNullPreparation(node)
       if (preparation) {
         const folded = emitConstantNull(scope, node.call.type, preparation)

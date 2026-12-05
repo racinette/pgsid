@@ -47,9 +47,22 @@ fn interval_order(left: IntervalPayload, right: IntervalPayload) -> i32 {
     }
     clock_order(a_remainder, b_remainder)
 }
+// time + zone * USECS_PER_SEC as the server computes it, wrapping past the int64 range: a value
+// read across the elements of an array can be any bits.
+fn timetz_utc(value: TimetzPayload) -> i64 {
+    let offset = (value.zone as i64) * 1000000i64;
+    if offset > 0i64 && value.time > 9223372036854775807i64 - offset {
+        return value.time - (9223372036854775807i64 - offset) - 1i64 + -9223372036854775808i64;
+    };
+    if offset < 0i64 && value.time < -9223372036854775808i64 - offset {
+        return value.time - (-9223372036854775808i64 - offset) + 1i64 + 9223372036854775807i64;
+    };
+    value.time + offset
+}
+
 fn timetz_order(left: TimetzPayload, right: TimetzPayload) -> i32 {
-    let a = left.time + (left.zone as i64) * 1000000i64;
-    let b = right.time + (right.zone as i64) * 1000000i64;
+    let a = timetz_utc(left);
+    let b = timetz_utc(right);
     let utc = clock_order(a, b);
     if utc != 0 {
         return utc;

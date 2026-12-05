@@ -1191,6 +1191,79 @@ const integerCandidate = (
     : null
 }
 
+// FuncNameAsType: the type a function's name names, where it is a defined type and no relation's
+// row type. The catalog spells a builtin type's name as quote_ident does, quoted or not.
+const typeNamedBy = (name: string): ScalarType | null => {
+  const identity = [`pg_catalog.${name}`, `pg_catalog."${name.replaceAll('"', '""')}"`].find(
+    (spelled) => builtinTypeResolution(spelled) !== null,
+  )
+  if (identity === undefined || builtinTypeResolution(identity)!.category === 'C') return null
+  return catalogScalarType(identity)
+}
+
+// TypeCategory: the catalog's category of a builtin type, and that of an array for any array.
+const typeCategory = (type: string): string | null =>
+  type.startsWith('array:') ? 'A' : (builtinTypeResolution(type)?.category ?? null)
+
+// find_coercion_pathway in an explicit context, told as func_get_detail reads it: a relabelling,
+// a conversion through the types' text, or another path or none. Domains are their base types.
+const explicitPathway = (source: string, target: string): 'relabel' | 'io' | 'other' => {
+  source = arrayElementBaseType(source)
+  target = arrayElementBaseType(target)
+  if (source === target) return 'relabel'
+  const cast = builtinCast(source, target)
+  if (cast) return cast.method === 'b' ? 'relabel' : cast.method === 'i' ? 'io' : 'other'
+  if (source.startsWith('array:') && target.startsWith('array:')) return 'other'
+  return typeCategory(target) === 'S' || typeCategory(source) === 'S' ? 'io' : 'other'
+}
+
+// The candidates FuncnameGetCandidates finds for one argument, a variadic one's expanded, of which
+// func_get_detail takes one whose argument type is the argument's own.
+const exactlyTakes = (name: string, argument: Bound): boolean => {
+  const type = argument.nominalDomain ? null : boundType(argument)
+  return (
+    type !== null &&
+    PG18_BUILTIN_GROUPS.some(({ inventory }) =>
+      Object.values(inventory).some(
+        (item) =>
+          item.kind === 'function' &&
+          item.schema === 'pg_catalog' &&
+          item.name === name &&
+          (item.variadic !== null && item.args.length === 1
+            ? catalogScalarType(item.variadic) === type
+            : item.args.length >= 1 &&
+              item.args.length - item.numArgDefaults <= 1 &&
+              catalogScalarType(item.args[0]!) === type),
+      ),
+    )
+  )
+}
+
+// func_get_detail for a call of one positional argument whose name is a type's and which no
+// function of the name takes exactly: a coercion where the argument is an untyped literal, or the
+// conversion relabels or goes through text, but for a row's to a string type; otherwise a call of
+// a candidate. Null where the name names no type or a function takes the argument exactly.
+const typeNameCall = (name: string, argument: Bound): 'coercion' | 'call' | null => {
+  const target = typeNamedBy(name)
+  if (target === null || exactlyTakes(name, argument)) return null
+  const source = boundType(argument)
+  if (source === null)
+    return argument.literal?.kind === 'string' || argument.literal?.kind === 'null'
+      ? 'coercion'
+      : null
+  switch (explicitPathway(source, target)) {
+    case 'relabel':
+      return 'coercion'
+    case 'io': {
+      const base = arrayElementBaseType(source)
+      const row = compositeProfile(base) !== null || anonymousRecordProfile(base) !== null
+      return row && typeCategory(target) === 'S' ? 'call' : 'coercion'
+    }
+    case 'other':
+      return 'call'
+  }
+}
+
 const candidate = (
   kind: 'operator' | 'function' | 'aggregate',
   name: string,
@@ -1883,11 +1956,7 @@ const coerceArray = (
     const result = catalogScalarType(callable.result)
     if (!argument || !result || argument.startsWith('array:') || result.startsWith('array:'))
       return null
-    if (argument !== from) {
-      const argumentArray = arrayType(argument as ArrayElementType)
-      const coerced = coerceArray(operand, source, argumentArray, 'i', -1, enums)
-      return coerced ? coerceArray(coerced, argumentArray, target, context, modifier, enums) : null
-    }
+    // The element is passed to the cast's function as it is, as a value of its argument's type.
     if (result !== to) {
       if (builtinCast(result, to)?.method !== 'b') return null
       const resultArray = arrayType(result as ArrayElementType)
@@ -6172,7 +6241,7 @@ function bindCatalogCheckTree(
             },
           })
         }
-        return bind({
+        const fetched = bind({
           A_Expr: {
             kind: 'AEXPR_OP',
             name: [{ String: { sval: '#>' } }],
@@ -6181,6 +6250,9 @@ function bindCatalogCheckTree(
             location: -1,
           },
         })
+        return fetched.value?.kind === 'call'
+          ? { ...fetched, value: { ...fetched.value, subscript: true } }
+          : unbound()
       }
       if (!isArrayLikeType(operand.type) || !operand.value) return unbound()
       const items = indirection['indirection']
@@ -7372,10 +7444,30 @@ function bindCatalogCheckTree(
                 )
           if (!base.value || base.type !== scalarType) return unbound()
           let value: EvalExpression = base.value
+          // coerce_to_domain takes the operand itself where its conversion to the base type is a
+          // relabelling, and coerce_type_typmod adds nothing over a node of the modifier given.
+          const source = boundType(operand)
+          const relabelled =
+            source !== null &&
+            (arrayElementBaseType(source) === arrayElementBaseType(scalarType) ||
+              builtinCast(arrayElementBaseType(source), arrayElementBaseType(scalarType))
+                ?.method === 'b')
+          const own = (): number | null => {
+            if (!relabelled || !operand.value) return null
+            if (parseFacts) return parsedTypmod(operand.value)
+            // The modifier is a parse fact, which a binding without them reads from one with them.
+            parseFacts = true
+            try {
+              const again = bind(cast['arg'])
+              return again.value ? parsedTypmod(again.value) : null
+            } finally {
+              parseFacts = false
+            }
+          }
           for (const item of [...chain].reverse()) {
             if (native) continue
             const modifier = item.baseTypeMod!
-            if (modifier === -1) continue
+            if (modifier === -1 || modifier === own()) continue
             if (scalarType.startsWith('array:')) {
               if (pushModifiers) continue
               if (castInput && preparedArrayDomainInput === identity) continue
@@ -10570,7 +10662,22 @@ function bindCatalogCheckTree(
         return bindCall(kind, name, other === 1 ? [nodes[0], cast] : [cast, nodes[1]])
       }
     }
-    const aliasType = catalogScalarType(name)
+    const typeName =
+      kind === 'function' &&
+      nodes.length === 1 &&
+      !explicitVariadic &&
+      !fields(fields(nodes[0])?.['NamedArgExpr'])
+        ? typeNameCall(name, args[0]!)
+        : null
+    if (typeName === 'coercion')
+      return bind({
+        TypeCast: {
+          arg: nodes[0],
+          typeName: { names: [{ String: { sval: 'pg_catalog' } }, { String: { sval: name } }] },
+        },
+      })
+    // A call func_get_detail takes for a function's is none of the casts below.
+    const aliasType = typeName === 'call' ? null : catalogScalarType(name)
     if (
       kind === 'function' &&
       nodes.length === 1 &&
@@ -10632,6 +10739,7 @@ function bindCatalogCheckTree(
       })
     if (
       kind === 'function' &&
+      typeName !== 'call' &&
       (name === 'macaddr' ||
         name === 'macaddr8' ||
         name === 'uuid' ||
@@ -10718,6 +10826,7 @@ function bindCatalogCheckTree(
     if (!resolved) {
       if (
         kind === 'function' &&
+        typeName !== 'call' &&
         [
           'inet',
           'cidr',

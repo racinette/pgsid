@@ -306,7 +306,10 @@ export class Lowering {
   // The bound expression for a node the pass executes, over constants alone.
   closedRoot(node: Simplified): IrNode {
     const at = node.origins.length === 0 ? undefined : node.origins
-    return at === undefined ? this.build(node, undefined, 'scalar') : this.chain(node, at, 'scalar')
+    return fit(
+      at === undefined ? this.build(node, undefined, 'scalar') : this.chain(node, at, 'scalar'),
+      'scalar',
+    )
   }
 
   // The bound expression for a simplified node, standing where the bound node `slot` stood.

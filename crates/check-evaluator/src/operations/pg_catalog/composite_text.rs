@@ -185,7 +185,7 @@ pub fn finish_composite_text(input: CompositeTextPlan, type_name: &str) -> Compo
     };
     if let CompositeTextPlan::Value(payload) = input {
         if payload.fields.len() != payload.expected {
-            return composite_row_unresolved(unresolved_flavor);
+            return composite_unresolved(unresolved_flavor);
         };
         let characters = payload.characters;
         let mut position = payload.position;
@@ -207,7 +207,7 @@ pub fn finish_composite_text(input: CompositeTextPlan, type_name: &str) -> Compo
             fields: payload.fields,
         });
     };
-    composite_row_unresolved(unresolved_flavor)
+    composite_unresolved(unresolved_flavor)
 }
 
 pub fn prepare_composite_output(input: CompositeValue, type_name: &str, fields: i32) -> TextValue {
