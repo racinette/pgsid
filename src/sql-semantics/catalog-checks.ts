@@ -61,7 +61,7 @@ const checkEngines = new Map<string, EvaluatorEngine>()
 // What the server runs for each CHECK. The server plans a CHECK before it reads any value: a
 // table's when it first checks a row, a domain's when it first loads the domain's constraints.
 // So a CHECK whose planning fails fails for every row and every value, NULL included.
-function checkEngine(context: CheckExecutionContext): EvaluatorEngine {
+export function checkEngine(context: CheckExecutionContext): EvaluatorEngine {
   const key = JSON.stringify(context)
   let engine = checkEngines.get(key)
   if (engine === undefined) checkEngines.set(key, (engine = createEvaluatorEngine(context)))

@@ -47,6 +47,7 @@ export default tseslint.config(
       'scripts/report-sql-semantics-coverage.ts',
       'scripts/check-measurements/**/*.ts',
       'tools/check-rust-timezones/**/*.ts',
+      'tools/check-combinations/**/*.ts',
       'tools/check-rust/regex-profile.ts',
     ],
     extends: [tseslint.configs.base],

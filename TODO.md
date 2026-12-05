@@ -72,15 +72,17 @@ again on every run.
 Most wrong answers found lately were two parts each right alone and wrong together, or one form of an
 expression handled and another not; the suites mostly take one feature at a time.
 
-- [ ] The steps an expression is made of, all read from PostgreSQL: functions, operators and casts from its
+- [x] The steps an expression is made of, all read from PostgreSQL: functions, operators and casts from its
       catalog (1771, 789 and 235 supported), and the constructs that have no catalog entry from its parser's
       expression nodes (CASE, COALESCE, NULLIF, GREATEST, IN, ANY, IS NULL, AND, ARRAY, ROW, field access,
       subscripts, COLLATE and the rest). A cast is taken each way it is applied: written out, implicit, on
       assignment, with a length or precision, through text, element by element for arrays, to a domain. An
       operator is written as one, not as a call of the function behind it.
-- [ ] Two levels, whole: every step over each one whose result fits it (about 419,000 pairs of functions,
+- [x] Two levels, whole: every step over each one whose result fits it (about 419,000 pairs of functions,
       operators and casts by exact type; implicit casts, polymorphic arguments and the constructs add to
       it), over edge values (including lengths and precisions, NULL, empty and multidimensional arrays).
+      Where an operand's type is generic or reached by an implicit cast, one inner step of each kind
+      stands there; the report states how many same-type pairs that leaves out.
 - [ ] Three levels, by kind: the code that rewrites expressions (planner port, binder, emitter) looks at
       several levels but mostly at what kind of step each is. Every combination of kinds, with a few
       functions of each; the kinds are read from what that code does with a function, not written by hand.
@@ -88,7 +90,7 @@ expression handled and another not; the suites mostly take one feature at a time
       the kinds and forms and leaning to combinations of code paths no earlier case took. Run as an
       exploration and not in the suites; only what it finds stays, as fixtures. It ends when neither new
       paths nor wrong answers turn up, and its report says how many cases that rests on.
-- [ ] Every failure is shrunk: each part is compared with the server too, so what is kept is the smallest
+- [x] Every failure is shrunk: each part is compared with the server too, so what is kept is the smallest
       expression that is still wrong.
 - [ ] Each expression in every form it can take: a constant, a column, a row field, an array element, a
       domain, and through an SQL function's body; as written and as the catalog stores it. All forms agree
@@ -96,18 +98,20 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
       compiled in every target.
 - [ ] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
-- [ ] Built like the query generator that checks nullability, and simpler: constructed expressions, the
+- [x] Built like the query generator that checks nullability, and simpler: constructed expressions, the
       server as the answer key, every case in exactly one bucket (agrees, left to the database,
       unsupported, wrong, refused by the server, a fault of the tool), and wrong ones grouped by cause, so
       one bug is one finding and not a thousand. What that generator taught holds here: new kinds of
       expression find bugs, more of the same do not.
-- [ ] Each finding becomes a fixture: one entry in one readable file with the expression, the form it was
+- [x] Each finding becomes a fixture: one entry in one readable file with the expression, the form it was
       in, the server's answer and the cause. An open one is marked as known to be wrong, and the suite
       fails when a marked one starts to agree, so the mark goes with the fix and the entry stays for good.
       The file runs after every fix, directly in the evaluator. The wrong answers already fixed go in as
       well, collected from the commit history.
 - [ ] Its result as a number: how many combinations are decided, undecided for a reason the database
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
+- [ ] Undecided answers that name nothing the database decides are defects: case mapping and regular
+      expressions under the default character type, and a few array and range functions.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 

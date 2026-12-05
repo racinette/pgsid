@@ -110,7 +110,7 @@ const loadRuntimeModule = createRequire(import.meta.url)
 // Its re-exports of runtime values are dropped: only its own entries are read from it. The
 // rewrite runs after type erasure, so the imports left are exactly those a module load would
 // perform.
-function evaluatorModule(typescript: string): Record<string, unknown> {
+export function evaluatorModule(typescript: string): Record<string, unknown> {
   const parameters: string[] = []
   const specifiers: string[] = []
   const toFunctionBody: ts.TransformerFactory<ts.SourceFile> = (context) => (file) => {

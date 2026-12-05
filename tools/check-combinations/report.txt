@@ -1,0 +1,551 @@
+Combinations of two steps compared with PostgreSQL
+
+Written by: node --import tsx/esm tools/check-combinations/run.ts
+
+What was run
+
+  5338 steps, each over values: 22747 forms of them by the types of their operands.
+  584688 pairs of a step over a step. Where an operand is declared of exactly the type a step
+  gives, every step giving it stands there. Where the operand is generic or the type is converted
+  to it, one step of each kind does over int4, text, numeric and an enum and a single step over
+  any other type; under a function only an operator is written for and a cast to an array, a
+  domain or a composite, and from them, one step of each kind.
+  2469970 pairs of the same steps and types are left out by that.
+  Each over 33 rows of values at most, of 75 base types and the domains, enums, ranges,
+  composites and arrays made of them, as columns; every step and, of the pairs,
+  138854 also over constants in one row.
+  305 of 305 batches.
+
+Expression nodes of the parser
+
+  constructed: A_ArrayExpr, A_Const, A_Expr, A_Indices, A_Indirection, A_Star, BoolExpr, BooleanTest, CaseExpr, CaseWhen, CoalesceExpr, CollateClause, ColumnRef, FuncCall, Integer, JsonArgument, JsonArrayConstructor, JsonFuncExpr, JsonIsPredicate, JsonKeyValue, JsonObjectConstructor, JsonParseExpr, JsonScalarExpr, JsonSerializeExpr, JsonValueExpr, List, MinMaxExpr, NamedArgExpr, NullTest, ResTarget, RowExpr, SQLValueFunction, String, TypeCast, XmlExpr, XmlSerialize
+  refused in a CHECK: CurrentOfExpr (42601), GroupingFunc (42803), JsonArrayAgg (42803), JsonArrayQueryConstructor (0A000), JsonObjectAgg (42803), MergeSupportFunc (42601), MultiAssignRef (0A000), ParamRef (42P02), SetToDefault (42601), SortBy (42803), SubLink (0A000)
+
+Cases
+
+form                   cases    agrees  value  error  fault  undecided  unsupported  refused  budget
+before any form         1356         0      0      0      0          0            0        0    1356
+stored, columns     15157649  12953303    110    423      0    1510028       690694        0    3091
+stored, constants     161531    139960     11      0     75      14278         7034      173       0
+written, columns    15157649  12798165    124    466      0    1469185       886618        0    3091
+written, constants    161531    137518     11      2     28      14841         9131        0       0
+all                 30639716  26028946    256    891    103    3008332      1593477      173    7538
+
+level                  cases    agrees  value  error  fault  undecided  unsupported  refused  budget
+a step over a step  29923456  25404645    242    891    103    2965499      1544445       93    7538
+a step over values    716260    624301     14      0      0      42833        49032       80       0
+
+Findings, the worst first, each combination counted in every form it is wrong in
+
+1. array cast: wrong value in 38 (stored, columns; stored, constants; written, columns; written, constants)
+   SELECT (('{"b "}'::"bpchar"[])::"xml"[])::text
+   server: value {"b "}
+   ours:   value {b}
+2. function width_bucket: wrong value in 10 (stored, columns; written, columns)
+   SELECT (pg_catalog."width_bucket"('24:00:00-03:30'::"l_timetz",'{12:34:56.79+02,00:00:00+00,24:00:00-03:30}'::"l_timetz"[]))::text
+   server: value 2
+   ours:   value 3
+3. array cast to a domain with a length over array cast with a length: wrong value in 8 (stored, columns; stored, constants; written, columns; written, constants)
+   SELECT ((('{1,10,NULL}'::"bit"[])::bit varying(2)[])::"l_bit"[])::text
+   server: value {1,10,NULL}
+   ours:   value {10,10,NULL}
+4. cast to a domain with a length over steps of 2 kinds: wrong value in 8 (stored, columns; stored, constants; written, columns; written, constants)
+   SELECT (((''::"bit")::bit varying(2))::"l_bit")::text
+   server: value 
+   ours:   value 00
+5. function bpchar: wrong value in 4, wrong error in 6 (stored, columns; written, columns)
+   SELECT (ARRAY[pg_catalog."bpchar"('a  '::"bpchar")])::text
+   server: value {"a  "}
+   ours:   value {a}
+6. function xml: wrong value in 4 (written, columns)
+   SELECT (pg_catalog."xml"('a  '::"bpchar"))::text
+   server: value a
+   ours:   value a  
+7. cast from text to interval (error 22007 for a value): wrong error in 102 (stored, columns; written, columns)
+   SELECT (('$.'::"text")::"interval")::text
+   server: value 00:00:00
+   ours:   error 22007
+8. cast from text to time (error 22007 for error 22023): wrong error in 50 (stored, columns; written, columns)
+   SELECT (('>a/<b>a<'::"text")::"time")::text
+   server: error 22023
+   ours:   error 22007
+9. cast from text to timetz (error 22007 for error 22023): wrong error in 50 (stored, columns; written, columns)
+   SELECT (('>a/<b>a<'::"text")::"timetz")::text
+   server: error 22023
+   ours:   error 22007
+10. cast from text to an array (error 22P02 for another): wrong error in 48 (stored, columns; written, columns)
+   SELECT (('{1,2}(1,2)'::"text")::"date"[])::text
+   server: error 22007
+   ours:   error 22P02
+11. cast from text to interval (error 22007 for error 22015): wrong error in 36 (stored, columns; written, columns)
+   SELECT (('1999-12-31'::"text")::"interval")::text
+   server: error 22015
+   ours:   error 22007
+12. cast from text to time (error 22007 for error 22009): wrong error in 32 (stored, columns; written, columns)
+   SELECT (('-32768'::"text")::"time")::text
+   server: error 22009
+   ours:   error 22007
+13. cast from text to timetz (error 22007 for error 22009): wrong error in 32 (stored, columns; written, columns)
+   SELECT (('-32768'::"text")::"timetz")::text
+   server: error 22009
+   ours:   error 22007
+14. function timezone: wrong error in 32 (stored, columns; written, columns)
+   SELECT (pg_catalog."timezone"('::1'::"text",'00:00:00+00'::"timetz"))::text
+   server: error 22023
+   ours:   value 23:00:00-01
+15. cast from text to time (a value for error 22007): wrong error in 14 (stored, columns; written, columns)
+   SELECT (('''-1'''::"text")::"time")::text
+   server: error 22007
+   ours:   value 00:00:00
+16. cast from text to timetz (a value for error 22007): wrong error in 14 (stored, columns; written, columns)
+   SELECT (('''-1'''::"text")::"timetz")::text
+   server: error 22007
+   ours:   value 00:00:00-01
+17. cast from text to time (error 22007 for a value): wrong error in 12 (stored, columns; written, columns)
+   SELECT (('001-02-03 04:05:0'::"text")::"time")::text
+   server: value 04:05:00
+   ours:   error 22007
+18. cast from text to timetz (error 22007 for a value): wrong error in 12 (stored, columns; written, columns)
+   SELECT (('001-02-03 04:05:0'::"text")::"timetz")::text
+   server: value 04:05:00+00
+   ours:   error 22007
+19. function date_add: wrong error in 12 (stored, columns; written, columns)
+   SELECT (pg_catalog."date_add"('infinity'::"timestamptz",'00:00:00'::"interval",'::1'::"text"))::text
+   server: error 22023
+   ours:   value infinity
+20. function date_subtract: wrong error in 12 (stored, columns; written, columns)
+   SELECT (pg_catalog."date_subtract"('infinity'::"timestamptz",'00:00:00'::"interval",'::1'::"text"))::text
+   server: error 22023
+   ours:   value infinity
+21. function date_trunc: wrong error in 12 (stored, columns; written, columns)
+   SELECT (pg_catalog."date_trunc"('hour'::"text",'2000-02-29 00:00:00+00'::"timestamptz",'::1'::"text"))::text
+   server: error 22023
+   ours:   value 2000-02-29 00:00:00+00
+22. function oid: wrong error in 8 (written, columns)
+   SELECT (pg_catalog."oid"('-1'::"int4"))::text
+   server: value 4294967295
+   ours:   error 22003
+23. cast from text to time (error 22007 for error 22008): wrong error in 6 (stored, columns; written, columns)
+   SELECT (('9.007199254740992e+15'::"text")::"time")::text
+   server: error 22008
+   ours:   error 22007
+24. cast from text to timestamp (error 22007 for error 22008): wrong error in 6 (stored, columns; written, columns)
+   SELECT (('11111111-1111-4111-8111-111111111111'::"text")::"timestamp")::text
+   server: error 22008
+   ours:   error 22007
+25. cast from text to timestamptz (error 22007 for error 22008): wrong error in 6 (stored, columns; written, columns)
+   SELECT (('11111111-1111-4111-8111-111111111111'::"text")::"timestamptz")::text
+   server: error 22008
+   ours:   error 22007
+26. cast from text to timetz (error 22007 for error 22008): wrong error in 6 (stored, columns; written, columns)
+   SELECT (('9.007199254740992e+15'::"text")::"timetz")::text
+   server: error 22008
+   ours:   error 22007
+27. jsonb subscript over COLLATION FOR: wrong error in 6 (stored, columns; written, columns)
+   SELECT ((NULL::"jsonb")[COLLATION FOR (NULL::"int4")])::text
+   server: null
+   ours:   error 42804
+28. array cast with a length over ARRAY[] of arrays: wrong error in 4 (stored, columns; written, columns)
+   SELECT ((ARRAY['{a,b,"","\\351"}'::"char"[],'{}'::"char"[]])::character(2)[])::text
+   server: error 22021
+   ours:   error 2202E
+29. cast from text to float4 (error 22P02 for error 22003): wrong error in 4 (stored, columns; written, columns)
+   SELECT (('1e48c4420b7073bc11916c6c1de226bb'::"text")::"float4")::text
+   server: error 22003
+   ours:   error 22P02
+30. cast from text to date (error 22007 for error 22008): wrong error in 2 (stored, columns; written, columns)
+   SELECT (('11111111-1111-4111-8111-111111111111'::"text")::"date")::text
+   server: error 22008
+   ours:   error 22007
+31. cast from text to float8 (error 22P02 for error 22003): wrong error in 2 (stored, columns; written, columns)
+   SELECT (('101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101base64'::"text")::"float8")::text
+   server: error 22003
+   ours:   error 22P02
+32. steps of 2 kinds over cast from text to bool (error 22P02 for a value): wrong error in 2 (written, constants)
+   SELECT (('f'::"bool") AND (('b'::"text")::"bool"))::text
+   server: value false
+   ours:   error 22P02
+33. threw Error: evaluators.rs:1:1: unknown function composite_unresolved: generator fault in 47 (stored, constants)
+   SELECT ((('(||/,g)'::"c_regoper").f)::"k_oid")::text
+   server: value 597
+   ours:   threw Error: evaluators.rs:1:1: unknown function composite_unresolved
+34. threw Error: evaluators.rs:1:1: method receiver has no type: generator fault in 40 (stored, constants; written, constants)
+   SELECT (('1'::"numeric") <@ (('abc'::"text")::"nummultirange"))::text
+   server: error 22P02
+   ours:   threw Error: evaluators.rs:1:1: method receiver has no type
+35. threw Error: evaluators.rs:1:1: argument has no shared type: generator fault in 16 (stored, constants; written, constants)
+   SELECT (('{[ok,sad]}'::"r_u_mood_multirange") @> (('abc'::"text")::"u_mood"))::text
+   server: error 22P02
+   ours:   threw Error: evaluators.rs:1:1: argument has no shared type
+
+Left to the database, by what decides it
+
+   814642  nothing is named, under function over function
+   148568  nothing is named, under operator over function
+   147644  nothing is named, under function over cast to text
+   102951  what the text of u_mood means
+    92552  Metadata name rendering can require the deployment catalog and search path; captured type and collation facts do not supply deployment names.
+    87142  nothing is named, under function over operator
+    86161  Unavailable timezone data, implicit POSIX rules and abbreviation-cache collisions can also defer lookup.
+    70101  what the text of regconfig means
+    68515  what the text of regclass means
+    57093  what the text of regoper means
+    57093  what the text of regproc means
+    57075  what the text of regcollation means
+    55615  what the text of regnamespace means
+    54573  what the text of regtype means
+    51363  what the text of regdictionary means
+    49115  what the text of timestamp means
+    47430  what the text of timestamptz means
+    47079  what the text of regoperator means
+    47079  what the text of regprocedure means
+    46882  what the text of regrole means
+    45544  nothing is named, under function over cast
+    38104  nothing is named, under cast from text over function
+    36524  what the text of aclitem means
+    36419  what the text of date means
+    27897  what the text of xml means
+    24352  what the text of interval means
+    22002  nothing is named, under operator over cast to text
+    21651  ACL text and JSON conversion can also depend on the deployment role catalog.
+    21532  nothing is named, under function over cast to a domain
+    20625  nothing is named, under function over cast to a domain with a CHECK
+    15670  nothing is named, under function over simple CASE
+    15117  what the text of time means
+    14254  The current date and time read the transaction current local date, start instant and session timezone, which a generated check does not have.
+    13897  what the text of timetz means
+    13343  Unavailable timezone data, implicit POSIX rules and abbreviation-cache collisions can also defer lookup. Timezone conversion of timetz with a variable offset can require the transaction start instant.
+    11791  what the text of money means
+    11666  what the text of timestamp, timestamptz means
+    11030  nothing is named, under function over VARIADIC
+    10146  nothing is named, under operator over operator
+    10008  nothing is named, under cast over function
+     9742  what the text of date, timestamp means
+     8968  what the text of date, timestamptz means
+     8322  nothing is named, under operator over cast
+     7635  nothing is named, under function over cast to a domain with a length
+     7596  nothing is named, under function behind an operator over cast to a domain
+     7368  nothing is named, under function behind an operator over cast to a domain with a CHECK
+     7110  nothing is named, under function over CASE
+     7066  nothing is named, under function over GREATEST
+     7006  nothing is named, under cast with a length over function
+     6970  nothing is named, under function over COALESCE
+     6872  nothing is named, under function over LEAST
+     6780  nothing is named, under function over NULLIF
+     6334  A fixed-length identifier comparison result beyond its sign depends on how the server was compiled, which no setting declares.
+     6062  nothing is named, under cast from text with a length over function
+     5694  nothing is named, under SIMILAR TO over function
+     5665  what the text of interval, timestamptz means
+     5634  nothing is named, under function behind an operator over cast
+     5341  what the text of interval, timestamp means
+     5076  nothing is named, under operator over cast to a domain
+     4932  nothing is named, under operator over cast to a domain with a CHECK
+   261914  for 748 other reasons
+
+Unsupported, by the reason
+
+   205861  JSON record population requires its captured composite input plan, under function over function
+   118544  JSON record population requires its captured composite input plan, under operator over function
+    79156  the binder does not take it, under function over JSON_VALUE
+    77944  Custom constructor requires its selected captured implementation, under function over function
+    41236  JSON record population requires its captured composite input plan, under function over cast from text
+    37516  the binder does not take it, under JSON_ARRAY over cast from text
+    36548  JSON record population requires its captured composite input plan, under function over operator
+    35708  the binder does not take it, under cast from text over JSON_VALUE
+    27439  the binder does not take it, under function over function
+    19640  the binder does not take it, under function over JSON_SERIALIZE
+    19424  the binder does not take it, under cast from text over JSON_SERIALIZE
+    19344  the binder does not take it, under JSON_OBJECT over cast from text
+    18476  JSON record population requires its captured composite input plan, under cast over function
+    18172  the binder does not take it, under JSON_SCALAR over cast from text
+    16856  the binder does not take it, under operator over JSON_VALUE
+    16780  the binder does not take it, under JSON_VALUE over cast from text
+    15524  the evaluator leaves the value out, under function over cast from text
+    14136  JSON record population requires its captured composite input plan, under function over array cast to a domain
+    13958  the evaluator leaves the value out, under function behind an operator over cast from text
+    13950  JSON record population requires its captured composite input plan, under function over array cast to a domain with a CHECK
+    13266  Custom constructor requires its selected captured implementation, under function over cast to text
+    12320  Custom constructor requires its selected captured implementation, under function over operator
+    11898  the binder does not take it, under named arguments over function
+    11800  JSON record population requires its captured composite input plan, under function behind an operator over function
+    10404  the evaluator leaves the value out, under operator over cast from text
+    10224  JSON record population requires its captured composite input plan, under cast with a length over function
+    10076  JSON record population requires its captured composite input plan, under function over cast to a domain with a CHECK
+     9232  the binder does not take it, under function behind an operator over JSON_SERIALIZE
+     8976  the binder does not take it, under function behind an operator over JSON_VALUE
+     8964  the binder does not take it, under JSON_OBJECT over function
+     8556  JSON record population requires its captured composite input plan, under cast from text over function
+     8384  the binder does not take it, under JSON_ARRAY over cast to a domain with a CHECK
+     8254  the binder does not take it, under SIMILAR TO over function
+     7562  Custom constructor requires its selected captured implementation, under function over cast
+     7044  the evaluator leaves the value out, under cast from text with a length over function
+     6659  the binder does not take it, under JSON_ARRAY
+     6659  the binder does not take it, under JSON_OBJECT
+     6560  the binder does not take it, under operator over JSON_SERIALIZE
+     6384  the binder does not take it, under JSON_ARRAY over array cast to a domain
+     6300  the binder does not take it, under JSON_ARRAY over array cast to a domain with a CHECK
+     5786  the evaluator leaves the value out, under function over cast from text with a length
+     5690  the binder does not take it, under JSON() over function
+     5468  JSON record population requires its captured composite input plan, under function over cast to a domain
+     5466  the evaluator leaves the value out, under cast from text over function
+     5400  the evaluator leaves the value out, under function behind an operator over array cast to a domain with a CHECK
+     5400  the evaluator leaves the value out, under operator over array cast to a domain with a CHECK
+     5100  the binder does not take it, under cast from text with a length over JSON_VALUE
+     4932  the binder does not take it, under JSON_OBJECT over cast to a domain with a CHECK
+     4774  JSON record population requires its captured composite input plan, under cast to text over function
+     4712  the binder does not take it, under JSON_OBJECT over array cast to a domain
+     4650  the binder does not take it, under JSON_OBJECT over array cast to a domain with a CHECK
+     4532  the binder does not take it, under function over IS JSON
+     4532  the binder does not take it, under function over IS JSON ARRAY
+     4532  the binder does not take it, under function over IS JSON OBJECT
+     4532  the binder does not take it, under function over IS JSON SCALAR
+     4532  the binder does not take it, under function over JSON_EXISTS
+     4457  the binder does not take it, under JSON_VALUE
+     4240  the binder does not take it, under function over JSON_ARRAY
+     4240  the binder does not take it, under function over JSON_OBJECT
+     4219  JSON record population requires its captured composite input plan, under json_populate_record(T,json,bool)
+   470549  for 2238 other reasons
+
+Refused by the server before any form, by SQLSTATE; the others in a CHECK alone
+
+  none
+
+Over budget
+
+     6182  the length asked for
+      271  some with the step did not end and none is asked, at pg_catalog."bit"(<bit>,<int4>,<bool>)
+      271  some with the step did not end and none is asked, at pg_catalog."bit"(<int4>,<int4>)
+      271  some with the step did not end and none is asked, at pg_catalog."bit"(<int8>,<int4>)
+      271  some with the step did not end and none is asked, at pg_catalog."bpchar"(<bpchar>,<int4>,<bool>)
+      271  some with the step did not end and none is asked, at pg_catalog."polygon"(<int4>,<circle>)
+        1  our evaluation past its time or memory, at pg_catalog."array_fill"(<int4>,<int4[]>)
+
+outer step                                    cases    agrees  value  error  fault  undecided  unsupported  refused  budget
+< ANY (1)                                     35968     34097      0      0      0        806         1064        1       0
+<> ALL (1)                                    35988     34098      0      0      0        825         1064        1       0
+= ANY (1)                                     37128     35182      0      0      0        881         1064        1       0
+AND (1)                                       65120     62112      0      1      0       1621         1386        0       0
+ARRAY[] (1)                                   65734     61622      0      0      0       2451         1660        1       0
+ARRAY[] of arrays (1)                          5568      5004      0      0      0        564            0        0       0
+AT LOCAL (1)                                    900       684      0      0      0        112          104        0       0
+AT TIME ZONE (1)                               1794       950      0      0      0        740          104        0       0
+BETWEEN (1)                                  119374    109296      0      0      0       4227         5850        1       0
+BETWEEN SYMMETRIC (1)                        119374    108576      0      0      0       4677         6120        1       0
+CASE (1)                                     122572    115866      0      0      0       3992         2713        1       0
+CASE without ELSE (1)                         79336     74759      0      0      0       1724         2852        1       0
+COALESCE (1)                                  65734     61382      0      0      0       2561         1790        1       0
+COLLATE (1)                                    2872      2484      0      0      0         60          328        0       0
+COLLATION FOR (1)                             28658     25397      0      0      0       2904          356        1       0
+EXTRACT day (1)                                1092       833      0      0      0        112          147        0       0
+EXTRACT epoch (1)                              1092       833      0      0      0        112          147        0       0
+EXTRACT hour (1)                               1092       833      0      0      0        112          147        0       0
+GREATEST (1)                                  55532     51622      0      0      0       2065         1844        1       0
+ILIKE (1)                                      3424       713      0      0      0       2579          132        0       0
+IN (1)                                       121404    110892      0      0      0       4729         5782        1       0
+IS DISTINCT FROM (1)                          62776     59117      0      0      0       1734         1924        1       0
+IS DOCUMENT (1)                                1454      1354      0      0      0          0          100        0       0
+IS FALSE (1)                                  28860     27129      0      0      0       1077          654        0       0
+IS JSON (1)                                    2606         0      0      0      0          0         2606        0       0
+IS JSON ARRAY (1)                              2606         0      0      0      0          0         2606        0       0
+IS JSON OBJECT (1)                             2606         0      0      0      0          0         2606        0       0
+IS JSON SCALAR (1)                             2606         0      0      0      0          0         2606        0       0
+IS NORMALIZED (1)                              9544      7962      0      0      0       1060          522        0       0
+IS NOT DISTINCT FROM (1)                      62776     59117      0      0      0       1734         1924        1       0
+IS NOT FALSE (1)                              28860     27129      0      0      0       1077          654        0       0
+IS NOT NULL (1)                               28658     27795      0      0      0        518          344        1       0
+IS NOT TRUE (1)                               28860     27129      0      0      0       1077          654        0       0
+IS NOT UNKNOWN (1)                            28860     27129      0      0      0       1077          654        0       0
+IS NULL (1)                                   28658     27795      0      0      0        518          344        1       0
+IS TRUE (1)                                   28860     27129      0      0      0       1077          654        0       0
+IS UNKNOWN (1)                                28860     27129      0      0      0       1077          654        0       0
+JSON() (1)                                     9478         0      0      0      0        310         9168        0       0
+JSON_ARRAY (1)                                85380         0      0      0      0        262        85117        1       0
+JSON_EXISTS (1)                                3588         0      0      0      0         62         3526        0       0
+JSON_OBJECT (1)                               69270         0      0      0      0        132        69137        1       0
+JSON_QUERY (1)                                 3588         0      0      0      0         62         3526        0       0
+JSON_QUERY WITH WRAPPER (1)                    3588         0      0      0      0         62         3526        0       0
+JSON_SCALAR (1)                               28658         0      0      0      0        126        28531        1       0
+JSON_SERIALIZE (1)                             2606         0      0      0      0        314         2292        0       0
+JSON_VALUE (1)                                48486         0      0      0      0       9017        39468        1       0
+LEAST (1)                                     55532     52054      0      0      0       1633         1844        1       0
+LIKE (1)                                       3424      3292      0      0      0          0          132        0       0
+LIKE ANY (1)                                  16038     14100      0      0      0       1310          628        0       0
+LIKE ESCAPE (1)                               33216     28745      0      0      0       3314         1157        0       0
+NORMALIZE (1)                                  9544      7962      0      0      0       1060          522        0       0
+NOT (1)                                       28860     27011      0      0      0       1077          772        0       0
+NOT BETWEEN (1)                              119374    109296      0      0      0       4227         5850        1       0
+NOT BETWEEN SYMMETRIC (1)                    119374    108576      0      0      0       4677         6120        1       0
+NOT ILIKE (1)                                  3424       713      0      0      0       2579          132        0       0
+NOT IN (1)                                   119588    109238      0      0      0       4567         5782        1       0
+NOT LIKE (1)                                   3424      3292      0      0      0          0          132        0       0
+NULLIF (1)                                    62776     58780      0      0      0       1755         2240        1       0
+OR (1)                                        65120     62140      0      1      0       1618         1361        0       0
+OVERLAPS (1)                                   4064      3392      0      0      0        360          312        0       0
+OVERLAY (1)                                    7968      7628      0      0      0          0          340        0       0
+POSITION (1)                                   7216      6557      0      0      0          0          659        0       0
+ROW() (1)                                     87444     79980      0      0      0       6764          700        0       0
+ROW(.*) (1)                                    7982      7900      0      0      0         46           36        0       0
+SIMILAR TO (1)                                33216      2862      0      0      0      13106        17248        0       0
+SUBSTRING (1)                                  4570      4400      0      0      0          0          170        0       0
+SUBSTRING SIMILAR (1)                         33216     28621      0      0      0       3314         1281        0       0
+SUBSTRING from (1)                             4018      3852      0      0      0          0          166        0       0
+TRIM (1)                                       6298      5970      0      0      0          0          328        0       0
+VARIADIC (1)                                  10848     10403      0      0      0        405           40        0       0
+XMLCONCAT (1)                                  3358      3094      0      0      0          0          264        0       0
+XMLELEMENT (1)                                85380     77946      0      0      0       6535          898        1       0
+XMLFOREST (1)                                 28658     27029      0      0      0       1187          441        1       0
+XMLPARSE content (1)                           9544      7920      0      0      0       1060          564        0       0
+XMLPARSE document (1)                          9544      7920      0      0      0       1060          564        0       0
+XMLPI (1)                                      9544      7920      0      0      0       1060          564        0       0
+XMLROOT (1)                                   13770     11906      0      0      0       1176          688        0       0
+XMLSERIALIZE (1)                               1454      1354      0      0      0          0          100        0       0
+XMLSERIALIZE document (1)                      1454      1354      0      0      0          0          100        0       0
+array cast (218)                             111964     89582    200      0      0      21539          634        9       0
+array cast from text (69)                     51474     42061      0      0      0       8692          721        0       0
+array cast to a domain (294)                 146394    120924      0      0      0      24418         1040       12       0
+array cast to a domain with a CHECK (289)    143738    117794      0      0      0      24890         1045        9       0
+array cast to a domain with a length (48)     24768     23542     18      0      0        214          994        0       0
+array cast with a length (106)                54206     52814      0     32      0        428          932        0       0
+cast (218)                                   714158    556479      0      0      0     127446        30215       18       0
+cast from text (347)                        1042668    843479      0    234      0     125553        73402        0       0
+cast from text with a length (18)            149532    104032      0    292      0      26776        18432        0       0
+cast to a domain (294)                       201692    162799      0      0      0      28774        10095       24       0
+cast to a domain with a CHECK (289)          198532    159546      0      0     47      28667        10254       18       0
+cast to a domain with a length (48)           42910     37722     14      0      0       1227         3947        0       0
+cast to text (345)                           123166    108598      0      0      0       7624         6934       10       0
+cast with a length (106)                     373850    334671      0      0      0      16515        22664        0       0
+field (1)                                      7982      7902      0      0      0         46           34        0       0
+function (964)                             14933896  12255185     24    325      0    1941062       729741       21    7538
+function behind an operator (784)           2890610   2691024      0      0     28     104043        95509        6       0
+implicit row equality (1)                     60358     56748      0      0      0       1685         1924        1       0
+jsonb subscript (1)                           16860     14144      0      6      0        926         1784        0       0
+named arguments (1)                           30612     14330      0      0      0        844        15438        0       0
+operator (789)                              5930104   5361968      0      0     28     364295       203801       12       0
+row IS DISTINCT (1)                           62776     59117      0      0      0       1734         1924        1       0
+row IS NOT NULL (1)                           87444     83916      0      0      0       2828          700        0       0
+row IS NULL (1)                               87444     85222      0      0      0       1674          548        0       0
+row cast (1)                                  34314     30802      0      0      0       2403         1108        1       0
+row cast to a field with a length (1)          2294      2199      0      0      0         32           63        0       0
+row comparison (1)                            78224     74766      0      0      0       2629          828        1       0
+row equality (1)                              60358     56748      0      0      0       1685         1924        1       0
+row order (1)                                 92238     86102      0      0      0       3717         2418        1       0
+session value (15)                               60         0      0      0      0         40           20        0       0
+simple CASE (1)                               62776     59077      0      0      0       1706         1992        1       0
+slice (1)                                     61486     57786      0      0      0       3174          526        0       0
+slice from (1)                                29418     27776      0      0      0       1384          258        0       0
+slice to (1)                                  29418     27798      0      0      0       1362          258        0       0
+subscript (1)                                 29418     27886      0      0      0       1274          258        0       0
+two subscripts (1)                            61486     58051      0      0      0       2909          526        0       0
+
+inner step                               cases   agrees  value  error  fault  undecided  unsupported  refused  budget
+< ANY                                    29308    28990      0      0      0          0          318        0       0
+<> ALL                                   29308    28990      0      0      0          0          318        0       0
+= ANY                                    29308    28990      0      0      0          0          318        0       0
+AND                                       4828     4632      0      0      0          0          196        0       0
+ARRAY[]                                  89284    79626      0      0      0       8537         1110       11       0
+ARRAY[] of arrays                        55370    45761     10     32      0       9041          526        0       0
+AT LOCAL                                  1578     1530      0      0      0         48            0        0       0
+AT TIME ZONE                              3756      940      0      0      0       2816            0        0       0
+BETWEEN                                  31414    31080      0      0      0          0          334        0       0
+BETWEEN SYMMETRIC                        31414    31080      0      0      0          0          334        0       0
+CASE                                    470997   439026      0      2      0      24678         7274       12       5
+CASE without ELSE                       370037   355100      0      0      0       9220         5700       12       5
+COALESCE                                445617   414439      0      6      0      24108         7047       12       5
+COLLATE                                  85396    77816      0      0      0       2486         5094        0       0
+COLLATION FOR                           119666    79425      0      6      8      37595         2632        0       0
+GREATEST                                413867   382323      0      0      0      25198         6329       12       5
+ILIKE                                     8500      805      0      0      0       7620           75        0       0
+IN                                       31414    31080      0      0      0          0          334        0       0
+IS DISTINCT FROM                         31414    31076      0      0      0          0          338        0       0
+IS DOCUMENT                               4748     4628      0      0      0          0          120        0       0
+IS FALSE                                  4408     4329      0      0      0          0           79        0       0
+IS JSON                                   8184        2      0      0      0          0         8182        0       0
+IS JSON ARRAY                             8184        2      0      0      0          0         8182        0       0
+IS JSON OBJECT                            8184        2      0      0      0          0         8182        0       0
+IS JSON SCALAR                            8184        2      0      0      0          0         8182        0       0
+IS NORMALIZED                             8184     8118      0      0      0          0           66        0       0
+IS NOT DISTINCT FROM                     31414    30958      0      0      0          0          456        0       0
+IS NOT FALSE                              4408     4329      0      0      0          0           79        0       0
+IS NOT NULL                              25370    25052      0      0      0          0          318        0       0
+IS NOT TRUE                               4408     4329      0      0      0          0           79        0       0
+IS NOT UNKNOWN                            4408     4329      0      0      0          0           79        0       0
+IS NULL                                  25370    25052      0      0      0          0          318        0       0
+IS TRUE                                   4408     4329      0      0      0          0           79        0       0
+IS UNKNOWN                                4408     4330      0      0      0          0           78        0       0
+JSON()                                    1360        0      0      0      0          0         1360        0       0
+JSON_ARRAY                               13036        0      0      0      0          0        13036        0       0
+JSON_EXISTS                               8184        2      0      0      0          0         8182        0       0
+JSON_OBJECT                              13036        0      0      0      0          0        13036        0       0
+JSON_QUERY                                8348        0      0      0      0          0         8348        0       0
+JSON_QUERY WITH WRAPPER                   8348        0      0      0      0          0         8348        0       0
+JSON_SCALAR                               3268        0      0      0      0          0         3268        0       0
+JSON_SERIALIZE                           66888        4      0      0      0       2400        64484        0       0
+JSON_VALUE                              163112        8      0      0      0       2400       160704        0       0
+LEAST                                   413867   384561      0     12      0      22776         6501       12       5
+LIKE                                      8500     8430      0      0      0          0           70        0       0
+LIKE ANY                                  8184     8118      0      0      0          0           66        0       0
+LIKE ESCAPE                               8500     8430      0      0      0          0           70        0       0
+NORMALIZE                                66888    55432      0      0      0       9532         1924        0       0
+NOT                                       4408     4329      0      0      0          0           79        0       0
+NOT BETWEEN                              31414    31080      0      0      0          0          334        0       0
+NOT BETWEEN SYMMETRIC                    31414    31080      0      0      0          0          334        0       0
+NOT ILIKE                                 8500      805      0      0      0       7620           75        0       0
+NOT IN                                   31414    31080      0      0      0          0          334        0       0
+NOT LIKE                                  8500     8430      0      0      0          0           70        0       0
+NULLIF                                  419783   392221      0      6      0      21524         6027        0       5
+OR                                        4828     4632      0      0      0          0          196        0       0
+OVERLAY                                  81804    74160      0     16      0       5752         1876        0       0
+POSITION                                 76641    72753      0      0      0       2454         1429        0       5
+ROW()                                     4682     3204      0      0      0         68         1410        0       0
+ROW(.*)                                   2502     1282      0      0      0         92         1128        0       0
+SIMILAR TO                                8500      403      0      0      0       3813         4284        0       0
+SUBSTRING                                81804    73272      0      0      0       6758         1774        0       0
+SUBSTRING SIMILAR                        69632    67832      0      0      0        128         1672        0       0
+SUBSTRING from                           76656    66228      0      0      0       8588         1840        0       0
+TRIM                                     75514    64274      0      8      0       9262         1970        0       0
+VARIADIC                                 86044    62015      0      0      8      21956         2065        0       0
+XMLCONCAT                                 1152      840      0      0      0          0          312        0       0
+XMLELEMENT                               11510     8722      0      0      0        161         2627        0       0
+XMLFOREST                                 4844     3944      0      0      0          0          900        0       0
+XMLPARSE content                          2140     1372      0      0      0          0          768        0       0
+XMLPARSE document                         2140     1372      0      0      0          0          768        0       0
+XMLPI                                     2140     1372      0      0      0          0          768        0       0
+XMLROOT                                   2156     1388      0      0      0          0          768        0       0
+XMLSERIALIZE                             33598    25669      0      0      8       6808         1113        0       0
+XMLSERIALIZE document                      762      686      0      0      0         12           64        0       0
+array cast                               20662    18614      2      0      0       1868          178        0       0
+array cast from text                     18332    16917      0      0      0       1415            0        0       0
+array cast to a domain                  339876   282449      2      0      0      12874        44551        0       0
+array cast to a domain with a CHECK     388706   299408      0      0      0      31719        57579        0       0
+array cast to a domain with a length     47136    42537      2      0      0        552         4045        0       0
+array cast with a length                  4946     4878     32      0      0         36            0        0       0
+cast                                   1022114   818017      2     87      0     177822        25950        0     236
+cast from text                         3412045  3131978      0      2     24      67238       212798        0       5
+cast from text with a length            112306    84794      4      0      0      13024        14484        0       0
+cast to a domain                        553372   467397      2      2      0      63129        22842        0       0
+cast to a domain with a CHECK           769402   644188      2      2      0      86906        38304        0       0
+cast to a domain with a length          116434    96435      8      0      0      15666         4325        0       0
+cast to text                           1035634   655682      0    114      0     355966        23872        0       0
+cast with a length                      256888   241666     10      0      0       7322         7890        0       0
+field                                   263969   251219      0      0     47       7953         4745        0       5
+function                              10251102  8094433     50    514      8    1571526       577675        0    6896
+function behind an operator             329208   310389     40     32      0      12353         6383       11       0
+implicit row equality                    31414    31080      0      0      0          0          334        0       0
+jsonb subscript                           8356     7972      0      0      0          0          384        0       0
+named arguments                          16076     7728      0      0      0         46         8302        0       0
+operator                               5017141  4789510     40     50      0     169866        57313       11     351
+row IS DISTINCT                          31414    30604      0      0      0          0          810        0       0
+row IS NOT NULL                           8500     8424      0      0      0          0           76        0       0
+row IS NULL                               8500     8424      0      0      0          0           76        0       0
+row cast                                 18036    17256      0      0      0        454          326        0       0
+row cast to a field with a length         8804     8444      0      0      0        201          159        0       0
+row comparison                           34308    33980      0      0      0          0          328        0       0
+row equality                             31414    31080      0      0      0          0          334        0       0
+row order                                34244    33904      0      0      0          0          340        0       0
+session value                            26966      994      0      0      0      17165         8807        0       0
+simple CASE                             165082   126390      0      0      0      35370         3322        0       0
+slice                                   102680    92278     16      0      0       9727          659        0       0
+slice from                               50928    46848     10      0      0       3795          275        0       0
+slice to                                 50928    46620      8      0      0       4027          273        0       0
+subscript                               443573   425690      2      0      0       6451        11425        0       5
+two subscripts                          500213   484488      0      0      0       7577         8143        0       5
