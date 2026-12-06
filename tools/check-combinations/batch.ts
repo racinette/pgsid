@@ -114,7 +114,11 @@ const codeOf = (cause: unknown): string => {
 }
 
 // The column of a form's own that holds a column's values, or why its type cannot be held so.
-async function heldColumn(pg: PGlite, holder: Holder, column: Column): Promise<Column | string> {
+export async function heldColumn(
+  pg: PGlite,
+  holder: Holder,
+  column: Column,
+): Promise<Column | string> {
   if (holder.made !== null)
     try {
       await pg.exec(holder.made(column.spelled))
@@ -134,7 +138,8 @@ async function heldColumn(pg: PGlite, holder: Holder, column: Column): Promise<C
 }
 
 // The name of the routine a form makes of a question.
-const routineName = (form: OperandForm, question: Question): string => `${form.name} ${question.id}`
+export const routineName = (form: OperandForm, question: Question): string =>
+  `${form.name} ${question.id}`
 
 export async function runQuestions(
   { pg, context, values }: Session,

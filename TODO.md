@@ -93,7 +93,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Each expression in every form it can take: a constant, a column, a row field, an array element, a
       domain, and through an SQL function's body; as written and as the catalog stores it. All forms agree
       with the server and so with each other.
-- [ ] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
+- [x] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
       compiled in every target.
 - [ ] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
 - [x] Built like the query generator that checks nullability, and simpler: constructed expressions, the

@@ -69,8 +69,10 @@ function lowered(expression: EvalBoolExpression): Lowered {
     : { kind: 'value', entry: { expression: value, type: text } }
 }
 
-export const storedDefinition = (expression: string): string =>
-  `CHECK (((${expression}) COLLATE "C") = expected)`
+// Whether the text of an expression is the `expected` one.
+export const comparison = (expression: string): string => `((${expression}) COLLATE "C") = expected`
+
+export const storedDefinition = (expression: string): string => `CHECK (${comparison(expression)})`
 
 // Our side of a batch over one set of columns: the expressions as written, through the lowering
 // an SQL expression of a query has, and as the catalog stores them, through that of a CHECK.
