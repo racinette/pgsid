@@ -20,6 +20,7 @@ import {
   scalarRangeComparison,
   scalarRangeText,
 } from './check-scalar-range-fixtures.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 
 it('reuses represented scalar range backends for exact bounds, constructors, relations, sets and multirange normalization across targets', async () => {
   const pg = await PGlite.create(),
@@ -141,16 +142,27 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
                 (value.includes(b) || value.includes(c)))),
         )
       }
-      if (![31, 39].includes(profile.kind))
+      if (![31, 39].includes(profile.kind)) {
+        const text = scalarRangeText('bad', b)
         await wire(
           index,
           `$1::${span}`,
-          [scalarRangeText('bad', b)],
-          input(scalarRangeText('bad', b), index),
+          [text],
+          input(text, index),
           false,
-          profile.type.startsWith('pg_catalog.reg') &&
-            !['pg_catalog.regprocedure', 'pg_catalog.regoperator'].includes(profile.type),
+          (profile.type.startsWith('pg_catalog.reg') &&
+            !['pg_catalog.regprocedure', 'pg_catalog.regoperator'].includes(profile.type)) ||
+            // No setting is declared here, so a bound's word that may be an abbreviation leaves
+            // the text open. The lower bound's word alone is varied: a subtype whose reading of
+            // it a table changes fails on it under every table, before the upper bound is read.
+            (await tableDecides(
+              pg,
+              'bad',
+              () => native(`SELECT encode(range_send($1::${span}),'hex') value`, [text]),
+              false,
+            )),
         )
+      }
       if (profile.kind === 21 || profile.kind === 22) {
         const invalid = scalarRangeText('25:00:00+00', b)
         await wire(index, `$1::${span}`, [invalid], input(invalid, index))

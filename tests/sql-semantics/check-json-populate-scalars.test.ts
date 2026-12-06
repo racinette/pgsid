@@ -97,8 +97,11 @@ it('routes JSON record scalar fields through captured input functions and modifi
           expression: portableCheckAtoms(lower.expression),
         })
       }
+    // A field's words are looked up among the session zone's abbreviations and the abbreviation
+    // table, so the PGlite session's table is declared beside its zone.
     const group = prepareCheckRustGroup(plans, {
       ...quoteContext,
+      timeZoneAbbreviations: 'Default',
       maxIdentifierBytes: 63,
       xmlOption: 'content',
       moneyFractionDigits: 2,
@@ -189,8 +192,6 @@ it('routes JSON record scalar fields through captured input functions and modifi
         ) {
           if (f.fn.endsWith('_valid')) expect(bool).toBe(false)
           else expect(expected).toEqual({ kind: 'Error', value: { state: parseInt('22008', 36) } })
-          // Nested digit text the server rejects is a date reading the evaluator defers.
-          expected = { kind: 'Unimplemented' }
         }
         const row: Row = {
           data: known(data),

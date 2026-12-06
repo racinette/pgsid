@@ -1239,13 +1239,23 @@ const exactlyTakes = (name: string, argument: Bound): boolean => {
   )
 }
 
+// Whether any builtin function bears the name; a call of a name none bears is resolved among the
+// deployment's functions, one of which may take the argument exactly.
+const builtinFunctionNamed = (name: string): boolean =>
+  PG18_BUILTIN_GROUPS.some(({ inventory }) =>
+    Object.values(inventory).some(
+      (item) => item.kind === 'function' && item.schema === 'pg_catalog' && item.name === name,
+    ),
+  )
+
 // func_get_detail for a call of one positional argument whose name is a type's and which no
 // function of the name takes exactly: a coercion where the argument is an untyped literal, or the
 // conversion relabels or goes through text, but for a row's to a string type; otherwise a call of
-// a candidate. Null where the name names no type or a function takes the argument exactly.
+// a candidate. Null where the name names no type, no builtin function bears it, or a function
+// takes the argument exactly.
 const typeNameCall = (name: string, argument: Bound): 'coercion' | 'call' | null => {
   const target = typeNamedBy(name)
-  if (target === null || exactlyTakes(name, argument)) return null
+  if (target === null || !builtinFunctionNamed(name) || exactlyTakes(name, argument)) return null
   const source = boundType(argument)
   if (source === null)
     return argument.literal?.kind === 'string' || argument.literal?.kind === 'null'
@@ -2563,6 +2573,7 @@ function bindCatalogCheckTree(
     inputContext = false,
     preparedInput?: string,
     site?: unknown,
+    operandNode?: unknown,
   ): Bound => {
     if (!operand.type?.startsWith('array:') || !operand.value) return unbound()
     const sourceElementType = operand.type.slice(6) as ArrayElementType
@@ -2575,10 +2586,20 @@ function bindCatalogCheckTree(
       : undefined
     // The element the parser converts is a CaseTestExpr with the source array's modifier, which
     // decides whether a length coercion follows; a domain over the array would give its own.
-    const sourceTypmod =
-      operand.value.kind === 'input' && operand.value.nominalType !== undefined
-        ? null
-        : parsedTypmod(operand.value)
+    const ownTypmod = (value: EvalExpression): number | null =>
+      value.kind === 'input' && value.nominalType !== undefined ? null : parsedTypmod(value)
+    const parsedSourceTypmod = (): number | null => {
+      if (parseFacts || operandNode === undefined) return ownTypmod(operand.value!)
+      // The modifier is a parse fact, which a binding without them reads from one with them.
+      parseFacts = true
+      try {
+        const again = bind(operandNode)
+        return again.value ? ownTypmod(again.value) : null
+      } finally {
+        parseFacts = false
+      }
+    }
+    const sourceTypmod = parsedSourceTypmod()
     const converted = bindCatalogCheck(
       [
         {
@@ -7159,6 +7180,7 @@ function bindCatalogCheckTree(
             castInput ?? false,
             undefined,
             rowSite,
+            cast['arg'],
           )
         }
         const modifiers = castType?.['typmods']

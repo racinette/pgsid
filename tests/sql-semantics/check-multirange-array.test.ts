@@ -17,6 +17,7 @@ import {
   readMultirangeArrayFixture,
   multirangeArrayNeedsOutputContext,
 } from './check-multirange-array-fixtures.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 
 it('admits all builtin multirange arrays through concrete and polymorphic CHECKs with native INSERT and Rust/Go/TypeScript parity', async () => {
   const pg = await PGlite.create(),
@@ -122,6 +123,24 @@ it('admits all builtin multirange arrays through concrete and polymorphic CHECKs
           b = await readMultirangeArrayFixture(pg, metadata.multirange, sample.b)
         const head = await readMultirangeFixture(pg, metadata.multirange, sample.head),
           tail = await readMultirangeFixture(pg, metadata.multirange, sample.tail)
+        // No setting is declared here, so an element's word that may be an abbreviation leaves the
+        // input form's text open: its value is read under the tables that give the word other
+        // meanings.
+        const source = sample.a
+        const open =
+          source !== null &&
+          (await tableDecides(
+            pg,
+            source,
+            async () =>
+              (
+                await pg.query(
+                  `SELECT encode(array_send($1::text::${metadata.multirange}[]),'hex') AS value`,
+                  [source],
+                )
+              ).rows,
+            false,
+          ))
         const hash = (
           await pg.query<{ h: number | null; h64: string | null }>(
             `SELECT hash_array($1::${metadata.multirange}[]) h,hash_array_extended($1::${metadata.multirange}[],$2::bigint)::text h64`,
@@ -164,6 +183,7 @@ it('admits all builtin multirange arrays through concrete and polymorphic CHECKs
                   : { kind: 'Error', value: { state: parseInt(state, 36) } }
             }
             inserts++
+            if (f.name === 'input' && !bypass && open) expected = { kind: 'Unknown' }
             if (f.name === 'output' && !bypass && multirangeArrayNeedsOutputContext(a)) {
               expected = { kind: 'Unknown' }
               contextDeferrals++

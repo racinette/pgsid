@@ -18,6 +18,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 
 const profiles = [
   { name: 'ints', element: 'int', base: '1' },
@@ -179,6 +180,19 @@ it('populates structured JSON arrays through scalar and domain input plans with 
       '{"v":[1],"v":[2]}',
       '{"v":[1],"unused":"\\ud800"}',
     ]
+    // No zone or abbreviation table is declared here, so a date or time element's word that may
+    // be an abbreviation leaves the document open: the form is read under the tables that give the
+    // word other meanings.
+    const calendar = new Set<string>()
+    for (const profile of active)
+      if (
+        (
+          await pg.query<{ category: string }>(
+            `SELECT typcategory AS category FROM pg_type WHERE oid='${profile.element}'::regtype`,
+          )
+        ).rows[0]!.category === 'D'
+      )
+        calendar.add(profile.name)
     for (const form of forms)
       for (const source of data)
         for (const useBase of source === '{}' || source === null || source === '{"v":null}'
@@ -186,18 +200,24 @@ it('populates structured JSON arrays through scalar and domain input plans with 
           : [false]) {
           let output: string | boolean | null = null
           let expected: Outcome = { kind: 'True' }
-          try {
-            output = (
+          const read = async () =>
+            (
               await pg.query<{ value: string | boolean | null }>(
                 `WITH args AS MATERIALIZED(SELECT $1::text data,$2::bool use_base)SELECT ${form.value} value FROM args`,
                 [source, useBase],
               )
             ).rows[0]!.value
+          try {
+            output = await read()
           } catch (error) {
             const code = (error as { code?: string }).code
             if (!code) throw error
             expected = failure(code)
           }
+          const open =
+            source !== null &&
+            calendar.has(form.profile.name) &&
+            (await tableDecides(pg, source, read, false))
           const row: Row = {
             data: known(source),
             use_base: known(useBase),
@@ -207,7 +227,7 @@ it('populates structured JSON arrays through scalar and domain input plans with 
           }
           for (const origin of ['source', 'stored']) {
             const name = form.name + '_' + origin
-            fixtures.push({ name, row, expected })
+            fixtures.push({ name, row, expected: open ? { kind: 'Unknown' } : expected })
             if (expected.kind === 'True')
               fixtures.push({
                 name,
@@ -217,7 +237,7 @@ it('populates structured JSON arrays through scalar and domain input plans with 
                     ? { expected_bool: known(output === null ? true : !output) }
                     : { expected_text: known('wrong') }),
                 },
-                expected: { kind: 'False' },
+                expected: { kind: open ? 'Unknown' : 'False' },
               })
           }
           observations.push({ name: form.name, source, useBase, output, expected })

@@ -12,6 +12,7 @@ import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { checkUnknownMessage } from '../../src/codegen/shared/check-diagnostics.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
+import { sendOf, tableDecides } from './check-declared-temporal-input.js'
 import {
   runCheckParity,
   type Input,
@@ -123,9 +124,14 @@ it('retains current-age NULL and infinite results without sampling a client cloc
         }
       return plans
     }
+    // Text input looks each word up among the session zone's abbreviations and the abbreviation
+    // table first, so the declared context names the PGlite session's table beside the zone.
     const contexts = [
       { name: 'missing', context: {} },
-      { name: 'utc', context: { timeZone: 'UTC' as const } },
+      {
+        name: 'utc',
+        context: { timeZone: 'UTC' as const, timeZoneAbbreviations: 'Default' as const },
+      },
     ]
     const plans = planned({})
     const groups = contexts.map(({ name, context }) => ({
@@ -148,6 +154,17 @@ it('retains current-age NULL and infinite results without sampling a client cloc
       '4713-01-01+00 BC',
       '294276-12-31 23:59:59.999999+00',
     ]
+    // Where nothing is declared, a word of the text an input form reads that may be an
+    // abbreviation leaves that form open. The session zones below name none of the words.
+    const undeclared = new Set<number>()
+    const decided = new Map<string, boolean>()
+    for (const { profile } of forms)
+      for (const stamp of stamps)
+        if (stamp !== null && !decided.has(JSON.stringify([profile.base, stamp])))
+          decided.set(
+            JSON.stringify([profile.base, stamp]),
+            await tableDecides(pg, stamp, () => sendOf(pg, profile.base, stamp), false),
+          )
     for (const zone of ['UTC', 'America/New_York', '167.999', '-167.999']) {
       await pg.query(`SELECT set_config('TimeZone',$1,false)`, [zone])
       for (const form of forms)
@@ -169,6 +186,10 @@ it('retains current-age NULL and infinite results without sampling a client cloc
             ).rows[0]!.value
             const finite = stamp !== null && stamp !== 'infinity' && stamp !== '-infinity'
             const expected: Outcome = { kind: finite ? 'Unknown' : 'True' }
+            const open =
+              form.name.endsWith('_input') &&
+              stamp !== null &&
+              decided.get(JSON.stringify([form.profile.base, stamp]))!
             const row: Row = {
               stamp: input,
               raw_stamp: known(stamp),
@@ -186,7 +207,9 @@ it('retains current-age NULL and infinite results without sampling a client cloc
             }
             for (const origin of ['source', 'stored']) {
               const name = form.name + '_' + origin
+              if (open) undeclared.add(fixtures.length)
               fixtures.push({ name, row, expected })
+              if (open && !finite) undeclared.add(fixtures.length)
               if (!finite)
                 fixtures.push({
                   name,
@@ -261,14 +284,22 @@ it('retains current-age NULL and infinite results without sampling a client cloc
         2,
       ) + '\n',
     )
-    for (const { name, group } of groups)
+    // Each group's generated module is imported from its own directory, as an import is cached by
+    // its path.
+    for (const { name, group } of groups) {
+      await mkdir(join(directory, name))
       await runCheckParity(
-        directory,
+        join(directory, name),
         'current_age_' + name,
         group,
         plans.map((p) => p.identity.constraint),
-        fixtures,
+        name === 'missing'
+          ? fixtures.map((fixture, index) =>
+              undeclared.has(index) ? { ...fixture, expected: { kind: 'Unknown' } } : fixture,
+            )
+          : fixtures,
       )
+    }
   } finally {
     await pg.close()
     await rm(directory, { recursive: true, force: true })

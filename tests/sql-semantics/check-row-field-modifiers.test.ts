@@ -159,10 +159,16 @@ it('preserves native row field modifiers through widening, explicit casts and ar
           )!.expression,
         }))
       }),
+      // A label's words, such as a zone's, are looked up among the session zone's abbreviations
+      // and the abbreviation table, and its numbers read in the session's date order, so the
+      // PGlite session's settings are declared.
       group = prepareCheckRustGroup(plans, {
         defaultCollation: 'C',
         serverEncoding: 'UTF8',
         clientEncoding: 'UTF8',
+        timeZone: 'UTC',
+        timeZoneAbbreviations: 'Default',
+        dateStyle: { format: 'ISO', order: 'MDY' },
       }),
       fixtures: { name: string; row: Row; expected: Outcome }[] = [],
       native: unknown[] = []

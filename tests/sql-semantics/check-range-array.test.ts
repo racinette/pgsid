@@ -16,6 +16,7 @@ import {
   readRangeArrayFixture,
   rangeArrayNeedsOutputContext,
 } from './check-range-array-fixtures.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 
 it('admits all builtin range arrays through concrete and polymorphic CHECKs with native INSERT and Rust/Go/TypeScript parity', async () => {
   const pg = await PGlite.create(),
@@ -131,6 +132,24 @@ it('admits all builtin range arrays through concrete and polymorphic CHECKs with
             metadata.identity,
             [sample.tail],
           )
+        // No setting is declared here, so an element's word that may be an abbreviation leaves the
+        // input form's text open: its value is read under the tables that give the word other
+        // meanings.
+        const source = sample.a
+        const open =
+          source !== null &&
+          (await tableDecides(
+            pg,
+            source,
+            async () =>
+              (
+                await pg.query(
+                  `SELECT encode(array_send($1::text::${metadata.identity}[]),'hex') AS value`,
+                  [source],
+                )
+              ).rows,
+            false,
+          ))
         const hash = (
           await pg.query<{ h: number | null; h64: string | null }>(
             `SELECT hash_array($1::${metadata.identity}[]) h,hash_array_extended($1::${metadata.identity}[],$2::bigint)::text h64`,
@@ -173,6 +192,7 @@ it('admits all builtin range arrays through concrete and polymorphic CHECKs with
                   : { kind: 'Error', value: { state: parseInt(state, 36) } }
             }
             inserts++
+            if (f.name === 'input' && !bypass && open) expected = { kind: 'Unknown' }
             if (f.name === 'output' && !bypass && rangeArrayNeedsOutputContext(a)) {
               expected = { kind: 'Unknown' }
               contextDeferrals++

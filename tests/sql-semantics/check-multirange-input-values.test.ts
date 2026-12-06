@@ -20,6 +20,7 @@ import { multirangeInputForms } from './check-multirange-input-forms.js'
 import { multirangeExactProbe } from './check-multirange-exact-probe.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { rangeCoreSamples } from './check-range-fixtures.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 
 it('parses multirange grammar and ordered members with exact canonical payloads in Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -145,6 +146,22 @@ it('parses multirange grammar and ordered members with exact canonical payloads 
         }
       }
       for (const text of [...new Set(texts)]) {
+        // The reader is told no setting, so a member's word that may be an abbreviation leaves the
+        // text open: its value is read under the tables that give the word other meanings.
+        const open =
+          text !== null &&
+          (await tableDecides(
+            pg,
+            text,
+            async () =>
+              (
+                await pg.query(
+                  `SELECT encode(multirange_send($1::text::${m.multirange}),'hex') AS value`,
+                  [text],
+                )
+              ).rows,
+            false,
+          ))
         let native: string | null = null,
           error: string | null = null
         try {
@@ -172,6 +189,7 @@ it('parses multirange grammar and ordered members with exact canonical payloads 
                 : { kind: 'Error', value: { state: parseInt(code, 36) } }
             if (error) expect(code, text ?? 'NULL').toBe(error)
           }
+          if (open) expected = { kind: 'Unknown' }
           fixtures.push({
             name,
             row: {

@@ -113,17 +113,19 @@ describe('PostgreSQL builtin inventory', () => {
     expect(Object.fromEntries(catalog.types.map((type) => [type.identity, type]))).toEqual(
       PG18_TYPE_RESOLUTION,
     )
-    for (const [identity, category, preferred] of [
-      ['pg_catalog.text', 'S', true],
-      ['pg_catalog.bpchar', 'S', false],
-      ['pg_catalog.name', 'S', false],
-      ['pg_catalog.float8', 'N', true],
-      ['pg_catalog."numeric"', 'N', false],
+    for (const [identity, category, preferred, length, alignment] of [
+      ['pg_catalog.text', 'S', true, -1, 'i'],
+      ['pg_catalog.bpchar', 'S', false, -1, 'i'],
+      ['pg_catalog.name', 'S', false, 64, 'c'],
+      ['pg_catalog.float8', 'N', true, 8, 'd'],
+      ['pg_catalog."numeric"', 'N', false, -1, 'i'],
     ] as const)
       expect(catalog.types.find((type) => type.identity === identity)).toEqual({
         identity,
         category,
         preferred,
+        length,
+        alignment,
       })
   })
 

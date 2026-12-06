@@ -17805,7 +17805,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
     let value_2 = make_text_value("2020-01-02");
-    let value_3 = date_from_text(value_2);
+    let value_3 = date_from_constant_text(value_2);
     let value_4 = date_output_context(value_3, 1);
     let array_value_nullness_5 = text_is_null(value_4.clone());
     let array_value_validity_6 = array_value_validity(array_value_nullness_5, true);
@@ -17853,12 +17853,12 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("2020-01-01");
-    let value_5 = date_from_text(value_4);
+    let value_5 = date_from_constant_text(value_4);
     let prepared_value_nullness_6 = date_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     let value_8 = make_text_value("2020-01-02");
-    let value_9 = date_from_text(value_8);
+    let value_9 = date_from_constant_text(value_8);
     let prepared_value_nullness_10 = date_is_null(value_9);
     let prepared_value_state_11 = array_value_validity(prepared_value_nullness_10, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
@@ -17943,12 +17943,12 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("2020-01-01");
-    let value_5 = date_from_text(value_4);
+    let value_5 = date_from_constant_text(value_4);
     let prepared_value_nullness_6 = date_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     let value_8 = make_text_value("2020-01-02");
-    let value_9 = date_from_text(value_8);
+    let value_9 = date_from_constant_text(value_8);
     let prepared_value_nullness_10 = date_is_null(value_9);
     let prepared_value_state_11 = array_value_validity(prepared_value_nullness_10, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
@@ -18033,12 +18033,12 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("2020-01-01");
-    let value_5 = date_from_text(value_4);
+    let value_5 = date_from_constant_text(value_4);
     let prepared_value_nullness_6 = date_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     let value_8 = make_text_value("2020-01-02");
-    let value_9 = date_from_text(value_8);
+    let value_9 = date_from_constant_text(value_8);
     let prepared_value_nullness_10 = date_is_null(value_9);
     let prepared_value_state_11 = array_value_validity(prepared_value_nullness_10, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
@@ -18117,7 +18117,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("infinity");
-    let value_5 = date_from_text(value_4);
+    let value_5 = date_from_constant_text(value_4);
     let prepared_value_nullness_6 = date_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
@@ -18332,11 +18332,11 @@ pub fn evaluate_check() -> CheckOutcome {
         case_result_2 = date_from_case_guard(case_guard_4);
     } else if case_guard_takes(case_guard_4) {
         let value_5 = make_text_value("2020-01-02");
-        let value_6 = date_from_text(value_5);
+        let value_6 = date_from_constant_text(value_5);
         case_result_2 = value_6;
     } else {
         let value_7 = make_text_value("2020-01-01");
-        let value_8 = date_from_text(value_7);
+        let value_8 = date_from_constant_text(value_7);
         case_result_2 = value_8;
     };
     let value_9 = date_output_context(case_result_2, 1);
@@ -18386,7 +18386,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_7 = check_from_bool(value_6);
     if case_guard_takes(value_7) {
         let value_3 = make_text_value("2020-01-02");
-        let value_4 = date_from_text(value_3);
+        let value_4 = date_from_constant_text(value_3);
         coalesce_result_5 = value_4;
     };
     let value_8 = date_output_context(coalesce_result_5, 1);
@@ -18435,7 +18435,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let preparation_start_34 = make_bool_value(true);
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_34);
     let value_4 = make_text_value("12:34:56");
-    let value_5 = time_from_text(value_4);
+    let value_5 = time_from_constant_text(value_4);
     let prepared_value_nullness_6 = time_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
@@ -18501,13 +18501,13 @@ pub fn evaluate_check() -> CheckOutcome {
     let preparation_start_52 = make_bool_value(true);
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_52);
     let value_4 = make_text_value("12:00:00");
-    let value_5 = time_from_text(value_4);
+    let value_5 = time_from_constant_text(value_4);
     let prepared_value_nullness_6 = time_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     time_literal_8 = value_5;
     let value_9 = make_text_value("18:00:00");
-    let value_10 = time_from_text(value_9);
+    let value_10 = time_from_constant_text(value_9);
     let prepared_value_nullness_11 = time_is_null(value_10);
     let prepared_value_state_12 = array_value_validity(prepared_value_nullness_11, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_12);
@@ -18595,13 +18595,13 @@ pub fn evaluate_check() -> CheckOutcome {
     let preparation_start_49 = make_bool_value(true);
     let mut constant_preparation: CheckOutcome = check_from_bool(preparation_start_49);
     let value_4 = make_text_value("12:00:00");
-    let value_5 = time_from_text(value_4);
+    let value_5 = time_from_constant_text(value_4);
     let prepared_value_nullness_6 = time_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     time_literal_8 = value_5;
     let value_9 = make_text_value("18:00:00");
-    let value_10 = time_from_text(value_9);
+    let value_10 = time_from_constant_text(value_9);
     let prepared_value_nullness_11 = time_is_null(value_10);
     let prepared_value_state_12 = array_value_validity(prepared_value_nullness_11, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_12);
@@ -18771,7 +18771,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let expression_validity_start_0 = make_bool_value(true);
     let mut expression_validity_1: CheckOutcome = check_from_bool(expression_validity_start_0);
     let value_2 = make_text_value("2020-01-02 03:04:05");
-    let value_3 = timestamp_from_text(value_2);
+    let value_3 = timestamp_from_constant_text(value_2);
     let value_4 = timestamp_output_context(value_3, 1);
     let array_value_nullness_5 = text_is_null(value_4.clone());
     let array_value_validity_6 = array_value_validity(array_value_nullness_5, true);
@@ -18819,12 +18819,12 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("2020-01-02 03:04:05");
-    let value_5 = timestamp_from_text(value_4);
+    let value_5 = timestamp_from_constant_text(value_4);
     let prepared_value_nullness_6 = timestamp_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
     let value_8 = make_text_value("2020-01-03 00:00:00");
-    let value_9 = timestamp_from_text(value_8);
+    let value_9 = timestamp_from_constant_text(value_8);
     let prepared_value_nullness_10 = timestamp_is_null(value_9);
     let prepared_value_state_11 = array_value_validity(prepared_value_nullness_10, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_11);
@@ -18909,7 +18909,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let constant_operand_start_3 = make_bool_value(false);
     constant_operand_null_2 = check_from_bool(constant_operand_start_3);
     let value_4 = make_text_value("2020-01-02 03:04:05");
-    let value_5 = timestamp_from_text(value_4);
+    let value_5 = timestamp_from_constant_text(value_4);
     let prepared_value_nullness_6 = timestamp_is_null(value_5);
     let prepared_value_state_7 = array_value_validity(prepared_value_nullness_6, false);
     constant_preparation = constant_finish(constant_preparation, prepared_value_state_7);
@@ -19128,7 +19128,7 @@ pub fn evaluate_check() -> CheckOutcome {
     let value_7 = check_from_bool(value_6);
     if case_guard_takes(value_7) {
         let value_3 = make_text_value("2020-01-02 03:04:05");
-        let value_4 = timestamp_from_text(value_3);
+        let value_4 = timestamp_from_constant_text(value_3);
         coalesce_result_5 = value_4;
     };
     let value_8 = timestamp_output_context(coalesce_result_5, 1);

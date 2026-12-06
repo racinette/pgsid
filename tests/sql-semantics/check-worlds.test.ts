@@ -115,6 +115,7 @@ import {
 // @ts-expect-error -- Espalier input policy is a runtime JavaScript rule.
 import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.sql.mjs'
 import type { CheckResult } from '../support/check-server-results.js'
+import { zoneFilesDecide } from './check-declared-temporal-input.js'
 
 const run = promisify(execFile)
 // Exploratory measurements point the runner at generated worlds; their report sits beside them
@@ -229,6 +230,287 @@ const arraySortContextCases = new Map<string, string>([
   [
     '043_lane_allocations/sorted_precision_ambiguous_ties/sorted_precision_text',
     'world_043_lane_allocations.lane_sorted_precision.sorted_precision_text',
+  ],
+])
+// Checks reading a zone name the bundled zone data lack, as a value of the row: pg_tzset looks a
+// name up as a file of the deployment's zone directory before it reads it as a rule, so what the
+// name means is the deployment's.
+const zoneFileCases = new Map<string, { constraint: string; zone: string }>([
+  [
+    '011_flight_arrivals/arrival_zone_offset_out_of_range/arrival_interpretation',
+    {
+      constraint: 'world_011_flight_arrivals.flight_arrivals.arrival_interpretation',
+      zone: 'UTC168',
+    },
+  ],
+  [
+    '011_flight_arrivals/display_zone_minutes_out_of_range/displayed_arrival',
+    { constraint: 'world_011_flight_arrivals.arrival_displays.displayed_arrival', zone: 'GMT8:70' },
+  ],
+  [
+    '011_flight_arrivals/fixed_posix_offset_arrival/arrival_interpretation',
+    {
+      constraint: 'world_011_flight_arrivals.flight_arrivals.arrival_interpretation',
+      zone: 'UTC+02:30',
+    },
+  ],
+  [
+    '011_flight_arrivals/zoned_bucket_fixed_seconds/arrival_timezone_bucket',
+    {
+      constraint: 'world_011_flight_arrivals.arrival_calendar_zone_buckets.arrival_timezone_bucket',
+      zone: '-02:30:45',
+    },
+  ],
+  [
+    '011_flight_arrivals/zoned_bucket_invalid_zone/arrival_timezone_bucket',
+    {
+      constraint: 'world_011_flight_arrivals.arrival_calendar_zone_buckets.arrival_timezone_bucket',
+      zone: '+168',
+    },
+  ],
+  [
+    '011_flight_arrivals/zoned_bucket_lower_boundary/arrival_timezone_bucket',
+    {
+      constraint: 'world_011_flight_arrivals.arrival_calendar_zone_buckets.arrival_timezone_bucket',
+      zone: '+167:59:60',
+    },
+  ],
+  [
+    '011_flight_arrivals/zoned_bucket_upper_boundary/arrival_timezone_bucket',
+    {
+      constraint: 'world_011_flight_arrivals.arrival_calendar_zone_buckets.arrival_timezone_bucket',
+      zone: '-167:59:60',
+    },
+  ],
+  [
+    '026_shift_schedules/zoned_calendar_invalid_zone_before_infinity/zoned_calendar_add',
+    {
+      constraint: 'world_026_shift_schedules.zoned_calendar_adjustments.zoned_calendar_add',
+      zone: 'UTC+168',
+    },
+  ],
+  [
+    '026_shift_schedules/zoned_calendar_invalid_zone_before_infinity/zoned_calendar_return',
+    {
+      constraint: 'world_026_shift_schedules.zoned_calendar_adjustments.zoned_calendar_return',
+      zone: 'UTC+168',
+    },
+  ],
+  [
+    '026_shift_schedules/zoned_calendar_invalid_zone_before_infinity/zoned_calendar_subtract',
+    {
+      constraint: 'world_026_shift_schedules.zoned_calendar_adjustments.zoned_calendar_subtract',
+      zone: 'UTC+168',
+    },
+  ],
+  [
+    '044_inspection_records/CalendarConstructorPosixOffset/calendar_constructor_array',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_calendar_instants.calendar_constructor_array',
+      zone: 'UTC+02',
+    },
+  ],
+  [
+    '044_inspection_records/CalendarConstructorPosixOffset/calendar_constructor_zone',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_calendar_instants.calendar_constructor_zone',
+      zone: 'UTC+02',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneNumeric/clock_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_array',
+      zone: '+02',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneNumeric/clock_zone_projection',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_projection',
+      zone: '+02',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneOutOfRange/clock_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_array',
+      zone: '+168',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneOutOfRange/clock_zone_projection',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_projection',
+      zone: '+168',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneWideResult/clock_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_array',
+      zone: '+167:59:60',
+    },
+  ],
+  [
+    '044_inspection_records/ClockZoneWideResult/clock_zone_projection',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_projection',
+      zone: '+167:59:60',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionInvalid/explicit_zone_attach',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_attach',
+      zone: '+168',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionInvalid/explicit_zone_project',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_project',
+      zone: '+168',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionInvalid/explicit_zone_project_record',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_zone_projections.explicit_zone_project_record',
+      zone: '+168',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionNumeric/explicit_zone_attach',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_attach',
+      zone: '+02',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionNumeric/explicit_zone_project',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_project',
+      zone: '+02',
+    },
+  ],
+  [
+    '044_inspection_records/ExplicitZoneProjectionNumeric/explicit_zone_project_record',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_zone_projections.explicit_zone_project_record',
+      zone: '+02',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticLowercaseRule/explicit_zone_add',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_add',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticLowercaseRule/explicit_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_array',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticLowercaseRule/explicit_zone_subtract',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_subtract',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticRuleMismatch/explicit_zone_add',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_add',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticRuleMismatch/explicit_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_array',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixArithmeticRuleMismatch/explicit_zone_subtract',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_arithmetic.explicit_zone_subtract',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixClockEqualOffsets/clock_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_array',
+      zone: 'abc3bcd3,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixClockEqualOffsets/clock_zone_projection',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_projection',
+      zone: 'abc3bcd3,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixClockMismatch/clock_zone_array',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_array',
+      zone: 'abc3bcd3,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixClockMismatch/clock_zone_projection',
+    {
+      constraint: 'world_044_inspection_records.inspection_clock_zones.clock_zone_projection',
+      zone: 'abc3bcd3,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixProjectionLowercaseRule/explicit_zone_attach',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_attach',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixProjectionLowercaseRule/explicit_zone_project',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_projections.explicit_zone_project',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixProjectionLowercaseRule/explicit_zone_project_record',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_zone_projections.explicit_zone_project_record',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixTruncateLowercaseRule/explicit_zone_truncate',
+    {
+      constraint: 'world_044_inspection_records.inspection_zone_truncation.explicit_zone_truncate',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
+  ],
+  [
+    '044_inspection_records/PosixTruncateLowercaseRule/explicit_zone_truncate_array',
+    {
+      constraint:
+        'world_044_inspection_records.inspection_zone_truncation.explicit_zone_truncate_array',
+      zone: 'abc3bcd2,m3.2.0,m11.1.0',
+    },
   ],
 ])
 const declaredValueContextCases = new Map<string, string>([
@@ -2345,6 +2627,7 @@ describe('world CHECK INSERT parity', () => {
             buildDependentChecks.has(`${item.schema}.${table.name}.${check.constraint}`) ||
             binaryContextCases.has(`${item.name}/${check.constraint}`) ||
             declaredValueContextCases.has(`${item.name}/${check.constraint}`) ||
+            zoneFileCases.has(`${item.name}/${check.constraint}`) ||
             xmlOptionCases.has(`${item.name}/${check.constraint}`),
           `${item.name}/${check.constraint}: unexpected deferral in CHECK world`,
         ).toBe(true)
@@ -2533,6 +2816,18 @@ describe('world CHECK INSERT parity', () => {
     expect(definite).toBeGreaterThan(0)
     expect(localRejections).toBeGreaterThan(0)
     expect(caseResults).toHaveLength(cases.length)
+    const zoneFilesDecideName = await zoneFilesDecide(pg, true)
+    for (const [identity, { constraint, zone }] of zoneFileCases) {
+      const slash = identity.lastIndexOf('/')
+      const item = caseResults.find((row) => row.name === identity.slice(0, slash))
+      if (scoped && !worlds.some((world) => identity.startsWith(world.name + '/'))) continue
+      expect(item, identity).toBeDefined()
+      const check = item!.checks.find((row) => row.constraint === identity.slice(slash + 1))!
+      expect.soft(check.result.certain, identity).toBe(false)
+      expect(`${item!.schema}.${item!.relation}.${check.constraint}`, identity).toBe(constraint)
+      expect(item!.sql, identity).toContain(`'${zone}'`)
+      expect(zoneFilesDecideName(zone), identity).toBe(true)
+    }
     for (const [identity, constraint] of declaredValueContextCases) {
       const slash = identity.lastIndexOf('/')
       const item = caseResults.find((row) => row.name === identity.slice(0, slash))

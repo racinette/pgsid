@@ -16,6 +16,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { readRangeFixture } from './check-range-fixtures.js'
+import { tableDecides } from './check-declared-temporal-input.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 
 const value = (text: string | boolean | null): Input =>
@@ -179,6 +180,25 @@ it('parses complete range grammar before ordered scalar input, canonicalizes bou
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     let inserts = 0
     const errors = new Set<string>()
+    // No setting is declared here, so a bound's word that may be an abbreviation leaves the text
+    // open: the range's value is read under the tables that give the word other meanings.
+    const decided = new Map<string, boolean>()
+    const byTable = async (type: string, text: string) => {
+      const key = JSON.stringify([type, text])
+      let decides = decided.get(key)
+      if (decides === undefined) {
+        decides = await tableDecides(
+          pg,
+          text,
+          async () =>
+            (await pg.query(`SELECT encode(range_send($1::text::${type}),'hex') AS value`, [text]))
+              .rows,
+          false,
+        )
+        decided.set(key, decides)
+      }
+      return decides
+    }
     for (const form of forms) {
       const [lo, hi] = endpoints[form.short]!
       const inputs: (string | null)[] = [
@@ -239,6 +259,7 @@ it('parses complete range grammar before ordered scalar input, canonicalizes bou
           form.metadata.identity,
           [actual],
         )
+        const open = payload !== null && (await byTable(form.metadata.identity, payload))
         for (const bypass of [false, true]) {
           let expected: Outcome
           try {
@@ -255,6 +276,7 @@ it('parses complete range grammar before ordered scalar input, canonicalizes bou
             expect(code).toBe(nativeError)
             expected = { kind: 'Error', value: { state: parseInt(code, 36) } }
           }
+          if (open && !bypass) expected = { kind: 'Unknown' }
           inserts++
           const row: Row = {
             payload: value(payload),
