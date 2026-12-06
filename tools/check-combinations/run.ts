@@ -20,7 +20,7 @@ import { renderFixtures, renderReport } from './report.js'
 import { prepareServer } from './server.js'
 import { asking, groupFindings, shrink, wrongCases, type Shrunk } from './shrink.js'
 import { batchesOf, kindOfCombination } from './space-questions.js'
-import type { Doing, Done } from './worker.js'
+import type { Doing, Done, Told } from './worker.js'
 
 const unclassified = 'Unclassified case'
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -67,11 +67,13 @@ const load = <Value>(path: string): Value => JSON.parse(readFileSync(path, 'utf8
 
 export function merge(tallies: readonly Tally[]): Tally {
   const total = emptyTally()
-  for (const { counts, reasons, wrong } of tallies) {
+  for (const { counts, reasons, untaken, wrong } of tallies) {
     for (const [key, count] of Object.entries(counts))
       total.counts[key] = (total.counts[key] ?? 0) + count
     for (const [key, count] of Object.entries(reasons))
       total.reasons[key] = (total.reasons[key] ?? 0) + count
+    for (const [key, count] of Object.entries(untaken))
+      total.untaken[key] = (total.untaken[key] ?? 0) + count
     total.wrong.push(...wrong)
   }
   return total
@@ -99,6 +101,8 @@ class Worker {
   constructor(
     private readonly directory: string,
     private readonly name: string,
+    // The operand forms asked, all of them where none are named.
+    private readonly forms: readonly string[] | undefined,
   ) {}
 
   private get progressPath(): string {
@@ -169,7 +173,7 @@ class Worker {
         this.child = null
         end({ limit: limit ?? memoryExceeded, doing: this.doing()! })
       })
-      child.send({ positions: task.positions })
+      child.send({ positions: task.positions, forms: this.forms } satisfies Told)
     })
   }
 
@@ -195,6 +199,7 @@ async function runBatches(
   wanted: readonly number[],
   directory: string,
   workers: number,
+  forms: readonly string[] | undefined,
 ): Promise<void> {
   const standing = (at: number): string => {
     const { outer, slot } = space.combinations[at]!
@@ -205,7 +210,7 @@ async function runBatches(
   let ended = 0
   await Promise.all(
     [...Array(workers).keys()].map(async (index) => {
-      const worker = new Worker(directory, String(index))
+      const worker = new Worker(directory, String(index), forms)
       // How many lists the worker's process has been given.
       let ran = 0
       for (;;) {
@@ -286,20 +291,24 @@ async function runBatches(
   )
 }
 
-// Each step once, in every form its operands take.
+// Each step once, over columns and over constants.
 export const expressionsOf = (space: Space): string[] =>
   [...new Map(space.instances.map((instance) => [instance.step, instance])).values()].flatMap(
     ({ types, sql }) =>
-      operandForms.map((form) =>
-        sql(
-          types.map((type, at) =>
-            form.operand(
-              { name: `x${at}`, spelled: space.catalog.types.get(type)!.spelled, texts: [] },
-              0,
-            ),
+      operandForms
+        .filter((form) => form.holder === undefined && form.body === undefined)
+        .map((form) =>
+          sql(
+            types.map((type, at) => {
+              const column = {
+                name: `x${at}`,
+                spelled: space.catalog.types.get(type)!.spelled,
+                texts: [],
+              }
+              return form.operand(column, 0, column.name)
+            }),
           ),
         ),
-      ),
   )
 
 async function main(): Promise<void> {
@@ -313,6 +322,10 @@ async function main(): Promise<void> {
       to: { type: 'string' },
       // Only the combinations whose SQL over the types has the text.
       only: { type: 'string' },
+      // Only the steps by themselves.
+      single: { type: 'boolean', default: false },
+      // Only the operand forms named, by commas.
+      forms: { type: 'string' },
       // Where the findings are written as fixtures, their causes to be told by hand.
       fixtures: { type: 'string' },
     },
@@ -337,18 +350,31 @@ async function main(): Promise<void> {
   const facts = load<ServerFacts>(factsPath)
   const space = buildSpace(facts)
   const whole = batchesOf(space, batchSize, leavesAtMost)
-  const batches = values.only === undefined ? whole : having(space, whole, values.only)
-  const directory =
-    values.only === undefined
-      ? kept
-      : join(kept, createHash('sha256').update(values.only).digest('hex').slice(0, 8))
+  const forms = values.forms?.split(',')
+  const unknown = forms?.filter((name) => !operandForms.some((form) => form.name === name)) ?? []
+  if (unknown.length > 0) throw new Error(`No operand form is named ${unknown.join(', ')}`)
+  const single = (batch: readonly number[]): number[] =>
+    batch.filter((at) => !values.single || space.combinations[at]!.inner === null)
+  const batches = (values.only === undefined ? whole : having(space, whole, values.only)).flatMap(
+    (batch) => (single(batch).length > 0 ? [single(batch)] : []),
+  )
+  const everything = values.only === undefined && !values.single && forms === undefined
+  const directory = everything
+    ? kept
+    : join(
+        kept,
+        createHash('sha256')
+          .update(JSON.stringify([values.only ?? null, values.single, forms ?? null]))
+          .digest('hex')
+          .slice(0, 8),
+      )
   mkdirSync(directory, { recursive: true })
   if (directory !== kept) save(join(directory, 'facts.json'), facts)
   const wanted = [...batches.keys()].slice(
     Number(values.from),
     values.to === undefined ? undefined : Number(values.to),
   )
-  await runBatches(space, batches, wanted, directory, Number(values.workers))
+  await runBatches(space, batches, wanted, directory, Number(values.workers), forms)
 
   const ended = [...batches.keys()].filter((batch) => existsSync(batchPath(directory, batch)))
   const tally = merge(ended.map((batch) => load<Tally>(batchPath(directory, batch))))
@@ -370,7 +396,7 @@ async function main(): Promise<void> {
     all: batches.length,
   })
   const reportPath =
-    values.only === undefined && ended.length === batches.length
+    everything && ended.length === batches.length
       ? fileURLToPath(new URL('./report.txt', import.meta.url))
       : join(directory, 'report.txt')
   writeFileSync(reportPath, report)

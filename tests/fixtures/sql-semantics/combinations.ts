@@ -1,8 +1,20 @@
-import { everyForm, type CombinationFixture } from '../../../tools/check-combinations/fixtures.js'
+import type { CombinationFixture } from '../../../tools/check-combinations/fixtures.js'
+import { formsOf } from '../../../tools/check-combinations/forms.js'
 
-const over = (operands: string): string[] => everyForm.filter((form) => form.endsWith(operands))
+const over = (...operands: string[]): string[] => formsOf(operands)
 
-const wrong = (ours: string, forms: readonly string[] = everyForm): Record<string, string> =>
+// The forms the entries found before fields, elements, domains and bodies were asked are in.
+const first = over('columns', 'constants')
+
+// The forms an expression is the body of a routine in.
+const bodies = over(
+  'string bodies',
+  'atomic bodies',
+  'immutable strict string bodies',
+  'immutable strict atomic bodies',
+)
+
+const wrong = (ours: string, forms: readonly string[]): Record<string, string> =>
   Object.fromEntries(forms.map((form) => [form, ours]))
 
 // Expressions that were answered wrongly and are right now. They stay so.
@@ -13,42 +25,49 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::bit(3)[]',
     operands: [['varbit[]', '{10}']],
     server: 'value {100}',
+    forms: first,
   },
   {
     cause: 'The same for text elements, which the length cuts.',
     expression: '$1::varchar(2)[]',
     operands: [['text[]', '{abcd}']],
     server: 'value {ab}',
+    forms: first,
   },
   {
     cause: 'The same for a cast by a function of one argument, whose text the length cuts.',
     expression: '$1::char(2)[]',
     operands: [['bool[]', '{t,f}']],
     server: 'value {tr,fa}',
+    forms: first,
   },
   {
     cause: 'The same for a precision, which adds digits.',
     expression: '$1::numeric(4,1)[]',
     operands: [['int4[]', '{12,-3}']],
     server: 'value {12.0,-3.0}',
+    forms: first,
   },
   {
     cause: 'The same for a precision an element has no room in: it was taken.',
     expression: '$1::numeric(4,1)[]',
     operands: [['int4[]', '{12345}']],
     server: 'error 22003',
+    forms: first,
   },
   {
     cause: 'The same for the fractional seconds of a time.',
     expression: '$1::time(2)[]',
     operands: [['timestamp[]', '{"2001-02-03 12:34:56.123456"}']],
     server: 'value {12:34:56.12}',
+    forms: first,
   },
   {
     cause: 'The same for those of an interval.',
     expression: '$1::interval(2)[]',
     operands: [['time[]', '{12:34:56.123456}']],
     server: 'value {12:34:56.12}',
+    forms: first,
   },
   {
     cause:
@@ -57,12 +76,14 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::two_bits',
     operands: [['int4', '1']],
     server: 'value 01',
+    forms: first,
   },
   {
     cause: 'The same for an array of the domain.',
     expression: '$1::two_bits[]',
     operands: [['int8[]', '{1,2}']],
     server: 'value {01,10}',
+    forms: first,
   },
   {
     cause: 'The same for a field of a row cast to a composite.',
@@ -70,6 +91,7 @@ const mended: readonly CombinationFixture[] = [
     expression: "(ROW($1,'x')::bits_row)",
     operands: [['int4', '1']],
     server: 'value (01,x)',
+    forms: first,
   },
   {
     cause:
@@ -78,6 +100,7 @@ const mended: readonly CombinationFixture[] = [
     expression: "(ROW($1,'x')::two_bits_row)",
     operands: [['varbit', '1011']],
     server: 'value (10,x)',
+    forms: first,
   },
   {
     cause: 'An operand that fails was computed beside one that is true whatever it gives.',
@@ -99,6 +122,7 @@ const mended: readonly CombinationFixture[] = [
     expression: 'CASE WHEN ROW(1, 2) < ROW(1, 3) THEN $1 ELSE 1 / 0 END',
     operands: [['int4', '1']],
     server: 'error 22012',
+    forms: first,
   },
   {
     cause:
@@ -110,12 +134,14 @@ const mended: readonly CombinationFixture[] = [
       ['int4', '0'],
     ],
     server: 'error 22012',
+    forms: first,
   },
   {
     cause: 'A NULL test of a row asked the fields of a row inside it, which is there as a value.',
     expression: 'ROW($1, ROW($1, $1)) IS NULL',
     operands: [['int4', null]],
     server: 'value false',
+    forms: first,
   },
   {
     cause:
@@ -149,36 +175,42 @@ const mended: readonly CombinationFixture[] = [
       ['timestamp', '1999-12-31 23:59:59.999999'],
     ],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'After a sign a field of an ISO interval can be infinite, which is out of range.',
     expression: '$1::interval',
     operands: [['text', 'P-infD']],
     server: 'error 22015',
+    forms: first,
   },
   {
     cause: 'A date with an era before it was refused.',
     expression: '$1::date',
     operands: [['text', 'AD 20000102']],
     server: 'value 2000-01-02',
+    forms: first,
   },
   {
     cause: 'The same before a month in letters.',
     expression: '$1::date',
     operands: [['text', 'BC Jan 2 2000']],
     server: 'value 2000-01-02 BC',
+    forms: first,
   },
   {
     cause: 'The same for a timestamp.',
     expression: '$1::timestamp',
     operands: [['text', 'BC 2000 01 02']],
     server: 'value 2000-01-02 00:00:00 BC',
+    forms: first,
   },
   {
     cause: 'The same where the session reads the day first.',
     expression: '$1::date',
     operands: [['text', 'AD 01 02 2000']],
     server: 'value 2000-02-01',
+    forms: first,
     settings: {
       sql: "SET DateStyle='ISO, DMY'",
       context: { dateStyle: { format: 'ISO', order: 'DMY' } },
@@ -189,18 +221,21 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::date',
     operands: [['text', 'BC 2000-01-01']],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause: 'An hour alone after a date in fields is refused.',
     expression: '$1::timestamp',
     operands: [['text', '2000 01 12:']],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause: 'A fourth delimited field after a date is refused.',
     expression: '$1::date',
     operands: [['text', '2000-01-02-03']],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause:
@@ -208,12 +243,14 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::xml[]',
     operands: [['char(3)[]', '{b}']],
     server: 'value {"b  "}',
+    forms: first,
   },
   {
     cause: 'The same for a cast to "char", which takes the first blank.',
     expression: '$1::"char"[]',
     operands: [['char(2)[]', '{" "}']],
     server: 'value {" "}',
+    forms: first,
   },
   {
     cause:
@@ -224,6 +261,7 @@ const mended: readonly CombinationFixture[] = [
       ['timetz[]', '{12:34:56+02,00:00:00+00,23:59:59-03:30}'],
     ],
     server: 'value 2',
+    forms: first,
   },
   {
     cause:
@@ -231,12 +269,14 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::varbit(2)[]::two_bits[]',
     operands: [['bit[]', '{1}']],
     server: 'value {1}',
+    forms: first,
   },
   {
     cause: 'The same for one value.',
     expression: '$1::varbit(2)::two_bits',
     operands: [['bit', '1']],
     server: 'value 1',
+    forms: first,
   },
   {
     cause:
@@ -244,6 +284,7 @@ const mended: readonly CombinationFixture[] = [
     expression: 'ARRAY[pg_catalog.bpchar($1)]',
     operands: [['bpchar', 'a ']],
     server: 'value {"a "}',
+    forms: first,
   },
   {
     cause:
@@ -251,6 +292,7 @@ const mended: readonly CombinationFixture[] = [
     expression: 'pg_catalog.xml($1)',
     operands: [['bpchar', 'a ']],
     server: 'value a',
+    forms: first,
   },
   {
     cause:
@@ -258,6 +300,7 @@ const mended: readonly CombinationFixture[] = [
     expression: 'pg_catalog.oid($1)',
     operands: [['int4', '-1']],
     server: 'value 4294967295',
+    forms: first,
   },
   {
     cause: 'The subscripts of a container that is NULL are not computed.',
@@ -267,6 +310,7 @@ const mended: readonly CombinationFixture[] = [
       ['int4', '1'],
     ],
     server: 'null',
+    forms: first,
   },
   {
     cause: 'An operand after one that decides is not computed while the server plans.',
@@ -276,6 +320,7 @@ const mended: readonly CombinationFixture[] = [
       ['text', 'b'],
     ],
     server: 'value false',
+    forms: first,
   },
   {
     cause: 'The same of an OR.',
@@ -285,6 +330,7 @@ const mended: readonly CombinationFixture[] = [
       ['text', 'b'],
     ],
     server: 'value true',
+    forms: first,
   },
   {
     cause: 'No code can be made for a computed element that is looked for in a multirange.',
@@ -295,6 +341,7 @@ const mended: readonly CombinationFixture[] = [
       ['text_spans_multirange', '{[a,c]}'],
     ],
     server: 'value false',
+    forms: first,
   },
   {
     cause: 'The same where the range is read from text.',
@@ -304,6 +351,7 @@ const mended: readonly CombinationFixture[] = [
       ['text', '(1,2)'],
     ],
     server: 'value false',
+    forms: first,
   },
   {
     cause: 'The same of an enum.',
@@ -315,24 +363,28 @@ const mended: readonly CombinationFixture[] = [
       ['mood_spans_multirange', '{[ok,sad]}'],
     ],
     server: 'value true',
+    forms: first,
   },
   {
     cause: 'A unit after a time, with no number of its own, is passed over.',
     expression: '$1::interval',
     operands: [['text', '12:34:56.7891 day']],
     server: 'value 12:34:56.7891',
+    forms: first,
   },
   {
     cause: 'A dot alone is zero.',
     expression: '$1::interval',
     operands: [['text', '.']],
     server: 'value 00:00:00',
+    forms: first,
   },
   {
     cause: 'An interval written as a date is out of range, not unreadable.',
     expression: '$1::interval',
     operands: [['text', '1999-12-31']],
     server: 'error 22015',
+    forms: first,
   },
   {
     cause:
@@ -340,12 +392,14 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::time',
     operands: [['text', '>a/<b>a<']],
     server: 'error 22023',
+    forms: first,
   },
   {
     cause: 'The same for a clock with a zone.',
     expression: '$1::timetz',
     operands: [['text', '>a/<b>a<']],
     server: 'error 22023',
+    forms: first,
   },
   {
     cause:
@@ -353,84 +407,98 @@ const mended: readonly CombinationFixture[] = [
     expression: '$1::date[]',
     operands: [['text', '{1}x']],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause: 'A signed number is a zone, and one past any zone is out of range, not unreadable.',
     expression: '$1::time',
     operands: [['text', '-32768']],
     server: 'error 22009',
+    forms: first,
   },
   {
     cause: 'A signed number is a zone, and one past any zone is out of range, not unreadable.',
     expression: '$1::timetz',
     operands: [['text', '-32768']],
     server: 'error 22009',
+    forms: first,
   },
   {
     cause: 'A quote before a zone makes the text unreadable.',
     expression: '$1::time',
     operands: [['text', "'-1'"]],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause: 'A quote before a zone makes the text unreadable.',
     expression: '$1::timetz',
     operands: [['text', "'-1'"]],
     server: 'error 22007',
+    forms: first,
   },
   {
     cause: 'A date whose year has three digits can stand before a time.',
     expression: '$1::time',
     operands: [['text', '001-02-03 04:05:0']],
     server: 'value 04:05:00',
+    forms: first,
   },
   {
     cause: 'A date whose year has three digits can stand before a time.',
     expression: '$1::timetz',
     operands: [['text', '001-02-03 04:05:0']],
     server: 'value 04:05:00+00',
+    forms: first,
   },
   {
     cause: 'A number past what a field holds is out of range, not unreadable.',
     expression: '$1::time',
     operands: [['text', '9.007199254740992e+15']],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'A number past what a field holds is out of range, not unreadable.',
     expression: '$1::timetz',
     operands: [['text', '9.007199254740992e+15']],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'The same where a timestamp begins so.',
     expression: '$1::timestamp',
     operands: [['text', '11111111-1111-4111-8111-111111111111']],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'The same where one with a zone does.',
     expression: '$1::timestamptz',
     operands: [['text', '11111111-1111-4111-8111-111111111111']],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'The same where a date does.',
     expression: '$1::date',
     operands: [['text', '11111111-1111-4111-8111-111111111111']],
     server: 'error 22008',
+    forms: first,
   },
   {
     cause: 'A number out of range is told before what follows it is found to be more.',
     expression: '$1::float4',
     operands: [['text', '1e99x']],
     server: 'error 22003',
+    forms: first,
   },
   {
     cause: 'The same for a longer one.',
     expression: '$1::float8',
     operands: [['text', '1e999x']],
     server: 'error 22003',
+    forms: first,
   },
 ]
 
@@ -451,7 +519,8 @@ const open: readonly CombinationFixture[] = [
     expression: '$1::regtype[]',
     operands: [['text', '{abc}x']],
     server: 'error 42704',
-    open: wrong('unknown'),
+    forms: first,
+    open: wrong('unknown', first),
   },
   {
     cause:
@@ -485,7 +554,8 @@ const open: readonly CombinationFixture[] = [
       ['timestamp', '2001-02-03 00:00:00'],
     ],
     server: 'error 22023',
-    open: wrong('unknown'),
+    forms: first,
+    open: wrong('unknown', first),
   },
   {
     cause: 'The same where the interval is added in the zone.',
@@ -496,7 +566,8 @@ const open: readonly CombinationFixture[] = [
       ['text', '::1'],
     ],
     server: 'error 22023',
-    open: wrong('unknown'),
+    forms: first,
+    open: wrong('unknown', first),
   },
   {
     cause: 'The same where it is subtracted.',
@@ -507,7 +578,8 @@ const open: readonly CombinationFixture[] = [
       ['text', '::1'],
     ],
     server: 'error 22023',
-    open: wrong('unknown'),
+    forms: first,
+    open: wrong('unknown', first),
   },
   {
     cause: 'The same where the time is truncated in the zone.',
@@ -518,7 +590,26 @@ const open: readonly CombinationFixture[] = [
       ['text', '::1'],
     ],
     server: 'error 22023',
-    open: wrong('unknown'),
+    forms: first,
+    open: wrong('unknown', first),
+  },
+  {
+    cause:
+      'A CHECK that calls a user’s SQL function over columns is left to the database naming nothing, though the body is the catalog’s and read with it: the binder takes no call of a function that is not a builtin, and marks what it leaves as the context’s. A written expression is not bound at all.',
+    expression: '$1 + 1',
+    operands: [['int4', '1']],
+    server: 'value 2',
+    forms: bodies,
+    open: {
+      ...wrong(
+        'unknown',
+        bodies.filter((form) => form.startsWith('stored')),
+      ),
+      ...wrong(
+        'unsupported: the binder does not take it',
+        bodies.filter((form) => form.startsWith('written')),
+      ),
+    },
   },
 ]
 

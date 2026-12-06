@@ -14,11 +14,15 @@ export type Column = {
   readonly name: string
   readonly spelled: string
   readonly texts: readonly (string | null)[]
+  // Where the column holds a value of another type, which its texts are of: that type, and the
+  // column's value of a constant of it.
+  readonly holds?: { readonly spelled: string; readonly value: (constant: string) => string }
 }
 
 export const constantOf = (column: Column, row: number): string => {
   const text = column.texts[row] ?? null
-  return `${text === null ? 'NULL' : literal(text)}::${column.spelled}`
+  const constant = `${text === null ? 'NULL' : literal(text)}::${column.holds?.spelled ?? column.spelled}`
+  return column.holds === undefined ? constant : column.holds.value(constant)
 }
 
 // The columns as a table, a row for each of their texts; `rows` is none where only the types of

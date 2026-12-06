@@ -1,4 +1,5 @@
 import type { Question } from './batch.js'
+import { formsOver } from './forms.js'
 import {
   combinationSql,
   growthLimits,
@@ -47,7 +48,7 @@ export function questionOver(
       ),
     ].sort(),
     columns,
-    ...(combination.constants ? {} : { forms: ['columns'] }),
+    forms: formsOver(inner === null, combination.constants),
     sql: (operands) => shown(space, result, combinationSql(combination, operands)),
     ...(inner !== null && space.growing.has(`${slot} ${outer.id}`)
       ? {

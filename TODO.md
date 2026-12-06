@@ -92,7 +92,7 @@ expression handled and another not; the suites mostly take one feature at a time
       paths nor wrong answers turn up, and its report says how many cases that rests on.
 - [x] Every failure is shrunk: each part is compared with the server too, so what is kept is the smallest
       expression that is still wrong.
-- [ ] Each expression in every form it can take: a constant, a column, a row field, an array element, a
+- [x] Each expression in every form it can take: a constant, a column, a row field, an array element, a
       domain, and through an SQL function's body; as written and as the catalog stores it. All forms agree
       with the server and so with each other.
 - [ ] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
@@ -112,6 +112,10 @@ expression handled and another not; the suites mostly take one feature at a time
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 - [ ] Undecided answers that name nothing the database decides are defects: case mapping and regular
       expressions under the default character type, and a few array and range functions.
+- [ ] A CHECK that calls the project's own SQL function over columns: the binder refuses it as written
+      and leaves it undecided, naming nothing, as the catalog stores it. Take it as PostgreSQL does
+      (inlined where the planner inlines it, evaluated as a call where not), and then ask the body forms
+      over pairs as the other forms are.
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 
@@ -158,6 +162,8 @@ expression handled and another not; the suites mostly take one feature at a time
       checks.
 - [ ] The scalar range values suite skips the name profile, and the scalar range input suite's text
       forms leave name out; both were written before name input was decided. Bring name back.
+- [ ] One of the evaluator crate's own Rust tests (the numeric ownership one) no longer compiles: the
+      numeric types it compares lost their equality and debug output. Bring it back and keep it built.
 
 ## 7. Subquery planning step
 

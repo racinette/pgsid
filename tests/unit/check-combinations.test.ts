@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { PGlite } from '@electric-sql/pglite'
-import type { Observed, Wrong } from '../../tools/check-combinations/batch.js'
-import { bucketOf, buckets, type Ours } from '../../tools/check-combinations/buckets.js'
-import { complaints, type CombinationFixture } from '../../tools/check-combinations/fixtures.js'
+import { runQuestions, type Observed, type Wrong } from '../../tools/check-combinations/batch.js'
+import { answerText, bucketOf, buckets, type Ours } from '../../tools/check-combinations/buckets.js'
+import {
+  complaints,
+  everyForm,
+  type CombinationFixture,
+} from '../../tools/check-combinations/fixtures.js'
 import { tellingRow } from '../../tools/check-combinations/forms.js'
 import {
   expressionNodes,
@@ -12,7 +16,7 @@ import {
 } from '../../tools/check-combinations/nodes.js'
 import { askAlone, askRows, createGiven } from '../../tools/check-combinations/questions.js'
 import { merge, without } from '../../tools/check-combinations/run.js'
-import { prepareServer } from '../../tools/check-combinations/server.js'
+import { prepareServer, readContext } from '../../tools/check-combinations/server.js'
 import {
   groupFindings,
   shrink,
@@ -99,10 +103,15 @@ it('tallies are added up', () => {
   const wrong = { id: 1 } as Wrong
   expect(
     merge([
-      { counts: { a: 1 }, reasons: { r: 2 }, wrong: [wrong] },
-      { counts: { a: 2, b: 1 }, reasons: {}, wrong: [] },
+      { counts: { a: 1 }, reasons: { r: 2 }, untaken: { u: 1 }, wrong: [wrong] },
+      { counts: { a: 2, b: 1 }, reasons: {}, untaken: { u: 2, v: 1 }, wrong: [] },
     ]),
-  ).toEqual({ counts: { a: 3, b: 1 }, reasons: { r: 2 }, wrong: [wrong] })
+  ).toEqual({
+    counts: { a: 3, b: 1 },
+    reasons: { r: 2 },
+    untaken: { u: 3, v: 1 },
+    wrong: [wrong],
+  })
 })
 
 describe('a wrong case of two steps', () => {
@@ -389,6 +398,48 @@ describe('what is asked of the server', () => {
       error('22012'),
     ])
   })
+
+  it('is asked in every form an operand’s type takes, the same values in each', async () => {
+    const observed: Observed[] = []
+    const { untaken } = await runQuestions(
+      { pg, context: await readContext(pg), values: new Map() },
+      [
+        {
+          id: 0,
+          kind: 'k',
+          step: null,
+          contextual: [],
+          columns: [{ name: 'a', spelled: '"int4"', texts: ['1', null] }],
+          sql: ([a]) => `(${a} + 1)::text`,
+        },
+        {
+          id: 1,
+          kind: 'k',
+          step: null,
+          contextual: [],
+          columns: [{ name: 'b', spelled: '"int4"[]', texts: ['{1,2}', null] }],
+          sql: ([b]) => `cardinality(${b})::text`,
+        },
+      ],
+      2,
+      undefined,
+      (seen) => observed.push(seen),
+    )
+    const answers = (id: number): Map<string, string[]> => {
+      const found = new Map<string, string[]>()
+      for (const item of observed.filter((seen) => seen.id === id))
+        found.set(item.form, [...(found.get(item.form) ?? []), answerText(item.server)])
+      return found
+    }
+    const overRows = everyForm.filter((form) => !form.endsWith('constants'))
+    expect([...answers(0).keys()].sort()).toEqual([...everyForm].sort())
+    for (const form of overRows)
+      expect([form, answers(0).get(form)]).toEqual([form, ['value 2', 'null']])
+    expect([...answers(1).keys()].sort()).toEqual(
+      everyForm.filter((form) => !form.endsWith('elements')).sort(),
+    )
+    expect(untaken).toEqual({ 'elements|"int4"[]|it has no array type': 1 })
+  }, 120_000)
 
   it('is each node the parser puts in an expression, or told to be refused', async () => {
     expect(

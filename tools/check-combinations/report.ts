@@ -1,6 +1,6 @@
 import { buckets, type Bucket } from './buckets.js'
-import type { Tally } from './batch.js'
-import { formName, operandForms, origins } from './forms.js'
+import { unnamed, type Tally } from './batch.js'
+import { formName, operandForms, origins, type Reach } from './forms.js'
 import type { NodeCoverage } from './nodes.js'
 import type { Space } from './plan.js'
 import type { Finding } from './shrink.js'
@@ -65,7 +65,7 @@ const countTable = (
 const sorted = <Value>(rows: ReadonlyMap<string, Value>): Map<string, Value> =>
   new Map([...rows].sort(([left], [right]) => compare(left, right)))
 
-const reasons = (tally: Tally, bucket: Bucket, atMost: number): string[] => {
+const reasons = (tally: Tally, bucket: string, atMost: number): string[] => {
   const found = Object.entries(tally.reasons)
     .filter(([key]) => key.startsWith(bucket + '|'))
     .map(([key, count]) => [key.slice(bucket.length + 1), count] as const)
@@ -78,6 +78,21 @@ const reasons = (tally: Tally, bucket: Bucket, atMost: number): string[] => {
       ? [`${String(rest).padStart(9)}  for ${found.length - atMost} other reasons`]
       : []),
   ]
+}
+
+const reaches: Readonly<Record<Reach, string>> = {
+  'every pair': 'every step and every pair',
+  'pairs over constants': 'every step and the pairs also over constants',
+  'single steps': 'every step, and no pair',
+}
+
+const untaken = ({ untaken: counts }: Tally): string[] => {
+  const found = Object.entries(counts).sort(([left], [right]) => compare(left, right))
+  if (found.length === 0) return ['  none']
+  return found.map(([key, count]) => {
+    const [form, type, why] = key.split('|') as [string, string, string]
+    return `${String(count).padStart(9)}  ${form}, ${type}: ${why}`
+  })
 }
 
 export function renderReport(
@@ -122,6 +137,10 @@ export function renderReport(
     `  Each over ${allRows} rows of values at most, of ${Object.keys(baseValues).length} base types and the domains, enums, ranges,`,
     '  composites and arrays made of them, as columns; every step and, of the pairs,',
     `  ${constant} also over constants in one row.`,
+    ...operandForms.flatMap(({ name, reach, cut }) => [
+      `  ${name}: ${reaches[reach]}${cut === undefined ? '' : ','}`,
+      ...(cut === undefined ? [] : [`    as ${cut}`]),
+    ]),
     `  ${batches.run} of ${batches.all} batches.`,
     '',
     'Expression nodes of the parser',
@@ -154,13 +173,22 @@ export function renderReport(
     '',
     ...reasons(tally, 'undecided by the database', 60),
     '',
+    'Left to the database by an entry that names nothing that decides it, by form',
+    '',
+    ...reasons(tally, unnamed, 60),
+    '',
     'Unsupported, by the reason',
     '',
     ...reasons(tally, 'unsupported', 60),
     '',
-    'Refused by the server before any form, by SQLSTATE; the others in a CHECK alone',
+    'Refused by the server before any form or in a form alone, by SQLSTATE; the others in a CHECK',
+    'alone',
     '',
     ...reasons(tally, 'refused by the server', 60),
+    '',
+    'Not asked in a form, as a type of an operand cannot take it, by the form and the type',
+    '',
+    ...untaken(tally),
     '',
     'Over budget',
     '',
