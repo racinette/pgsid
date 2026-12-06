@@ -519,6 +519,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustRefcursor',
     'checkRustText',
     'checkRustTypeText',
+    'checkRustBytea',
     'checkRustArrayColumn',
     'checkRustCompositeColumn',
     'checkRustRangeColumn',
@@ -2785,13 +2786,26 @@ function checkRustBit(row: object, name: string): _checkRust.BitValue {
   if (typeof value === 'string') return _checkRust.makeBitValue(value)
   return checkRustInvalid(name)
 }
-function checkRustBytea(row: object, name: string): _checkRust.ByteaValue {
+// Bytes as the evaluator holds them, two hex digits each. The digits are joined a block at a time,
+// as a string grown a digit at a time holds far more than its length; bytes whose digits are longer
+// than the longest string the engine holds are the server's alone to check.
+function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.byteaUnknown()
   if (value === null) return _checkRust.byteaNull()
   if (!(value instanceof Uint8Array)) return checkRustInvalid(name)
-  let hex = ''
-  for (const byte of value) hex += byte.toString(16).padStart(2, '0')
+  const blocks: string[] = []
+  for (let start = 0; start < value.length; start += 65536) {
+    let block = ''
+    for (const byte of value.subarray(start, start + 65536)) block += byte.toString(16).padStart(2, '0')
+    blocks.push(block)
+  }
+  let hex: string
+  try {
+    hex = blocks.join('')
+  } catch {
+    return new CheckReadFault({ kind: 'database', waits: [], message: 'The bytes given for ' + name + ' are longer as hex digits than the longest string the JavaScript engine holds; the server checks them.' })
+  }
   return _checkRust.makeByteaValue(hex)
 }
 function checkRustNetwork(row: object, name: string): _checkRust.NetworkValue {
@@ -2976,19 +2990,29 @@ function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: r
   }
   throw new Error('invalid Rust CHECK outcome')
 }
+// Why an undecided check is so where its evaluation met a text longer than the JavaScript engine
+// holds, which the runtime counts as it answers unknown for one: that, and not what the
+// expression reaches.
+function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number): string | undefined {
+  if (outcome.kind !== 'Unknown' || _checkRust.engineLengthRefused() === refused) return undefined
+  const description = _checkRust.checkRequirementMessage(_checkRust.checkEngineLengthRequirement())
+  return description.kind === 'Value' ? description.value.trimEnd() : undefined
+}
 // A check's result: how reading its inputs failed it, the reading stopping there, else its
 // evaluation.
 function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluation {
+  const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint) }
+  return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
 function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluation {
+  const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
   if (value instanceof CheckReadFault) return { owner, constraint, result: { ok: false, error: value.failure } }
   const description = _checkRust.checkRequirementMessage(value.reason)
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
-  return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, description.kind === 'Value' ? description.value.trimEnd() : undefined, waits) }
+  return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
 }`
 
 const typescriptCheckEvaluationSource = `// Why a check has no value here: the error the server raises evaluating it; undecided because only

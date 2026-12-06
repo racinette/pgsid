@@ -102,7 +102,8 @@ export async function runCheckParity(
   moduleName: string,
   group: ReturnType<typeof prepareCheckRustGroup>,
   names: readonly string[],
-  fixtures: readonly { name: string; row: Row; expected: Outcome }[],
+  // `typescript`, where TypeScript's platform answers otherwise than Rust's and Go's.
+  fixtures: readonly { name: string; row: Row; expected: Outcome; typescript?: Outcome }[],
 ): Promise<void> {
   const run = promisify(execFile)
   assert.ok(group.source && group.evaluatorSource)
@@ -1267,7 +1268,7 @@ func TestChecksMatchPostgres(t *testing.T) {
     )
     assert.deepEqual(
       result,
-      fixture.expected,
+      fixture.typescript ?? fixture.expected,
       `${fixture.name}: ${JSON.stringify(fixture.row, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))}`,
     )
   }

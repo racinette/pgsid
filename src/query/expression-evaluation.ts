@@ -419,12 +419,23 @@ type RequirementRuntime = {
   checkRequirementCode(code: number): number
   checkRequirementMerge(left: number, right: number): number
   checkRequirementForOutcome(outcome: unknown, reason: number): number
+  checkRequirementMessage(code: number): { kind: string; value?: string }
+  checkEngineLengthRequirement(): number
 }
 
 const requirementRuntime = (): RequirementRuntime =>
   loadRuntimeModule(
     fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')),
   ) as RequirementRuntime
+
+// How many times the runtime has answered unknown for a text the JavaScript engine refused, which
+// no value it returns tells.
+const engineLengthRefused = (): number =>
+  (
+    loadRuntimeModule(
+      fileURLToPath(checkRustAssetUrl('check-evaluation/langruntime/runtime.js')),
+    ) as { engineLengthRefused(): number }
+  ).engineLengthRefused()
 
 // The requirement code each closed CHECK's outcome carries: the execution settings whose
 // declaration would tell what it leaves unknown, as its diagnostic entry codes them, -1 for an
@@ -462,18 +473,34 @@ export function evaluateRequirements(
     const entry = module[typescriptRuntimeName(check.diagnosticEntryName ?? check.entryName)]
     if (typeof entry !== 'function') return
     try {
+      const refused = engineLengthRefused()
       const result: unknown = (entry as () => unknown)()
+      // An unknown the evaluation met at the engine's length is named so, which it is not by any
+      // setting.
+      const length = engineLengthRefused() === refused ? -1 : runtime.checkEngineLengthRequirement()
       if (check.diagnosticEntryName === undefined)
-        results[index] = runtime.checkRequirementForOutcome(result, -1)
+        results[index] = runtime.checkRequirementForOutcome(result, length)
       else {
-        const reason = (result as { reason?: unknown }).reason
-        if (typeof reason === 'number') results[index] = reason
+        const { reason, outcome } = result as { reason?: unknown; outcome?: { kind?: unknown } }
+        if (typeof reason === 'number')
+          results[index] =
+            length < 0 || outcome?.kind !== 'Unknown'
+              ? reason
+              : reason > 0
+                ? runtime.checkRequirementMerge(reason, length)
+                : length
       }
     } catch {
       return
     }
   })
   return results
+}
+
+// What a requirement code names, as the runtime describes it; empty where it names nothing.
+export function requirementMessage(code: number): string {
+  const message = requirementRuntime().checkRequirementMessage(code)
+  return message.kind === 'Value' ? message.value!.trim() : ''
 }
 
 // The requirement code naming every requirement of the given ones, as the runtime merges them.

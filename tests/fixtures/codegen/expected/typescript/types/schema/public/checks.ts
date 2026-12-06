@@ -133,9 +133,16 @@ function checkRustOutcome(value: _checkRust.CheckOutcome, row: object, inputs: r
     }
     throw new Error("invalid Rust CHECK outcome");
 }
+function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number): string | undefined {
+    if (outcome.kind !== "Unknown" || _checkRust.engineLengthRefused() === refused)
+        return undefined;
+    const description = _checkRust.checkRequirementMessage(_checkRust.checkEngineLengthRequirement());
+    return description.kind === "Value" ? description.value.trimEnd() : undefined;
+}
 function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluation {
+    const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
-    return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint) };
+    return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
 export type PublicDefaultEventIdCheckInput = {
     value?: DefaultEventId | null;

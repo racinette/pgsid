@@ -117,7 +117,7 @@ expression handled and another not; the suites mostly take one feature at a time
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the
       start) takes more than 3.6 GB in our lowering for a handful of expressions, and fix it.
-- [ ] A text value longer than a JavaScript string can hold (2^29 - 24 characters, e.g. bpchar padded to
+- [x] A text value longer than a JavaScript string can hold (2^29 - 24 characters, e.g. bpchar padded to
       a computed length) throws in the TypeScript evaluator, where Rust and Go hold it; the server gives
       the value or runs out of memory, which is the platform's. Return Unknown naming that, not a throw
       (646 cases of one three-level batch).
@@ -161,6 +161,16 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A declarable server encoding, so text whose validity depends on it can be decided.
 - [ ] Reading an ACL entry's role names and receiving a name in binary form use the proven
       identifier length every server keeps whole when no limit is declared, as name input now does.
+- [ ] textcat's size check takes its operands' characters, so in TypeScript a text with more
+      characters than the longest JavaScript array leaves it Unknown where the server's XX000 is
+      decided (operands past 1 GB together).
+- [ ] Builders that append a character at a time (bit operations, translate, case mapping and others)
+      exhaust the TypeScript heap on inputs of hundreds of millions of characters.
+- [ ] Over constants, folding a text past the JavaScript engine's length leaves every target Unknown,
+      where Rust and Go could compute it: folding needs a "the target computes it" outcome.
+- [ ] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
+      binder, where the server raises 22023 while it parses: the binder has no node for an error
+      raised before anything is computed.
 
 ## 6. Project rule violations in tests
 

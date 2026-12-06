@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
 import { goReferences, transpileGo } from '../../../tools/check-transpiler/typescript/go-wasm.js'
-import { transpile } from '../../../tools/check-transpiler/typescript/transpile.js'
+import {
+  structUnknownName,
+  transpile,
+  transpileGrowth,
+} from '../../../tools/check-transpiler/typescript/transpile.js'
 export {
   checkTypescriptArtifacts,
   typescriptRuntimeName,
@@ -272,6 +276,8 @@ export type CheckRustRuntimeTranslation = {
   declarations: string
   parserFacts: unknown
   typescriptFacts: CheckTypescriptFacts
+  // The runtime's functions that grow a text in TypeScript, which a check calling one guards.
+  typescriptGrowing?: readonly string[]
   goFacts: unknown
   typescript: CheckRustFileParts
   go: CheckRustFileParts
@@ -309,22 +315,25 @@ function translateTypescriptRuntime({
   parserFacts,
   options,
 }: ReturnType<typeof parseCheckRustRuntime>): TypescriptRuntimeTranslation {
-  const typescript = splitCheckTypescriptRuntime(
-    transpile(document, options, checkRustAsset('check-ts-prelude.ts').toString('utf8')),
-    document.items,
+  const translated = transpileGrowth(
+    document,
+    options,
+    checkRustAsset('check-ts-prelude.ts').toString('utf8'),
   )
+  const typescript = splitCheckTypescriptRuntime(translated.typescript, document.items)
   return {
     modules: document.modules!,
     items: document.items,
     parserFacts,
     typescriptFacts: typescript.facts,
+    typescriptGrowing: translated.growing,
     typescript: withSourceNotices({ schemaVersion: 1, modules }, typescript.files),
   }
 }
 
 type TypescriptRuntimeTranslation = Pick<
   CheckRustRuntimeTranslation,
-  'modules' | 'items' | 'parserFacts' | 'typescriptFacts' | 'typescript'
+  'modules' | 'items' | 'parserFacts' | 'typescriptFacts' | 'typescriptGrowing' | 'typescript'
 >
 
 // Runtime variants differ only by the optional modules and files a group needs, so a run sees
@@ -406,14 +415,24 @@ function typescriptChecks(
   ) as Parameters<typeof transpile>[0]
   const all = [...runtime.items, ...checks.items]
   const options = { ...checkValueOptions(all), split: true, schemaImportPath }
-  // The option lists name runtime types the transpiler checks, so they are reached too.
+  // The option lists name runtime types the transpiler checks, so they are reached too, as is
+  // the function that makes the unknown of a struct a check returns.
+  const unknowns = checks.items.map((item) =>
+    item.kind === 'function' && item.returnType.kind === 'path'
+      ? structUnknownName(item.returnType.segments.join('::'))
+      : null,
+  )
   const items = reachedOnly
-    ? [...reachedItems(runtime.items, [...checks.items, options]), ...checks.items]
+    ? [...reachedItems(runtime.items, [...checks.items, options, unknowns]), ...checks.items]
     : all
   const typescript = splitCheckTypescriptChecks(
     transpile(
       { schemaVersion: 1, items },
-      { ...options, module: 'checks' },
+      {
+        ...options,
+        module: 'checks',
+        ...(runtime.typescriptGrowing ? { growing: runtime.typescriptGrowing } : {}),
+      },
       checkRustAsset('check-ts-prelude.ts').toString('utf8'),
     ),
     checks.items,
@@ -607,7 +626,10 @@ export function translateCheckRustTypescriptRuntime(
 
 export function translateCheckRustTypescriptChecks(
   source: CheckRustSource,
-  runtime: Pick<CheckRustRuntimeTranslation, 'items' | 'parserFacts' | 'typescriptFacts'>,
+  runtime: Pick<
+    CheckRustRuntimeTranslation,
+    'items' | 'parserFacts' | 'typescriptFacts' | 'typescriptGrowing'
+  >,
   schemaImportPath = 'checkrust/pg_catalog',
   reachedOnly = true,
 ): string {

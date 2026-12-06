@@ -643,6 +643,20 @@ const mended: readonly CombinationFixture[] = [
     forms: first,
     open: wrong('unsupported: the binder does not take it', first),
   },
+  {
+    cause:
+      'A text padded to a computed length past the longest string JavaScript holds made the TypeScript evaluator throw, where Rust and Go hold it and the server builds it or runs out of memory. TypeScript leaves it to the database now, naming that; over constants the generator computes it as the server plans, in TypeScript, so every target does.',
+    expression: 'bpchar($1, $2, true) IS NULL',
+    operands: [
+      ['bpchar', 'a'],
+      ['int4', '536870916'],
+    ],
+    server: 'value false',
+    forms: first,
+    open: wrong('unknown', first),
+    typescriptOnly: over('columns'),
+    named: 'longest string',
+  },
 ]
 
 // Expressions that are answered wrongly today, each with what is answered.

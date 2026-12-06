@@ -357,6 +357,11 @@ let unboundObstacles: { context: boolean; other: boolean; waits: Wait[] } = {
 // Whether a nested binding of the node being bound came back unbound, so that an unbound result of
 // the node only passes that obstacle on.
 let unboundChild = false
+// The most bits a bit or varbit type modifier names: the server's modifier input takes no more
+// than ten megabytes of them, and fails while it parses (22023) on more or on none, before anything
+// is computed, which no bound expression raises.
+const bitModifierLimit = 10 * 1024 * 1024 * 8
+
 const unbound = (): Bound => {
   if (!unboundChild) unboundObstacles.other = true
   return unboundBinding
@@ -7227,7 +7232,7 @@ function bindCatalogCheckTree(
             if (values.length !== 1 || width < 1 || width > 10485760) return unbound()
             modifier = width + 4
           } else if (element === 'pg_catalog."bit"' || element === 'pg_catalog.varbit') {
-            if (values.length !== 1 || width < 1 || width > 2147483640) return unbound()
+            if (values.length !== 1 || width < 1 || width > bitModifierLimit) return unbound()
             modifier = width
           } else if (element === 'pg_catalog."numeric"') {
             const scale = (values[1] ?? 0) as number
@@ -8537,7 +8542,7 @@ function bindCatalogCheckTree(
             typeof length !== 'number' ||
             !Number.isInteger(length) ||
             length <= 0 ||
-            length > 2147483640
+            length > bitModifierLimit
           )
             return unbound()
           width = length

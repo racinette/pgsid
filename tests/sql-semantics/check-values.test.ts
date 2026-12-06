@@ -17,6 +17,7 @@ import {
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkRustValueType } from '../../src/codegen/shared/check-rust-value-types.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
+import { compileEntries } from '../../tools/check-combinations/run-entries.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
 import { computedResult, evaluateBound, planBound } from '../../src/query/expression-evaluation.js'
 import { evaluatedExpression, renderedExpression } from '../../src/query/planned-expression.js'
@@ -641,3 +642,53 @@ it('compares a constant CASE test value wherever it is computed', () => {
     evaluated("CASE 'abc'::text WHEN COLLATION FOR ('1'::int4) THEN 'same' ELSE 'other' END")?.kind,
   ).toBe('Error')
 })
+
+// A text past the longest string or array the JavaScript engine holds is one the server builds or
+// runs out of memory for, so the TypeScript evaluator leaves it to the database where Rust and Go
+// hold it, run as a target's code or folding; where the server refuses the length before
+// building, its error is the answer.
+it('leaves a text past the engine’s longest string to the database, as a value', () => {
+  const entries = (sqls: readonly string[]) =>
+    sqls.map((sql) => {
+      const bound = bindCatalogValue(expressionOf(sql))
+      return { expression: bound.expression, type: bound.type! }
+    })
+  const run = (sqls: readonly string[]) =>
+    compileEntries(entries(sqls), {}).map((entry, at) => [
+      sqls[at],
+      entry.kind === 'entry' ? entry.run(new Map()) : entry,
+    ])
+  const folded = (sqls: readonly string[]) => {
+    const results = evaluateBound(entries(sqls))
+    return sqls.map((sql, at) => [sql, results?.[at]])
+  }
+  // Lengths of 2^29 characters, which the engine refuses and a varlena holds.
+  expect(() => 'a'.repeat(2 ** 29)).toThrow(RangeError)
+  const held = [
+    "octet_length(repeat('a', 536870912))",
+    "bpchar('a'::bpchar, 536870916, true) IS NULL",
+    "octet_length(rpad('', 268435454, '😀'))",
+    'length(pg_catalog."bit"(1, 536870912))',
+    "octet_length(format('%536870912s', 'a'))",
+  ]
+  // Run, an evaluation tells it met the engine's length, which folding does not.
+  expect(run(held)).toEqual(
+    held.map((sql) => [
+      sql,
+      { kind: 'unknown', named: expect.stringContaining('longest string or array') },
+    ]),
+  )
+  expect(folded(held)).toEqual(held.map((sql) => [sql, { kind: 'Unknown' }]))
+  // Past 1 GB: repeat and the padding functions refuse the length, and a blank-padded text past it
+  // is an allocation the server refuses.
+  const refused = [
+    ["repeat('ab', 536870912)", '54000'],
+    ["rpad('a', 268435455)", '54000'],
+    ["bpchar('a'::bpchar, 1073741824, true)", 'XX000'],
+  ] as const
+  const sqls = refused.map(([sql]) => sql)
+  expect(run(sqls)).toEqual(refused.map(([sql, code]) => [sql, { kind: 'error', code }]))
+  expect(folded(sqls)).toEqual(
+    refused.map(([sql, code]) => [sql, { kind: 'Error', value: { state: parseInt(code, 36) } }]),
+  )
+}, 180_000)

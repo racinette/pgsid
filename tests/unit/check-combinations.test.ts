@@ -6,6 +6,7 @@ import { answerText, bucketOf, buckets, type Ours } from '../../tools/check-comb
 import {
   complaints,
   everyForm,
+  fixtureQuestion,
   type CombinationFixture,
 } from '../../tools/check-combinations/fixtures.js'
 import { tellingRow } from '../../tools/check-combinations/forms.js'
@@ -499,6 +500,14 @@ describe('the fixtures’ answers', () => {
     expect(complaints([left], [named('The zone.')])).toEqual([
       '$1 (written, columns): names The zone., not the ctype',
     ])
+  })
+  it('are asked in the operand forms of the forms they name, and in all where they name none', () => {
+    expect(fixtureQuestion(fixture, 0).forms).toEqual(['columns'])
+    expect(
+      fixtureQuestion({ ...fixture, forms: ['stored, constants', 'written, fields'] }, 0).forms,
+    ).toEqual(['constants', 'fields'])
+    const { forms: _, ...unnamed } = fixture
+    expect(fixtureQuestion(unnamed, 0).forms).toBeUndefined()
   })
 })
 

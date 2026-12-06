@@ -262,6 +262,10 @@ function render(resolved: Resolved, group: Group, statements: readonly ts.Statem
       imports.push(
         `export { ${resolved.publicValues.join(', ')} } from ${JSON.stringify(moduleSpecifier('checks', 'runtime'))};`,
       )
+    // What a check's caller reads to tell an unknown its evaluation met at the engine's length.
+    imports.push(
+      `export { engineLengthRefused } from ${JSON.stringify(moduleSpecifier('checks', 'language'))};`,
+    )
   }
   return imports.join('\n') + '\n' + body
 }

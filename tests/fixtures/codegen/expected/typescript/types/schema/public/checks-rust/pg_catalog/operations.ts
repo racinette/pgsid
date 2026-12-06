@@ -77,8 +77,7 @@
 // sin and cos follow PostgreSQL's dsin and dcos: NaN returns NaN and an infinite argument is out
 // of range whatever the libm, and other results come from the fdlibm kernels that the trigonometry
 // setting declares as the deployment's libm. fdlibm reduces |x| and restores the sign, so sine is
-// odd and cosine even; arguments beyond the medium reduction range, which needs Payne-Hanek
-// reduction, defer.
+// odd and cosine even.
 
 /*
  * PostgreSQL Database Management System

@@ -296,4 +296,44 @@ describe('Rust CHECK bit casts and width coercion', () => {
     })
     await runCheckParity(directory, 'bitcastchecks', group, fixtureNames, fixtures)
   }, 180000)
+
+  // A bit or varbit type modifier is read while the server parses: past the bits ten megabytes hold,
+  // or below one, it fails there (22023) before anything is computed, which no bound expression
+  // raises, so the binder does not take it; up to that length it is a cast like any other.
+  it('takes a bit or varbit type modifier only where the server parses it', async () => {
+    const catalog = await snapshotCatalog(pg)
+    const table = catalog.tables.find((item) => item.name === 'bit_cast_checks')!
+    const casts = (width: number) => [
+      `width::bit(${width})`,
+      `a::bit(${width})`,
+      `av::varbit(${width})`,
+      `source::varbit(${width})`,
+      `ARRAY[width]::bit(${width})[]`,
+    ]
+    for (const [width, taken] of [
+      [83886080, true],
+      [83886081, false],
+      [0, false],
+    ] as const)
+      for (const sql of casts(width)) {
+        let code = 'parsed'
+        try {
+          await pg.query(`PREPARE bit_modifier AS SELECT (${sql}) IS NULL FROM bit_cast_checks`)
+          await pg.exec('DEALLOCATE bit_modifier')
+        } catch (cause) {
+          code = (cause as { code?: string }).code ?? String(cause)
+        }
+        const expression = lowerTableCheck(
+          table,
+          { name: 'modifier', type: 'check', definition: `CHECK ((${sql}) IS NULL)` },
+          [],
+          catalog.domains,
+        )!.expression
+        expect([sql, code, expression.kind === 'uncertain']).toEqual([
+          sql,
+          taken ? 'parsed' : '22023',
+          !taken,
+        ])
+      }
+  }, 60000)
 })

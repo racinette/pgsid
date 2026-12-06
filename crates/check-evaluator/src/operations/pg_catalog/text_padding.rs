@@ -68,7 +68,7 @@ fn text_padding(input: TextValue, length: Int4Value, fill: TextValue, right: boo
                 if count >= 268435455 {
                     return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
                 }
-                let mut padding_count = count - kept;
+                let padding_count = count - kept;
                 let mut output = String::new();
                 let mut index: usize = 0;
                 if right {
@@ -77,14 +77,23 @@ fn text_padding(input: TextValue, length: Int4Value, fill: TextValue, right: boo
                         index += 1;
                     }
                 }
+                // The fill's whole turns are appended as one run, so that a long padding is
+                // built in a few appends; its last turn is cut short.
+                let mut turn: i32 = 0;
                 index = 0;
-                while padding_count > 0 {
-                    output.push(members[index]);
+                while index < members.len() {
+                    turn = turn + 1;
                     index += 1;
-                    if index == members.len() {
-                        index = 0;
+                }
+                if turn > 0 {
+                    output.push_str(text_repeated(padding.as_str(), padding_count / turn).as_str());
+                    let mut rest = padding_count % turn;
+                    index = 0;
+                    while rest > 0 {
+                        output.push(members[index]);
+                        index += 1;
+                        rest = rest - 1;
                     }
-                    padding_count = padding_count - 1;
                 }
                 if right == false {
                     index = 0;
@@ -175,20 +184,7 @@ pub fn sql__pg_catalog__repeat__f0fb(input: TextValue, length: Int4Value) -> Tex
             if size * requested as i64 > 1073741819i64 {
                 return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
             }
-            let mut count = requested;
-            let mut block = text;
-            let mut output = String::new();
-            while count > 0 {
-                if count % 2 == 1 {
-                    output.push_str(block.as_str());
-                }
-                count = count / 2;
-                if count > 0 {
-                    let copy = block.clone();
-                    block.push_str(copy.as_str());
-                }
-            }
-            return TextValue::Value(output);
+            return TextValue::Value(text_repeated(text.as_str(), requested));
         }
     }
     text_unresolved(unresolved_flavor)

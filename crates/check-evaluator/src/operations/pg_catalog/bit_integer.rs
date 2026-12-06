@@ -3,6 +3,17 @@ fn bit_integer_encode(input: i64, requested: i32) -> String {
     if width <= 0 || width > BIT_MAX_LENGTH {
         width = 1;
     }
+    // Past the integer's own 64 bits every bit is its sign, so a long width is mostly one run of
+    // it, appended at once.
+    let mut filled = String::new();
+    if width > 64 {
+        if input < 0i64 {
+            filled = text_repeated("1", width - 64);
+        } else {
+            filled = text_repeated("0", width - 64);
+        }
+        width = 64;
+    }
     let mut remaining: i64 = input;
     let mut reversed = String::new();
     let mut count: i32 = 0;
@@ -22,7 +33,7 @@ fn bit_integer_encode(input: i64, requested: i32) -> String {
     }
     let chars: Vec<char> = reversed.chars().collect();
     let mut index: usize = chars.len();
-    let mut output = String::new();
+    let mut output = filled;
     while index > 0 {
         index = index - 1;
         output.push(chars[index]);

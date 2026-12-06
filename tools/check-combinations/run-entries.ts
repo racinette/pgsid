@@ -1,4 +1,7 @@
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { checkEvaluatorRuntime } from '../../src/codegen/shared/check-evaluator-assets.js'
+import { checkRustAssetUrl } from '../../src/codegen/shared/check-rust-assets.js'
 import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-names.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
@@ -20,7 +23,8 @@ export type Outcome =
   | { readonly kind: 'null' }
   | { readonly kind: 'error'; readonly code: string }
   | { readonly kind: 'present' }
-  | { readonly kind: 'unknown' }
+  // `named` where the evaluation itself tells why: it met a text past the engine's length.
+  | { readonly kind: 'unknown'; readonly named?: string }
   | { readonly kind: 'unimplemented' }
   // The generator or the generated code threw something that is no result.
   | { readonly kind: 'threw'; readonly message: string }
@@ -42,6 +46,23 @@ export type Compiled =
     }
   | { readonly kind: 'unsupported'; readonly reason: string }
   | { readonly kind: 'threw'; readonly message: string }
+
+const runtimeModule = <T>(path: string): T =>
+  createRequire(import.meta.url)(fileURLToPath(checkRustAssetUrl(path))) as T
+
+// How many times the runtime has answered unknown for a text the engine refused, and why such an
+// unknown is so, as a check's caller tells it.
+const lengthRefusals = (): number =>
+  runtimeModule<{ engineLengthRefused(): number }>(
+    'check-evaluation/langruntime/runtime.js',
+  ).engineLengthRefused()
+function lengthReason(): string {
+  const runtime = runtimeModule<{
+    checkEngineLengthRequirement(): number
+    checkRequirementMessage(reason: number): { kind: string; value?: string }
+  }>('check-evaluation/checkruntime/runtime.js')
+  return runtime.checkRequirementMessage(runtime.checkEngineLengthRequirement()).value!.trimEnd()
+}
 
 export const messageOf = (cause: unknown): string =>
   cause instanceof Error ? `${cause.name}: ${cause.message.split('\n')[0]}` : String(cause)
@@ -156,7 +177,11 @@ export function compileEntries(
       })),
       run: (args) => {
         try {
-          return outcomeOf(called(args))
+          const refused = lengthRefusals()
+          const outcome = outcomeOf(called(args))
+          return outcome.kind === 'unknown' && lengthRefusals() !== refused
+            ? { kind: 'unknown', named: lengthReason() }
+            : outcome
         } catch (cause) {
           return { kind: 'threw', message: messageOf(cause) }
         }

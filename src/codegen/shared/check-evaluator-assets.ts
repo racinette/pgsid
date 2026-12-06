@@ -8,7 +8,7 @@ import type { CheckRustRuntimeTranslation } from './check-rust-transpile.js'
 
 export type CheckEvaluatorRuntime = Pick<
   CheckRustRuntimeTranslation,
-  'items' | 'parserFacts' | 'typescriptFacts'
+  'items' | 'parserFacts' | 'typescriptFacts' | 'typescriptGrowing'
 >
 
 const directory = 'check-evaluation'
@@ -32,6 +32,7 @@ export const checkEvaluatorRuntimeAsset = (
     items: runtime.items.map((item) => (item.kind === 'function' ? { ...item, body: [] } : item)),
     parserFacts: runtime.parserFacts,
     typescriptFacts: runtime.typescriptFacts,
+    typescriptGrowing: runtime.typescriptGrowing,
   }),
 })
 

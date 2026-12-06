@@ -68,6 +68,21 @@ export function equalInt8Value(left: Int8Value, right: Int8Value): boolean {
         return equalSqlError(left.value, right.value);
     return true;
 }
+export type TextValue = {
+    readonly kind: "Unknown";
+} | {
+    readonly kind: "Unimplemented";
+} | {
+    readonly kind: "Null";
+} | {
+    readonly kind: "Value";
+    readonly value: string;
+} | {
+    readonly kind: "Error";
+    readonly value: SqlError;
+} | {
+    readonly kind: "NonNull";
+};
 export function makeInt4Value(value: number): Int4Value {
     value = langruntime.checkedI32(value);
     return { kind: "Value", value: value };
@@ -109,6 +124,55 @@ export function equalCheckOutcome(left: CheckOutcome, right: CheckOutcome): bool
     if (left.kind === "Error" && right.kind === "Error")
         return equalSqlError(left.value, right.value);
     return true;
+}
+export function checkEngineLengthRequirement(): number {
+    return 512;
+}
+export function checkRequirementMessage(reason: number): TextValue {
+    try {
+        reason = langruntime.checkedI32(reason);
+        if (reason <= 0 || reason > 1023) {
+            return { kind: "Unknown" };
+        }
+        let output: string = "";
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 1)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath decimal conversion needs sql.codegen.checks.xpathPowerOfTenBits captured from the target PostgreSQL. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 2)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath evaluation reaches a cyclic XML traversal that cannot be completed locally. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 4)), 2) === 0)) {
+            output = langruntime.appendText(output, "The reached XPath operation or XML serialization is not implemented by the local evaluator. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 8)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath evaluation needs sql.codegen.checks.xpathRecursionLimit for the target PostgreSQL XML library. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 16)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath numeric XML output needs sql.codegen.checks.extraFloatDigits matching the PostgreSQL session. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 32)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath document serialization depends on unavailable native XML notation ordering. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 64)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath evaluation needs sql.codegen.checks.serverEncoding: UTF8. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 128)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath evaluation needs the original XML storage bytes for this rendered value. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 256)), 2) === 0)) {
+            output = langruntime.appendText(output, "XPath evaluation needs complete namespace mapping values. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 512)), 2) === 0)) {
+            output = langruntime.appendText(output, "A text the check builds is longer than the longest string or array the JavaScript engine holds; the server builds it or runs out of memory, which no setting declares. ");
+        }
+        if (output === "") {
+            return { kind: "Unknown" };
+        }
+        return { kind: "Value", value: output };
+    }
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 export interface SqlError {
     readonly state: number;

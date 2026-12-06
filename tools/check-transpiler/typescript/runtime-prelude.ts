@@ -147,6 +147,48 @@ function asciiLowercase(value: string): string {
   return codepoint >= 65 && codepoint <= 90 ? String.fromCodePoint(codepoint + 32) : value
 }
 
+// A text value longer than the longest string the engine holds, or with more characters than its
+// longest array. The server builds such a value or runs out of memory, so the function that met
+// it answers unknown.
+class EngineLengthLimit extends Error {}
+
+// A string grows only by appending, so the engine's refusal of a length is met here: whatever
+// the concatenation of two strings throws is that refusal.
+function appendText(text: string, more: string): string {
+  try {
+    return text + more
+  } catch {
+    throw new EngineLengthLimit('a text value is longer than the longest string the engine holds')
+  }
+}
+
+// A text's characters, one array element each: whatever making that array throws is the engine
+// refusing its length.
+function textCharacters(text: string): string[] {
+  try {
+    return Array.from(text)
+  } catch {
+    throw new EngineLengthLimit(
+      'a text value has more characters than the longest array the engine holds',
+    )
+  }
+}
+
+// How many times a function has answered unknown for a length the engine refused. An evaluation
+// that reads it before and after knows whether its unknown is that refusal, which no value it
+// returns says.
+let engineLengthRefusals = 0
+function engineLengthRefused(): number {
+  return engineLengthRefusals
+}
+
+// A function's answer where its evaluation met that refusal; anything else it throws is a fault.
+function beyondEngineLength<T>(cause: unknown, unknown: T): T {
+  if (!(cause instanceof EngineLengthLimit)) throw cause
+  engineLengthRefusals += 1
+  return unknown
+}
+
 function checkedString(value: string): string {
   if (value.length > MAX_SHARED_INDEX) throw new RangeError('string outside shared numeric range')
   for (const character of value) checkedChar(character)

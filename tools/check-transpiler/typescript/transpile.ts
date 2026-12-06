@@ -91,6 +91,9 @@ type TranspileOptions = {
   readonlyValueTypes?: readonly string[]
   // Emits only this module's items and no prelude; the other items still inform their lowering.
   module?: string
+  // The functions lowered elsewhere that grow a text, as their own translation found; where it is
+  // not given, any of them may.
+  growing?: readonly string[]
 }
 
 function pascalCase(name: string): string {
@@ -103,6 +106,14 @@ function pascalCase(name: string): string {
     })
     .join('')
 }
+
+// The runtime function a struct's unknown is made by: its name in snake case, then `unknown`.
+export const structUnknownName = (name: string): string =>
+  [...name]
+    .map((letter, at) =>
+      letter >= 'A' && letter <= 'Z' ? `${at > 0 ? '_' : ''}${letter.toLowerCase()}` : letter,
+    )
+    .join('') + '_unknown'
 
 function camelCase(name: string): string {
   const result = pascalCase(name)
@@ -202,12 +213,21 @@ class Transpiler {
   private readonly opaque = new Set<string>()
   private returningOpaque = false
   private readonly module: string | undefined
+  // The function whose body is being lowered, the ones that append to a string or take a text's
+  // characters themselves, and the ones each function calls, by Rust name.
+  private lowering: string | undefined
+  private readonly growing = new Set<string>()
+  private readonly calls = new Map<string, Set<string>>()
+  private readonly growingElsewhere: ReadonlySet<string> | undefined
+  // The functions found to grow a text once every function is lowered.
+  grown: ReadonlySet<string> = new Set()
 
   constructor(
     private readonly document: Document,
     options: TranspileOptions = {},
   ) {
     this.module = options.module
+    this.growingElsewhere = options.growing && new Set(options.growing)
     this.immutableValues = new Set(options.immutableValueTypes)
     this.readonlyValues = new Set([
       ...(options.immutableValueTypes ?? []),
@@ -667,10 +687,10 @@ class Transpiler {
           value.receiver.kind === 'method-call' &&
           value.receiver.method === 'chars' &&
           value.receiver.arguments.length === 0
-        )
-          return f.createCallExpression(member(identifier('Array'), 'from'), undefined, [
-            this.expression(value.receiver.receiver, locals),
-          ])
+        ) {
+          if (this.lowering !== undefined) this.growing.add(this.lowering)
+          return call('textCharacters', this.expression(value.receiver.receiver, locals))
+        }
         throw new Error(`unsupported method ${value.method}`)
       case 'struct-literal': {
         const item = this.structs.get(value.path.join('::'))
@@ -704,6 +724,7 @@ class Transpiler {
           const functionItem = this.functions.get(name)
           if (!functionItem || functionItem.parameters.length !== value.arguments.length)
             throw new Error(`unknown function or wrong argument count ${name}`)
+          if (this.lowering !== undefined) this.calls.get(this.lowering)?.add(name)
           return call(
             this.names.get(name)!,
             ...value.arguments.map((argument) => this.expression(argument, locals)),
@@ -797,6 +818,7 @@ class Transpiler {
         ['push', 'push_str'].includes(value.method) &&
         this.infer(value.receiver, locals) === 'String'
       ) {
+        if (this.lowering !== undefined) this.growing.add(this.lowering)
         const receiver = this.expression(value.receiver, locals)
         const argument = this.expression(value.arguments[0]!, locals)
         result.push(
@@ -804,9 +826,9 @@ class Transpiler {
             comparison(
               receiver,
               ts.SyntaxKind.EqualsToken,
-              comparison(
+              call(
+                'appendText',
                 receiver,
-                ts.SyntaxKind.PlusToken,
                 value.method === 'push' ? call('checkedChar', argument) : argument,
               ),
             ),
@@ -912,6 +934,41 @@ class Transpiler {
       }
     }
     return result
+  }
+
+  // The functions that append to a string or take a text's characters, themselves or through a
+  // function they call. A function lowered elsewhere may where its own translation is not told,
+  // but for a kernel, which computes digits natively.
+  private reachesGrowth(): Set<string> {
+    const reached = new Set(this.growing)
+    const elsewhere = (callee: string): boolean =>
+      this.growingElsewhere?.has(callee) ?? !this.functions.get(callee)?.kernel
+    const grows = (callee: string): boolean =>
+      reached.has(callee) || (!this.calls.has(callee) && elsewhere(callee))
+    for (let grown = true; grown;) {
+      grown = false
+      for (const [caller, callees] of this.calls)
+        if (!reached.has(caller) && [...callees].some(grows)) {
+          reached.add(caller)
+          grown = true
+        }
+    }
+    return reached
+  }
+
+  // A type's unknown, where it has one: an enum's Unknown variant, or what the runtime's function
+  // named for a struct and `unknown` returns.
+  private unknownOf(type: TypeNode): ts.Expression | undefined {
+    const name = this.path(type)
+    const item = this.enums.get(name)
+    if (item?.variants.some((variant) => variant.name === 'Unknown' && !variant.payload))
+      return object([['kind', f.createStringLiteral('Unknown')]])
+    const constructor = this.functions.get(structUnknownName(name))
+    return this.structs.has(name) &&
+      constructor?.parameters.length === 0 &&
+      this.path(constructor.returnType) === name
+      ? call(this.names.get(constructor.name)!)
+      : undefined
   }
 
   private function(
@@ -1101,6 +1158,14 @@ class Transpiler {
       ts.ScriptKind.TS,
     )
     const declarations: ts.Statement[] = this.module === undefined ? [...source.statements] : []
+    // Each lowered function and its place among the declarations: one that grows a text, itself
+    // or through what it calls, is known only once every function is lowered.
+    const lowered: {
+      readonly at: number
+      readonly item: Extract<Item, { kind: 'function' }>
+      readonly parameters: ts.ParameterDeclaration[]
+      readonly body: ts.Statement[]
+    }[] = []
     for (const item of this.document.items) {
       if (this.module !== undefined && item.module !== this.module) continue
       switch (item.kind) {
@@ -1175,8 +1240,12 @@ class Transpiler {
           }
           this.returningOpaque =
             item.visibility === 'public' && this.opaque.has(this.path(item.returnType))
+          this.lowering = item.name
+          this.calls.set(item.name, new Set())
           body.push(...this.statements(item.body, locals))
+          this.lowering = undefined
           this.returningOpaque = false
+          lowered.push({ at: declarations.length, item, parameters, body })
           declarations.push(
             this.function(
               this.names.get(item.name)!,
@@ -1190,6 +1259,31 @@ class Transpiler {
         }
       }
     }
+    const grows = this.reachesGrowth()
+    this.grown = grows
+    for (const { at, item, parameters, body } of lowered) {
+      const unknown = this.unknownOf(item.returnType)
+      if (item.visibility === 'private' || unknown === undefined || !grows.has(item.name)) continue
+      declarations[at] = this.function(
+        this.names.get(item.name)!,
+        parameters,
+        this.type(item.returnType),
+        [
+          f.createTryStatement(
+            f.createBlock(body, true),
+            f.createCatchClause(
+              'cause',
+              f.createBlock(
+                [f.createReturnStatement(call('beyondEngineLength', identifier('cause'), unknown))],
+                true,
+              ),
+            ),
+            undefined,
+          ),
+        ],
+        item.visibility,
+      )
+    }
     const output = f.updateSourceFile(source, declarations)
     return ts.createPrinter({ newLine: ts.NewLineKind.LineFeed }).printFile(output)
   }
@@ -1201,6 +1295,17 @@ export function transpile(
   runtimePrelude: string,
 ): string {
   return new Transpiler(document, options).transpile(runtimePrelude)
+}
+
+// The translation, and the functions in it that grow a text, themselves or through what they call.
+export function transpileGrowth(
+  document: Document,
+  options: TranspileOptions,
+  runtimePrelude: string,
+): { typescript: string; growing: string[] } {
+  const transpiler = new Transpiler(document, options)
+  const typescript = transpiler.transpile(runtimePrelude)
+  return { typescript, growing: [...transpiler.grown].sort() }
 }
 
 if (process.argv[1]?.endsWith('/transpile.ts')) {

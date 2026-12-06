@@ -48,11 +48,7 @@ fn format_pad_output(
         if align_left {
             rendered.push_str(text.as_str());
         };
-        let mut index: i32 = 0;
-        while index < padding {
-            rendered.push(' ');
-            index = index + 1;
-        }
+        rendered.push_str(text_repeated(" ", padding).as_str());
         if align_left == false {
             rendered.push_str(text.as_str());
         };

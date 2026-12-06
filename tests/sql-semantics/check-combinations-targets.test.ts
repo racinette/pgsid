@@ -344,10 +344,18 @@ describe('expressions that were answered wrongly, compiled in every target', () 
         row[input.name] = await readInput(pg, input.type, column.spelled, constant)
       }
       const form = formName(entry.origin, entry.item.form)
+      const marked = fixture.open?.[form]
+      const typescriptOnly = fixture.typescriptOnly?.includes(form) === true
       rows.push({
         name: entry.name,
         row,
-        expected: outcomeOf(fixture.open?.[form] ?? fixture.server, fixture.server) as Outcome,
+        expected: outcomeOf(
+          (typescriptOnly ? undefined : marked) ?? fixture.server,
+          fixture.server,
+        ) as Outcome,
+        ...(typescriptOnly && marked !== undefined
+          ? { typescript: outcomeOf(marked, fixture.server) as Outcome }
+          : {}),
       })
     }
     const own = join(directory, folder)

@@ -1,7 +1,11 @@
 import type { PGlite } from '@electric-sql/pglite'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import { checkDatabaseHints } from '../../src/codegen/shared/check-diagnostics.js'
-import type { EvaluatedResult } from '../../src/query/expression-evaluation.js'
+import {
+  mergedRequirement,
+  requirementMessage,
+  type EvaluatedResult,
+} from '../../src/query/expression-evaluation.js'
 import {
   answerText,
   bucketOf,
@@ -447,7 +451,13 @@ async function runMade(
           compiled[together[at]!] = {
             kind: 'entry',
             inputs: [],
-            run: () => outcome,
+            // An unknown the lowering computed is named as the compiled entry's run names it.
+            run: (args) => {
+              if (outcome.kind !== 'unknown') return outcome
+              if (!entry.inputs.every((input) => args.has(input.name))) return outcome
+              const again = entry.run(args)
+              return again.kind === 'unknown' ? again : outcome
+            },
             cause: (args) =>
               entry.inputs.every((input) => args.has(input.name)) ? entry.cause(args) : null,
           }
@@ -460,7 +470,14 @@ async function runMade(
       if (!deciding.has(position))
         deciding.set(
           position,
-          'entry' in item ? checkDatabaseHints(item.entry.expression, context).trim() : '',
+          'entry' in item
+            ? [
+                requirementMessage(mergedRequirement(requirementCodes(item.entry.expression))),
+                checkDatabaseHints(item.entry.expression, context).trim(),
+              ]
+                .filter((named) => named !== '')
+                .join(' ')
+            : '',
         )
       return deciding.get(position)!
     }
@@ -487,7 +504,12 @@ async function runMade(
             server.kind === 'large' ? { kind: 'unknown' } : oursOf(item, entry, args, server)
           const bucket: Bucket = bucketOf(server, ours)
           add(tally.counts, `${question.kind}|${formName(origin, form)}|${bucket}`, 1)
-          const named = bucket === 'undecided by the database' ? decides(at[position]!, item) : ''
+          const named =
+            bucket !== 'undecided by the database'
+              ? ''
+              : ours.kind === 'unknown' && ours.named !== undefined
+                ? ours.named
+                : decides(at[position]!, item)
           observe({
             id: question.id,
             form: formName(origin, form),
@@ -597,6 +619,18 @@ function argumentsOf(
       if (value !== undefined) args.set(column.name, value)
     }
   return entry.inputs.every((input) => args.has(input.name)) ? args : null
+}
+
+// The requirement codes an expression's unknowns keep, which its diagnostics name.
+function requirementCodes(value: unknown): number[] {
+  if (!value || typeof value !== 'object') return []
+  const { kind, requirement } = value as { kind?: unknown; requirement?: unknown }
+  return [
+    ...(kind === 'uncertain' && typeof requirement === 'number' && requirement > 0
+      ? [requirement]
+      : []),
+    ...Object.values(value).flatMap(requirementCodes),
+  ]
 }
 
 function oursOf(

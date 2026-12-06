@@ -22,6 +22,9 @@ export type CombinationFixture = {
   readonly forms?: readonly string[]
   // Known to be wrong: what our side answers today in each form that is.
   readonly open?: Readonly<Record<string, string>>
+  // The forms where what `open` marks is TypeScript's alone, a value its platform cannot hold,
+  // which Rust and Go hold and answer as the server does.
+  readonly typescriptOnly?: readonly string[]
   // Where our side leaves the answer to the database: words of what it names as deciding it.
   readonly named?: string
 }
@@ -33,7 +36,7 @@ export const everyForm: readonly string[] = operandForms.flatMap((operands) =>
 const placeholder = /\$(\d+)/gu
 
 export const fixtureQuestion = (
-  { expression, operands }: CombinationFixture,
+  { expression, operands, forms }: CombinationFixture,
   id: number,
 ): Question => ({
   id,
@@ -41,6 +44,14 @@ export const fixtureQuestion = (
   step: null,
   steps: 'fixture',
   contextual: [],
+  // The operand forms of the forms it names, which are all it is compared in.
+  ...(forms === undefined
+    ? {}
+    : {
+        forms: operandForms
+          .filter((form) => origins.some((origin) => forms.includes(formName(origin, form))))
+          .map((form) => form.name),
+      }),
   columns: operands.map(([spelled, text], at) => ({
     name: `x${id}_${at}`,
     spelled,
