@@ -409,12 +409,19 @@ async function main(): Promise<void> {
         )
   mkdirSync(directory, { recursive: true })
   if (directory !== kept) save(join(directory, 'facts.json'), facts)
-  const wanted = three ? [...batches.keys()] : [...batches.keys()].slice(...window)
-  await runBatches(space, batches, wanted, directory, Number(values.workers), forms)
+  // A batch is kept under its place among all those selected, so that a run of some of them
+  // finds only its own.
+  const first = three ? Number(values.from) : 0
+  const numbered = [...batches.keys()].map((at) => first + at)
+  const wanted = three ? numbered : numbered.slice(...window)
+  await runBatches(space, selected, wanted, directory, Number(values.workers), forms)
 
-  const ended = [...batches.keys()].filter((batch) => existsSync(batchPath(directory, batch)))
+  const ended = numbered.filter((batch) => existsSync(batchPath(directory, batch)))
   const tally = merge(ended.map((batch) => load<Tally>(batchPath(directory, batch))))
-  const shrunkPath = join(directory, `shrunk-${ended.length}.json`)
+  const shrunkPath = join(
+    directory,
+    first === 0 ? `shrunk-${ended.length}.json` : `shrunk-${first}-${ended.length}.json`,
+  )
   if (!existsSync(shrunkPath)) {
     const session = { pg: await prepareServer(), context: facts.context, values: new Map() }
     const cases = wrongCases(space, tally.wrong)

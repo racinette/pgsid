@@ -6,6 +6,7 @@ import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import type { EvaluatorEngine } from '../../src/query/constant-engine.js'
 import {
+  computedResult,
   evaluateBound,
   planBound,
   valueBinding,
@@ -13,7 +14,6 @@ import {
 } from '../../src/query/expression-evaluation.js'
 import { evaluatedExpression } from '../../src/query/planned-expression.js'
 import { catalogCheckGroups, checkEngine } from '../../src/sql-semantics/catalog-checks.js'
-import type { Simplification } from '../../src/sql-semantics/expression-simplification.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 import { messageOf, type Entry } from './run-entries.js'
 
@@ -194,7 +194,8 @@ export class Lowerings {
     return bound.map((item): Lowered => {
       if (item.kind !== 'bound') return item
       const { planned: plan, simplification } = planned[next++]!
-      const computed = simplification === null ? undefined : this.computed(simplification)
+      const computed =
+        simplification === null ? undefined : computedResult(this.engine, simplification)
       return {
         kind: 'value',
         entry: {
@@ -204,17 +205,6 @@ export class Lowerings {
         ...(plan.kind === 'run' && computed !== undefined ? { computed } : {}),
       }
     })
-  }
-
-  // The evaluator's own result for a whole expression it computed as one constant.
-  private computed({ outcome, ...simplification }: Simplification): EvaluatedResult | undefined {
-    if (outcome !== 'simplified' || !('tree' in simplification)) return undefined
-    const tree = simplification.tree
-    if (tree.kind !== 'constant') return undefined
-    if (tree.value.kind === 'made') return tree.value.isNull ? { kind: 'Null' } : undefined
-    return tree.value.kind === 'computed' && tree.from !== undefined
-      ? this.engine.result(tree.from)
-      : undefined
   }
 
   // The values of literals in the evaluator's own form, as the columns' values are given to the

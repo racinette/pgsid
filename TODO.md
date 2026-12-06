@@ -110,10 +110,14 @@ expression handled and another not; the suites mostly take one feature at a time
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 - [ ] Undecided answers that name nothing the database decides are defects: case mapping and regular
       expressions under the default character type, and a few array and range functions.
-- [ ] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
+- [x] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the
       start) takes more than 3.6 GB in our lowering for a handful of expressions, and fix it.
+- [ ] A text value longer than a JavaScript string can hold (2^29 - 24 characters, e.g. bpchar padded to
+      a computed length) throws in the TypeScript evaluator, where Rust and Go hold it; the server gives
+      the value or runs out of memory, which is the platform's. Return Unknown naming that, not a throw
+      (646 cases of one three-level batch).
 - [ ] A CHECK that calls the project's own SQL function over columns: the binder refuses it as written
       and leaves it undecided, naming nothing, as the catalog stores it. Take it as PostgreSQL does
       (inlined where the planner inlines it, evaluated as a call where not), and then ask the body forms

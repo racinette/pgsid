@@ -577,6 +577,43 @@ export function planBound(
   })
 }
 
+// What the evaluator gives for a whole expression it planned to run, where the simplification
+// computed all of it: a constant the server computes while planning is evaluated before the value
+// is read, so the value is the answer only where no such constant is left; and where the subtree
+// is the only one, that evaluation is the evaluator's answer for it, which the engine has.
+export function computedResult(
+  engine: EvaluatorEngine,
+  simplification: Simplification,
+): EvaluatedResult | undefined {
+  if (simplification.outcome !== 'simplified' || !('tree' in simplification)) return undefined
+  const tree = simplification.tree
+  const pending = simplification.evaluations.filter(
+    (evaluation) => evaluation.answer.kind === 'not-computed',
+  )
+  if (pending.length === 0) return computedRoot(engine, tree)
+  return pending.length === 1 &&
+    tree.kind === 'constant' &&
+    tree.value.kind === 'not-computed' &&
+    tree.from !== undefined &&
+    pending[0]!.node === tree.from
+    ? engine.result(tree.from)
+    : undefined
+}
+
+// The value the simplification computed for the whole subtree, as the evaluator returned it.
+function computedRoot(engine: EvaluatorEngine, tree: Simplified): EvaluatedResult | undefined {
+  if (tree.kind !== 'constant') return undefined
+  const value = tree.value
+  if (value.kind === 'made')
+    return value.isNull
+      ? { kind: 'Null' }
+      : value.truth === null
+        ? undefined
+        : { kind: 'Value', value: value.truth }
+  if (value.kind === 'computed' && tree.from !== undefined) return engine.result(tree.from)
+  return undefined
+}
+
 export function createExpressionEvaluator(): ExpressionEvaluator {
   const { bind, bindWithFacts, typeOf } = valueBinding()
   const engine = createEvaluatorEngine()
@@ -637,25 +674,7 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
     const run: { index: number; expression: EvalBoolExpression; type: string }[] = []
     plans.forEach(({ planned, simplification }, index) => {
       if (planned.kind !== 'run') return
-      // A constant the server computes while planning is evaluated before the value is read;
-      // where the subtree is the only such constant, that evaluation is the evaluator's answer
-      // for it, which the engine has.
-      const tree = simplification?.outcome === 'simplified' ? simplification.tree : null
-      const pending = (simplification?.evaluations ?? []).filter(
-        (evaluation) => evaluation.answer.kind === 'not-computed',
-      )
-      const computed =
-        tree === null
-          ? undefined
-          : pending.length === 0
-            ? computedRoot(tree)
-            : pending.length === 1 &&
-                tree.kind === 'constant' &&
-                tree.value.kind === 'not-computed' &&
-                tree.from !== undefined &&
-                pending[0]!.node === tree.from
-              ? engine.result(tree.from)
-              : undefined
+      const computed = simplification === null ? undefined : computedResult(engine, simplification)
       if (computed !== undefined) {
         results[index] = answer(computed, candidates[index]!.type)
         return
@@ -666,19 +685,6 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
       if (result !== undefined) results[run[at]!.index] = answer(result, run[at]!.type)
     })
     return results
-  }
-  // The value the simplification computed for the whole subtree, as the evaluator returned it.
-  const computedRoot = (tree: Simplified): EvaluatedResult | undefined => {
-    if (tree.kind !== 'constant') return undefined
-    const value = tree.value
-    if (value.kind === 'made')
-      return value.isNull
-        ? { kind: 'Null' }
-        : value.truth === null
-          ? undefined
-          : { kind: 'Value', value: value.truth }
-    if (value.kind === 'computed' && tree.from !== undefined) return engine.result(tree.from)
-    return undefined
   }
   return {
     evaluateClosed(root, names) {

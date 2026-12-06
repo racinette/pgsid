@@ -24,6 +24,27 @@ pub fn text_number(value: i32, base: i32) -> String {
     output
 }
 
+// The piece written `count` times. It is built by doubling, so that a long run takes a few
+// appends of whole strings: one character at a time, a run as long as a type modifier allows
+// holds far more than its own length while it is built.
+pub fn text_repeated(piece: &str, count: i32) -> String {
+    let mut output = String::new();
+    let mut doubled = String::new();
+    doubled.push_str(piece);
+    let mut remaining = count;
+    while remaining > 0 {
+        if remaining % 2 == 1 {
+            output.push_str(doubled.as_str());
+        }
+        remaining = remaining / 2;
+        if remaining > 0 {
+            let copy = doubled.as_str().to_owned();
+            doubled.push_str(copy.as_str());
+        }
+    }
+    output
+}
+
 pub fn bytea_append_byte(value: String, byte: i32) -> String {
     let digits: Vec<char> = "0123456789abcdef".chars().collect();
     let mut high = byte / 16;

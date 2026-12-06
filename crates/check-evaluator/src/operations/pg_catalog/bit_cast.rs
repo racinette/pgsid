@@ -39,16 +39,17 @@ fn bit_coerce(input: BitValue, width: Int4Value, explicit: BoolValue, varying: b
                     }
                     return BitValue::Error(make_sql_error(BIT_STRING_LENGTH_MISMATCH));
                 }
+                if length > current {
+                    let mut output = value;
+                    output.push_str(text_repeated("0", length - current).as_str());
+                    return BitValue::Value(output);
+                }
                 let chars: Vec<char> = value.chars().collect();
                 let mut output = String::new();
                 let mut index: usize = 0;
                 let mut count: i32 = 0;
                 while count < length {
-                    let mut ch = '0';
-                    if index < chars.len() {
-                        ch = chars[index];
-                    }
-                    output.push(ch);
+                    output.push(chars[index]);
                     index += 1;
                     count = count + 1;
                 }

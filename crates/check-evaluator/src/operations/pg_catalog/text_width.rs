@@ -57,10 +57,7 @@ fn text_width_value(
                         return TextValue::Error(make_sql_error(TEXT_WIDTH_ALLOCATION_ERROR));
                     }
                     let mut output = text;
-                    while count < width {
-                        output.push(' ');
-                        count = count + 1;
-                    }
+                    output.push_str(text_repeated(" ", padding).as_str());
                     return TextValue::Value(output);
                 }
                 let mut output = String::new();

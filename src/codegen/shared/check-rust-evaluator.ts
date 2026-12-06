@@ -12021,9 +12021,18 @@ export function emitCheckRustEvaluator(
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
       const scrutineeLines = block()
-      const scrutinee = node.scrutinee
+      const emittedScrutinee = node.scrutinee
         ? emitScalar(scope, node.scrutinee.expression, scrutineeLines, used)
         : null
+      // A constant test value may be computed in a preparation that runs under an enclosing
+      // guard, while the WHENs that compare it run in the body, so the WHENs read it under a
+      // name of its own, bound where the value is computed.
+      const constantScrutinee =
+        node.scrutinee !== undefined && constantScalarExpression(node.scrutinee.expression)
+      const scrutinee =
+        emittedScrutinee && constantScrutinee
+          ? { name: fresh('case_scrutinee'), type: emittedScrutinee.type }
+          : emittedScrutinee
       const name = fresh('case_result')
       const requirement = diagnostics.declared(name, bindings)
       bindings.declare(name, kind, invoke(`${prefix}_unknown`))
@@ -12132,13 +12141,17 @@ export function emitCheckRustEvaluator(
           else localInputs.delete(key)
         }
       }
-      if (
-        !branches.preparation.isEmpty() &&
-        node.scrutinee &&
-        constantScalarExpression(node.scrutinee.expression)
-      )
+      if (!branches.preparation.isEmpty() && constantScrutinee) {
+        // Declared for the whole function, as the preparation's branches are scopes of their own.
+        const carried = rustType(scrutinee!.type)
+        declareConstant(scrutinee!.name, carried, invoke(`${rustValuePrefix(carried)}_unknown`))
+        scrutineeLines.assign(scrutinee!.name, ownedOperand(emittedScrutinee!))
         scope.preparation.append(scrutineeLines)
-      else bindings.append(scrutineeLines)
+      } else {
+        if (constantScrutinee && emittedScrutinee)
+          scrutineeLines.let(scrutinee!.name, ownedOperand(emittedScrutinee))
+        bindings.append(scrutineeLines)
+      }
       scope.preparation.append(branches.preparation)
       bindings.append(branches.value)
       return { name, type: node.type }

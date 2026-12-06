@@ -18,7 +18,7 @@ import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-
 import { checkRustValueType } from '../../src/codegen/shared/check-rust-value-types.js'
 import { runCheckParity, type Outcome } from '../../tools/check-rust/parity.js'
 import { createEvaluatorEngine } from '../../src/query/constant-engine.js'
-import { evaluateBound, planBound } from '../../src/query/expression-evaluation.js'
+import { computedResult, evaluateBound, planBound } from '../../src/query/expression-evaluation.js'
 import { evaluatedExpression, renderedExpression } from '../../src/query/planned-expression.js'
 
 // Closed expressions evaluated for their values. Each is checked twice in every target: its
@@ -571,3 +571,73 @@ it('keeps a part of a value untold only where computing it cannot fail', async (
     '"datum":true',
   )
 }, 120_000)
+
+// The roles an aclitem names are the database's, so its text is left to run; the comparison of
+// aclitem arrays, which fails for want of an ordering, is computed before the constant FALSE of
+// the second comparison decides the AND, and stays first in what runs.
+const ranFirst =
+  "'t'::bool BETWEEN ('{}'::aclitem[] NOT BETWEEN '{=r*w/postgres}'::aclitem[] AND '{=r/postgres}'::aclitem[]) AND 'f'::bool"
+
+it('answers a planned constant alone only where nothing before it is left to run', () => {
+  const engine = createEvaluatorEngine({})
+  const plannedOf = (sql: string) => {
+    const root = expressionOf(sql)
+    return planBound(
+      engine,
+      [
+        {
+          expression: bindCatalogValue(root).expression,
+          withFacts: bindCatalogValue(root, [], {}, { parseFacts: true }).expression,
+        },
+      ],
+      [],
+    )[0]!
+  }
+  const left = plannedOf(ranFirst)
+  expect(left.planned.kind).toBe('run')
+  expect(computedResult(engine, left.simplification!)).toBeUndefined()
+  const bound = bindCatalogValue(expressionOf(ranFirst))
+  expect(
+    evaluateBound([
+      { expression: evaluatedExpression(left.planned, bound.type!), type: bound.type! },
+    ])![0]?.kind,
+  ).toBe('Unknown')
+  const whole = plannedOf(
+    "'t'::bool BETWEEN ('{}'::int4[] NOT BETWEEN '{1}' AND '{2}') AND 'f'::bool",
+  )
+  expect(computedResult(engine, whole.simplification!)).toEqual({ kind: 'Value', value: false })
+})
+
+// A simple CASE over constants whose WHEN computes a constant argument first compares the test
+// value in the body: under the guard of a constant left to run before it, and with nothing
+// computed first.
+it('compares a constant CASE test value wherever it is computed', () => {
+  const engine = createEvaluatorEngine({})
+  const evaluated = (sql: string) => {
+    const root = expressionOf(sql)
+    const bound = bindCatalogValue(root)
+    const [{ planned }] = planBound(
+      engine,
+      [
+        {
+          expression: bound.expression,
+          withFacts: bindCatalogValue(root, [], {}, { parseFacts: true }).expression,
+        },
+      ],
+      [],
+    ) as [ReturnType<typeof planBound>[number]]
+    expect(planned.kind).toBe('run')
+    return evaluateBound([
+      { expression: evaluatedExpression(planned, bound.type!), type: bound.type! },
+    ])?.[0]
+  }
+  expect(
+    evaluated(
+      "CASE 'abc'::text WHEN COLLATION FOR ('{=r/postgres}'::aclitem[]) THEN 'same' ELSE 'other' END",
+    )?.kind,
+  ).toBe('Unknown')
+  // COLLATION FOR fails over a type without a collation.
+  expect(
+    evaluated("CASE 'abc'::text WHEN COLLATION FOR ('1'::int4) THEN 'same' ELSE 'other' END")?.kind,
+  ).toBe('Error')
+})

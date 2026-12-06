@@ -299,7 +299,7 @@ async function runMade(
       )
       if (own === undefined) {
         if (form.overRows) for (const at of asked) answers[at] = overColumns[at]!
-      } else {
+      } else if (asked.length > 0) {
         progress('values', 0, all, 60)
         await createGiven(
           pg,
@@ -349,7 +349,8 @@ async function runMade(
   // read the columns of the operands' types, each that reads others, and each that makes a routine.
   const setOf = (item: (typeof answered)[number]): unknown =>
     item.own ?? (item.form.body === undefined ? null : item.form)
-  for (const set of new Set(answered.map(setOf))) {
+  // A set no expression is asked in has nothing to lower.
+  for (const set of new Set(answered.filter((item) => item.asked.length > 0).map(setOf))) {
     const group = answered.filter((item) => setOf(item) === set)
     const own = group[0]!.own
     const lowered: (Omit<(typeof answered)[number], 'own'> & {
