@@ -95,7 +95,7 @@ expression handled and another not; the suites mostly take one feature at a time
       with the server and so with each other.
 - [x] Evaluated directly, without compiling Go or Rust, so that it runs often; a smaller part of it
       compiled in every target.
-- [ ] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
+- [x] Rebuilds in one process compared with fresh ones, over every kind of schema and settings change.
 - [x] Built like the query generator that checks nullability, and simpler: constructed expressions, the
       server as the answer key, every case in exactly one bucket (agrees, left to the database,
       unsupported, wrong, refused by the server, a fault of the tool), and wrong ones grouped by cause, so
@@ -201,6 +201,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
       in folding.
 - [ ] Split the Rust output into items.
+- [ ] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.
 - [ ] The check translator crashes on one module with about 200 very large CHECKs, and the error shown is

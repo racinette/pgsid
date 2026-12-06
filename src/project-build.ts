@@ -219,11 +219,18 @@ export async function reconcileProjectBuild(
     for (const route of file.routes) {
       const target = targets[route.target]
       if (!target) throw new Error(`Unknown codegen target ${JSON.stringify(route.target)}`)
+      // The text a statement is sent as is generated too, and an edit can change it without
+      // changing what the statement means.
       const renderKey = hash(
         JSON.stringify([
           target.key,
           route,
-          fileAnalyses.map((item) => [item.query.name, item.query.semanticHash, item.resultHash]),
+          fileAnalyses.map((item) => [
+            item.query.name,
+            item.query.semanticHash,
+            item.query.definition.sql,
+            item.resultHash,
+          ]),
         ]),
       )
       let rendered = renderCache[renderKey] ?? previous.renderCache[renderKey]
