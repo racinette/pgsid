@@ -30,7 +30,13 @@ import {
   type Answer,
   type Column,
 } from './questions.js'
-import { compileEntries, outcomeOf, type Arguments, type Compiled } from './run-entries.js'
+import {
+  compileEntries,
+  outcomeOf,
+  type Arguments,
+  type Compiled,
+  type Outcome,
+} from './run-entries.js'
 
 // An expression over columns: its SQL given its operands, each with the text it is compared by.
 export type Question = {
@@ -39,6 +45,8 @@ export type Question = {
   readonly kind: string
   // The step it asks of, where it is one alone.
   readonly step: string | null
+  // The steps it is made of, the outer first.
+  readonly steps: string
   // The types in it whose text the session or the catalog gives its meaning.
   readonly contextual: readonly string[]
   readonly columns: readonly Column[]
@@ -75,6 +83,10 @@ export type Tally = {
 // Under `reasons`: the cases left to the database whose entry names nothing that decides them, by
 // form.
 export const unnamed = 'named by nothing'
+// Under `reasons`: of those, the ones whose question's types are none whose text the database gives
+// its meaning, by the call of the runtime that first gave the result left to the database, and by
+// that call and the steps of the question.
+export const unnamedBy = 'named by nothing, made by'
 
 export const emptyTally = (): Tally => ({ counts: {}, reasons: {}, untaken: {}, wrong: [] })
 const add = (counts: Record<string, number>, key: string, by: number): void => {
@@ -93,6 +105,8 @@ export type Observed = {
   readonly server: Answer
   readonly ours: Ours
   readonly bucket: Bucket
+  // What our side names as deciding a case left to the database; empty where it names nothing.
+  readonly named: string
 }
 
 const compiledAtOnce = 250
@@ -407,19 +421,37 @@ async function runMade(
       ...item,
       positions: item.entries.map(positionOf),
     }))
-    const compiled: Compiled[] = entries.map((item) => {
-      const outcome = item.computed === undefined ? null : outcomeOf(item.computed)
-      return outcome === null
+    // What the lowering computed is taken as it is, but for a result left to the database: that
+    // is compiled too, so that the call that leaves it so can be found, and is put down to the
+    // lowering where it cannot be compiled.
+    const outcomes = entries.map((item) =>
+      item.computed === undefined ? null : outcomeOf(item.computed),
+    )
+    const traceable = (outcome: Outcome | null): boolean =>
+      outcome === null || outcome.kind === 'unknown' || outcome.kind === 'present'
+    const compiled: Compiled[] = outcomes.map((outcome) =>
+      outcome === null
         ? { kind: 'threw', message: 'not compiled' }
-        : { kind: 'entry', inputs: [], run: () => outcome }
-    })
-    const left = [...entries.keys()].filter((at) => entries[at]!.computed === undefined)
+        : { kind: 'entry', inputs: [], run: () => outcome, cause: () => 'the lowering' },
+    )
+    const left = [...entries.keys()].filter((at) => traceable(outcomes[at]!))
     for (let from = 0; from < left.length; from += compiledAtOnce) {
       const together = left.slice(from, from + compiledAtOnce)
       compileEntries(
         together.map((at) => entries[at]!.entry),
         context,
-      ).forEach((entry, at) => (compiled[together[at]!] = entry))
+      ).forEach((entry, at) => {
+        const outcome = outcomes[together[at]!]!
+        if (outcome === null) compiled[together[at]!] = entry
+        else if (entry.kind === 'entry')
+          compiled[together[at]!] = {
+            kind: 'entry',
+            inputs: [],
+            run: () => outcome,
+            cause: (args) =>
+              entry.inputs.every((input) => args.has(input.name)) ? entry.cause(args) : null,
+          }
+      })
     }
 
     // What each entry that left a result to the database names as deciding it.
@@ -455,6 +487,7 @@ async function runMade(
             server.kind === 'large' ? { kind: 'unknown' } : oursOf(item, entry, args, server)
           const bucket: Bucket = bucketOf(server, ours)
           add(tally.counts, `${question.kind}|${formName(origin, form)}|${bucket}`, 1)
+          const named = bucket === 'undecided by the database' ? decides(at[position]!, item) : ''
           observe({
             id: question.id,
             form: formName(origin, form),
@@ -462,10 +495,18 @@ async function runMade(
             server,
             ours,
             bucket,
+            named,
           })
           if (bucket === 'undecided by the database') {
-            const named = decides(at[position]!, item)
             if (named === '') add(tally.reasons, `${unnamed}|${formName(origin, form)}`, 1)
+            if (named === '' && question.contextual.length === 0) {
+              const cause =
+                entry?.kind === 'entry' && args !== null
+                  ? (entry.cause(args) ?? 'a value it reads')
+                  : 'no entry'
+              add(tally.reasons, `${unnamedBy}|${cause}`, 1)
+              add(tally.reasons, `${unnamedBy} in|${cause}, in ${question.steps}`, 1)
+            }
             add(
               tally.reasons,
               `${bucket}|${

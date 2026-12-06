@@ -9,6 +9,8 @@ import { rangeTypeProfile, multirangeTypeProfile } from '../../sql-semantics/ran
 import { compositeProfile, compositeFieldType } from '../../sql-semantics/composite-profiles.js'
 import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.js'
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
+import { textCollationWait, type TextCollationWait } from './check-text-collation.js'
+import { isCatalogVectorTypeNames } from './check-callable-shapes.js'
 import {
   floatMathLibrary,
   buildDependentComparator,
@@ -63,7 +65,12 @@ const temporalCasts = new Set(
 )
 const catalogMetadata = new Set(
   builtinCallables()
-    .filter((item) => isTypeFormatCallable(item) || isCollationMetadataCallable(item))
+    .filter(
+      (item) =>
+        isTypeFormatCallable(item) ||
+        isCollationMetadataCallable(item) ||
+        isCatalogVectorTypeNames(item),
+    )
     .map(callableIdentity),
 )
 const temporalCurrentAge = new Set(
@@ -186,6 +193,29 @@ function containsRuntimeCall(
     }
     return containsRuntimeCall(item, selects)
   })
+}
+// What the calls in the expression under a collation the evaluator does not apply wait on.
+function textCollationWaits(
+  value: unknown,
+  context: CheckExecutionContext,
+  found = new Set<TextCollationWait>(),
+): Set<TextCollationWait> {
+  if (!value || typeof value !== 'object') return found
+  const call = value as { kind?: unknown; signature?: unknown }
+  if (
+    (call.kind === 'function' || call.kind === 'operator' || call.kind === 'cast') &&
+    typeof call.signature === 'string'
+  ) {
+    let wait: TextCollationWait | null = null
+    try {
+      wait = textCollationWait(call as Parameters<typeof textCollationWait>[0], context)
+    } catch {
+      wait = null
+    }
+    if (wait !== null) found.add(wait)
+  }
+  for (const item of Object.values(value)) textCollationWaits(item, context, found)
+  return found
 }
 const needsMemcmpLibrary = (value: unknown): boolean => containsRuntimeCall(value, memcmpMagnitude)
 const needsBuildComparison = (value: unknown): boolean =>
@@ -518,6 +548,22 @@ export function checkDatabaseHints(
   )
     message +=
       ' JSONB ordering requires declared database default collation C and server encoding UTF8.'
+  const collationWaits = textCollationWaits(expression, context)
+  if (collationWaits.has('ctype'))
+    message +=
+      " Case mapping, case-insensitive matching and regular expressions under the database's default collation depend on its character type, which sql.codegen.checks.defaultCtype declares."
+  if (collationWaits.has('profile'))
+    message +=
+      " Regular expressions under a C.UTF-8 character type classify characters past ASCII as the server's C library does, which sql.codegen.checks.regexCharacterProfile declares."
+  if (collationWaits.has('library'))
+    message +=
+      " Case mapping and character classes past ASCII under a C.UTF-8 character type come from the server's C library."
+  if (collationWaits.has('ordering'))
+    message +=
+      " Text ordering under the database's default collation depends on that collation, which only sql.codegen.checks.defaultCollation: C declares."
+  if (collationWaits.has('declared'))
+    message +=
+      ' Text functions under an explicit collation depend on its provider and locale in the deployment catalog.'
   if (context.byteaOutput === undefined && needsByteaOutput(expression))
     message += ' Binary text output can require an explicit sql.codegen.checks.byteaOutput setting.'
   if (needsAclRoleCatalog(expression))

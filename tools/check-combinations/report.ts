@@ -1,5 +1,5 @@
 import { buckets, type Bucket } from './buckets.js'
-import { unnamed, type Tally } from './batch.js'
+import { unnamed, unnamedBy, type Tally } from './batch.js'
 import { formName, operandForms, origins, type Reach } from './forms.js'
 import type { NodeCoverage } from './nodes.js'
 import type { Space } from './plan.js'
@@ -309,6 +309,15 @@ export function renderReport(
     'Left to the database by an entry that names nothing that decides it, by form',
     '',
     ...reasons(tally, unnamed, 60),
+    '',
+    'Of those over types whose text means what it does anywhere, by the call of the runtime that',
+    'first gives a result left to the database, reading none',
+    '',
+    ...reasons(tally, unnamedBy, 60),
+    '',
+    'The same, by that call and the steps',
+    '',
+    ...reasons(tally, `${unnamedBy} in`, 80),
     '',
     'Unsupported, by the reason',
     '',

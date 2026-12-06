@@ -109,8 +109,12 @@ const loadRuntimeModule = createRequire(import.meta.url)
 // the object that function returns, so it runs as a plain call over the packaged runtime modules.
 // Its re-exports of runtime values are dropped: only its own entries are read from it. The
 // rewrite runs after type erasure, so the imports left are exactly those a module load would
-// perform.
-export function evaluatorModule(typescript: string): Record<string, unknown> {
+// perform. `runtime` is given each runtime module and returns what the module's code calls in its
+// place.
+export function evaluatorModule(
+  typescript: string,
+  runtime: (module: Record<string, unknown>) => unknown = (module) => module,
+): Record<string, unknown> {
   const parameters: string[] = []
   const specifiers: string[] = []
   const toFunctionBody: ts.TransformerFactory<ts.SourceFile> = (context) => (file) => {
@@ -178,7 +182,9 @@ export function evaluatorModule(typescript: string): Record<string, unknown> {
   }).outputText
   const base = checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')
   const modules: unknown[] = specifiers.map((specifier) =>
-    loadRuntimeModule(fileURLToPath(new URL(`../${specifier}`, base))),
+    runtime(
+      loadRuntimeModule(fileURLToPath(new URL(`../${specifier}`, base))) as Record<string, unknown>,
+    ),
   )
   const evaluator = new Function(...parameters, javascript) as (
     ...modules: unknown[]

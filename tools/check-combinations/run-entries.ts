@@ -36,6 +36,9 @@ export type Compiled =
       readonly kind: 'entry'
       readonly inputs: readonly { readonly name: string; readonly nullness: boolean }[]
       readonly run: (args: Arguments) => Outcome
+      // Which call of the runtime first gave a result of the kind the entry gives over the values,
+      // reading none of that kind: its name, or null where a value read is of that kind already.
+      readonly cause: (args: Arguments) => string | null
     }
   | { readonly kind: 'unsupported'; readonly reason: string }
   | { readonly kind: 'threw'; readonly message: string }
@@ -62,6 +65,42 @@ export function outcomeOf(result: EvaluatedResult): Outcome {
     default:
       return { kind: 'present' }
   }
+}
+
+// The kind of result traced in the run going on, and the call that first gave it, where one is
+// traced.
+let tracing: { readonly kind: string; cause: string | null } | null = null
+
+// Whether a value holds one of the kind traced, looked for as deep as a value's parts are few.
+function holds(value: unknown, kind: string, budget = { left: 400 }): boolean {
+  if (value === null || typeof value !== 'object' || --budget.left < 0) return false
+  if ((value as { kind?: unknown }).kind === kind) return true
+  return Object.values(value).some((part) => holds(part, kind, budget))
+}
+
+// A runtime module whose functions tell the run traced which of them first gave its kind.
+function traced(module: Record<string, unknown>): Record<string, unknown> {
+  const wrapped = new Map<string, unknown>()
+  return new Proxy(module, {
+    get(target, key) {
+      const value = target[key as string]
+      if (typeof value !== 'function' || typeof key !== 'string') return value
+      if (!wrapped.has(key))
+        wrapped.set(key, (...args: unknown[]) => {
+          const result = (value as (...args: unknown[]) => unknown)(...args)
+          const trace = tracing
+          if (
+            trace !== null &&
+            trace.cause === null &&
+            (result as { kind?: unknown } | null)?.kind === trace.kind &&
+            !args.some((arg) => holds(arg, trace.kind))
+          )
+            trace.cause = key
+          return result
+        })
+      return wrapped.get(key)
+    },
+  })
 }
 
 // The entries of one module, each supported or not on its own; one that cannot be built for all
@@ -92,6 +131,7 @@ export function compileEntries(
     if (group.source)
       module = evaluatorModule(
         translateCheckRustTypescriptChecks(group.source, checkEvaluatorRuntime()),
+        traced,
       )
   } catch (cause) {
     return halves(cause)
@@ -100,6 +140,14 @@ export function compileEntries(
     if (value.kind === 'unsupported') return value
     const entry = module[typescriptRuntimeName(value.entryName)]
     if (typeof entry !== 'function') return { kind: 'threw', message: 'no entry of its name' }
+    // An input only tested for NULL is given as the test's own result.
+    const called = (args: Arguments): EvaluatedResult =>
+      (entry as (...values: unknown[]) => EvaluatedResult)(
+        ...value.inputs.map((input) => {
+          const given = args.get(input.name)!
+          return input.nullness ? { kind: 'Value', value: given.kind === 'Null' } : given
+        }),
+      )
     return {
       kind: 'entry',
       inputs: value.inputs.map((input) => ({
@@ -107,15 +155,20 @@ export function compileEntries(
         nullness: input.nullness === true,
       })),
       run: (args) => {
-        // An input only tested for NULL is given as the test's own result.
-        const values = value.inputs.map((input) => {
-          const given = args.get(input.name)!
-          return input.nullness ? { kind: 'Value', value: given.kind === 'Null' } : given
-        })
         try {
-          return outcomeOf((entry as (...values: unknown[]) => EvaluatedResult)(...values))
+          return outcomeOf(called(args))
         } catch (cause) {
           return { kind: 'threw', message: messageOf(cause) }
+        }
+      },
+      cause: (args) => {
+        const kind = called(args).kind
+        tracing = { kind, cause: null }
+        try {
+          called(args)
+          return tracing.cause
+        } finally {
+          tracing = null
         }
       },
     }

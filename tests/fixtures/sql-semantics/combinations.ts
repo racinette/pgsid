@@ -500,6 +500,74 @@ const mended: readonly CombinationFixture[] = [
     server: 'error 22003',
     forms: first,
   },
+  {
+    cause:
+      'Under a declared C.UTF-8 character type and its regex character profile, every regular expression function but substring was left to the database naming nothing: only substring read the profile. Each reads it now.',
+    expression: 'regexp_count($1, $2)',
+    operands: [
+      ['text', 'aé1'],
+      ['text', '[[:alpha:]]'],
+    ],
+    server: 'value 2',
+    forms: first,
+  },
+  {
+    cause: 'The same for regexp_match and regexp_split_to_array, which took only the C ctype.',
+    expression: 'regexp_match($1, $2)',
+    operands: [
+      ['text', 'Éa'],
+      ['text', '[[:upper:]]'],
+    ],
+    server: 'value {É}',
+    forms: first,
+  },
+  {
+    cause:
+      'A call of btvarstrequalimage was left to the database naming nothing, though it reads only the call’s input collation, which an oid argument never gives: it raises 42P22 always.',
+    expression: 'btvarstrequalimage($1)',
+    operands: [['oid', '1']],
+    server: 'error 42P22',
+    forms: first,
+  },
+  {
+    cause:
+      'A regular expression under the database’s default collation, whose character type is not declared, was left to the database naming nothing. It names the setting that declares it now.',
+    expression: 'regexp_instr($1, $2)',
+    operands: [
+      ['text', 'abc'],
+      ['text', 'b'],
+    ],
+    server: 'value 2',
+    settings: {
+      sql: 'SELECT',
+      context: { defaultCtype: undefined, regexCharacterProfile: undefined },
+    },
+    // A stored CHECK over constants alone is planned as a whole, and what it waits on is not kept.
+    forms: [...over('columns'), 'written, constants'],
+    open: wrong('unknown', [...over('columns'), 'written, constants']),
+    named: 'sql.codegen.checks.defaultCtype',
+  },
+  {
+    cause:
+      'The same for case mapping, initcap and ILIKE, which under a libc ctype other than C map one character at a time as the profile’s case table and classes state.',
+    expression: 'initcap($1) || ($1 ILIKE $2)::text',
+    operands: [
+      ['text', 'éa ÉB'],
+      ['text', 'ÉA é%'],
+    ],
+    server: 'value Éa Ébtrue',
+    forms: first,
+  },
+  {
+    cause:
+      'oidvectortypes was left to the database naming nothing, though the names it gives are the catalog’s and the search path’s, which it names now.',
+    expression: 'oidvectortypes($1)',
+    operands: [['oidvector', '1 2']],
+    server: 'value ???, ???',
+    forms: first,
+    open: wrong('unknown', first),
+    named: 'Metadata name rendering',
+  },
 ]
 
 // Expressions that are answered wrongly today, each with what is answered.

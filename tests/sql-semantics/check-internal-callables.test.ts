@@ -25,7 +25,7 @@ const expressions: Record<string, string> = {
   validator: 'postgresql_fdw_validator(options, number)',
 }
 
-it('computes name suffixes under the identifier limit and leaves catalog-bound answers to the deployment', async () => {
+it('computes name suffixes under the identifier limit, raises where no collation is given, and leaves catalog-bound answers to the deployment', async () => {
   const pg = await PGlite.create()
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-internal-callables-'))
   try {
@@ -107,7 +107,14 @@ it('computes name suffixes under the identifier limit and leaves catalog-bound a
     const failed: Input = { kind: 'Error', value: { state: parseInt('22012', 36) } }
     for (const name of ['image', 'varstr_image', 'phase', 'validator']) {
       add(name, { ...base, number: value(null) }, { kind: 'Null' })
-      add(name, base, { kind: 'Unknown' })
+      add(
+        name,
+        base,
+        // The call's input collation decides, and an oid argument gives it none.
+        name === 'varstr_image'
+          ? { kind: 'Error', value: { state: parseInt('42P22', 36) } }
+          : { kind: 'Unknown' },
+      )
       add(name, { ...base, number: failed }, failed as Outcome)
     }
     add('validator', { ...base, options: { kind: 'Null' } }, { kind: 'Null' })

@@ -194,11 +194,92 @@ fn text_like(input: TextValue, pattern: TextValue, insensitive: bool, negate: bo
     bool_unresolved(unresolved_flavor)
 }
 
-pub fn sql__pg_catalog__bpchariclike__apon(input: TextValue, pattern: TextValue) -> BoolValue {
-    text_like(input, pattern, true, false)
+// ILIKE under a libc ctype other than C lowercases the text and the pattern as lower() does,
+// character by character, and matches them as LIKE does.
+fn text_like_lowered(
+    input: TextValue,
+    pattern: TextValue,
+    negate: bool,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> BoolValue {
+    if profile_supplied == false {
+        return text_like(input, pattern, true, negate);
+    };
+    let profile = TextCaseProfile {
+        ranges: profile_ranges,
+        cases: profile_cases,
+    };
+    let lowered = text_case_by(input, 0, true, &profile);
+    let lowered_pattern = text_case_by(pattern, 0, true, &profile);
+    text_like(lowered, lowered_pattern, false, negate)
 }
-pub fn sql__pg_catalog__bpcharicnlike__blnm(input: TextValue, pattern: TextValue) -> BoolValue {
-    text_like(input, pattern, true, true)
+
+// The case-insensitive functions below have a second entry point that lowercases by the declared
+// character profile of a libc ctype other than C; the first runs under C rules.
+
+pub fn sql__pg_catalog__bpchariclike__apon(
+    input: TextValue,
+    pattern: TextValue,
+) -> BoolValue {
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__bpchariclike__apon(
+        input,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__bpchariclike__apon(
+    input: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> BoolValue {
+    text_like_lowered(
+        input,
+        pattern,
+        false,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
+}
+pub fn sql__pg_catalog__bpcharicnlike__blnm(
+    input: TextValue,
+    pattern: TextValue,
+) -> BoolValue {
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__bpcharicnlike__blnm(
+        input,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__bpcharicnlike__blnm(
+    input: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> BoolValue {
+    text_like_lowered(
+        input,
+        pattern,
+        true,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 pub fn sql__pg_catalog__bpcharlike__3trv(input: TextValue, pattern: TextValue) -> BoolValue {
     text_like(input, pattern, false, false)
@@ -212,11 +293,67 @@ pub fn sql__pg_catalog__like__zn9s(input: TextValue, pattern: TextValue) -> Bool
 pub fn sql__pg_catalog__notlike__45mm(input: TextValue, pattern: TextValue) -> BoolValue {
     text_like(input, pattern, false, true)
 }
-pub fn sql__pg_catalog__texticlike__qnr5(input: TextValue, pattern: TextValue) -> BoolValue {
-    text_like(input, pattern, true, false)
+pub fn sql__pg_catalog__texticlike__qnr5(
+    input: TextValue,
+    pattern: TextValue,
+) -> BoolValue {
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__texticlike__qnr5(
+        input,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
 }
-pub fn sql__pg_catalog__texticnlike__mjxh(input: TextValue, pattern: TextValue) -> BoolValue {
-    text_like(input, pattern, true, true)
+
+pub fn regex_profiled__pg_catalog__texticlike__qnr5(
+    input: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> BoolValue {
+    text_like_lowered(
+        input,
+        pattern,
+        false,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
+}
+pub fn sql__pg_catalog__texticnlike__mjxh(
+    input: TextValue,
+    pattern: TextValue,
+) -> BoolValue {
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__texticnlike__mjxh(
+        input,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__texticnlike__mjxh(
+    input: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> BoolValue {
+    text_like_lowered(
+        input,
+        pattern,
+        true,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 pub fn sql__pg_catalog__textlike__4fik(input: TextValue, pattern: TextValue) -> BoolValue {
     text_like(input, pattern, false, false)

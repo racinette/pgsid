@@ -182,6 +182,105 @@ pub fn find_profile(
     ))
 }
 
+pub fn count_profile(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile: RegexCharacterProfile,
+) -> CountOutcome {
+    if profile.valid == false {
+        return CountOutcome::Uncertain;
+    };
+    if options.syntax == Syntax::Literal
+        && (options.expanded || options.newline != NewlineMode::Ordinary)
+    {
+        return CountOutcome::InvalidPattern;
+    };
+    let program = compile_pattern_source_profile(pattern, options, false, profile);
+    if program.limited {
+        return CountOutcome::Uncertain;
+    };
+    if program.valid == false {
+        return CountOutcome::InvalidPattern;
+    };
+    let result = execute_compiled_pattern(&program, subject, from, true, false, false);
+    if result.kind == 2 {
+        return CountOutcome::Uncertain;
+    };
+    if result.kind == 3 {
+        return CountOutcome::InvalidPattern;
+    };
+    CountOutcome::Count(result.count)
+}
+
+pub fn find_all_profile(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile: RegexCharacterProfile,
+) -> MatchListOutcome {
+    if profile.valid == false {
+        return MatchListOutcome::Uncertain;
+    };
+    if options.syntax == Syntax::Literal
+        && (options.expanded || options.newline != NewlineMode::Ordinary)
+    {
+        return MatchListOutcome::InvalidPattern;
+    };
+    let program = compile_pattern_source_profile(pattern, options, false, profile);
+    if program.limited {
+        return MatchListOutcome::Uncertain;
+    };
+    if program.valid == false {
+        return MatchListOutcome::InvalidPattern;
+    };
+    let result = execute_compiled_pattern(&program, subject, from, true, false, true);
+    if result.kind == 2 {
+        return MatchListOutcome::Uncertain;
+    };
+    if result.kind == 3 {
+        return MatchListOutcome::InvalidPattern;
+    };
+    MatchListOutcome::Matches(result.matches)
+}
+
+pub fn captures_profile(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile: RegexCharacterProfile,
+) -> CaptureOutcome {
+    if profile.valid == false {
+        return CaptureOutcome::Uncertain;
+    };
+    if options.syntax == Syntax::Literal
+        && (options.expanded || options.newline != NewlineMode::Ordinary)
+    {
+        return CaptureOutcome::InvalidPattern;
+    };
+    let program = compile_pattern_source_profile(pattern, options, true, profile);
+    if program.limited {
+        return CaptureOutcome::Uncertain;
+    };
+    if program.valid == false {
+        return CaptureOutcome::InvalidPattern;
+    };
+    let result = execute_compiled_pattern(&program, subject, from, false, true, false);
+    if result.kind == 2 {
+        return CaptureOutcome::Uncertain;
+    };
+    if result.kind == 3 {
+        return CaptureOutcome::InvalidPattern;
+    };
+    if result.kind == 1 {
+        return CaptureOutcome::NoMatch;
+    };
+    CaptureOutcome::Found(result.groups)
+}
+
 fn regex_profile_flag(kind: usize) -> usize {
     if kind == 1 {
         return 1;

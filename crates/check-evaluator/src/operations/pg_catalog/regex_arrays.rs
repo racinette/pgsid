@@ -12,12 +12,57 @@ fn regex_array_field(source: &RegexArraySource, start: usize, end: usize) -> Arr
     array_element_from_text(TextValue::Value(text))
 }
 
+// Every match of a pattern, under C ctype rules or under the declared character profile.
+fn regex_array_matches(
+    pattern: &str,
+    subject: &str,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> MatchListOutcome {
+    if profile_supplied == false {
+        return find_all(pattern, subject, 0, options);
+    };
+    find_all_profile(
+        pattern,
+        subject,
+        0,
+        options,
+        make_regex_character_profile(profile_ranges, profile_cases),
+    )
+}
+
+// The groups of a pattern's first match, under C ctype rules or under the declared profile.
+fn regex_array_captures(
+    pattern: &str,
+    subject: &str,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> CaptureOutcome {
+    if profile_supplied == false {
+        return captures(pattern, subject, 0, options);
+    };
+    captures_profile(
+        pattern,
+        subject,
+        0,
+        options,
+        make_regex_character_profile(profile_ranges, profile_cases),
+    )
+}
+
 fn regex_array_value(
     subject: TextValue,
     pattern: TextValue,
     flags: TextValue,
     split: bool,
     c_collation: bool,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
 ) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -48,7 +93,7 @@ fn regex_array_value(
                 if configuration.valid == false || configuration.global {
                     return ArrayValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
                 };
-                if c_collation == false {
+                if c_collation == false && profile_supplied == false {
                     return array_unresolved(resolution_context(unresolved_flavor));
                 };
                 let characters = RegexArraySource {
@@ -57,11 +102,13 @@ fn regex_array_value(
                 let mut output = make_array_arguments("pg_catalog.text", 8);
                 let mut count: i32 = 0;
                 if split {
-                    let result = find_all(
+                    let result = regex_array_matches(
                         expression.as_str(),
                         source.as_str(),
-                        0,
                         configuration.options,
+                        profile_supplied,
+                        profile_ranges,
+                        profile_cases,
                     );
                     if let MatchListOutcome::InvalidPattern = result {
                         return ArrayValue::Error(make_sql_error(SQLSTATE_INVALID_REGEX));
@@ -90,11 +137,13 @@ fn regex_array_value(
                         return array_string_finish(output, count + 1);
                     };
                 } else {
-                    let result = captures(
+                    let result = regex_array_captures(
                         expression.as_str(),
                         source.as_str(),
-                        0,
                         configuration.options,
+                        profile_supplied,
+                        profile_ranges,
+                        profile_cases,
                     );
                     if let CaptureOutcome::InvalidPattern = result {
                         return ArrayValue::Error(make_sql_error(SQLSTATE_INVALID_REGEX));
@@ -126,12 +175,43 @@ fn regex_array_value(
     array_unresolved(unresolved_flavor)
 }
 
+// Each function below has a second entry point that classifies characters by the declared
+// character profile of a libc ctype other than C, which it then takes in place of the C ctype.
 pub fn sql__pg_catalog__regexp_match__v82p(
     subject: TextValue,
     pattern: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    regex_array_value(subject, pattern, make_text_value(""), false, c_collation)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_match__v82p(
+        subject,
+        pattern,
+        c_collation,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_match__v82p(
+    subject: TextValue,
+    pattern: TextValue,
+    c_collation: bool,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> ArrayValue {
+    regex_array_value(
+        subject,
+        pattern,
+        make_text_value(""),
+        false,
+        c_collation,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 
 pub fn sql__pg_catalog__regexp_match__816h(
@@ -140,7 +220,38 @@ pub fn sql__pg_catalog__regexp_match__816h(
     flags: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    regex_array_value(subject, pattern, flags, false, c_collation)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_match__816h(
+        subject,
+        pattern,
+        flags,
+        c_collation,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_match__816h(
+    subject: TextValue,
+    pattern: TextValue,
+    flags: TextValue,
+    c_collation: bool,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> ArrayValue {
+    regex_array_value(
+        subject,
+        pattern,
+        flags,
+        false,
+        c_collation,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 
 pub fn sql__pg_catalog__regexp_split_to_array__b4o9(
@@ -148,7 +259,36 @@ pub fn sql__pg_catalog__regexp_split_to_array__b4o9(
     pattern: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    regex_array_value(subject, pattern, make_text_value(""), true, c_collation)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_split_to_array__b4o9(
+        subject,
+        pattern,
+        c_collation,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_split_to_array__b4o9(
+    subject: TextValue,
+    pattern: TextValue,
+    c_collation: bool,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> ArrayValue {
+    regex_array_value(
+        subject,
+        pattern,
+        make_text_value(""),
+        true,
+        c_collation,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 
 pub fn sql__pg_catalog__regexp_split_to_array__pmgu(
@@ -157,5 +297,36 @@ pub fn sql__pg_catalog__regexp_split_to_array__pmgu(
     flags: TextValue,
     c_collation: bool,
 ) -> ArrayValue {
-    regex_array_value(subject, pattern, flags, true, c_collation)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_split_to_array__pmgu(
+        subject,
+        pattern,
+        flags,
+        c_collation,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_split_to_array__pmgu(
+    subject: TextValue,
+    pattern: TextValue,
+    flags: TextValue,
+    c_collation: bool,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> ArrayValue {
+    regex_array_value(
+        subject,
+        pattern,
+        flags,
+        true,
+        c_collation,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }

@@ -191,9 +191,8 @@ import {
   raisesOnCollationConflict,
   raisesOnNondeterministicCollation,
   supportsTextCallableCollation,
-  isTextOrderingCallable,
-  isCtypeCallable,
 } from '../../sql-semantics/collation.js'
+import { regexProfiledName, textCallCollation } from './check-text-collation.js'
 import {
   constantCheckExpression,
   constantScalarExpression,
@@ -889,13 +888,6 @@ const computesPerRow = (set: RowSet): boolean =>
         !!set.order?.extras.length ||
         set.targets.some((target) => target.kind !== 'input') ||
         (set.source.kind === 'rows' ? set.source.rows.length > 1 : !!set.expand))
-
-// A SQL entry point takes only values that cannot be mutated, so the runtime gives a function
-// that classifies characters by a captured regex profile a second entry point taking the
-// profile's tables, named after the first.
-function regexProfiledName(rustName: string): string {
-  return rustName.replace(/^sql__/u, 'regex_profiled__')
-}
 
 // The one-argument age() whose body a call of the two-argument form is: the first argument the
 // transaction's current date converted to the second's type.
@@ -4230,45 +4222,14 @@ export function emitCheckRustEvaluator(
           `Unsupported Rust CHECK callable: ${call.signature}`,
           implementation.volatility !== 'i',
         )
-      const defaultTextOrdering =
-        call.kind !== 'cast' &&
-        call.collationDefault === true &&
-        isTextOrderingCallable(call.signature)
-      const defaultTextCtype =
-        call.kind !== 'cast' && call.collationDefault === true && isCtypeCallable(call.signature)
-      // Under a libc ctype other than C, regular expressions classify characters past ASCII as the
-      // server's library does, which a declared character profile captures where the runtime
-      // takes one.
-      const profiledCtype =
-        defaultTextCtype &&
-        executionContext.defaultCtype === 'C.UTF-8' &&
-        executionContext.regexCharacterProfile !== undefined &&
-        checkRustRuntimeParameters(regexProfiledName(implementation.rustName)).includes(
-          'regex_profile_supplied',
-        )
-      const textCollation =
-        (defaultTextOrdering && executionContext.defaultCollation === 'C') ||
-        (defaultTextCtype && executionContext.defaultCtype === 'C') ||
-        profiledCtype
-          ? 'C'
-          : call.kind === 'cast'
-            ? undefined
-            : call.collation
-      // A strict call answers NULL on a NULL argument before any collation is consulted, so only
-      // its other rows wait on what the catalog says about a declared collation.
-      const textArgument = implementation.args.some((type) =>
-        [
-          'pg_catalog.name',
-          'pg_catalog.text',
-          'pg_catalog."varchar"',
-          'pg_catalog.bpchar',
-        ].includes(type),
-      )
-      const declaredTextCollation =
-        textArgument &&
-        call.kind !== 'cast' &&
-        call.collation !== undefined &&
-        implementation.strict === true
+      const {
+        defaultOrdering: defaultTextOrdering,
+        defaultCtype: defaultTextCtype,
+        profiledCtype,
+        declared: declaredTextCollation,
+        textArgument,
+        collation: textCollation,
+      } = textCallCollation({ ...call, signature: call.signature }, executionContext)
       if (
         textArgument &&
         !arrayRegex &&

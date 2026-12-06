@@ -22,6 +22,8 @@ export type CombinationFixture = {
   readonly forms?: readonly string[]
   // Known to be wrong: what our side answers today in each form that is.
   readonly open?: Readonly<Record<string, string>>
+  // Where our side leaves the answer to the database: words of what it names as deciding it.
+  readonly named?: string
 }
 
 export const everyForm: readonly string[] = operandForms.flatMap((operands) =>
@@ -37,6 +39,7 @@ export const fixtureQuestion = (
   id,
   kind: 'fixture',
   step: null,
+  steps: 'fixture',
   contextual: [],
   columns: operands.map(([spelled, text], at) => ({
     name: `x${id}_${at}`,
@@ -71,6 +74,12 @@ export function complaints(
         ours = oursText(seen.ours),
         marked = fixture.open?.[form]
       if (server !== fixture.server) say(form, `the server answers ${server}`)
+      if (
+        fixture.named !== undefined &&
+        seen.bucket === 'undecided by the database' &&
+        !seen.named.includes(fixture.named)
+      )
+        say(form, `names ${seen.named === '' ? 'nothing' : seen.named}, not ${fixture.named}`)
       if (seen.bucket === 'agrees') {
         if (marked !== undefined) say(form, 'marked as open, and agrees with the server')
       } else if (ours !== marked) say(form, `${ours}, not ${marked ?? fixture.server}`)

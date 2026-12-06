@@ -26,27 +26,62 @@ fn regex_profiled_captures(
     CaptureListOutcome::Uncertain
 }
 
-fn regex_substring_value(
-    subject: TextValue,
-    pattern: TextValue,
-    starting: Int4Value,
-    occurrence: Int4Value,
-    flags: TextValue,
-    subexpression: Int4Value,
-) -> TextValue {
-    let profile_ranges: Vec<usize> = Vec::new();
-    let profile_cases: Vec<usize> = Vec::new();
-    regex_substring_profiled(
-        subject,
+// The first match of a pattern, under C ctype rules or under the declared character profile.
+fn regex_profiled_find(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> MatchOutcome {
+    if profile_supplied == false {
+        return find(pattern, subject, from, options);
+    };
+    find_profile(
         pattern,
-        starting,
-        occurrence,
-        flags,
-        subexpression,
-        false,
-        profile_ranges,
-        profile_cases,
+        subject,
+        from,
+        options,
+        make_regex_character_profile(profile_ranges, profile_cases),
     )
+}
+
+// The number of matches of a pattern, under C ctype rules or under the declared character profile.
+fn regex_profiled_count(
+    pattern: &str,
+    subject: &str,
+    from: usize,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> CountOutcome {
+    if profile_supplied == false {
+        return count(pattern, subject, from, options);
+    };
+    count_profile(
+        pattern,
+        subject,
+        from,
+        options,
+        make_regex_character_profile(profile_ranges, profile_cases),
+    )
+}
+
+// A pattern compiled under C ctype rules or under the declared character profile.
+fn regex_profiled_compile(
+    pattern: &str,
+    options: RegexOptions,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
+) -> CompileOutcome {
+    if profile_supplied == false {
+        return compile(pattern, options);
+    };
+    compile_profile(pattern, options, make_regex_character_profile(profile_ranges, profile_cases))
 }
 
 fn regex_substring_profiled(
@@ -184,14 +219,38 @@ fn regex_substring_profiled(
     text_unresolved(unresolved_flavor)
 }
 
+// Each function below has a second entry point that classifies characters by the declared
+// character profile of a libc ctype other than C; the first runs under C rules.
+
 pub fn sql__pg_catalog__regexp_substr__8n0p(subject: TextValue, pattern: TextValue) -> TextValue {
-    regex_substring_value(
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_substr__8n0p(
+        subject,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_substr__8n0p(
+    subject: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
         subject,
         pattern,
         make_int4_value(1),
         make_int4_value(1),
         make_text_value(""),
         make_int4_value(0),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
     )
 }
 
@@ -200,13 +259,36 @@ pub fn sql__pg_catalog__regexp_substr__kezj(
     pattern: TextValue,
     starting: Int4Value,
 ) -> TextValue {
-    regex_substring_value(
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_substr__kezj(
+        subject,
+        pattern,
+        starting,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_substr__kezj(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
         subject,
         pattern,
         starting,
         make_int4_value(1),
         make_text_value(""),
         make_int4_value(0),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
     )
 }
 
@@ -216,13 +298,38 @@ pub fn sql__pg_catalog__regexp_substr__4p8m(
     starting: Int4Value,
     occurrence: Int4Value,
 ) -> TextValue {
-    regex_substring_value(
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_substr__4p8m(
+        subject,
+        pattern,
+        starting,
+        occurrence,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_substr__4p8m(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    occurrence: Int4Value,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
         subject,
         pattern,
         starting,
         occurrence,
         make_text_value(""),
         make_int4_value(0),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
     )
 }
 
@@ -233,13 +340,40 @@ pub fn sql__pg_catalog__regexp_substr__0t4k(
     occurrence: Int4Value,
     flags: TextValue,
 ) -> TextValue {
-    regex_substring_value(
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_substr__0t4k(
+        subject,
+        pattern,
+        starting,
+        occurrence,
+        flags,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_substr__0t4k(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    occurrence: Int4Value,
+    flags: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
         subject,
         pattern,
         starting,
         occurrence,
         flags,
         make_int4_value(0),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
     )
 }
 
@@ -251,5 +385,41 @@ pub fn sql__pg_catalog__regexp_substr__gfrh(
     flags: TextValue,
     subexpression: Int4Value,
 ) -> TextValue {
-    regex_substring_value(subject, pattern, starting, occurrence, flags, subexpression)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_substr__gfrh(
+        subject,
+        pattern,
+        starting,
+        occurrence,
+        flags,
+        subexpression,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_substr__gfrh(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    occurrence: Int4Value,
+    flags: TextValue,
+    subexpression: Int4Value,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> TextValue {
+    regex_substring_profiled(
+        subject,
+        pattern,
+        starting,
+        occurrence,
+        flags,
+        subexpression,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }

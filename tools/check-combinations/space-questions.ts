@@ -46,6 +46,9 @@ export function questionOver(
     id,
     kind: kindOfCombination(combination),
     step: inner === null ? outer.step.name : null,
+    steps: [outer, ...(inner === null ? [] : stepsOfInstance(inner))]
+      .map((instance) => instance.step.name)
+      .join(' over '),
     contextual: [
       ...new Set(
         [...(inner === null ? [] : typesOfInstance(inner)), ...outer.types, result]

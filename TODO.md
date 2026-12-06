@@ -106,10 +106,15 @@ expression handled and another not; the suites mostly take one feature at a time
       fails when a marked one starts to agree, so the mark goes with the fix and the entry stays for good.
       The file runs after every fix, directly in the evaluator. The wrong answers already fixed go in as
       well, collected from the commit history.
-- [ ] Its result as a number: how many combinations are decided, undecided for a reason the database
+- [x] Its result as a number: how many combinations are decided, undecided for a reason the database
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
-- [ ] Undecided answers that name nothing the database decides are defects: case mapping and regular
-      expressions under the default character type, and a few array and range functions.
+- [ ] Undecided answers that name nothing the database decides are defects. The report traces each to
+      the runtime call that first gives it. Left, over pairs over columns: float8 trigonometry of an
+      argument of 2^20·π/2 or more (fdlibm's large-argument reduction is not ported); a session value
+      compared as name with text, and JSON_VALUE over a range domain, left unknown by the emitter;
+      float hashes of NaN, which hash the platform's NaN bits; position over array_send of a bytea
+      array, whose element OID the emitter does not pass; a stored CHECK over constants alone, which
+      keeps nothing of what it waits on. The other forms and the steps alone are still to be traced.
 - [x] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the
@@ -154,7 +159,7 @@ expression handled and another not; the suites mostly take one feature at a time
       there, because the other default cannot fail first; the evaluator should prove that too.
 - [ ] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
       bytes.
-- [ ] The declared regex character profile is read by every regex function, not only `substring`.
+- [x] The declared regex character profile is read by every regex function, not only `substring`.
 - [ ] A declarable server encoding, so text whose validity depends on it can be decided.
 - [ ] Reading an ACL entry's role names and receiving a name in binary form use the proven
       identifier length every server keeps whole when no limit is declared, as name input now does.

@@ -3,6 +3,9 @@ fn regex_count_value(
     pattern: TextValue,
     starting: Int4Value,
     flags: TextValue,
+    profile_supplied: bool,
+    profile_ranges: Vec<usize>,
+    profile_cases: Vec<usize>,
 ) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = subject { unresolved_flavor = 1; };
@@ -54,11 +57,14 @@ fn regex_count_value(
                         return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
                     }
                     let from: usize = usize::try_from(starting_value - 1).unwrap_or(0);
-                    let result = count(
+                    let result = regex_profiled_count(
                         pattern_value.as_str(),
                         subject_value.as_str(),
                         from,
                         configuration.options,
+                        profile_supplied,
+                        profile_ranges,
+                        profile_cases,
                     );
                     if let CountOutcome::InvalidPattern = result {
                         return Int4Value::Error(make_sql_error(SQLSTATE_INVALID_REGEX));
@@ -77,8 +83,37 @@ fn regex_count_value(
     int4_unresolved(unresolved_flavor)
 }
 
+// Each function below has a second entry point that classifies characters by the declared
+// character profile of a libc ctype other than C; the first runs under C rules.
+
 pub fn sql__pg_catalog__regexp_count__qve5(subject: TextValue, pattern: TextValue) -> Int4Value {
-    regex_count_value(subject, pattern, make_int4_value(1), make_text_value(""))
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_count__qve5(
+        subject,
+        pattern,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_count__qve5(
+    subject: TextValue,
+    pattern: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> Int4Value {
+    regex_count_value(
+        subject,
+        pattern,
+        make_int4_value(1),
+        make_text_value(""),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 
 pub fn sql__pg_catalog__regexp_count__42sy(
@@ -86,7 +121,35 @@ pub fn sql__pg_catalog__regexp_count__42sy(
     pattern: TextValue,
     starting: Int4Value,
 ) -> Int4Value {
-    regex_count_value(subject, pattern, starting, make_text_value(""))
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_count__42sy(
+        subject,
+        pattern,
+        starting,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_count__42sy(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> Int4Value {
+    regex_count_value(
+        subject,
+        pattern,
+        starting,
+        make_text_value(""),
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }
 
 pub fn sql__pg_catalog__regexp_count__lcbk(
@@ -95,5 +158,35 @@ pub fn sql__pg_catalog__regexp_count__lcbk(
     starting: Int4Value,
     flags: TextValue,
 ) -> Int4Value {
-    regex_count_value(subject, pattern, starting, flags)
+    let profile_ranges: Vec<usize> = Vec::new();
+    let profile_cases: Vec<usize> = Vec::new();
+    regex_profiled__pg_catalog__regexp_count__lcbk(
+        subject,
+        pattern,
+        starting,
+        flags,
+        false,
+        profile_ranges,
+        profile_cases,
+    )
+}
+
+pub fn regex_profiled__pg_catalog__regexp_count__lcbk(
+    subject: TextValue,
+    pattern: TextValue,
+    starting: Int4Value,
+    flags: TextValue,
+    regex_profile_supplied: bool,
+    regex_profile_ranges: Vec<usize>,
+    regex_profile_cases: Vec<usize>,
+) -> Int4Value {
+    regex_count_value(
+        subject,
+        pattern,
+        starting,
+        flags,
+        regex_profile_supplied,
+        regex_profile_ranges,
+        regex_profile_cases,
+    )
 }

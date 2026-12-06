@@ -16,6 +16,7 @@ import {
 } from '../../tools/check-combinations/nodes.js'
 import { askAlone, askRows, createGiven } from '../../tools/check-combinations/questions.js'
 import { merge, without } from '../../tools/check-combinations/run.js'
+import { compileEntries } from '../../tools/check-combinations/run-entries.js'
 import { prepareServer, readContext } from '../../tools/check-combinations/server.js'
 import {
   groupFindings,
@@ -464,6 +465,7 @@ describe('the fixtures’ answers', () => {
     server,
     ours,
     bucket: bucketOf(server, ours),
+    named: '',
   })
   const marked = { ...fixture, open: { 'written, columns': 'value 2' } }
   it('are silent where they are as they should be', () => {
@@ -483,6 +485,49 @@ describe('the fixtures’ answers', () => {
       'marked as open, and agrees with the server',
     ])
     expect(reasons(marked, [seen(value('1'), value('3'))])).toEqual(['value 3, not value 2'])
+  })
+  it('complain of a case left to the database that names other than the entry does', () => {
+    const left = { ...fixture, open: { 'written, columns': 'unknown' }, named: 'the ctype' }
+    const named = (what: string): Observed => ({
+      ...seen(value('1'), { kind: 'unknown' }),
+      named: what,
+    })
+    expect(complaints([left], [named('It reads the ctype.')])).toEqual([])
+    expect(complaints([left], [named('')])).toEqual([
+      '$1 (written, columns): names nothing, not the ctype',
+    ])
+    expect(complaints([left], [named('The zone.')])).toEqual([
+      '$1 (written, columns): names The zone., not the ctype',
+    ])
+  })
+})
+
+describe('a result left to the database', () => {
+  it('is traced to the call of the runtime that first gives it, reading none', () => {
+    const [made, read] = compileEntries(
+      [
+        {
+          expression: {
+            kind: 'eval-scalar',
+            expression: { kind: 'uncertain', type: 'pg_catalog.int4', reason: 'context' },
+          },
+          type: 'pg_catalog.int4',
+        },
+        {
+          expression: {
+            kind: 'eval-scalar',
+            expression: { kind: 'input', type: 'pg_catalog.int4', name: 'x' },
+          },
+          type: 'pg_catalog.int4',
+        },
+      ],
+      {},
+    )
+    const args = new Map([['x', { kind: 'Unknown' } as const]])
+    if (made?.kind !== 'entry' || read?.kind !== 'entry') throw new Error('not compiled')
+    expect([made.run(args), made.cause(args)]).toEqual([{ kind: 'unknown' }, 'int4Unresolved'])
+    // What the value read already is, no call gives.
+    expect([read.run(args), read.cause(args)]).toEqual([{ kind: 'unknown' }, null])
   })
 })
 
@@ -526,6 +571,7 @@ describe('what is asked of the server', () => {
           id: 0,
           kind: 'k',
           step: null,
+          steps: 'k',
           contextual: [],
           columns: [{ name: 'a', spelled: '"int4"', texts: ['1', null] }],
           sql: ([a]) => `(${a} + 1)::text`,
@@ -534,6 +580,7 @@ describe('what is asked of the server', () => {
           id: 1,
           kind: 'k',
           step: null,
+          steps: 'k',
           contextual: [],
           columns: [{ name: 'b', spelled: '"int4"[]', texts: ['{1,2}', null] }],
           sql: ([b]) => `cardinality(${b})::text`,

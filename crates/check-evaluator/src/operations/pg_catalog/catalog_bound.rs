@@ -11,14 +11,18 @@ pub fn sql__pg_catalog__btequalimage__yluj(input: OidValue) -> BoolValue {
     bool_unresolved(resolution_context(unresolved_flavor))
 }
 
-// The answer depends on the argument's type and the call's collation in the deployment's catalog.
+const VARSTR_IMAGE_COLLATION: u32 = 6844250;
+
+// The answer is whether the call's input collation is deterministic, whatever the argument; an oid
+// argument gives a call no collation and no COLLATE can give it one, so every call raises 42P22.
 pub fn sql__pg_catalog__btvarstrequalimage__cfwd(input: OidValue) -> BoolValue {
     let mut unresolved_flavor: i32 = 0;
     if let OidValue::Unknown = input { unresolved_flavor = 1; };
     if let OidValue::Unimplemented = input { unresolved_flavor = 2; };
     if let OidValue::Error(error) = input { return BoolValue::Error(error); };
     if input == OidValue::Null { return BoolValue::Null; };
-    bool_unresolved(resolution_context(unresolved_flavor))
+    if unresolved_flavor != 0 { return bool_unresolved(unresolved_flavor); };
+    BoolValue::Error(make_sql_error(VARSTR_IMAGE_COLLATION))
 }
 
 // A file name carries the server's current timeline and WAL segment size.
