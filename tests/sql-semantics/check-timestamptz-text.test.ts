@@ -473,12 +473,17 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(operations.timestamptzFromText(runtime.makeTextValue('2000-01-01 00:00:00+00'))).toEqual(
-      {
-        kind: 'Value',
-        value: 0n,
-      },
-    )
+    expect(
+      operations.timestamptzFromTextZone(
+        runtime.makeTextValue('2000-01-01 00:00:00+00'),
+        0,
+        false,
+        false,
+      ),
+    ).toEqual({
+      kind: 'Value',
+      value: 0n,
+    })
     const goRoot = join(root, 'go')
     await mkdir(goRoot)
     const generated = renderGoSchemaArtifacts(

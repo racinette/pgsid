@@ -20,7 +20,7 @@ import { multirangeInputForms } from './check-multirange-input-forms.js'
 import { multirangeExactProbe } from './check-multirange-exact-probe.js'
 import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { rangeCoreSamples } from './check-range-fixtures.js'
-import { tableDecides } from './check-declared-temporal-input.js'
+import { calendarType, tableDecides } from './check-declared-temporal-input.js'
 
 it('parses multirange grammar and ordered members with exact canonical payloads in Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -55,7 +55,7 @@ it('parses multirange grammar and ordered members with exact canonical payloads 
         })
       names.push(name)
       entries.push(
-        `pub fn ${entryName}(payload:TextValue,expected:MultirangeValue)->CheckOutcome {let actual=multirange_from_text(payload,"${m.multirange}","${m.identity}","${m.subtype.replaceAll('"', '\\"')}",${arrayElementFamily(m.subtype)});let result=multirange_fixture_exact(actual,expected);check_from_bool(result)}`,
+        `pub fn ${entryName}(payload:TextValue,expected:MultirangeValue)->CheckOutcome {let actual=${calendarType(m.subtype) ? 'multirange_from_text_zone' : 'multirange_from_text'}(payload,"${m.multirange}","${m.identity}","${m.subtype.replaceAll('"', '\\"')}",${arrayElementFamily(m.subtype)}${calendarType(m.subtype) ? ',0,"",false,false' : ''});let result=multirange_fixture_exact(actual,expected);check_from_bool(result)}`,
       )
       checks.push({
         kind: 'supported',
@@ -218,7 +218,7 @@ it('parses multirange grammar and ordered members with exact canonical payloads 
     const evaluatorSource = entries.join('\n'),
       source = assembleWrittenCheckRust({
         source: evaluatorSource,
-        callsTimezone: false,
+        callsTimezone: true,
         callables: [],
       })
     source.modules

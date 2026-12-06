@@ -207,6 +207,7 @@ pub mod pg_catalog {
     include!("operations/pg_catalog/timezone_casts.rs");
     include!("operations/pg_catalog/datetime_input.rs");
     include!("operations/pg_catalog/timezone_input.rs");
+    include!("operations/pg_catalog/timezone_range_input.rs");
     include!("operations/pg_catalog/timezone_interval.rs");
     include!("operations/pg_catalog/timezone_age.rs");
     include!(concat!(env!("OUT_DIR"), "/timezone-tables.rs"));

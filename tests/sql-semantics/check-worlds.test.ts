@@ -588,8 +588,10 @@ const declaredValueContextCases = new Map<string, string>([
 ])
 if (binaryContextCases.size !== platformDependentCases.size + sessionDependentCases.size)
   throw new Error('Duplicate binary context case declarations')
-const binaryDeferrals = (identity: string): number =>
-  [...binaryContextCases.values()].filter((name) => name === identity).length
+// The rows of a check that wait on a binary context or on the deployment's zone files.
+const listedDeferrals = (identity: string): number =>
+  [...binaryContextCases.values()].filter((name) => name === identity).length +
+  [...zoneFileCases.values()].filter(({ constraint }) => constraint === identity).length
 const sourceDigest = await worldSourceDigest(worldsRoot)
 for (const world of worlds) {
   if (
@@ -2851,7 +2853,7 @@ describe('world CHECK INSERT parity', () => {
       }
       for (const identity of sessionDependentCases.values()) {
         const measured = coverage.get(identity)!
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         for (const state of ['true', 'false', 'null'] as const)
           expect(measured[state], identity).toBeGreaterThan(0)
       }
@@ -2966,7 +2968,7 @@ describe('world CHECK INSERT parity', () => {
         for (const name of names) {
           const identity = `world_026_shift_schedules.${table}.${name}`
           const measured = coverage.get(identity)!
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           expect(measured.true, identity).toBeGreaterThan(0)
           expect(measured.false, identity).toBeGreaterThan(0)
         }
@@ -3147,7 +3149,7 @@ describe('world CHECK INSERT parity', () => {
         for (const name of names) {
           const identity = `world_${world}.${table}.${name}`
           const measured = coverage.get(identity)!
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           expect(measured.true, identity).toBeGreaterThan(0)
           expect(measured.false, identity).toBeGreaterThan(0)
         }
@@ -3166,7 +3168,7 @@ describe('world CHECK INSERT parity', () => {
         for (const [identity, measured] of checks) {
           for (const kind of ['true', 'false', 'null'] as const)
             expect(measured[kind], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           numericFunctionConstraints++
         }
       }
@@ -3188,7 +3190,7 @@ describe('world CHECK INSERT parity', () => {
         for (const [identity, measured] of checks) {
           for (const kind of ['true', 'false', 'null'] as const)
             expect(measured[kind], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         }
       }
       for (const identity of [
@@ -3240,9 +3242,17 @@ describe('world CHECK INSERT parity', () => {
         'world_012_package_capacity.mixed_bulk_adjustments.integer_bulk_balance',
       ]) {
         const measured = coverage.get(identity)!
-        expect(measured.error, identity).toBeGreaterThan(0)
-        expect(measured.error, identity).toBe(measured.postgres.error)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        // The server's errors in rows whose zone name the deployment's zone files decide.
+        const deferredErrors = [...zoneFileCases].filter(([name, { constraint }]) => {
+          const slash = name.lastIndexOf('/')
+          const postgres = caseResults
+            .find((row) => row.name === name.slice(0, slash))
+            ?.checks.find((row) => row.constraint === name.slice(slash + 1))?.postgres
+          return constraint === identity && typeof postgres === 'object' && postgres !== null
+        }).length
+        expect(measured.error + deferredErrors, identity).toBeGreaterThan(0)
+        expect(measured.error + deferredErrors, identity).toBe(measured.postgres.error)
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       let integerFunctionConstraints = 0
       for (const table of [
@@ -3260,7 +3270,7 @@ describe('world CHECK INSERT parity', () => {
         for (const [identity, measured] of checks) {
           for (const kind of ['true', 'false', 'null'] as const)
             expect(measured[kind], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           integerFunctionConstraints++
         }
       }
@@ -3280,7 +3290,7 @@ describe('world CHECK INSERT parity', () => {
         for (const [identity, measured] of checks) {
           for (const kind of ['true', 'false', 'null'] as const)
             expect(measured[kind], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           temporalFunctionConstraints++
         }
       }
@@ -3300,7 +3310,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const [table, names] of [
         [
@@ -3319,7 +3329,7 @@ describe('world CHECK INSERT parity', () => {
           expect(measured.true, identity).toBeGreaterThan(0)
           expect(measured.false, identity).toBeGreaterThan(0)
           expect(measured.null, identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         }
       }
       for (const [table, names] of [
@@ -3458,7 +3468,7 @@ describe('world CHECK INSERT parity', () => {
           expect(measured.true, identity).toBeGreaterThan(0)
           expect(measured.false, identity).toBeGreaterThan(0)
           expect(measured.null, identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         }
       }
       for (const [table, names] of [
@@ -3520,8 +3530,8 @@ describe('world CHECK INSERT parity', () => {
         // uuid_cmp of two different identifiers is memcmp's result, whose magnitude the server's
         // build decides.
         if (name === 'identifier_comparison')
-          expect(measured.unknown, identity).toBeGreaterThan(binaryDeferrals(identity))
-        else expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBeGreaterThan(listedDeferrals(identity))
+        else expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of [
         'import_parsed',
@@ -3534,7 +3544,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.error, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of [
         'fingerprint_wire',
@@ -3552,7 +3562,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of ['fingerprint_version_null', 'fingerprint_version_default']) {
         const identity = `world_016_device_identifiers.identifier_fingerprints.${name}`
@@ -3560,7 +3570,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBe(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of [
         'fingerprint_parsed_hash',
@@ -3583,7 +3593,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of ['event_timestamp_null', 'event_timestamp_default']) {
         const identity = `world_016_device_identifiers.identifier_events.${name}`
@@ -3591,7 +3601,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBe(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       for (const name of ['event_parsed', 'event_lazy_parse']) {
         const identity = `world_016_device_identifiers.identifier_events.${name}`
@@ -3641,7 +3651,7 @@ describe('world CHECK INSERT parity', () => {
           expect(measured.true, identity).toBeGreaterThan(0)
           expect(measured.false, identity).toBeGreaterThan(0)
           expect(measured.null, identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         }
       }
       for (const name of [
@@ -3658,7 +3668,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         if (!name.includes('combination')) expect(measured.error, identity).toBeGreaterThan(0)
       }
       for (const name of [
@@ -3674,7 +3684,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         if (!name.includes('suffix')) expect(measured.error, identity).toBeGreaterThan(0)
       }
       for (const name of [
@@ -3690,7 +3700,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null', 'error'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       const skippedOverlay = caseResults.find(
         (row) => row.name === '017_feature_masks/mask_overlay_skips_invalid_start',
@@ -3719,7 +3729,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         expect(measured.error, identity).toBe(0)
       }
       const defaultedSearch = caseResults.find(
@@ -3740,7 +3750,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         expect(measured.error, identity).toBe(0)
       }
       const defaultedCount = caseResults.find(
@@ -3760,7 +3770,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         expect(measured.error, identity).toBe(0)
       }
       const defaultedPacket = caseResults.find(
@@ -3787,7 +3797,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         expect(measured.error, identity).toBe(0)
       }
       for (const name of [
@@ -3804,7 +3814,7 @@ describe('world CHECK INSERT parity', () => {
           expect(measured[kind], identity).toBeGreaterThan(0)
         if (!name.startsWith('patch_preserves_'))
           expect(measured.false, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       }
       const invalidBit = caseResults.find(
         (row) => row.name === '017_feature_masks/payload_patch_rejects_invalid_bit',
@@ -3912,7 +3922,7 @@ describe('world CHECK INSERT parity', () => {
           const measured = coverage.get(identity)!
           for (const kind of ['true', 'false', 'null'] as const)
             expect(measured[kind], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         }
       }
       for (const name of [
@@ -4000,7 +4010,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         if (
           [
             'encoding_decode_integer',
@@ -4037,7 +4047,7 @@ describe('world CHECK INSERT parity', () => {
         const measured = coverage.get(identity)!
         for (const kind of ['true', 'false', 'null'] as const)
           expect(measured[kind], identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         if (
           [
             'import_fixed',
@@ -4078,7 +4088,7 @@ describe('world CHECK INSERT parity', () => {
         expect(measured.true, identity).toBeGreaterThan(0)
         expect(measured.false, identity).toBeGreaterThan(0)
         expect(measured.null, identity).toBeGreaterThan(0)
-        expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+        expect(measured.unknown, identity).toBe(listedDeferrals(identity))
         if (['transform_selected', 'transform_default', 'transform_direct'].includes(name)) {
           expect(measured.error, identity).toBeGreaterThan(0)
           let describedErrors = 0
@@ -4177,7 +4187,7 @@ describe('world CHECK INSERT parity', () => {
         for (const [identity, measured] of checks) {
           for (const state of ['true', 'false', 'null'] as const)
             expect(measured[state], identity).toBeGreaterThan(0)
-          expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+          expect(measured.unknown, identity).toBe(listedDeferrals(identity))
           if (
             table === 'shipment_fee_window' ||
             table === 'shipment_fee_bounds' ||
@@ -4223,7 +4233,7 @@ describe('world CHECK INSERT parity', () => {
     ]) {
       if (scoped && !coverage.has(identity)) continue
       const measured = coverage.get(identity)!
-      expect(measured.unknown, identity).toBe(binaryDeferrals(identity))
+      expect(measured.unknown, identity).toBe(listedDeferrals(identity))
       expect(measured.true, identity).toBeGreaterThan(0)
       expect(measured.false, identity).toBeGreaterThan(0)
     }
@@ -4302,7 +4312,7 @@ describe('world CHECK INSERT parity', () => {
           continue
         if (catalogDependentChecks.has(measured.constraint)) continue
         expect(measured.unknown, measured.constraint).toBe(
-          binaryDeferrals(measured.constraint) +
+          listedDeferrals(measured.constraint) +
             [...declaredValueContextCases.values()].filter((name) => name === measured.constraint)
               .length +
             [...xmlOptionCases.values()].filter((name) => name === measured.constraint).length,

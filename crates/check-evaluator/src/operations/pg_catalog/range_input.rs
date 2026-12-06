@@ -26,15 +26,6 @@ fn range_input_bound(input: TextValue, kind: i32, cidr: bool, name: bool, alias_
     if kind == 10 {
         return array_element_from_numeric(scalar_numeric_from_text(input));
     };
-    if kind == 7 {
-        return array_element_from_date(date_from_text(input));
-    };
-    if kind == 4 {
-        return array_element_from_timestamp(timestamp_from_text(input));
-    };
-    if kind == 5 {
-        return array_element_from_timestamptz(timestamptz_from_text(input));
-    };
     if kind == 9 {
         return array_element_from_bool(scalar_boolean_from_text(input));
     };
@@ -67,12 +58,6 @@ fn range_input_bound(input: TextValue, kind: i32, cidr: bool, name: bool, alias_
     };
     if kind == 20 {
         return array_element_from_float8(float8_from_text(input));
-    };
-    if kind == 21 {
-        return array_element_from_time(time_from_text(input));
-    };
-    if kind == 22 {
-        return array_element_from_timetz(timetz_from_text(input));
     };
     if kind == 23 {
         return array_element_from_interval(interval_from_text(input));
@@ -513,41 +498,71 @@ pub fn range_from_text_defined(
     enum_labels: &str,
     enum_count: i32,
 ) -> RangeValue {
-    let mut unresolved_flavor: i32 = 0;
-    if let TextValue::Unknown = input { unresolved_flavor = 1; };
-    if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
-    if let TextValue::Unimplemented = input { unresolved_flavor = 2; };
     let plan = prepare_range_text(input);
+    let mut lower = ArrayElement::Null;
+    let mut upper = ArrayElement::Null;
+    if range_text_needs_bounds(plan.clone()) {
+        let lower_text = range_text_bound(plan.clone(), false);
+        lower = range_text_bound_element(lower_text, element_type, kind, support, enum_labels, enum_count);
+        let upper_text = range_text_bound(plan.clone(), true);
+        upper = range_text_bound_element(upper_text, element_type, kind, support, enum_labels, enum_count);
+    };
+    range_from_text_bounds(plan, type_name, element_type, kind, support, lower, upper, enum_labels, enum_count)
+}
+
+// A bound's text as the subtype's input function reads it where nothing of the session is known.
+fn range_text_bound_element(
+    input: TextValue,
+    element_type: &str,
+    kind: i32,
+    support: RangeSupport,
+    enum_labels: &str,
+    enum_count: i32,
+) -> ArrayElement {
+    let cidr = range_support_is_cidr(support) || element_type == "pg_catalog.cidr";
+    let name = support.comparison == 200 || support.comparison == 208 || element_type == "pg_catalog.name";
+    let alias_mode = range_oid_alias_mode(support, element_type);
+    let utf8 = range_support_jsonb_utf8(support) || support.comparison == 148;
+    range_input_bound(input, kind, cidr, name, alias_mode, utf8, enum_labels, enum_count)
+}
+
+// range_in after range_parse, given what the subtype's input function made of each bound's text:
+// the lower bound's failure comes before the upper bound's.
+fn range_from_text_bounds(
+    plan: RangeTextPlan,
+    type_name: &str,
+    element_type: &str,
+    kind: i32,
+    support: RangeSupport,
+    lower: ArrayElement,
+    upper: ArrayElement,
+    enum_labels: &str,
+    enum_count: i32,
+) -> RangeValue {
     if range_text_needs_bounds(plan.clone()) == false {
         let initial = range_text_initial(plan.clone(), type_name, element_type, kind, support);
         return range_with_enum_definition(initial, enum_labels, enum_count);
     };
     if kind == 6 && range_enum_definition_valid(enum_labels, enum_count) == false {
-        return range_unresolved(unresolved_flavor);
+        return range_unresolved(0);
     };
-    let lower_text = range_text_bound(plan.clone(), false);
-    let cidr = range_support_is_cidr(support) || element_type == "pg_catalog.cidr";
-    let name = support.comparison == 200 || support.comparison == 208 || element_type == "pg_catalog.name";
-    let alias_mode = range_oid_alias_mode(support, element_type);
-    let utf8 = range_support_jsonb_utf8(support) || support.comparison == 148;
-    let lower = range_input_bound(lower_text, kind, cidr, name, alias_mode, utf8, enum_labels, enum_count);
     if let ArrayElement::Error(error) = lower {
         return RangeValue::Error(error);
     };
-    let mut condition_flavor_532_4: i32 = unresolved_flavor; if let ArrayElement::Unknown = lower { if condition_flavor_532_4 < 1 { condition_flavor_532_4 = 1; }; }; if let ArrayElement::Unknown = lower {
-        return range_unresolved(condition_flavor_532_4);
-    }; let mut condition_flavor_534_7: i32 = unresolved_flavor; if let ArrayElement::Unimplemented = lower { condition_flavor_534_7 = 2; }; if let ArrayElement::Unimplemented = lower {
-        return range_unresolved(condition_flavor_534_7);
+    if let ArrayElement::Unknown = lower {
+        return range_unresolved(1);
     };
-    let upper_text = range_text_bound(plan.clone(), true);
-    let upper = range_input_bound(upper_text, kind, cidr, name, alias_mode, utf8, enum_labels, enum_count);
+    if let ArrayElement::Unimplemented = lower {
+        return range_unresolved(2);
+    };
     if let ArrayElement::Error(error) = upper {
         return RangeValue::Error(error);
     };
-    let mut condition_flavor_542_4: i32 = unresolved_flavor; if let ArrayElement::Unknown = upper { if condition_flavor_542_4 < 1 { condition_flavor_542_4 = 1; }; }; if let ArrayElement::Unknown = upper {
-        return range_unresolved(condition_flavor_542_4);
-    }; let mut condition_flavor_544_7: i32 = unresolved_flavor; if let ArrayElement::Unimplemented = upper { condition_flavor_544_7 = 2; }; if let ArrayElement::Unimplemented = upper {
-        return range_unresolved(condition_flavor_544_7);
+    if let ArrayElement::Unknown = upper {
+        return range_unresolved(1);
+    };
+    if let ArrayElement::Unimplemented = upper {
+        return range_unresolved(2);
     };
     finish_range_text_defined(plan, type_name, element_type, kind, support, lower, upper, enum_labels, enum_count)
 }

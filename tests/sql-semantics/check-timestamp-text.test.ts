@@ -484,7 +484,15 @@ describe('Rust text-to-timestamp CHECK casts', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(operations.timestampFromText(runtime.makeTextValue('2000-01-01 00:00:00+00'))).toEqual({
+    expect(
+      operations.timestampFromTextZone(
+        runtime.makeTextValue('2000-01-01 00:00:00+00'),
+        0,
+        '',
+        false,
+        false,
+      ),
+    ).toEqual({
       kind: 'Value',
       value: 0n,
     })

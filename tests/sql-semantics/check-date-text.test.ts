@@ -469,7 +469,9 @@ describe('Rust text-to-date CHECK casts', () => {
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    expect(operations.dateFromText(runtime.makeTextValue('2000-01-01'))).toEqual({
+    expect(
+      operations.dateFromTextZone(runtime.makeTextValue('2000-01-01'), 0, '', false, false),
+    ).toEqual({
       kind: 'Value',
       value: 0,
     })

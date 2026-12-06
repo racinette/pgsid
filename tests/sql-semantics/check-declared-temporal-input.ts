@@ -9,7 +9,12 @@ import {
   prepareCheckRustGroup,
 } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { builtinTypeResolution } from '../../src/postgres/builtins/inventory.js'
 import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/parity.js'
+
+// The date and time types (pg_type.typcategory 'D'), whose input functions read the session's date
+// order, zone and abbreviation table.
+export const calendarType = (type: string): boolean => builtinTypeResolution(type)?.category === 'D'
 
 // Sessions that declare every setting date and time input reads: the zone, the date order and the
 // abbreviation table, with zones of fixed, daylight and fractional-hour offsets.

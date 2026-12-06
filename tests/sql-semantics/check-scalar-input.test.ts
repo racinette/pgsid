@@ -38,10 +38,10 @@ fn array_typmod_probe(source:TextValue,expected:TextValue,selected:i32)->BoolVal
   let text=array_text_event_at(&payload,index);let mut element=array_element_from_text(text.clone());
   if selected==8 {element=array_element_from_numeric(scalar_numeric_from_text(text.clone()));};
   if selected==9 || selected==10 {element=array_element_from_bit(bit_from_text(text.clone()));};
-  if selected==11 {element=array_element_from_time(time_from_text(text.clone()));};
-  if selected==12 {element=array_element_from_timetz(timetz_from_text(text.clone()));};
-  if selected==13 {element=array_element_from_timestamp(timestamp_from_text(text.clone()));};
-  if selected==14 {element=array_element_from_timestamptz(timestamptz_from_text(text.clone()));};
+  if selected==11 {element=array_element_from_time(time_from_text_zone(text.clone(),0,"",false,false));};
+  if selected==12 {element=array_element_from_timetz(timetz_from_text_zone(text.clone(),0,false,false));};
+  if selected==13 {element=array_element_from_timestamp(timestamp_from_text_zone(text.clone(),0,"",false,false));};
+  if selected==14 {element=array_element_from_timestamptz(timestamptz_from_text_zone(text.clone(),0,false,false));};
   if selected==15 {element=array_element_from_interval(interval_from_text(text));};
   builder=append_array_argument(builder,element);index=array_text_next_index(index);
  }
@@ -345,7 +345,7 @@ it('preserves exact signed integer, boolean, numeric and enum input values and e
       'pub fn evaluate_check(source:TextValue,expected:TextValue,mode:Int4Value)->CheckOutcome {let result=scalar_input_probe(source,expected,mode);check_from_bool(result)}'
     const source = assembleWrittenCheckRust({
       source: evaluatorSource,
-      callsTimezone: false,
+      callsTimezone: true,
       callables: [],
     })
     source.modules

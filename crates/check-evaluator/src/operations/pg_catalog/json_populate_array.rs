@@ -84,7 +84,6 @@ pub(crate) fn prepare_json_populate_array(
     nulls: i32,
     quoted: bool,
     container: i32,
-    calendar: bool,
     utf8: bool,
 ) -> JsonPopulateArrayPayload {
     let mut values: Vec<JsonbInput> = Vec::new();
@@ -144,8 +143,7 @@ pub(crate) fn prepare_json_populate_array(
                 count: frame.count,
             };
             if ndims > 0 && depth >= ndims {
-                let scalar =
-                    json_populate_scalar_text(value.clone(), quoted, container, calendar, utf8);
+                let scalar = json_populate_scalar_text(value.clone(), quoted, container, utf8);
                 values.push(value);
                 events.push(json_populate_array_text_event(scalar));
             } else if json_populate_kind(value.clone()) != 5 {

@@ -3198,10 +3198,15 @@ fn dt_decode_all(text: &DtText, kind: i32, order: i32, zones: &DtZones) -> DtRun
     }
 }
 
-// The answer all readings give, or one the database decides where they differ.
-fn dt_agree(left: DtOutcome, right: DtOutcome, first: bool) -> DtOutcome {
+// The answer all readings give, or one the database decides where they differ. A caller that sees
+// only whether the input fails, as a soft error, takes readings that all fail as one answer
+// whatever their SQLSTATEs.
+fn dt_agree(left: DtOutcome, right: DtOutcome, first: bool, failure_only: bool) -> DtOutcome {
     if first || dt_same(left, right) {
         return right;
+    };
+    if failure_only && left.state == 1 && right.state == 1 {
+        return left;
     };
     if left.state == 3 || right.state == 3 {
         return dt_outcome_unimplemented();
@@ -3216,17 +3221,14 @@ fn dt_buffer(kind: i32) -> usize {
     129
 }
 
-// An input function where the zone data are not linked: whatever they would decide, the database
-// decides.
-fn dt_read_unlinked(input: &str, kind: i32, order: i32, constant: bool) -> DtOutcome {
+// An input function reading a constant's text where the zone data are not linked: whatever they
+// would decide, the database decides.
+fn dt_read_unlinked(input: &str, kind: i32, order: i32) -> DtOutcome {
     let text = dt_parse(input, dt_buffer(kind));
     if text.error != 0 {
         return dt_error_outcome(text.error);
     };
-    let mut zones = dt_zones_unlinked(&text);
-    if constant {
-        zones = dt_zones_constant(zones);
-    };
+    let zones = dt_zones_constant(dt_zones_unlinked(&text));
     let runs = dt_decode_all(&text, kind, order, &zones);
     if runs.state != 0 {
         return dt_outcome_unimplemented();
@@ -3240,7 +3242,7 @@ fn dt_read_unlinked(input: &str, kind: i32, order: i32, constant: bool) -> DtOut
             offset = dt_offset_unlinked(decoded);
         };
         let outcome = dt_finish(kind, decoded, offset);
-        agreed = dt_agree(agreed, outcome, index == 0);
+        agreed = dt_agree(agreed, outcome, index == 0, false);
         if agreed.state >= 2 {
             return agreed;
         };
@@ -3323,77 +3325,6 @@ fn dt_timetz_value(outcome: DtOutcome) -> TimetzValue {
     timetz_unresolved(dt_outcome_flavor(outcome))
 }
 
-// The input functions where nothing of the session is known and the zone data are not linked.
-pub fn date_from_text(input: TextValue) -> DateValue {
-    let flavor = dt_input_flavor(input.clone());
-    if let TextValue::Error(error) = input {
-        return DateValue::Error(error);
-    };
-    if input == TextValue::Null {
-        return DateValue::Null;
-    };
-    if let TextValue::Value(text) = input {
-        return dt_date_value(dt_read_unlinked(text.as_str(), 0, 0, false));
-    };
-    date_unresolved(flavor)
-}
-
-pub fn timestamp_from_text(input: TextValue) -> TimestampValue {
-    let flavor = dt_input_flavor(input.clone());
-    if let TextValue::Error(error) = input {
-        return TimestampValue::Error(error);
-    };
-    if input == TextValue::Null {
-        return TimestampValue::Null;
-    };
-    if let TextValue::Value(text) = input {
-        return dt_timestamp_value(dt_read_unlinked(text.as_str(), 1, 0, false));
-    };
-    timestamp_unresolved(flavor)
-}
-
-pub fn timestamptz_from_text(input: TextValue) -> TimestamptzValue {
-    let flavor = dt_input_flavor(input.clone());
-    if let TextValue::Error(error) = input {
-        return TimestamptzValue::Error(error);
-    };
-    if input == TextValue::Null {
-        return TimestamptzValue::Null;
-    };
-    if let TextValue::Value(text) = input {
-        return dt_timestamptz_value(dt_read_unlinked(text.as_str(), 2, 0, false));
-    };
-    timestamptz_unresolved(flavor)
-}
-
-pub fn time_from_text(input: TextValue) -> TimeValue {
-    let flavor = dt_input_flavor(input.clone());
-    if let TextValue::Error(error) = input {
-        return TimeValue::Error(error);
-    };
-    if input == TextValue::Null {
-        return TimeValue::Null;
-    };
-    if let TextValue::Value(text) = input {
-        return dt_time_value(dt_read_unlinked(text.as_str(), 3, 0, false));
-    };
-    time_unresolved(flavor)
-}
-
-pub fn timetz_from_text(input: TextValue) -> TimetzValue {
-    let flavor = dt_input_flavor(input.clone());
-    if let TextValue::Error(error) = input {
-        return TimetzValue::Error(error);
-    };
-    if input == TextValue::Null {
-        return TimetzValue::Null;
-    };
-    if let TextValue::Value(text) = input {
-        return dt_timetz_value(dt_read_unlinked(text.as_str(), 4, 0, false));
-    };
-    timetz_unresolved(flavor)
-}
-
 // The text of a constant, read where nothing of the session is known and the zone data are not
 // linked.
 pub fn date_from_constant_text(input: TextValue) -> DateValue {
@@ -3405,7 +3336,7 @@ pub fn date_from_constant_text(input: TextValue) -> DateValue {
         return DateValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_date_value(dt_read_unlinked(text.as_str(), 0, 0, true));
+        return dt_date_value(dt_read_unlinked(text.as_str(), 0, 0));
     };
     date_unresolved(flavor)
 }
@@ -3419,7 +3350,7 @@ pub fn timestamp_from_constant_text(input: TextValue) -> TimestampValue {
         return TimestampValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamp_value(dt_read_unlinked(text.as_str(), 1, 0, true));
+        return dt_timestamp_value(dt_read_unlinked(text.as_str(), 1, 0));
     };
     timestamp_unresolved(flavor)
 }
@@ -3433,7 +3364,7 @@ pub fn timestamptz_from_constant_text(input: TextValue) -> TimestamptzValue {
         return TimestamptzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timestamptz_value(dt_read_unlinked(text.as_str(), 2, 0, true));
+        return dt_timestamptz_value(dt_read_unlinked(text.as_str(), 2, 0));
     };
     timestamptz_unresolved(flavor)
 }
@@ -3447,7 +3378,7 @@ pub fn time_from_constant_text(input: TextValue) -> TimeValue {
         return TimeValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_time_value(dt_read_unlinked(text.as_str(), 3, 0, true));
+        return dt_time_value(dt_read_unlinked(text.as_str(), 3, 0));
     };
     time_unresolved(flavor)
 }
@@ -3461,7 +3392,7 @@ pub fn timetz_from_constant_text(input: TextValue) -> TimetzValue {
         return TimetzValue::Null;
     };
     if let TextValue::Value(text) = input {
-        return dt_timetz_value(dt_read_unlinked(text.as_str(), 4, 0, true));
+        return dt_timetz_value(dt_read_unlinked(text.as_str(), 4, 0));
     };
     timetz_unresolved(flavor)
 }

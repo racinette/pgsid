@@ -360,6 +360,107 @@ const intervalStyleCode = (context: Pick<CheckExecutionContext, 'intervalStyle'>
     : ['postgres', 'postgres_verbose', 'sql_standard', 'iso_8601'].indexOf(context.intervalStyle) +
       1
 
+// The date and time types, whose input functions read the session's date order, zone and
+// abbreviation table.
+const isCalendarType = (type: string): boolean => builtinTypeResolution(type)?.category === 'D'
+
+type CalendarInputContext = Pick<
+  CheckExecutionContext,
+  'dateStyle' | 'timeZone' | 'timeZoneAbbreviations' | 'maxIdentifierBytes' | 'serverEncoding'
+>
+
+// The settings a date or time input function is given: the session's date order, zone and whether
+// its abbreviation table is the Default one, where they are declared. Stored text is the catalog's
+// print of a constant inside a stored constant, read with none of the session's settings, as the
+// value it holds was read when the DDL ran. `failureOnly` is for a caller that sees only whether
+// the input fails, as a soft error, and not its SQLSTATE.
+const calendarInputSettings = (
+  context: CalendarInputContext,
+  stored: boolean,
+  failureOnly: boolean,
+) => ({
+  order: int(stored ? 0 : dateStyleOrderCode(context)),
+  zone: str((stored ? undefined : context.timeZone) ?? ''),
+  abbreviations: bool(!stored && context.timeZoneAbbreviations === 'Default'),
+  failure: bool(failureOnly),
+})
+
+// The input function of a date or time type applied to text. The catalog's print of a constant,
+// stored or not, is read as a scalar literal is: its words are not looked up as abbreviations.
+const calendarTextInput = (
+  type: string,
+  text: OperandLike,
+  context: CalendarInputContext,
+  stored: boolean,
+  failureOnly: boolean,
+): Call => {
+  const prefix = rustValuePrefix(rustType(type))
+  const { order, zone, abbreviations, failure } = calendarInputSettings(
+    context,
+    stored,
+    failureOnly,
+  )
+  if (stored)
+    return prefix === 'time' || prefix === 'timetz'
+      ? invoke(`${prefix}_from_constant_text_zone`, text, zone)
+      : invoke(`${prefix}_from_constant_text_zone`, text, order, zone)
+  const zoneDeclared = context.timeZone !== undefined
+  if (prefix === 'timestamptz')
+    return zoneDeclared
+      ? invoke(
+          'timestamptz_from_text_context',
+          text,
+          zone,
+          order,
+          abbreviations,
+          int(context.maxIdentifierBytes ?? -1),
+          bool(context.serverEncoding === 'UTF8'),
+          failure,
+        )
+      : invoke('timestamptz_from_text_zone', text, order, abbreviations, failure)
+  if (prefix === 'timetz')
+    return zoneDeclared
+      ? invoke('timetz_from_text_context', text, zone, order, abbreviations, failure)
+      : invoke('timetz_from_text_zone', text, order, abbreviations, failure)
+  return invoke(`${prefix}_from_text_zone`, text, order, zone, abbreviations, failure)
+}
+
+// Range or multirange input of a builtin type, whose range_in calls the subtype's input function
+// with the session's settings. A constant, the catalog's print of a value PostgreSQL read when the
+// DDL ran, has its date and time bounds read as scalar literals are; one inside a stored constant
+// takes none of the session's settings.
+const rangeTextInput = (
+  text: OperandLike,
+  range: { identity: string; subtype: string },
+  multirange: string | null,
+  context: CalendarInputContext,
+  reading: 'input' | 'constant' | 'stored',
+  failureOnly: boolean,
+): Call => {
+  const metadata = [
+    ...(multirange === null ? [] : [str(multirange)]),
+    str(range.identity),
+    str(range.subtype),
+    int(arrayElementFamily(range.subtype)!),
+  ]
+  const helper = multirange === null ? 'range_from_text' : 'multirange_from_text'
+  if (!isCalendarType(range.subtype)) return invoke(helper, text, ...metadata)
+  const { order, zone, abbreviations, failure } = calendarInputSettings(
+    context,
+    reading === 'stored',
+    failureOnly,
+  )
+  if (reading !== 'input')
+    return invoke(
+      `${multirange === null ? 'range' : 'multirange'}_from_constant_text_zone`,
+      text,
+      ...metadata,
+      order,
+      zone,
+    )
+  return invoke(`${helper}_zone`, text, ...metadata, order, zone, abbreviations, failure)
+}
+
 const calendarOutputStyle = (context: Pick<CheckExecutionContext, 'dateStyle'>): number => {
   const profile = context.dateStyle
   if (!profile) return 0
@@ -767,7 +868,13 @@ type LoweringScope = {
     base?: string
     arrayModifier?: number
   } | null
+  // The text whose input function's soft error the caller sees only as a failure, not by its
+  // SQLSTATE; a container's input function passes that on to the input of each of its elements.
+  readonly failureOnlyText: string | null
 }
+
+// Whether the caller sees an input function's soft error on this text only as a failure.
+const failureOnly = (scope: LoweringScope, text: string): boolean => scope.failureOnlyText === text
 
 // Whether reading a set's rows computes anything for each row, which a row after the first may
 // then fail: a written row, a filter, an output or sort value other than a column as read, or a
@@ -900,6 +1007,7 @@ export function emitCheckRustEvaluator(
     domainInput: null,
     jsonPopulateHardError: null,
     jsonPopulateInput: null,
+    failureOnlyText: null,
   }
   // Lowers with a fresh block as the preparation target and returns it, so the caller decides
   // where the hoisted statements go.
@@ -1783,24 +1891,33 @@ export function emitCheckRustEvaluator(
       )
     } else if (family === 43) {
       const multi = builtinMultirangeType(arrayElementBaseType(elementType))!
-      scalar = invoke(
-        'multirange_from_text',
+      scalar = rangeTextInput(
         event,
-        str(multi.multirange),
-        str(multi.identity),
-        str(multi.subtype),
-        int(arrayElementFamily(multi.subtype)!),
+        multi,
+        multi.multirange,
+        executionContext,
+        stored ? 'stored' : 'input',
+        failureOnly(scope, event),
       )
     } else if (family === 42) {
       const range = builtinRangeType(arrayElementBaseType(elementType))!
-      scalar = invoke(
-        'range_from_text',
+      scalar = rangeTextInput(
         event,
-        str(range.identity),
-        str(range.subtype),
-        int(arrayElementFamily(range.subtype)!),
+        range,
+        null,
+        executionContext,
+        stored ? 'stored' : 'input',
+        failureOnly(scope, event),
       )
-    } else scalar = invoke(`${prefix}_from_text`, event)
+    } else if (isCalendarType(elementType))
+      scalar = calendarTextInput(
+        elementType,
+        event,
+        executionContext,
+        stored,
+        failureOnly(scope, event),
+      )
+    else scalar = invoke(`${prefix}_from_text`, event)
 
     if (family === 12)
       scalar =
@@ -1845,6 +1962,7 @@ export function emitCheckRustEvaluator(
     conversion: Extract<EvalExpression, { kind: 'text-to-composite' }>,
     destination: Block,
     used: Set<string>,
+    softFailureOnly: boolean,
   ): string => {
     const definition = profile.graph.definitions.find((n) => n.identity === profile.identity)!
     const utf8 = executionContext.serverEncoding === 'UTF8'
@@ -1934,6 +2052,7 @@ export function emitCheckRustEvaluator(
             preparing: false,
             jsonPopulateHardError: hard,
             jsonPopulateInput: populateInput,
+            failureOnlyText: softFailureOnly ? text : null,
             storedArrayInput: false,
             storedArrayXmlStorage: false,
           },
@@ -1957,13 +2076,6 @@ export function emitCheckRustEvaluator(
             ? 2
             : 0,
         quoted = ['pg_catalog."json"', 'pg_catalog.jsonb'].includes(arrayElementBaseType(type)),
-        calendar = [
-          'pg_catalog.date',
-          'pg_catalog."timestamp"',
-          'pg_catalog.timestamptz',
-          'pg_catalog."time"',
-          'pg_catalog.timetz',
-        ].includes(arrayElementBaseType(type)),
         finished = fresh('json_populate_finished'),
         result = fresh('json_populate_value'),
         accepted = fresh('json_populate_cell'),
@@ -1990,7 +2102,6 @@ export function emitCheckRustEvaluator(
                 cloned(current),
                 bool(quoted),
                 int(container),
-                bool(calendar),
                 bool(utf8),
               ),
             )
@@ -3088,15 +3199,6 @@ export function emitCheckRustEvaluator(
               int(nulls),
               bool(['pg_catalog."json"', 'pg_catalog.jsonb'].includes(baseType)),
               int(baseType.startsWith('array:') ? 1 : compositeProfile(baseType) ? 2 : 0),
-              bool(
-                [
-                  'pg_catalog.date',
-                  'pg_catalog."timestamp"',
-                  'pg_catalog.timestamptz',
-                  'pg_catalog."time"',
-                  'pg_catalog.timetz',
-                ].includes(baseType),
-              ),
               bool(executionContext.serverEncoding === 'UTF8'),
             ),
           )
@@ -3132,7 +3234,11 @@ export function emitCheckRustEvaluator(
             }
           : null
       let converted = renderArrayInputElement(
-        elementPopulateInput ? { ...scope, jsonPopulateInput: elementPopulateInput } : scope,
+        {
+          ...scope,
+          ...(elementPopulateInput ? { jsonPopulateInput: elementPopulateInput } : {}),
+          failureOnlyText: failureOnly(scope, operand.name) ? event : null,
+        },
         baseType,
         node.enum,
         event,
@@ -3616,7 +3722,15 @@ export function emitCheckRustEvaluator(
             invoke('json_populate_guard', state, ownedOperand(operands[2]), bool(safe)),
           )
         }
-        state = renderJsonPopulateFields(scope, state, profile, conversion, destination, used)
+        state = renderJsonPopulateFields(
+          scope,
+          state,
+          profile,
+          conversion,
+          destination,
+          used,
+          implementation.name === 'jsonb_populate_record_valid',
+        )
         if (rootConversion?.kind === 'domain-cast')
           state = renderJsonPopulateDomain(scope, state, rootConversion, destination, used)
         callables.add(implementation.rustName)
@@ -8513,12 +8627,14 @@ export function emitCheckRustEvaluator(
         type: node.type,
       }
     }
+    // `constant` where the text is the catalog's print of a constant, read as a scalar literal is.
     const emitRangeInput = (
       scope: LoweringScope,
       operand: { name: string; type: string },
       type: string,
       conversion?: EvalExpression,
       stored = false,
+      constant = false,
     ) => {
       const range = rangeTypeProfile(type)
       const signature = stored ? builtinTypeIO('pg_catalog.int4range')?.input : range?.input
@@ -8656,6 +8772,7 @@ export function emitCheckRustEvaluator(
                       storedArrayInput: stored || scope.storedArrayInput,
                       domainInput,
                       preparing: false,
+                      failureOnlyText: failureOnly(scope, operand.name) ? text : null,
                     },
                     conversion,
                     lines,
@@ -8751,12 +8868,13 @@ export function emitCheckRustEvaluator(
       }
       return {
         name: bindValue(
-          invoke(
-            'range_from_text',
+          rangeTextInput(
             ownedOperand(operand),
-            str(range.identity),
-            str(range.subtype),
-            int(arrayElementFamily(range.subtype)!),
+            range,
+            null,
+            executionContext,
+            stored || scope.storedArrayInput ? 'stored' : constant ? 'constant' : 'input',
+            failureOnly(scope, operand.name),
           ),
         ),
         type,
@@ -8772,6 +8890,7 @@ export function emitCheckRustEvaluator(
       type: string,
       conversion?: EvalExpression,
       stored = false,
+      constant = false,
     ) => {
       const multirange = multirangeTypeProfile(type)
       const signature = stored
@@ -8844,7 +8963,13 @@ export function emitCheckRustEvaluator(
         let member: { name: string; type: string }
         try {
           member = emitScalar(
-            { ...scope, validity: null, domainInput: null, preparing: false },
+            {
+              ...scope,
+              validity: null,
+              domainInput: null,
+              preparing: false,
+              failureOnlyText: failureOnly(scope, operand.name) ? text : null,
+            },
             {
               kind: 'text-to-range',
               type: multirange.rangeType,
@@ -8886,13 +9011,13 @@ export function emitCheckRustEvaluator(
       }
       return {
         name: bindValue(
-          invoke(
-            'multirange_from_text',
+          rangeTextInput(
             ownedOperand(operand),
-            str(multirange.multirange),
-            str(multirange.identity),
-            str(multirange.subtype),
-            int(arrayElementFamily(multirange.subtype)!),
+            multirange,
+            multirange.multirange,
+            executionContext,
+            stored || scope.storedArrayInput ? 'stored' : constant ? 'constant' : 'input',
+            failureOnly(scope, operand.name),
           ),
         ),
         type,
@@ -9182,30 +9307,6 @@ export function emitCheckRustEvaluator(
         !(node.kind === 'text-to-bytea' && operand.type === 'pg_catalog.bpchar')
       )
         throw new UnsupportedCheckRustExpression('A SQL text cast requires text')
-      const helper =
-        node.kind === 'text-to-interval'
-          ? 'interval_from_text'
-          : node.kind === 'text-to-clock'
-            ? node.type === 'pg_catalog."time"'
-              ? 'time_from_text'
-              : 'timetz_from_text'
-            : node.kind === 'text-to-bytea'
-              ? 'bytea_from_text'
-              : node.kind === 'text-to-uuid'
-                ? 'uuid_from_text'
-                : node.kind === 'text-to-date'
-                  ? 'date_from_text'
-                  : node.kind === 'text-to-timestamp'
-                    ? 'timestamp_from_text'
-                    : node.kind === 'text-to-timestamptz'
-                      ? 'timestamptz_from_text'
-                      : node.kind === 'text-to-mac'
-                        ? node.type === 'pg_catalog.macaddr'
-                          ? 'macaddr_from_text'
-                          : 'macaddr8_from_text'
-                        : node.type === 'pg_catalog.cidr'
-                          ? 'cidr_from_text'
-                          : 'network_from_text'
       if (node.kind === 'text-to-interval') {
         const fields = bindValue(
           invoke(
@@ -9225,84 +9326,36 @@ export function emitCheckRustEvaluator(
           type: node.type,
         }
       }
-      // Session DateStyle order and time zone apply to direct text input; stored array elements
-      // were read when the DDL ran.
-      const dateOrder = scope.storedArrayInput ? 0 : dateStyleOrderCode(executionContext)
       if (
-        node.kind === 'text-to-timestamptz' &&
-        executionContext.timeZone !== undefined &&
-        !scope.storedArrayInput
+        node.kind === 'text-to-date' ||
+        node.kind === 'text-to-timestamp' ||
+        node.kind === 'text-to-timestamptz' ||
+        node.kind === 'text-to-clock'
       )
         return {
           name: bindValue(
-            invoke(
-              'timestamptz_from_text_context',
+            calendarTextInput(
+              node.type,
               ownedOperand(operand),
-              str(executionContext.timeZone),
-              int(dateOrder),
-              bool(executionContext.timeZoneAbbreviations === 'Default'),
-              int(executionContext.maxIdentifierBytes ?? -1),
-              bool(executionContext.serverEncoding === 'UTF8'),
+              executionContext,
+              scope.storedArrayInput,
+              failureOnly(scope, operand.name),
             ),
           ),
           type: node.type,
         }
-      if (
-        node.kind === 'text-to-clock' &&
-        node.type === 'pg_catalog.timetz' &&
-        executionContext.timeZone !== undefined &&
-        !scope.storedArrayInput
-      )
-        return {
-          name: bindValue(
-            invoke(
-              'timetz_from_text_context',
-              ownedOperand(operand),
-              str(executionContext.timeZone),
-              bool(executionContext.timeZoneAbbreviations === 'Default'),
-            ),
-          ),
-          type: node.type,
-        }
-      // Zone names and abbreviations in the text are read through the zone tables, with the
-      // session's zone and abbreviation table where they are declared.
-      const sessionZone = scope.storedArrayInput ? '' : (executionContext.timeZone ?? '')
-      const sessionAbbreviations = () =>
-        bool(!scope.storedArrayInput && executionContext.timeZoneAbbreviations === 'Default')
-      if (node.kind === 'text-to-date' || node.kind === 'text-to-timestamp')
-        return {
-          name: bindValue(
-            invoke(
-              `${helper}_zone`,
-              ownedOperand(operand),
-              int(dateOrder),
-              str(sessionZone),
-              sessionAbbreviations(),
-            ),
-          ),
-          type: node.type,
-        }
-      if (node.kind === 'text-to-clock')
-        return {
-          name: bindValue(
-            node.type === 'pg_catalog.timetz'
-              ? invoke(`${helper}_zone`, ownedOperand(operand), sessionAbbreviations())
-              : invoke(
-                  `${helper}_zone`,
-                  ownedOperand(operand),
-                  str(sessionZone),
-                  sessionAbbreviations(),
-                ),
-          ),
-          type: node.type,
-        }
-      if (node.kind === 'text-to-timestamptz')
-        return {
-          name: bindValue(
-            invoke(`${helper}_zone`, ownedOperand(operand), int(dateOrder), sessionAbbreviations()),
-          ),
-          type: node.type,
-        }
+      const helper =
+        node.kind === 'text-to-bytea'
+          ? 'bytea_from_text'
+          : node.kind === 'text-to-uuid'
+            ? 'uuid_from_text'
+            : node.kind === 'text-to-mac'
+              ? node.type === 'pg_catalog.macaddr'
+                ? 'macaddr_from_text'
+                : 'macaddr8_from_text'
+              : node.type === 'pg_catalog.cidr'
+                ? 'cidr_from_text'
+                : 'network_from_text'
       return {
         name: bindValue(invoke(helper, ownedOperand(operand))),
         type: node.type,
@@ -9432,12 +9485,26 @@ export function emitCheckRustEvaluator(
         if (value.value === null)
           return { name: bindValue(invoke('multirange_null')), type: value.type }
         const text = bindValue(invoke('make_text_value', str(value.value)))
-        return emitMultirangeInput(scope, { name: text, type: 'pg_catalog.text' }, value.type)
+        return emitMultirangeInput(
+          scope,
+          { name: text, type: 'pg_catalog.text' },
+          value.type,
+          undefined,
+          false,
+          true,
+        )
       }
       if (value.kind === 'range') {
         if (value.value === null) return { name: bindValue(invoke('range_null')), type: value.type }
         const text = bindValue(invoke('make_text_value', str(value.value)))
-        return emitRangeInput(scope, { name: text, type: 'pg_catalog.text' }, value.type)
+        return emitRangeInput(
+          scope,
+          { name: text, type: 'pg_catalog.text' },
+          value.type,
+          undefined,
+          false,
+          true,
+        )
       }
       if (
         value.kind === 'temporal' &&
@@ -10045,7 +10112,15 @@ export function emitCheckRustEvaluator(
             bool(executionContext.serverEncoding === 'UTF8'),
           ),
         )
-        const state = renderJsonPopulateFields(scope, initial, profile, node, nested, used)
+        const state = renderJsonPopulateFields(
+          scope,
+          initial,
+          profile,
+          node,
+          nested,
+          used,
+          failureOnly(scope, operand.name),
+        )
         if (scope.jsonPopulateHardError) {
           const hard = bindNested(invoke('json_populate_nested_hard', borrow(state)))
           nested.assign(
@@ -10177,6 +10252,7 @@ export function emitCheckRustEvaluator(
               preparing: false,
               storedArrayInput: node.origin === 'stored' || scope.storedArrayInput,
               storedArrayXmlStorage: node.xmlStorage === true || scope.storedArrayXmlStorage,
+              failureOnlyText: failureOnly(scope, operand.name) ? text : null,
             },
             conversion,
             lines,

@@ -20,7 +20,7 @@ import {
   scalarRangeComparison,
   scalarRangeText,
 } from './check-scalar-range-fixtures.js'
-import { tableDecides } from './check-declared-temporal-input.js'
+import { calendarType, tableDecides } from './check-declared-temporal-input.js'
 
 it('reuses represented scalar range backends for exact bounds, constructors, relations, sets and multirange normalization across targets', async () => {
   const pg = await PGlite.create(),
@@ -229,7 +229,7 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
           index,
           `$1::${multi}`,
           [value],
-          `multirange_from_text_with_support(${value === null ? 'TextValue::Null' : `make_text_value(${rustStringLiteral(value)})`},"public.${multi}","public.${span}",${rustStringLiteral(profile.type)},${profile.kind},make_range_support(${profile.kind},1))`,
+          `${calendarType(profile.type) ? 'multirange_from_text_zone_with_support' : 'multirange_from_text_with_support'}(${value === null ? 'TextValue::Null' : `make_text_value(${rustStringLiteral(value)})`},"public.${multi}","public.${span}",${rustStringLiteral(profile.type)},${profile.kind},make_range_support(${profile.kind},1)${calendarType(profile.type) ? ',0,"",false,false' : ''})`,
           true,
         )
       cases.push({
@@ -287,7 +287,7 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
       evaluatorSource = `pub fn ${entryName}(mode:Int4Value)->CheckOutcome {let result=scalar_range_values_probe(mode);check_from_bool(result)}`,
       source = assembleWrittenCheckRust({
         source: evaluatorSource,
-        callsTimezone: false,
+        callsTimezone: true,
         callables: [],
       })
     const send = scalarRangeBackends
@@ -310,7 +310,7 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
         path: 'tests/scalar_range_values.rs',
         source: `
 fn scalar_range_input(input:TextValue,profile:i32)->RangeValue {
-${scalarRangeBackends.map((p, i) => `if profile==${i} {return range_from_text_with_support(input,"public.scalar_span_${i}",${rustStringLiteral(p.type)},${p.kind},make_range_support(${scalarRangeComparison(p)},1));};`).join('\n')}
+${scalarRangeBackends.map((p, i) => `if profile==${i} {return ${calendarType(p.type) ? 'range_from_text_zone_with_support' : 'range_from_text_with_support'}(input,"public.scalar_span_${i}",${rustStringLiteral(p.type)},${p.kind},make_range_support(${scalarRangeComparison(p)},1)${calendarType(p.type) ? ',0,"",false,false' : ''});};`).join('\n')}
 RangeValue::Unknown
 }
 fn scalar_range_bound_wire(input:ArrayElement,profile:i32)->ByteaValue {
