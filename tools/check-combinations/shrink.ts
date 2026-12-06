@@ -2,8 +2,8 @@ import { findingBuckets, type FindingBucket } from './buckets.js'
 import { runQuestions, type Question, type Session, type Wrong } from './batch.js'
 import { literal, userTypeNames } from './catalog.js'
 import { operandForms, origins, formName } from './forms.js'
-import { leavesOfCombination, type Combination, type Space } from './plan.js'
-import { askAlone, type Column } from './questions.js'
+import { leavesOfCombination, stepsOfInstance, type Combination, type Space } from './plan.js'
+import { askAlone, type Answer, type Column } from './questions.js'
 import { leafColumns, leafName } from './server.js'
 import { questionOver } from './space-questions.js'
 import { baseValues } from './values.js'
@@ -30,9 +30,11 @@ export type Shrunk = {
 
 const stepsOf = ({ outer, inner, result }: Combination): WrongStep[] => [
   { kind: outer.step.kind, name: outer.step.name, result },
-  ...(inner === null
-    ? []
-    : [{ kind: inner.step.kind, name: inner.step.name, result: inner.result }]),
+  ...(inner === null ? [] : stepsOfInstance(inner)).map(({ step, result: given }) => ({
+    kind: step.kind,
+    name: step.name,
+    result: given,
+  })),
 ]
 
 export const asShrunk = ({ combination, wrong }: WrongCase): Shrunk => ({
@@ -45,15 +47,15 @@ export const asShrunk = ({ combination, wrong }: WrongCase): Shrunk => ({
 })
 
 // Which of a case's parts stands for it: the inner step by itself, else the outer one over what the
-// server gives for the inner, else the two together. The sort of disagreement is the part's own: a
+// server gives for the inner, else, of three steps, the outer one over the middle one over what the
+// server gives for the inner one, else the whole. The sort of disagreement is the part's own: a
 // wrong value below can be an error above.
-export function smallest(
+export const smallest = (
   whole: WrongCase,
   inner: WrongCase | null,
   outer: WrongCase | null,
-): Shrunk {
-  return asShrunk(inner ?? outer ?? whole)
-}
+  between: WrongCase | null = null,
+): WrongCase => inner ?? outer ?? between ?? whole
 
 const operandFormOf = (form: string): string =>
   operandForms.find((operands) => origins.some((origin) => formName(origin, operands) === form))!
@@ -69,9 +71,15 @@ export type Part = {
 // What shrinking asks of both sides: the parts of cases of two steps, the outer one over what the
 // server gives for the inner where that is a value, and what is wrong of parts by themselves.
 export type Asking = {
-  readonly partsOf: (
-    cases: readonly WrongCase[],
-  ) => Promise<readonly { readonly inner: Part; readonly outer: Part | null }[]>
+  readonly partsOf: (cases: readonly WrongCase[]) => Promise<
+    readonly {
+      readonly inner: Part
+      readonly outer: Part | null
+      // Of three steps: the outer one over the middle one over what the server gives for the
+      // inner one.
+      readonly between?: Part | null
+    }[]
+  >
   readonly wrongOf: (parts: readonly Part[]) => Promise<readonly (WrongCase | null)[]>
 }
 
@@ -87,40 +95,88 @@ export function asking(session: Session, space: Space): Asking {
   const spelled = (type: string): string => space.catalog.types.get(type)!.spelled
   return {
     async partsOf(cases) {
-      const pairs = cases.map(({ combination, texts, wrong }) => {
-        const inner = combination.inner!
-        const operands = inner.types.map((type, at) => {
+      const constants = (types: readonly string[], texts: readonly (string | null)[]) =>
+        types.map((type, at) => {
           const text = texts[at]!
           return `${text === null ? 'NULL' : literal(text)}::${spelled(type)}`
         })
-        return { combination, texts, inner, form: wrong.form, value: inner.sql(operands) }
+      const textOf = (value: string): string =>
+        `CASE WHEN num_nulls(${value})=0 THEN format('%s',${value}) END`
+      const pairs = cases.map(({ combination, texts, wrong }) => {
+        const inner = combination.inner!
+        const below = inner.within?.inner ?? null
+        return {
+          combination,
+          texts,
+          inner,
+          form: wrong.form,
+          value: inner.sql(constants(inner.types, texts)),
+          below:
+            below === null
+              ? null
+              : below.sql(constants(below.types, texts.slice(0, below.types.length))),
+        }
       })
       const values = await askAlone(
         session.pg,
-        pairs.map(({ value }) => `CASE WHEN num_nulls(${value})=0 THEN format('%s',${value}) END`),
+        pairs.flatMap(({ value, below }) => [
+          textOf(value),
+          ...(below === null ? [] : [textOf(below)]),
+        ]),
       )
-      return pairs.map(({ combination, texts, inner, form }, at) => {
+      let next = 0
+      // A value the outer one is asked over, in place of what gives it.
+      const usable = (
+        value: Answer,
+        type: string,
+      ): value is Exclude<Answer, { kind: 'error' | 'large' }> =>
+        value.kind !== 'error' && value.kind !== 'large' && space.samples.has(type)
+      return pairs.map(({ combination, texts, inner, form, below }) => {
         const { outer, slot, result } = combination
-        const value = values[at]!
+        const value = values[next++]!
+        const innermost = below === null ? null : values[next++]!
         const rest = texts.slice(inner.types.length)
+        const within = inner.within
+        const textOfValue = (answer: Exclude<Answer, { kind: 'error' | 'large' }>) =>
+          answer.kind === 'null' ? null : answer.text
         return {
           inner: {
-            combination: alone(inner, inner.result),
+            combination:
+              within === undefined
+                ? alone(inner, inner.result)
+                : { ...within, constants: true, result: inner.result },
             texts: texts.slice(0, inner.types.length),
             form,
           },
-          outer:
-            value.kind === 'error' || value.kind === 'large' || !space.samples.has(inner.result)
+          outer: !usable(value, inner.result)
+            ? null
+            : {
+                combination: alone(outer, result),
+                texts: [...rest.slice(0, slot), textOfValue(value), ...rest.slice(slot)],
+                form,
+              },
+          between:
+            within === undefined || innermost === null || !usable(innermost, within.inner.result)
               ? null
-              : {
-                  combination: alone(outer, result),
-                  texts: [
-                    ...rest.slice(0, slot),
-                    value.kind === 'null' ? null : value.text,
-                    ...rest.slice(slot),
-                  ],
-                  form,
-                },
+              : (() => {
+                  const others = texts.slice(within.inner.types.length, inner.types.length)
+                  return {
+                    combination: {
+                      outer,
+                      slot,
+                      inner: { ...within.outer, result: inner.result },
+                      constants: true,
+                      result,
+                    },
+                    texts: [
+                      ...others.slice(0, within.slot),
+                      textOfValue(innermost),
+                      ...others.slice(within.slot),
+                      ...rest,
+                    ],
+                    form,
+                  }
+                })(),
         }
       })
     },
@@ -157,17 +213,37 @@ export async function shrink(
     const batch = cases.slice(from, from + together)
     const pairs = batch.filter(({ combination }) => combination.inner !== null)
     const parts = pairs.length > 0 ? await partsOf(pairs) : []
-    const asked = parts.flatMap(({ inner, outer }) => [inner, ...(outer === null ? [] : [outer])])
+    const asked = parts.flatMap(({ inner, outer, between }) => [
+      inner,
+      ...(outer === null ? [] : [outer]),
+      ...(between === null || between === undefined ? [] : [between]),
+    ])
     const answers = asked.length > 0 ? await wrongOf(asked) : []
     let next = 0
-    const found = new Map(
+    const chosen = new Map(
       pairs.map((item, at) => {
+        const { outer, between } = parts[at]!
         const inner = answers[next++]!
-        const outer = parts[at]!.outer === null ? null : answers[next++]!
-        return [item, smallest(item, inner, outer)]
+        const above = outer === null ? null : answers[next++]!
+        const across = between === null || between === undefined ? null : answers[next++]!
+        return [item, smallest(item, inner, above, across)]
       }),
     )
-    shrunk.push(...batch.map((item) => found.get(item) ?? asShrunk(item)))
+    // A part of two steps is shrunk in its turn.
+    const deeper = [...chosen].flatMap(([item, part]) =>
+      part !== item && part.combination.inner !== null ? [part] : [],
+    )
+    const within = new Map<WrongCase, Shrunk>()
+    if (deeper.length > 0)
+      (await shrink(deeper, { partsOf, wrongOf })).forEach((item, at) =>
+        within.set(deeper[at]!, item),
+      )
+    shrunk.push(
+      ...batch.map((item) => {
+        const part = chosen.get(item) ?? item
+        return within.get(part) ?? asShrunk(part)
+      }),
+    )
     ended(Math.min(from + together, cases.length))
   }
   return shrunk
@@ -176,7 +252,7 @@ export async function shrink(
 // The wrong cases of the space as the batches recorded them.
 export const wrongCases = (space: Space, wrong: readonly Wrong[]): WrongCase[] =>
   wrong.map((item) => {
-    const combination = space.combinations[item.id]!
+    const combination = space.combinations.at(item.id)!
     const leaves = leavesOfCombination(combination)
     const columns = leafColumns(space.catalog, space.samples, leaves)
     return {
@@ -245,25 +321,33 @@ const grouped = <Item>(
 const placeOf = (items: readonly Shrunk[]): string =>
   items.some((item) => item.form.endsWith('columns')) ? 'over columns' : 'over constants alone'
 
-// What is wrong, not the text that shows it. A step wrong by itself is one thing. Of two steps
-// wrong only together, one that is also wrong by itself in the same place is that, over values its
-// own do not show it with; else the one wrong with more others is what the cases share, and the
-// others are told by their kind: one, where they are of one kind, or any.
+// What is wrong, not the text that shows it. A step wrong by itself is one thing. Of steps wrong
+// only together, one that is also wrong by itself in the same place is that, over values its own do
+// not show it with; else the one wrong with most others is what the cases share, the outer one
+// first where as many, and the others are told by their kind: one, where they are of one kind, or
+// any.
 export function groupFindings(shrunk: readonly Shrunk[]): Finding[] {
   const partners = new Map<string, Set<string>>()
-  const shared = (item: Shrunk): [string, string] => [
-    `${told(item.steps[0]!, item)} over`,
-    `over ${told(item.steps[1]!, item)}`,
-  ]
+  // Each step's place among them, told with the step.
+  const shared = (item: Shrunk): string[] =>
+    item.steps.map(
+      (step, at) =>
+        `${at > 0 ? 'over ' : ''}${told(step, item)}${at < item.steps.length - 1 ? ' over' : ''}`,
+    )
   const add = (key: string, partner: string): void => {
     partners.set(key, (partners.get(key) ?? new Set()).add(partner))
   }
   const pairs = shrunk.filter((item) => item.steps.length > 1)
-  for (const item of pairs) {
-    const [over, under] = shared(item)
-    add(over, item.steps[1]!.name)
-    add(under, item.steps[0]!.name)
-  }
+  for (const item of pairs)
+    shared(item).forEach((key, at) =>
+      add(
+        key,
+        item.steps
+          .filter((_, other) => other !== at)
+          .map((step) => step.name)
+          .join(' / '),
+      ),
+    )
   const same = grouped(shrunk, (item) => item.steps.map((step) => step.name).join(' over '))
   const places = new Map(
     [...same].flatMap(([, items]) => items.map((item) => [item, placeOf(items)] as const)),
@@ -283,8 +367,10 @@ export function groupFindings(shrunk: readonly Shrunk[]): Finding[] {
       .map((step) => `${told(step, item)}|${place}`)
       .find((key) => alone.has(key))
     if (by !== undefined) return by
-    const [over, under] = shared(item)
-    return `${partners.get(under)!.size > partners.get(over)!.size ? under : over}|${place}`
+    const keys = shared(item)
+    const most = Math.max(...keys.map((key) => partners.get(key)!.size))
+    // Steps as many as these, as the others are told by their kinds at the same places.
+    return `${keys.find((key) => partners.get(key)!.size === most)!}|${place}|${keys.length}`
   }
   return [...grouped(shrunk, keyOf)]
     .map(([key, items]): Finding => {
@@ -300,14 +386,25 @@ export function groupFindings(shrunk: readonly Shrunk[]): Finding[] {
             : best,
         )
       const name = key.slice(0, key.indexOf('|'))
-      const under = name.startsWith('over ')
-      const others =
-        alone.has(key) || items[0]!.bucket === 'generator fault'
-          ? []
-          : [...new Set(items.map(({ steps }) => steps[under ? 0 : 1]!.kind))]
-      const kind = others.length === 1 ? others[0]! : `steps of ${others.length} kinds`
+      const place = shared(items[0]!).indexOf(name)
+      const lone = alone.has(key) || items[0]!.bucket === 'generator fault'
+      const kindsAt = (at: number): string => {
+        const others = [...new Set(items.map(({ steps }) => steps[at]!.kind))]
+        return others.length === 1 ? others[0]! : `steps of ${others.length} kinds`
+      }
+      const kindsOf = (positions: readonly number[]): string =>
+        positions.map(kindsAt).join(' over ')
+      const count = items[0]!.steps.length
+      const before = [...Array(Math.max(place, 0)).keys()]
+      const after = [...Array(count).keys()].filter((at) => at > place)
       return {
-        steps: others.length === 0 ? name : under ? `${kind} ${name}` : `${name} ${kind}`,
+        steps: lone
+          ? name
+          : [
+              ...(before.length > 0 ? [kindsOf(before)] : []),
+              name,
+              ...(after.length > 0 ? [kindsOf(after)] : []),
+            ].join(' '),
         sorts,
         forms: [...new Set(items.map((item) => item.form))].sort(compare),
         representative,

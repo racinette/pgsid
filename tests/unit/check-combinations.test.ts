@@ -28,7 +28,18 @@ import {
 } from '../../tools/check-combinations/shrink.js'
 import { baseValues, valueIndex, valueRows } from '../../tools/check-combinations/values.js'
 import type { Answer } from '../../tools/check-combinations/questions.js'
-import type { Combination, Instance } from '../../tools/check-combinations/plan.js'
+import {
+  combinationSql,
+  nested,
+  type Combination,
+  type Instance,
+} from '../../tools/check-combinations/plan.js'
+import type { Catalog, SqlType } from '../../tools/check-combinations/catalog.js'
+import { kindOf } from '../../tools/check-combinations/kinds.js'
+import { reportTitles, withSection } from '../../tools/check-combinations/report.js'
+import type { Step } from '../../tools/check-combinations/steps.js'
+import { representatives } from '../../tools/check-combinations/triples.js'
+import { builtinMetadata } from '../../src/postgres/builtins/inventory.js'
 
 const value = (text: string): Answer & { kind: 'value' } => ({ kind: 'value', text })
 const error = (code: string): Answer & { kind: 'error' } => ({ kind: 'error', code })
@@ -184,6 +195,97 @@ describe('a wrong case of two steps', () => {
   })
 })
 
+describe('a wrong case of three steps', () => {
+  const instance = (name: string): Instance => ({
+    id: name,
+    applied: null,
+    step: { kind: 'function', name, operands: ['int4'], derived: false, sql: () => name },
+    types: ['int4'],
+    sql: ([operand]) => `${name}(${operand})`,
+    result: 'int4',
+  })
+  const [f, g, h] = [instance('f'), instance('g'), instance('h')]
+  const combination = (outer: Instance, inner: Instance | null): Combination => ({
+    outer,
+    slot: 0,
+    inner,
+    constants: true,
+    result: 'int4',
+  })
+  const form = 'written, columns'
+  const asCase = (item: Combination, texts: readonly (string | null)[]): WrongCase => ({
+    combination: item,
+    texts,
+    wrong: {
+      id: 0,
+      form,
+      bucket: 'wrong value',
+      rows: 1,
+      row: 0,
+      expression: combinationSql(item, texts as string[]),
+      server: 'value 1',
+      ours: 'value 2',
+    },
+  })
+  const whole = asCase(combination(f, nested(g, 0, h, 'int4')), ['7'])
+  // The server gives 8 for h(7) and 9 for g(8), and our side is wrong of the expressions named.
+  const asking = (wrong: readonly string[]): Asking => ({
+    partsOf: (cases) =>
+      Promise.resolve(
+        cases.map(({ combination: item, texts }) => {
+          const within = item.inner!.within
+          const part = (of: Combination, given: readonly (string | null)[]): Part => ({
+            combination: of,
+            texts: given,
+            form,
+          })
+          return within === undefined
+            ? {
+                inner: part(combination(item.inner!, null), texts),
+                outer: part(combination(item.outer as Instance, null), ['8']),
+              }
+            : {
+                inner: part({ ...within, constants: true, result: 'int4' }, texts),
+                outer: part(combination(item.outer as Instance, null), ['9']),
+                between: part(
+                  combination(item.outer as Instance, { ...within.outer, result: 'int4' }),
+                  ['8'],
+                ),
+              }
+        }),
+      ),
+    wrongOf: (parts: readonly Part[]) =>
+      Promise.resolve(
+        parts.map((part) =>
+          wrong.includes(combinationSql(part.combination, part.texts as string[]))
+            ? asCase(part.combination, part.texts)
+            : null,
+        ),
+      ),
+  })
+  const left = async (wrong: readonly string[]): Promise<Shrunk> =>
+    (await shrink([whole], asking(wrong)))[0]!
+
+  it('is the inner pair’s, shrunk in its turn, where that is wrong by itself', async () => {
+    expect((await left(['g(h(7))', 'h(7)'])).expression).toBe('h(7)')
+    expect((await left(['g(h(7))', 'g(8)'])).expression).toBe('g(8)')
+    expect((await left(['g(h(7))'])).expression).toBe('g(h(7))')
+  })
+  it('is the outer step’s over what the server gives for the inner pair', async () => {
+    expect((await left(['f(9)', 'f(g(8))'])).expression).toBe('f(9)')
+  })
+  it('is the outer and the middle step’s over what the server gives for the inner one', async () => {
+    const found = await left(['f(g(8))'])
+    expect(found.expression).toBe('f(g(8))')
+    expect(found.steps.map((step) => step.name)).toEqual(['f', 'g'])
+  })
+  it('is of all three where nothing less is wrong', async () => {
+    const found = await left([])
+    expect(found.expression).toBe('f(g(h(7)))')
+    expect(found.steps.map((step) => step.name)).toEqual(['f', 'g', 'h'])
+  })
+})
+
 describe('wrong cases as findings', () => {
   const item = (steps: [string, string][], rest: Partial<Shrunk> = {}): Shrunk => ({
     steps: steps.map(([kind, name]) => ({ kind, name, result: name.split('::').at(-1)! })),
@@ -304,6 +406,22 @@ describe('wrong cases as findings', () => {
         ]),
       ]),
     ).toEqual([['slice over steps of 2 kinds', [['wrong value', 2]]]])
+  })
+  it('steps wrong together with many are one with the kinds of the others', () => {
+    expect(
+      told([
+        item([
+          ['function', 'f(int4)'],
+          ['CASE', 'CASE'],
+          ['cast', 'int4::text'],
+        ]),
+        item([
+          ['function', 'g(int4)'],
+          ['CASE', 'CASE'],
+          ['operator', '+(int4,int4)'],
+        ]),
+      ]),
+    ).toEqual([['function over CASE over steps of 2 kinds', [['wrong value', 2]]]])
   })
   it('the worst come first', () => {
     expect(
@@ -453,11 +571,110 @@ describe('what is asked of the server', () => {
   })
 })
 
-it('the report was written by a run that ended', () => {
+it('the report was written by runs that ended', () => {
   const report = readFileSync(
     new URL('../../tools/check-combinations/report.txt', import.meta.url),
     'utf8',
   )
-  const [, run, all] = /^ {2}(\d+) of (\d+) batches\.$/mu.exec(report)!
-  expect(run).toBe(all)
+  const runs = [...report.matchAll(/^ {2}(\d+) of (\d+) batches\.$/gmu)]
+  expect(runs.length).toBeGreaterThan(0)
+  for (const [, run, all] of runs) expect(run).toBe(all)
+})
+
+describe('the report’s sections', () => {
+  const [two, three] = reportTitles.map((title) => `${title}\nbody of ${title}\n`)
+  it('are each replaced by a run of their depth, the other kept', () => {
+    expect(withSection(two!, three!)).toBe(two! + three!)
+    expect(withSection(two! + three!, `${reportTitles[0]}\nnew\n`)).toBe(
+      `${reportTitles[0]}\nnew\n` + three!,
+    )
+    expect(withSection(two! + three!, `${reportTitles[1]}\nnew\n`)).toBe(
+      two! + `${reportTitles[1]}\nnew\n`,
+    )
+    expect(withSection(three!, two!)).toBe(two! + three!)
+  })
+})
+
+describe('the kind of a step', () => {
+  const catalog: Catalog = {
+    types: new Map(
+      ['int4', 'text', 'any'].map((key) => [
+        key,
+        {
+          key,
+          oid: 0,
+          spelled: key,
+          identity: key === 'any' ? 'pg_catalog."any"' : `pg_catalog.${key}`,
+          kind: key === 'any' ? 'pseudo' : 'base',
+          category: '',
+          element: null,
+          base: null,
+          subtype: null,
+          multirange: null,
+          contextual: false,
+          collatable: key === 'text',
+          io: { input: 'i', output: 'i' },
+          sized: [],
+        } satisfies SqlType,
+      ]),
+    ),
+    casts: [],
+  }
+  const called = (signature: string): Step => ({
+    kind: 'function',
+    name: signature,
+    operands: [],
+    derived: false,
+    callable: builtinMetadata(signature),
+    sql: () => '',
+  })
+  const plus = called('function:["pg_catalog","int4pl"](pg_catalog.int4,pg_catalog.int4)')
+  const minus = called('function:["pg_catalog","int4mi"](pg_catalog.int4,pg_catalog.int4)')
+  const concat = called('function:["pg_catalog","concat"](pg_catalog."any")')
+  it('is the same for steps our code tells apart by nothing', () => {
+    expect(kindOf(plus, catalog)).toBe(kindOf(minus, catalog))
+    expect(kindOf(plus, catalog)).toBe('function: strict, immutable')
+  })
+  it('names what it is told apart by', () => {
+    expect(kindOf(concat, catalog)).toBe(
+      'function: not strict, stable, over any, variadic "any", resolved generally',
+    )
+  })
+  it('is a construct’s own', () => {
+    expect(kindOf({ ...plus, kind: 'CASE', callable: undefined }, catalog)).toBe('CASE')
+  })
+})
+
+it('the steps standing for a kind are spread over its steps and types', () => {
+  const instance = (name: string, type: string): Instance => {
+    const step = steps.get(name) ?? {
+      kind: 'k',
+      name,
+      operands: ['T'],
+      derived: false,
+      sql: () => name,
+    }
+    steps.set(name, step)
+    return {
+      id: `${name}(${type})`,
+      applied: type,
+      step,
+      types: [type],
+      sql: () => '',
+      result: type,
+    }
+  }
+  const steps = new Map<string, Step>()
+  const all = [
+    instance('a', 'int4'),
+    instance('a', 'text'),
+    instance('b', 'int4'),
+    instance('c', 'int4'),
+    instance('c', 'numeric'),
+  ]
+  expect([...representatives(all, () => 'k', 3).get('k')!].map((item) => item.id)).toEqual([
+    'a(int4)',
+    'c(numeric)',
+    'a(text)',
+  ])
 })

@@ -5,6 +5,7 @@ import {
   builtinMetadata,
 } from '../../src/postgres/builtins/inventory.js'
 import type { FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
+import type { BuiltinCallable } from '../../src/postgres/builtins/taxonomy.js'
 import { quoted, userTypeNames, type Catalog, type SqlType } from './catalog.js'
 import { constructs } from './constructs.js'
 import { baseValues, userEnum } from './values.js'
@@ -19,6 +20,17 @@ export type Step = {
   // Whether what it does follows from the step it is made of: a function only an operator is
   // written for, called by its own name, or a cast to a type made of the cast's own.
   readonly derived: boolean
+  // The function or operator of the catalog it calls.
+  readonly callable?: BuiltinCallable
+  // What a cast converts, element by element for an array: from one type to another by the
+  // catalog's cast of the method, or through their text where `method` is `io`.
+  readonly conversion?: Conversion
+}
+
+export type Conversion = {
+  readonly source: string
+  readonly target: string
+  readonly method: 'f' | 'b' | 'i' | 'io'
 }
 
 const polymorphic: Readonly<Record<string, string>> = {
@@ -99,6 +111,7 @@ export function readSteps(catalog: Catalog): Step[] {
         name: `${name}(${operands.join(',')})`,
         operands,
         derived: false,
+        callable: item,
         sql: ([left, right]) =>
           right === undefined ? `${name} (${left})` : `(${left}) ${name} (${right})`,
       })
@@ -112,16 +125,24 @@ export function readSteps(catalog: Catalog): Step[] {
         name: `${item.name}(${operands.join(',')})`,
         operands,
         derived,
+        callable: item,
         sql: (given) => `${name}(${given.join(',')})`,
       })
     }
   }
-  const cast = (kind: string, source: string, spelled: string, derived: boolean): void => {
+  const cast = (
+    kind: string,
+    source: string,
+    spelled: string,
+    derived: boolean,
+    conversion: Conversion,
+  ): void => {
     steps.push({
       kind,
       name: `${source}::${spelled}`,
       operands: [source],
       derived,
+      conversion,
       sql: ([operand]) => `(${operand})::${spelled}`,
     })
   }
@@ -137,15 +158,16 @@ export function readSteps(catalog: Catalog): Step[] {
   for (const source of bases)
     if (!casts.some((item) => item.source === source && item.target === source))
       casts.push({ source, target: source, context: 'e', method: 'b' })
-  for (const { source, target } of casts) {
+  for (const { source, target, method } of casts) {
     const to = catalog.types.get(target)!
+    const conversion: Conversion = { source, target, method }
     if (source !== target) {
-      cast('cast', source, to.spelled, false)
-      cast('array cast', source + '[]', `${to.spelled}[]`, true)
+      cast('cast', source, to.spelled, false, conversion)
+      cast('array cast', source + '[]', `${to.spelled}[]`, true, conversion)
     }
     for (const spelled of to.sized) {
-      cast('cast with a length', source, spelled, false)
-      cast('array cast with a length', source + '[]', `${spelled}[]`, true)
+      cast('cast with a length', source, spelled, false, conversion)
+      cast('array cast with a length', source + '[]', `${spelled}[]`, true, conversion)
     }
     for (const [kind, name] of [
       ['cast to a domain', userTypeNames.domain(target)],
@@ -153,30 +175,32 @@ export function readSteps(catalog: Catalog): Step[] {
       ['cast to a domain with a length', userTypeNames.sized(target)],
     ] as const) {
       if (!catalog.types.has(name)) continue
-      cast(kind, source, quoted(name), true)
-      cast('array ' + kind, source + '[]', `${quoted(name)}[]`, true)
+      cast(kind, source, quoted(name), true, conversion)
+      cast('array ' + kind, source + '[]', `${quoted(name)}[]`, true, conversion)
     }
   }
   const direct = new Set(casts.map((item) => `${item.source} ${item.target}`))
+  const io = (source: string, target: string): Conversion => ({ source, target, method: 'io' })
   for (const key of bases) {
     const type = catalog.types.get(key)
     if (!type || key === 'text') continue
-    if (!direct.has(`${key} text`)) cast('cast to text', key, '"text"', false)
-    cast('cast to text', key + '[]', '"text"', true)
+    if (!direct.has(`${key} text`)) cast('cast to text', key, '"text"', false, io(key, 'text'))
+    cast('cast to text', key + '[]', '"text"', true, io(key + '[]', 'text'))
     if (!direct.has(`text ${key}`)) {
-      cast('cast from text', 'text', type.spelled, false)
-      for (const spelled of type.sized) cast('cast from text with a length', 'text', spelled, false)
-      cast('array cast from text', 'text[]', `${type.spelled}[]`, true)
+      cast('cast from text', 'text', type.spelled, false, io('text', key))
+      for (const spelled of type.sized)
+        cast('cast from text with a length', 'text', spelled, false, io('text', key))
+      cast('array cast from text', 'text[]', `${type.spelled}[]`, true, io('text', key))
     }
-    cast('cast from text', 'text', `${type.spelled}[]`, true)
+    cast('cast from text', 'text', `${type.spelled}[]`, true, io('text', key + '[]'))
     for (const name of [
       userTypeNames.domain(key),
       userTypeNames.composite(key),
       userTypeNames.range(key),
     ])
       if (catalog.types.has(name)) {
-        cast('cast to text', name, '"text"', true)
-        cast('cast from text', 'text', quoted(name), true)
+        cast('cast to text', name, '"text"', true, io(name, 'text'))
+        cast('cast from text', 'text', quoted(name), true, io('text', name))
       }
   }
   for (const item of constructs)

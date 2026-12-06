@@ -19,9 +19,15 @@ export type SqlType = {
   readonly multirange: string | null
   // Whether what its text means, or that of a part of it, is the session's or the catalog's to say.
   readonly contextual: boolean
+  // Whether a value of it has a collation.
+  readonly collatable: boolean
+  // The volatility of its input and output functions.
+  readonly io: { readonly input: Volatility; readonly output: Volatility }
   // The type with each length or precision it is tried with, as the server spells it.
   readonly sized: readonly string[]
 }
+
+export type Volatility = 'i' | 's' | 'v'
 
 export type Cast = {
   readonly source: string
@@ -142,6 +148,9 @@ export async function readCatalog(pg: PGlite): Promise<Catalog> {
     subtype: number
     multirange: number
     contextual: boolean
+    collatable: boolean
+    input: Volatility
+    output: Volatility
     fields: number[]
     modified: boolean
     identity: string
@@ -149,6 +158,9 @@ export async function readCatalog(pg: PGlite): Promise<Catalog> {
     `SELECT t.oid::int oid, t.typname::text name, t.typtype::text kind,
             t.typcategory::text category,
             quote_ident(n.nspname)||'.'||quote_ident(t.typname) identity, (SELECT p.provolatile<>'i' FROM pg_proc p WHERE p.oid=t.typinput) contextual, t.typmodin<>0 modified,
+            t.typcollation<>0 collatable,
+            (SELECT p.provolatile::text FROM pg_proc p WHERE p.oid=t.typinput) input,
+            (SELECT p.provolatile::text FROM pg_proc p WHERE p.oid=t.typoutput) output,
             ARRAY(SELECT a.atttypid::int FROM pg_attribute a
                    WHERE a.attrelid=t.typrelid AND a.attnum>0 AND NOT a.attisdropped) fields,
             coalesce((SELECT e.oid::int FROM pg_type e WHERE e.typarray=t.oid),0) element,
@@ -197,6 +209,8 @@ export async function readCatalog(pg: PGlite): Promise<Catalog> {
       subtype: keyOf(row.subtype),
       multirange: keyOf(row.multirange),
       contextual: contextual(row.oid),
+      collatable: row.collatable,
+      io: { input: row.input, output: row.output },
       sized: row.modified && row.element === 0 ? await sizedSpellings(pg, row.name) : [],
     })
   }

@@ -611,6 +611,49 @@ const open: readonly CombinationFixture[] = [
       ),
     },
   },
+  {
+    cause:
+      'BETWEEN is the AND of two comparisons, and the planner simplifies the first before the second: over constants it computes the comparison of aclitem arrays inside the first, which fails as aclitem has no ordering. The written form folds the AND by its second comparison, a constant false, and answers false. Found by three levels: the inner BETWEEN by itself, and the outer one over its value, agree.',
+    expression: '($1) BETWEEN (($2) NOT BETWEEN ($3) AND ($4)) AND ($5)',
+    operands: [
+      ['bool', 't'],
+      ['aclitem[]', '{}'],
+      ['aclitem[]', '{=r*w/postgres}'],
+      ['aclitem[]', '{postgres=r/postgres,=r*w/postgres,NULL,postgres=r/postgres}'],
+      ['bool', 'f'],
+    ],
+    server: 'error 42883',
+    forms: ['written, constants'],
+    open: wrong('value false', ['written, constants']),
+  },
+  {
+    cause: 'The same under NOT BETWEEN, the OR of two comparisons, by its second, a constant true.',
+    expression: '($1) NOT BETWEEN (($2) NOT BETWEEN ($3) AND ($4)) AND ($5)',
+    operands: [
+      ['bool', 't'],
+      ['aclitem[]', '{postgres=r/postgres,=r*w/postgres,NULL,postgres=r/postgres}'],
+      ['aclitem[]', '{}'],
+      ['aclitem[]', '{=r*w/postgres}'],
+      ['bool', 'f'],
+    ],
+    server: 'error 42883',
+    forms: ['written, constants'],
+    open: wrong('value true', ['written, constants']),
+  },
+  {
+    cause:
+      'A simple CASE whose WHEN is COLLATION FOR over an aclitem array, which the server refuses at planning as the types of the comparison differ, makes Rust the generator does not type.',
+    expression: "CASE $1 WHEN COLLATION FOR ($2) THEN 'same' ELSE 'other' END",
+    operands: [
+      ['text', 'abc'],
+      ['aclitem[]', '{postgres=r/postgres,=r*w/postgres,NULL}'],
+    ],
+    server: 'error 42804',
+    forms: ['written, constants'],
+    open: wrong('threw Error: evaluators.rs:1:1: method receiver has no type', [
+      'written, constants',
+    ]),
+  },
 ]
 
 export const combinationFixtures: readonly CombinationFixture[] = [...mended, ...open]

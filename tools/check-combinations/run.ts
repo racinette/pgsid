@@ -15,11 +15,19 @@ import ts from 'typescript'
 import { emptyTally, type Tally } from './batch.js'
 import { operandForms } from './forms.js'
 import { regressionExpressionNodes, nodeCoverage, type NodeCoverage } from './nodes.js'
-import { buildSpace, readServerFacts, type ServerFacts, type Space } from './plan.js'
-import { renderFixtures, renderReport } from './report.js'
+import {
+  buildSpace,
+  described,
+  readServerFacts,
+  spaceBase,
+  type ServerFacts,
+  type Space,
+} from './plan.js'
+import { renderFixtures, renderReport, withSection } from './report.js'
 import { prepareServer } from './server.js'
 import { asking, groupFindings, shrink, wrongCases, type Shrunk } from './shrink.js'
 import { batchesOf, kindOfCombination } from './space-questions.js'
+import { tripleTable } from './triples.js'
 import type { Doing, Done, Told } from './worker.js'
 
 const unclassified = 'Unclassified case'
@@ -56,6 +64,8 @@ export function treeFingerprint(): string {
       if (fileName.startsWith('./')) visit(fileName.slice(2).replace(/js$/u, 'ts'))
   }
   visit('worker.ts')
+  // What makes the combinations of three steps, which are kept with the facts.
+  visit('triples.ts')
   return hash.digest('hex').slice(0, 16)
 }
 
@@ -189,8 +199,8 @@ const batchPath = (directory: string, batch: number): string =>
 
 const overBudget = (space: Space, at: number, why: string): Tally => ({
   ...emptyTally(),
-  counts: { [`${kindOfCombination(space.combinations[at]!)}||over budget`]: 1 },
-  reasons: { [`over budget|${why}, at ${space.combinations[at]!.outer.id}`]: 1 },
+  counts: { [`${kindOfCombination(space.combinations.at(at)!)}||over budget`]: 1 },
+  reasons: { [`over budget|${why}, at ${space.combinations.at(at)!.outer.id}`]: 1 },
 })
 
 async function runBatches(
@@ -202,7 +212,7 @@ async function runBatches(
   forms: readonly string[] | undefined,
 ): Promise<void> {
   const standing = (at: number): string => {
-    const { outer, slot } = space.combinations[at]!
+    const { outer, slot } = space.combinations.at(at)!
     return `${slot} ${outer.id}`
   }
   const left = wanted.filter((batch) => !existsSync(batchPath(directory, batch)))
@@ -328,8 +338,18 @@ async function main(): Promise<void> {
       forms: { type: 'string' },
       // Where the findings are written as fixtures, their causes to be told by hand.
       fixtures: { type: 'string' },
+      // How many steps deep the combinations are: 2 for every step and pair, 3 for the
+      // combinations of kinds.
+      levels: { type: 'string', default: '2' },
+      // Of three steps, every how many batches one is asked, so that a run of a given length is
+      // spread over all of them; a batch is of steps over the same inner one, which makes it cheap
+      // to compile.
+      every: { type: 'string', default: '1' },
     },
   })
+  if (values.levels !== '2' && values.levels !== '3')
+    throw new Error(`Combinations are 2 or 3 steps deep, not ${values.levels}`)
+  const three = values.levels === '3'
   const kept = resolve(repository, values.out, treeFingerprint())
   mkdirSync(kept, { recursive: true })
   const factsPath = join(kept, 'facts.json'),
@@ -347,33 +367,49 @@ async function main(): Promise<void> {
       throw new Error(`No step is made of these expression nodes: ${nodes.missing.join(', ')}`)
     save(nodesPath, nodes)
   }
-  const facts = load<ServerFacts>(factsPath)
+  const triplesPath = join(kept, 'facts-three.json')
+  if (three && !existsSync(triplesPath)) save(triplesPath, await withTriples(load(factsPath)))
+  const facts = load<ServerFacts>(three ? triplesPath : factsPath)
   const space = buildSpace(facts)
-  const whole = batchesOf(space, batchSize, leavesAtMost)
+  const every = Number(values.every)
+  if (!three && every !== 1) throw new Error('Only combinations of three steps are asked in part')
+  const whole = batchesOf(space, batchSize, leavesAtMost).filter((_, at) => at % every === 0)
   const forms = values.forms?.split(',')
   const unknown = forms?.filter((name) => !operandForms.some((form) => form.name === name)) ?? []
   if (unknown.length > 0) throw new Error(`No operand form is named ${unknown.join(', ')}`)
   const single = (batch: readonly number[]): number[] =>
-    batch.filter((at) => !values.single || space.combinations[at]!.inner === null)
-  const batches = (values.only === undefined ? whole : having(space, whole, values.only)).flatMap(
+    batch.filter((at) => !values.single || space.combinations.at(at)!.inner === null)
+  const selected = (values.only === undefined ? whole : having(space, whole, values.only)).flatMap(
     (batch) => (single(batch).length > 0 ? [single(batch)] : []),
   )
-  const everything = values.only === undefined && !values.single && forms === undefined
-  const directory = everything
-    ? kept
-    : join(
-        kept,
-        createHash('sha256')
-          .update(JSON.stringify([values.only ?? null, values.single, forms ?? null]))
-          .digest('hex')
-          .slice(0, 8),
-      )
-  mkdirSync(directory, { recursive: true })
-  if (directory !== kept) save(join(directory, 'facts.json'), facts)
-  const wanted = [...batches.keys()].slice(
+  const window: [number, number | undefined] = [
     Number(values.from),
     values.to === undefined ? undefined : Number(values.to),
-  )
+  ]
+  // Of three steps, the batches from one to before another are what the run asks, and its
+  // report says so.
+  const batches = three ? selected.slice(...window) : selected
+  const everything = values.only === undefined && !values.single && forms === undefined
+  const directory =
+    everything && !three
+      ? kept
+      : join(
+          kept,
+          createHash('sha256')
+            .update(
+              JSON.stringify([
+                values.only ?? null,
+                values.single,
+                forms ?? null,
+                ...(three ? [3, every] : []),
+              ]),
+            )
+            .digest('hex')
+            .slice(0, 8),
+        )
+  mkdirSync(directory, { recursive: true })
+  if (directory !== kept) save(join(directory, 'facts.json'), facts)
+  const wanted = three ? [...batches.keys()] : [...batches.keys()].slice(...window)
   await runBatches(space, batches, wanted, directory, Number(values.workers), forms)
 
   const ended = [...batches.keys()].filter((batch) => existsSync(batchPath(directory, batch)))
@@ -391,23 +427,60 @@ async function main(): Promise<void> {
     await session.pg.close()
   }
   const findings = groupFindings(load<Shrunk[]>(shrunkPath))
-  const report = renderReport(space, load<NodeCoverage>(nodesPath), tally, findings, {
-    run: ended.length,
-    all: batches.length,
-  })
+  const report = renderReport(
+    space,
+    load<NodeCoverage>(nodesPath),
+    tally,
+    findings,
+    { run: ended.length, all: batches.length },
+    {
+      every,
+      asked: batches.reduce((sum, batch) => sum + batch.length, 0),
+      window: { from: Number(values.from), batches: batches.length, of: selected.length },
+      forms: forms ?? operandForms.map((form) => form.name),
+    },
+  )
+  const own = fileURLToPath(new URL('./report.txt', import.meta.url))
+  // A run of three steps tells what of them it asks.
   const reportPath =
-    everything && ended.length === batches.length
-      ? fileURLToPath(new URL('./report.txt', import.meta.url))
+    (everything || (three && values.only === undefined && !values.single)) &&
+    ended.length === batches.length
+      ? own
       : join(directory, 'report.txt')
-  writeFileSync(reportPath, report)
+  writeFileSync(
+    reportPath,
+    reportPath === own ? withSection(readFileSync(own, 'utf8'), report) : report,
+  )
   console.log(reportPath)
   if (values.fixtures !== undefined) writeFileSync(values.fixtures, renderFixtures(findings))
+}
+
+// The facts with the combinations of three steps by kind, the server asked for the types of the
+// steps over the types others give that it was not asked for before.
+async function withTriples(facts: ServerFacts): Promise<ServerFacts> {
+  const pg = await prepareServer()
+  const results = { ...facts.results }
+  for (;;) {
+    const table = tripleTable({ ...facts, results })
+    if (!('missing' in table)) {
+      await pg.close()
+      return { ...facts, results, triples: table }
+    }
+    const { catalog, samples } = spaceBase(facts)
+    console.error(`asking the types of ${table.missing.length} steps over others`)
+    const answers = await described(pg, catalog, samples, table.missing)
+    const keys = new Map([...catalog.types.values()].map((type) => [type.oid, type.key]))
+    table.missing.forEach(({ id }, at) => {
+      const answer = answers[at]!
+      results[id] = typeof answer === 'number' ? (keys.get(answer) ?? 'none') : answer
+    })
+  }
 }
 
 // The combinations whose SQL over their types has the text, cut into batches anew.
 function having(space: Space, batches: readonly (readonly number[])[], text: string): number[][] {
   const chosen = batches.flat().filter((at) => {
-    const { inner, outer } = space.combinations[at]!
+    const { inner, outer } = space.combinations.at(at)!
     return `${outer.id} ${inner?.id ?? ''}`.includes(text)
   })
   const cut: number[][] = []

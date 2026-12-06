@@ -16,7 +16,41 @@ import {
   type Step,
 } from './steps.js'
 
-export type Instance = Form & { readonly result: string }
+export type Instance = Form & {
+  readonly result: string
+  // Where it is a step over another: the step, as written over the other's type, and where the
+  // other stands. Its types are then the operands of both, the other's first.
+  readonly within?: { readonly outer: Form; readonly slot: number; readonly inner: Instance }
+}
+
+// A step over another as one, its operands those of the combination.
+export const nested = (outer: Form, slot: number, inner: Instance, result: string): Instance => {
+  const combination = { outer, slot, inner, constants: false, result }
+  return {
+    id: `${slot} ${outer.id} over ${inner.id}`,
+    applied: outer.applied,
+    step: outer.step,
+    types: leavesOfCombination(combination).map((leaf) => leaf.type),
+    sql: (operands) => combinationSql(combination, operands),
+    result,
+    within: { outer, slot, inner },
+  }
+}
+
+// The steps of an instance, the outermost first.
+export const stepsOfInstance = (instance: Instance): Instance[] =>
+  instance.within === undefined
+    ? [instance]
+    : [
+        { ...instance.within.outer, result: instance.result },
+        ...stepsOfInstance(instance.within.inner),
+      ]
+
+// Every type an instance reads or gives on the way, its operands' and its steps' own.
+export const typesOfInstance = (instance: Instance): string[] =>
+  instance.within === undefined
+    ? [...instance.types, instance.result]
+    : [...typesOfInstance(instance.within.inner), ...instance.within.outer.types, instance.result]
 
 // The leaves of operands of the types, each of a type numbered on from those before it.
 export function leavesOf(types: readonly string[], used = new Map<string, number>()): Leaf[] {
@@ -61,16 +95,37 @@ export function combinationSql(
   return outer.sql([...rest.slice(0, slot), given, ...rest.slice(slot)])
 }
 
+// The combinations by position, each made when it is asked for where there are many.
+export type Combinations = {
+  readonly length: number
+  at(index: number): Combination | undefined
+}
+
 export type Space = {
   readonly catalog: Catalog
   readonly samples: ReadonlyMap<string, readonly string[]>
   readonly steps: readonly Step[]
   readonly instances: readonly Instance[]
-  readonly combinations: readonly Combination[]
+  readonly combinations: Combinations
   readonly growing: ReadonlySet<string>
   // How many pairs of the same steps and types no combination is made of.
   readonly omitted: number
+  // Where the combinations are of three steps, by kind: how they were chosen.
+  readonly triples?: Triples
 }
+
+// Combinations of three steps, one for each combination of kinds, outer over middle over inner,
+// whose types fit. A row is the outer step and the slot the middle one stands at, the middle step
+// and the slot the inner one stands at, and the inner one, as positions of the steps and the
+// instances.
+export type Triples = {
+  readonly rows: readonly number[]
+  // The kinds and how many steps of each stand for it.
+  readonly kinds: readonly (readonly [kind: string, representatives: number])[]
+  // How many combinations of kinds the types let the middle step over the inner one make.
+  readonly pairs: number
+}
+export const tripleWidth = 5
 
 // What the space is read from the server as: kept once, so that each process taking a part of it
 // builds the same one.
@@ -83,6 +138,8 @@ export type ServerFacts = {
   readonly results: Readonly<Record<string, string>>
   // The steps whose result is as long as an integer operand says, as `slot id`.
   readonly growing: readonly string[]
+  // Where the combinations asked are of three steps.
+  readonly triples?: Triples
 }
 
 const integers = new Set(['int2', 'int4', 'int8'])
@@ -137,7 +194,7 @@ async function growingSteps(
   })
 }
 
-async function described(
+export async function described(
   pg: PGlite,
   catalog: Catalog,
   samples: ReadonlyMap<string, readonly string[]>,
@@ -168,7 +225,7 @@ async function described(
   return answers
 }
 
-const isCast = (step: Step): boolean => step.name.includes('::')
+export const isCast = (step: Step): boolean => step.name.includes('::')
 const refusal = /^[0-9A-Z]{5}$/u
 
 export async function readServerFacts(pg: PGlite): Promise<ServerFacts> {
@@ -233,7 +290,9 @@ function byFirstType(instances: readonly Instance[]): Instance[] {
   return [...groups.values()].flat()
 }
 
-export function buildSpace(facts: ServerFacts): Space {
+// The steps, their forms over the types they are declared over and the server takes, and what
+// makes them: what any space is built of.
+export function spaceBase(facts: ServerFacts) {
   const catalog = {
     types: new Map(facts.types.map((type) => [type.key, type])),
     casts: facts.casts,
@@ -242,15 +301,24 @@ export function buildSpace(facts: ServerFacts): Space {
   const steps = readSteps(catalog)
   const typing = new Typing(catalog)
   const instances = byFirstType(withResults(declared(steps, typing, samples), facts.results))
+  return { catalog, samples, steps, typing, instances }
+}
+
+export function buildSpace(facts: ServerFacts): Space {
+  const { catalog, samples, steps, typing, instances } = spaceBase(facts)
+  const base = { catalog, samples, steps, instances, growing: new Set(facts.growing) }
+  if (facts.triples !== undefined)
+    return {
+      ...base,
+      combinations: tripleCombinations(facts.triples, steps, instances, typing, facts.results),
+      omitted: 0,
+      triples: facts.triples,
+    }
   const stands = pairs(steps, instances, typing, samples).flatMap((stand) =>
     withResults([stand.outer], facts.results).map(({ result }) => ({ ...stand, result })),
   )
   return {
-    catalog,
-    samples,
-    steps,
-    instances,
-    growing: new Set(facts.growing),
+    ...base,
     combinations: [
       ...instances.map((outer) => ({
         outer,
@@ -270,6 +338,64 @@ export function buildSpace(facts: ServerFacts): Space {
       ),
     ],
     omitted: stands.reduce((total, item) => total + item.omitted, 0),
+  }
+}
+
+// The type a step over an operand of the type gives, as the server answered; null where it does
+// not take it so.
+export function resultOver(
+  step: Step,
+  slot: number,
+  key: string,
+  typing: Typing,
+  samples: ReadonlyMap<string, readonly string[]>,
+  results: ServerFacts['results'],
+): { readonly form: Form; readonly result: string | null } | null {
+  const form = formOver(step, slot, key, typing)
+  if (form === null) return null
+  // A cast of a type the operand converts to is a cast of its own.
+  if (isCast(step) && step.operands[slot] !== key && typing.type(key)!.base !== step.operands[slot])
+    return null
+  if (!form.types.every((type, at) => samples.has(type) || (at === slot && key === 'record')))
+    return null
+  const result = results[form.id]
+  return {
+    form,
+    result: result === undefined || refusal.test(result) || result === 'none' ? null : result,
+  }
+}
+
+// Each row made into its combination when it is asked for, as every one of them made at once is
+// more than a process holds. Each is the only one of its kinds, and so asked over constants too.
+function tripleCombinations(
+  { rows }: Triples,
+  steps: readonly Step[],
+  instances: readonly Instance[],
+  typing: Typing,
+  results: ServerFacts['results'],
+): Combinations {
+  const over = (step: Step, slot: number, key: string) => {
+    const form = formOver(step, slot, key, typing)!
+    return { form, result: results[form.id]! }
+  }
+  return {
+    length: rows.length / tripleWidth,
+    at(index) {
+      if (index < 0 || index * tripleWidth >= rows.length) return undefined
+      const [outer, slot, middle, within, inner] = rows.slice(
+        index * tripleWidth,
+        (index + 1) * tripleWidth,
+      ) as [number, number, number, number, number]
+      const below = over(steps[middle]!, within, instances[inner]!.result)
+      const above = over(steps[outer]!, slot, below.result)
+      return {
+        outer: above.form,
+        slot,
+        inner: nested(below.form, within, instances[inner]!, below.result),
+        constants: true,
+        result: above.result,
+      }
+    },
   }
 }
 

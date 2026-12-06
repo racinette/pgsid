@@ -4,6 +4,7 @@ import { formName, operandForms, origins, type Reach } from './forms.js'
 import type { NodeCoverage } from './nodes.js'
 import type { Space } from './plan.js'
 import type { Finding } from './shrink.js'
+import { representativesAtMost } from './triples.js'
 import { allRows, baseValues } from './values.js'
 
 const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0)
@@ -95,33 +96,125 @@ const untaken = ({ untaken: counts }: Tally): string[] => {
   })
 }
 
-export function renderReport(
+const levelNames = ['a step over values', 'a step over a step', 'a step over a step over a step']
+
+// The titles of the report's sections, one for each depth the combinations are of.
+export const reportTitles = [
+  'Combinations of two steps compared with PostgreSQL',
+  'Combinations of three steps, by kind, compared with PostgreSQL',
+] as const
+
+// The report with a section put in place of the one it has of that title, the others kept.
+export function withSection(report: string, section: string): string {
+  const title = section.slice(0, section.indexOf('\n'))
+  const found = reportTitles
+    .flatMap((name) => {
+      const at = report.startsWith(name + '\n') ? 0 : report.indexOf('\n' + name + '\n') + 1
+      return at < 0 || (at === 0 && !report.startsWith(name)) ? [] : [[name, at] as const]
+    })
+    .sort(([, left], [, right]) => left - right)
+  const sections = new Map<string, string>(
+    found.map(([name, at], index) => [
+      name,
+      report.slice(at, found[index + 1]?.[1] ?? report.length),
+    ]),
+  )
+  sections.set(title, section)
+  return reportTitles.flatMap((name) => sections.get(name) ?? []).join('')
+}
+
+// What of the combinations of three steps a run asks: every how many batches of them, how many
+// that is, and in which forms.
+export type Asked = {
+  readonly every: number
+  readonly asked: number
+  readonly forms: readonly string[]
+  // The batches asked of those taken: from which, how many, and of how many.
+  readonly window?: { readonly from: number; readonly batches: number; readonly of: number }
+}
+
+function whatWasRun(
   space: Space,
-  nodes: NodeCoverage,
-  tally: Tally,
-  findings: readonly Finding[],
   batches: { readonly run: number; readonly all: number },
-): string {
-  const single = space.combinations.filter((item) => item.inner === null).length
+  nodes: NodeCoverage,
+  asked: Asked,
+): string[] {
+  let single = 0,
+    constant = 0
+  for (let at = 0; at < space.combinations.length; at++) {
+    const item = space.combinations.at(at)!
+    if (item.inner === null) single++
+    else if (item.constants) constant++
+  }
   const pairs = space.combinations.length - single
-  const constant = space.combinations.filter((item) => item.constants).length - single
-  const kinds = new Map<string, number>()
-  for (const step of space.steps) kinds.set(step.kind, (kinds.get(step.kind) ?? 0) + 1)
-  const forms = new Map(
-    [
-      ...operandForms.flatMap((operands) => origins.map((origin) => formName(origin, operands))),
+  const forms = operandForms.flatMap(({ name, reach, cut }) => [
+    `  ${name}: ${reaches[reach]}${cut === undefined ? '' : ','}`,
+    ...(cut === undefined ? [] : [`    as ${cut}`]),
+  ])
+  const triples = space.triples
+  if (triples !== undefined) {
+    const one = triples.kinds.every(([, count]) => count === 1)
+    const taken = asked.asked
+    const left = operandForms.filter(
+      (form) => form.reach !== 'single steps' && !asked.forms.includes(form.name),
+    )
+    return [
+      reportTitles[1],
       '',
-    ].map((form) => [form, form || 'before any form'] as const),
-  )
-  const byForm = crossed(tally.counts, (_, form) => forms.get(form)!)
-  const all = crossed(tally.counts, () => 'all')
-  const levels = crossed(tally.counts, (kind) =>
-    kind.includes(' over ') ? 'a step over a step' : 'a step over values',
-  )
-  const outer = crossed(tally.counts, (kind) => kind.split(' over ')[0]!)
-  const inner = crossed(tally.counts, (kind) => kind.split(' over ')[1] ?? null)
+      `Written by: node --import tsx/esm tools/check-combinations/run.ts --levels 3${
+        asked.every === 1 ? '' : ` --every ${asked.every}`
+      }${left.length === 0 ? '' : ` --forms ${asked.forms.join(',')}`}${
+        asked.window === undefined || asked.window.batches === asked.window.of
+          ? ''
+          : ` --from ${asked.window.from} --to ${asked.window.from + asked.window.batches}`
+      }`,
+      '',
+      'What was run',
+      '',
+      `  ${triples.kinds.length} kinds of the ${space.steps.length} steps, each kind a combination of what the binder, the`,
+      '  planner and the emitter tell steps apart by; they are listed at the end.',
+      ...(one
+        ? [
+            '  One step stands for a kind: the first of its forms in the order of their SQL over their',
+            '  types.',
+          ]
+        : [
+            `  At most ${representativesAtMost} steps stand for a kind: its forms in the order of their SQL over their types,`,
+            '  first each of a step and of types none before it is, then of types none before it is.',
+          ]),
+      `  ${triples.pairs} combinations of a middle kind over an inner kind whose types fit, with the slot`,
+      '  of the middle step the inner one stands at.',
+      `  ${space.combinations.length} combinations of an outer kind over them, each made once: of the ways the`,
+      '  steps standing for the three kinds and the slots make it, the one at its number among all the',
+      '  combinations, so that the slots take their turns.',
+      ...(asked.every === 1
+        ? ['  Every one of them is asked.']
+        : [
+            `  ${taken} of them asked: every ${asked.every}th batch of them in their order, which is by the`,
+            "  inner step's form, so that a run is spread over the inner kinds;",
+            ...(asked.window === undefined || asked.window.batches === asked.window.of
+              ? []
+              : [
+                  `  of those ${asked.window.of} batches, the ${asked.window.batches} from the ${asked.window.from + 1}${
+                    asked.window.from === 0 ? 'st' : 'th'
+                  } on;`,
+                ]),
+            `  ${space.combinations.length - taken} are not asked.`,
+          ]),
+      `  Each over ${allRows} rows of values at most, as the pairs are; each combination is the one of its`,
+      '  kinds, so that a form asked is asked over every one, as over a pair asked over constants:',
+      ...operandForms.map(({ name, reach, cut }) =>
+        reach === 'single steps'
+          ? `  ${name}: not asked, as ${cut}`
+          : left.some((form) => form.name === name)
+            ? `  ${name}: not asked, for the length of the run`
+            : `  ${name}: asked`,
+      ),
+      `  ${batches.run} of ${batches.all} batches.`,
+    ]
+  }
   return [
-    'Combinations of two steps compared with PostgreSQL',
+    reportTitles[0],
     '',
     'Written by: node --import tsx/esm tools/check-combinations/run.ts',
     '',
@@ -137,10 +230,7 @@ export function renderReport(
     `  Each over ${allRows} rows of values at most, of ${Object.keys(baseValues).length} base types and the domains, enums, ranges,`,
     '  composites and arrays made of them, as columns; every step and, of the pairs,',
     `  ${constant} also over constants in one row.`,
-    ...operandForms.flatMap(({ name, reach, cut }) => [
-      `  ${name}: ${reaches[reach]}${cut === undefined ? '' : ','}`,
-      ...(cut === undefined ? [] : [`    as ${cut}`]),
-    ]),
+    ...forms,
     `  ${batches.run} of ${batches.all} batches.`,
     '',
     'Expression nodes of the parser',
@@ -150,6 +240,49 @@ export function renderReport(
       .sort(([left], [right]) => compare(left, right))
       .map(([node, code]) => `${node} (${code})`)
       .join(', ')}`,
+  ]
+}
+
+export function renderReport(
+  space: Space,
+  nodes: NodeCoverage,
+  tally: Tally,
+  findings: readonly Finding[],
+  batches: { readonly run: number; readonly all: number },
+  asked: Asked = {
+    every: 1,
+    asked: space.combinations.length,
+    forms: operandForms.map((form) => form.name),
+  },
+): string {
+  const kinds = new Map<string, number>()
+  for (const step of space.steps) kinds.set(step.kind, (kinds.get(step.kind) ?? 0) + 1)
+  const forms = new Map(
+    [
+      ...operandForms.flatMap((operands) => origins.map((origin) => formName(origin, operands))),
+      '',
+    ].map((form) => [form, form || 'before any form'] as const),
+  )
+  const byForm = crossed(tally.counts, (_, form) => forms.get(form)!)
+  const all = crossed(tally.counts, () => 'all')
+  const levels = crossed(tally.counts, (kind) => levelNames[kind.split(' over ').length - 1]!)
+  const depth = space.triples === undefined ? 2 : 3
+  const places =
+    depth === 2 ? ['outer step', 'inner step'] : ['outer step', 'middle step', 'inner step']
+  const steps = places.flatMap((name, at) => {
+    const rows = sorted(crossed(tally.counts, (kind) => kind.split(' over ')[at] ?? null))
+    return [
+      ...countTable(
+        name,
+        at === 0
+          ? new Map([...rows].map(([kind, counts]) => [`${kind} (${kinds.get(kind)})`, counts]))
+          : rows,
+      ),
+      '',
+    ]
+  })
+  return [
+    ...whatWasRun(space, batches, nodes, asked),
     '',
     'Cases',
     '',
@@ -194,13 +327,15 @@ export function renderReport(
     '',
     ...reasons(tally, 'over budget', 60),
     '',
-    ...countTable(
-      'outer step',
-      new Map([...sorted(outer)].map(([kind, counts]) => [`${kind} (${kinds.get(kind)})`, counts])),
-    ),
-    '',
-    ...countTable('inner step', sorted(inner)),
-    '',
+    ...steps,
+    ...(space.triples === undefined
+      ? []
+      : [
+          'Kinds, each with how many steps stand for it',
+          '',
+          ...space.triples.kinds.map(([kind, count]) => `  ${count}  ${kind}`),
+          '',
+        ]),
   ].join('\n')
 }
 

@@ -4,9 +4,13 @@ import {
   combinationSql,
   growthLimits,
   leavesOfCombination,
+  stepsOfInstance,
+  typesOfInstance,
   type Combination,
+  type Instance,
   type Space,
 } from './plan.js'
+import type { Form } from './steps.js'
 import type { Column } from './questions.js'
 import { leafColumns, leafName, type Leaf } from './server.js'
 
@@ -18,9 +22,11 @@ export function shown(space: Space, type: string, expression: string): string {
   return base?.key === 'bpchar' ? `(ARRAY[${expression}])::text` : `(${expression})::text`
 }
 
-// How a combination is counted: a step by itself, or one over another.
+// How a combination is counted: a step by itself, or over another, or over one over another.
 export const kindOfCombination = ({ outer, inner }: Combination): string =>
-  inner === null ? `${outer.step.kind}` : `${outer.step.kind} over ${inner.step.kind}`
+  [outer, ...(inner === null ? [] : stepsOfInstance(inner))]
+    .map((instance) => instance.step.kind)
+    .join(' over ')
 
 // The type a type is made of, down to one made of none.
 function rootOf(space: Space, key: string): string {
@@ -42,7 +48,7 @@ export function questionOver(
     step: inner === null ? outer.step.name : null,
     contextual: [
       ...new Set(
-        [...(inner?.types ?? []), ...outer.types, result]
+        [...(inner === null ? [] : typesOfInstance(inner)), ...outer.types, result]
           .filter((type) => space.catalog.types.get(type)?.contextual === true)
           .map((type) => rootOf(space, type)),
       ),
@@ -50,24 +56,48 @@ export function questionOver(
     columns,
     forms: formsOver(inner === null, combination.constants),
     sql: (operands) => shown(space, result, combinationSql(combination, operands)),
-    ...(inner !== null && space.growing.has(`${slot} ${outer.id}`)
-      ? {
-          large: (operands: readonly string[]) =>
-            `(${inner.sql(operands.slice(0, inner.types.length))}) BETWEEN ${growthLimits.join(' AND ')}`,
-        }
-      : {}),
+    ...(inner === null ? {} : largeOver(space, outer, slot, inner)),
+  }
+}
+
+// Where a step whose result is as long as an integer says stands over a step that gives the
+// integer: rows where the integer is too large to ask, given the operands.
+function largeOver(
+  space: Space,
+  outer: Form,
+  slot: number,
+  inner: Instance,
+): { large?: (operands: readonly string[]) => string } {
+  const conditions: ((operands: readonly string[]) => string)[] = []
+  const within = inner.within
+  if (within !== undefined) {
+    const below = largeOver(space, within.outer, within.slot, within.inner).large
+    if (below !== undefined) conditions.push(below)
+  }
+  if (space.growing.has(`${slot} ${outer.id}`))
+    conditions.push(
+      (operands) =>
+        `(${inner.sql(operands.slice(0, inner.types.length))}) BETWEEN ${growthLimits.join(' AND ')}`,
+    )
+  if (conditions.length === 0) return {}
+  const [only] = conditions
+  return {
+    large:
+      conditions.length === 1
+        ? only!
+        : (operands) => conditions.map((condition) => `(${condition(operands)})`).join(' OR '),
   }
 }
 
 // The combinations at the positions as questions over shared columns, one for each leaf.
 export function questionsOf(space: Space, positions: readonly number[]): Question[] {
-  const leaves = positions.map((at) => leavesOfCombination(space.combinations[at]!))
+  const leaves = positions.map((at) => leavesOfCombination(space.combinations.at(at)!))
   const columns = leafColumns(space.catalog, space.samples, leaves.flat())
   return positions.map((id, index) =>
     questionOver(
       space,
       id,
-      space.combinations[id]!,
+      space.combinations.at(id)!,
       leaves[index]!.map((leaf) => columns.get(leafName(leaf))!),
     ),
   )
@@ -78,7 +108,8 @@ export function questionsOf(space: Space, positions: readonly number[]): Questio
 export function batchesOf(space: Space, size: number, leavesAtMost: number): number[][] {
   const batches: number[][] = []
   let leaves = new Set<string>()
-  space.combinations.forEach((combination, at) => {
+  for (let at = 0; at < space.combinations.length; at++) {
+    const combination = space.combinations.at(at)!
     const own = leavesOfCombination(combination).map((leaf: Leaf) => leafName(leaf))
     const batch = batches.at(-1)
     const together = new Set([...leaves, ...own])
@@ -89,6 +120,6 @@ export function batchesOf(space: Space, size: number, leavesAtMost: number): num
       batch.push(at)
       leaves = together
     }
-  })
+  }
   return batches
 }

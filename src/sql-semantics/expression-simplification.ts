@@ -662,6 +662,9 @@ export function rangeBoundOperators(range: string): Readonly<Record<1 | 2 | 4 | 
 
 const booleanEqual = 'operator:["pg_catalog","="](pg_catalog.bool,pg_catalog.bool)'
 const booleanNotEqual = 'operator:["pg_catalog","<>"](pg_catalog.bool,pg_catalog.bool)'
+// Whether an operator is rewritten as its boolean operand where the other is a constant.
+export const isBooleanEquality = (signature: string): boolean =>
+  signature === booleanEqual || signature === booleanNotEqual
 const bool = 'pg_catalog.bool'
 const int4 = 'pg_catalog.int4'
 const int8 = 'pg_catalog.int8'
@@ -2555,7 +2558,7 @@ class Simplifier {
     if (outcome.kind === 'undecided')
       return this.unknown(type, outcome.reason, outcome.detail, origins)
     if (outcome.nullOrKept) return keptCall(outcome, build(args))
-    if (call.kind === 'operator' && (signature === booleanEqual || signature === booleanNotEqual)) {
+    if (call.kind === 'operator' && isBooleanEquality(signature)) {
       const equality = this.booleanEquality(signature === booleanEqual, args, origins)
       if (equality) return equality
     }
