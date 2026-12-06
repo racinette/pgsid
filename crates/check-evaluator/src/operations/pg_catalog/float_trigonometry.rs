@@ -9,8 +9,7 @@
 // sin and cos follow PostgreSQL's dsin and dcos: NaN returns NaN and an infinite argument is out
 // of range whatever the libm, and other results come from the fdlibm kernels that the trigonometry
 // setting declares as the deployment's libm. fdlibm reduces |x| and restores the sign, so sine is
-// odd and cosine even; arguments beyond the medium reduction range, which needs Payne-Hanek
-// reduction, defer.
+// odd and cosine even.
 fn float8_trigonometry(input: Float8Value, fdlibm: bool, cosine: bool) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
     if let Float8Value::Unknown = input { unresolved_flavor = 1; };
@@ -28,7 +27,7 @@ fn float8_trigonometry(input: Float8Value, fdlibm: bool, cosine: bool) -> Float8
         if magnitude == 1.0f64 / 0.0f64 {
             return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
         };
-        if fdlibm == false || circle_math_high_word(magnitude) >= 1094263291 {
+        if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
         };
         let mut result = circle_trigonometry(magnitude, cosine);
@@ -228,7 +227,7 @@ fn float8_tangent(input: Float8Value, fdlibm: bool, cotangent: bool) -> Float8Va
             return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
         };
         let high = circle_math_high_word(magnitude);
-        if fdlibm == false || high >= 1094263291 {
+        if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
         };
         let mut result = magnitude;

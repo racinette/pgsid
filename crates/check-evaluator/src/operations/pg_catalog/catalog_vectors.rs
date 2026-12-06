@@ -277,7 +277,58 @@ pub fn sql__pg_catalog__hashoidvectorextended__hlbf(input: ArrayValue, seed: Int
     if let Int8Value::Value(value) = seed { return make_int8_value(hash_bytes64(plan.bytes, value)); };
     int8_unresolved(unresolved_flavor)
 }
-fn catalog_vector_send(input: ArrayValue, oid: bool) -> ByteaValue {
+// array_send's bytes of a vector whose every element is known: the dimension count, whether it
+// has a null bitmap, the element type, each dimension's length and lower bound, and each element
+// framed by its length, -1 for NULL. None where an element or the bitmap is not known.
+fn catalog_vector_bytes(value: &ArrayPayload, oid: bool, element_oid: i64) -> ByteaValue {
+    let mut flag: i64 = 0i64;
+    if value.null_bitmap == BoolValue::Value(true) { flag = 1i64; };
+    if element_oid < 0i64 || (flag == 0i64 && value.null_bitmap != BoolValue::Value(false)) {
+        return ByteaValue::Unknown;
+    };
+    let mut width: i64 = 2i64;
+    if oid { width = 4i64; };
+    let mut count: i64 = 0i64;
+    let mut index: usize = 0;
+    while index < value.dimensions.len() {
+        count = count + 1i64;
+        index += 1;
+    }
+    let mut output = sql__pg_catalog__byteacat__zitv(container_binary_word(count), container_binary_word(flag));
+    output = sql__pg_catalog__byteacat__zitv(output, container_binary_word(element_oid));
+    index = 0;
+    while index < value.dimensions.len() {
+        let dimension = value.dimensions[index];
+        output = sql__pg_catalog__byteacat__zitv(output, container_binary_word(dimension.length as i64));
+        output = sql__pg_catalog__byteacat__zitv(output, container_binary_word(dimension.lower as i64));
+        index += 1;
+    }
+    index = 0;
+    while index < value.elements.len() {
+        let cell = value.elements[index].clone();
+        let mut null_cell = false;
+        if let ArrayElement::Null = cell { null_cell = true; };
+        let mut bytes = ByteaValue::Unknown;
+        if let ArrayElement::Int2(number) = cell {
+            if oid == false { bytes = sql__pg_catalog__int2send__5wzj(Int2Value::Value(number)); };
+        };
+        if let ArrayElement::Oid(number) = cell {
+            if oid { bytes = sql__pg_catalog__oidsend__kq2v(OidValue::Value(number)); };
+        };
+        let mut known = false;
+        if let ByteaValue::Value(_) = bytes { known = true; };
+        if null_cell {
+            output = sql__pg_catalog__byteacat__zitv(output, container_binary_word(-1i64));
+        } else {
+            if known == false { return ByteaValue::Unknown; };
+            output = sql__pg_catalog__byteacat__zitv(output, container_binary_word(width));
+            output = sql__pg_catalog__byteacat__zitv(output, bytes);
+        };
+        index += 1;
+    }
+    output
+}
+fn catalog_vector_send(input: ArrayValue, oid: bool, element_oid: i64) -> ByteaValue {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
     if let ArrayValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -305,9 +356,11 @@ fn catalog_vector_send(input: ArrayValue, oid: bool) -> ByteaValue {
             index += 1;
         }
         if length > 2147483647i64 { return bytea_unresolved(unresolved_flavor); };
+        let bytes = catalog_vector_bytes(&value, oid, element_oid);
+        if let ByteaValue::Value(_) = bytes { return bytes; };
         return ByteaValue::Unspecified(length as i32);
     };
     bytea_unresolved(unresolved_flavor)
 }
-pub fn sql__pg_catalog__int2vectorsend__4kiy(input: ArrayValue) -> ByteaValue { catalog_vector_send(input, false) }
-pub fn sql__pg_catalog__oidvectorsend__l5tl(input: ArrayValue) -> ByteaValue { catalog_vector_send(input, true) }
+pub fn sql__pg_catalog__int2vectorsend__4kiy(input: ArrayValue, element_oid: i64) -> ByteaValue { catalog_vector_send(input, false, element_oid) }
+pub fn sql__pg_catalog__oidvectorsend__l5tl(input: ArrayValue, element_oid: i64) -> ByteaValue { catalog_vector_send(input, true, element_oid) }

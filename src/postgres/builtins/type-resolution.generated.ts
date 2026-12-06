@@ -1,6 +1,7 @@
 export const PG18_TYPE_RESOLUTION = {
   'pg_catalog."any"': {
     identity: 'pg_catalog."any"',
+    oid: 2276,
     category: 'P',
     preferred: false,
     length: 4,
@@ -8,6 +9,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."bit"': {
     identity: 'pg_catalog."bit"',
+    oid: 1560,
     category: 'V',
     preferred: false,
     length: -1,
@@ -15,6 +17,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."char"': {
     identity: 'pg_catalog."char"',
+    oid: 18,
     category: 'Z',
     preferred: false,
     length: 1,
@@ -22,6 +25,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."interval"': {
     identity: 'pg_catalog."interval"',
+    oid: 1186,
     category: 'T',
     preferred: true,
     length: 16,
@@ -29,6 +33,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."json"': {
     identity: 'pg_catalog."json"',
+    oid: 114,
     category: 'U',
     preferred: false,
     length: -1,
@@ -36,6 +41,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."numeric"': {
     identity: 'pg_catalog."numeric"',
+    oid: 1700,
     category: 'N',
     preferred: false,
     length: -1,
@@ -43,6 +49,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."time"': {
     identity: 'pg_catalog."time"',
+    oid: 1083,
     category: 'D',
     preferred: false,
     length: 8,
@@ -50,6 +57,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."timestamp"': {
     identity: 'pg_catalog."timestamp"',
+    oid: 1114,
     category: 'D',
     preferred: false,
     length: 8,
@@ -57,6 +65,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog."varchar"': {
     identity: 'pg_catalog."varchar"',
+    oid: 1043,
     category: 'S',
     preferred: false,
     length: -1,
@@ -64,6 +73,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._aclitem': {
     identity: 'pg_catalog._aclitem',
+    oid: 1034,
     category: 'A',
     preferred: false,
     length: -1,
@@ -71,6 +81,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._bit': {
     identity: 'pg_catalog._bit',
+    oid: 1561,
     category: 'A',
     preferred: false,
     length: -1,
@@ -78,6 +89,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._bool': {
     identity: 'pg_catalog._bool',
+    oid: 1000,
     category: 'A',
     preferred: false,
     length: -1,
@@ -85,6 +97,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._box': {
     identity: 'pg_catalog._box',
+    oid: 1020,
     category: 'A',
     preferred: false,
     length: -1,
@@ -92,6 +105,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._bpchar': {
     identity: 'pg_catalog._bpchar',
+    oid: 1014,
     category: 'A',
     preferred: false,
     length: -1,
@@ -99,6 +113,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._bytea': {
     identity: 'pg_catalog._bytea',
+    oid: 1001,
     category: 'A',
     preferred: false,
     length: -1,
@@ -106,6 +121,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._char': {
     identity: 'pg_catalog._char',
+    oid: 1002,
     category: 'A',
     preferred: false,
     length: -1,
@@ -113,6 +129,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._cid': {
     identity: 'pg_catalog._cid',
+    oid: 1012,
     category: 'A',
     preferred: false,
     length: -1,
@@ -120,6 +137,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._cidr': {
     identity: 'pg_catalog._cidr',
+    oid: 651,
     category: 'A',
     preferred: false,
     length: -1,
@@ -127,6 +145,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._circle': {
     identity: 'pg_catalog._circle',
+    oid: 719,
     category: 'A',
     preferred: false,
     length: -1,
@@ -134,6 +153,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._cstring': {
     identity: 'pg_catalog._cstring',
+    oid: 1263,
     category: 'A',
     preferred: false,
     length: -1,
@@ -141,6 +161,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._date': {
     identity: 'pg_catalog._date',
+    oid: 1182,
     category: 'A',
     preferred: false,
     length: -1,
@@ -148,6 +169,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._datemultirange': {
     identity: 'pg_catalog._datemultirange',
+    oid: 6155,
     category: 'A',
     preferred: false,
     length: -1,
@@ -155,6 +177,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._daterange': {
     identity: 'pg_catalog._daterange',
+    oid: 3913,
     category: 'A',
     preferred: false,
     length: -1,
@@ -162,6 +185,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._float4': {
     identity: 'pg_catalog._float4',
+    oid: 1021,
     category: 'A',
     preferred: false,
     length: -1,
@@ -169,6 +193,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._float8': {
     identity: 'pg_catalog._float8',
+    oid: 1022,
     category: 'A',
     preferred: false,
     length: -1,
@@ -176,6 +201,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._gtsvector': {
     identity: 'pg_catalog._gtsvector',
+    oid: 3644,
     category: 'A',
     preferred: false,
     length: -1,
@@ -183,6 +209,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._inet': {
     identity: 'pg_catalog._inet',
+    oid: 1041,
     category: 'A',
     preferred: false,
     length: -1,
@@ -190,6 +217,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int2': {
     identity: 'pg_catalog._int2',
+    oid: 1005,
     category: 'A',
     preferred: false,
     length: -1,
@@ -197,6 +225,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int2vector': {
     identity: 'pg_catalog._int2vector',
+    oid: 1006,
     category: 'A',
     preferred: false,
     length: -1,
@@ -204,6 +233,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int4': {
     identity: 'pg_catalog._int4',
+    oid: 1007,
     category: 'A',
     preferred: false,
     length: -1,
@@ -211,6 +241,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int4multirange': {
     identity: 'pg_catalog._int4multirange',
+    oid: 6150,
     category: 'A',
     preferred: false,
     length: -1,
@@ -218,6 +249,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int4range': {
     identity: 'pg_catalog._int4range',
+    oid: 3905,
     category: 'A',
     preferred: false,
     length: -1,
@@ -225,6 +257,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int8': {
     identity: 'pg_catalog._int8',
+    oid: 1016,
     category: 'A',
     preferred: false,
     length: -1,
@@ -232,6 +265,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int8multirange': {
     identity: 'pg_catalog._int8multirange',
+    oid: 6157,
     category: 'A',
     preferred: false,
     length: -1,
@@ -239,6 +273,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._int8range': {
     identity: 'pg_catalog._int8range',
+    oid: 3927,
     category: 'A',
     preferred: false,
     length: -1,
@@ -246,6 +281,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._interval': {
     identity: 'pg_catalog._interval',
+    oid: 1187,
     category: 'A',
     preferred: false,
     length: -1,
@@ -253,6 +289,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._json': {
     identity: 'pg_catalog._json',
+    oid: 199,
     category: 'A',
     preferred: false,
     length: -1,
@@ -260,6 +297,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._jsonb': {
     identity: 'pg_catalog._jsonb',
+    oid: 3807,
     category: 'A',
     preferred: false,
     length: -1,
@@ -267,6 +305,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._jsonpath': {
     identity: 'pg_catalog._jsonpath',
+    oid: 4073,
     category: 'A',
     preferred: false,
     length: -1,
@@ -274,6 +313,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._line': {
     identity: 'pg_catalog._line',
+    oid: 629,
     category: 'A',
     preferred: false,
     length: -1,
@@ -281,6 +321,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._lseg': {
     identity: 'pg_catalog._lseg',
+    oid: 1018,
     category: 'A',
     preferred: false,
     length: -1,
@@ -288,6 +329,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._macaddr': {
     identity: 'pg_catalog._macaddr',
+    oid: 1040,
     category: 'A',
     preferred: false,
     length: -1,
@@ -295,6 +337,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._macaddr8': {
     identity: 'pg_catalog._macaddr8',
+    oid: 775,
     category: 'A',
     preferred: false,
     length: -1,
@@ -302,6 +345,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._money': {
     identity: 'pg_catalog._money',
+    oid: 791,
     category: 'A',
     preferred: false,
     length: -1,
@@ -309,6 +353,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._name': {
     identity: 'pg_catalog._name',
+    oid: 1003,
     category: 'A',
     preferred: false,
     length: -1,
@@ -316,6 +361,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._numeric': {
     identity: 'pg_catalog._numeric',
+    oid: 1231,
     category: 'A',
     preferred: false,
     length: -1,
@@ -323,6 +369,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._nummultirange': {
     identity: 'pg_catalog._nummultirange',
+    oid: 6151,
     category: 'A',
     preferred: false,
     length: -1,
@@ -330,6 +377,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._numrange': {
     identity: 'pg_catalog._numrange',
+    oid: 3907,
     category: 'A',
     preferred: false,
     length: -1,
@@ -337,6 +385,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._oid': {
     identity: 'pg_catalog._oid',
+    oid: 1028,
     category: 'A',
     preferred: false,
     length: -1,
@@ -344,6 +393,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._oidvector': {
     identity: 'pg_catalog._oidvector',
+    oid: 1013,
     category: 'A',
     preferred: false,
     length: -1,
@@ -351,6 +401,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._path': {
     identity: 'pg_catalog._path',
+    oid: 1019,
     category: 'A',
     preferred: false,
     length: -1,
@@ -358,6 +409,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_aggregate': {
     identity: 'pg_catalog._pg_aggregate',
+    oid: 10026,
     category: 'A',
     preferred: false,
     length: -1,
@@ -365,6 +417,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_aios': {
     identity: 'pg_catalog._pg_aios',
+    oid: 12356,
     category: 'A',
     preferred: false,
     length: -1,
@@ -372,6 +425,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_am': {
     identity: 'pg_catalog._pg_am',
+    oid: 10014,
     category: 'A',
     preferred: false,
     length: -1,
@@ -379,6 +433,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_amop': {
     identity: 'pg_catalog._pg_amop',
+    oid: 10016,
     category: 'A',
     preferred: false,
     length: -1,
@@ -386,6 +441,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_amproc': {
     identity: 'pg_catalog._pg_amproc',
+    oid: 10018,
     category: 'A',
     preferred: false,
     length: -1,
@@ -393,6 +449,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_attrdef': {
     identity: 'pg_catalog._pg_attrdef',
+    oid: 10000,
     category: 'A',
     preferred: false,
     length: -1,
@@ -400,6 +457,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_attribute': {
     identity: 'pg_catalog._pg_attribute',
+    oid: 270,
     category: 'A',
     preferred: false,
     length: -1,
@@ -407,6 +465,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_auth_members': {
     identity: 'pg_catalog._pg_auth_members',
+    oid: 10058,
     category: 'A',
     preferred: false,
     length: -1,
@@ -414,6 +473,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_authid': {
     identity: 'pg_catalog._pg_authid',
+    oid: 10057,
     category: 'A',
     preferred: false,
     length: -1,
@@ -421,6 +481,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_available_extension_versions': {
     identity: 'pg_catalog._pg_available_extension_versions',
+    oid: 12086,
     category: 'A',
     preferred: false,
     length: -1,
@@ -428,6 +489,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_available_extensions': {
     identity: 'pg_catalog._pg_available_extensions',
+    oid: 12082,
     category: 'A',
     preferred: false,
     length: -1,
@@ -435,6 +497,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_backend_memory_contexts': {
     identity: 'pg_catalog._pg_backend_memory_contexts',
+    oid: 12143,
     category: 'A',
     preferred: false,
     length: -1,
@@ -442,6 +505,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_cast': {
     identity: 'pg_catalog._pg_cast',
+    oid: 10042,
     category: 'A',
     preferred: false,
     length: -1,
@@ -449,6 +513,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_class': {
     identity: 'pg_catalog._pg_class',
+    oid: 273,
     category: 'A',
     preferred: false,
     length: -1,
@@ -456,6 +521,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_collation': {
     identity: 'pg_catalog._pg_collation',
+    oid: 10094,
     category: 'A',
     preferred: false,
     length: -1,
@@ -463,6 +529,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_config': {
     identity: 'pg_catalog._pg_config',
+    oid: 12131,
     category: 'A',
     preferred: false,
     length: -1,
@@ -470,6 +537,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_constraint': {
     identity: 'pg_catalog._pg_constraint',
+    oid: 10002,
     category: 'A',
     preferred: false,
     length: -1,
@@ -477,6 +545,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_conversion': {
     identity: 'pg_catalog._pg_conversion',
+    oid: 10048,
     category: 'A',
     preferred: false,
     length: -1,
@@ -484,6 +553,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_cursors': {
     identity: 'pg_catalog._pg_cursors',
+    oid: 12078,
     category: 'A',
     preferred: false,
     length: -1,
@@ -491,6 +561,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_database': {
     identity: 'pg_catalog._pg_database',
+    oid: 10052,
     category: 'A',
     preferred: false,
     length: -1,
@@ -498,6 +569,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_db_role_setting': {
     identity: 'pg_catalog._pg_db_role_setting',
+    oid: 10053,
     category: 'A',
     preferred: false,
     length: -1,
@@ -505,6 +577,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_default_acl': {
     identity: 'pg_catalog._pg_default_acl',
+    oid: 10087,
     category: 'A',
     preferred: false,
     length: -1,
@@ -512,6 +585,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_depend': {
     identity: 'pg_catalog._pg_depend',
+    oid: 10050,
     category: 'A',
     preferred: false,
     length: -1,
@@ -519,6 +593,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_description': {
     identity: 'pg_catalog._pg_description',
+    oid: 10040,
     category: 'A',
     preferred: false,
     length: -1,
@@ -526,6 +601,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_enum': {
     identity: 'pg_catalog._pg_enum',
+    oid: 10044,
     category: 'A',
     preferred: false,
     length: -1,
@@ -533,6 +609,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_event_trigger': {
     identity: 'pg_catalog._pg_event_trigger',
+    oid: 10038,
     category: 'A',
     preferred: false,
     length: -1,
@@ -540,6 +617,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_extension': {
     identity: 'pg_catalog._pg_extension',
+    oid: 10073,
     category: 'A',
     preferred: false,
     length: -1,
@@ -547,6 +625,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_file_settings': {
     identity: 'pg_catalog._pg_file_settings',
+    oid: 12111,
     category: 'A',
     preferred: false,
     length: -1,
@@ -554,6 +633,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_foreign_data_wrapper': {
     identity: 'pg_catalog._pg_foreign_data_wrapper',
+    oid: 10075,
     category: 'A',
     preferred: false,
     length: -1,
@@ -561,6 +641,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_foreign_server': {
     identity: 'pg_catalog._pg_foreign_server',
+    oid: 10077,
     category: 'A',
     preferred: false,
     length: -1,
@@ -568,6 +649,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_foreign_table': {
     identity: 'pg_catalog._pg_foreign_table',
+    oid: 10081,
     category: 'A',
     preferred: false,
     length: -1,
@@ -575,6 +657,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_group': {
     identity: 'pg_catalog._pg_group',
+    oid: 12011,
     category: 'A',
     preferred: false,
     length: -1,
@@ -582,6 +665,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_hba_file_rules': {
     identity: 'pg_catalog._pg_hba_file_rules',
+    oid: 12115,
     category: 'A',
     preferred: false,
     length: -1,
@@ -589,6 +673,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ident_file_mappings': {
     identity: 'pg_catalog._pg_ident_file_mappings',
+    oid: 12119,
     category: 'A',
     preferred: false,
     length: -1,
@@ -596,6 +681,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_index': {
     identity: 'pg_catalog._pg_index',
+    oid: 10006,
     category: 'A',
     preferred: false,
     length: -1,
@@ -603,6 +689,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_indexes': {
     identity: 'pg_catalog._pg_indexes',
+    oid: 12044,
     category: 'A',
     preferred: false,
     length: -1,
@@ -610,6 +697,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_inherits': {
     identity: 'pg_catalog._pg_inherits',
+    oid: 10004,
     category: 'A',
     preferred: false,
     length: -1,
@@ -617,6 +705,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_init_privs': {
     identity: 'pg_catalog._pg_init_privs',
+    oid: 10089,
     category: 'A',
     preferred: false,
     length: -1,
@@ -624,6 +713,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_language': {
     identity: 'pg_catalog._pg_language',
+    oid: 10020,
     category: 'A',
     preferred: false,
     length: -1,
@@ -631,6 +721,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_largeobject': {
     identity: 'pg_catalog._pg_largeobject',
+    oid: 10024,
     category: 'A',
     preferred: false,
     length: -1,
@@ -638,6 +729,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_largeobject_metadata': {
     identity: 'pg_catalog._pg_largeobject_metadata',
+    oid: 10022,
     category: 'A',
     preferred: false,
     length: -1,
@@ -645,6 +737,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_locks': {
     identity: 'pg_catalog._pg_locks',
+    oid: 12074,
     category: 'A',
     preferred: false,
     length: -1,
@@ -652,6 +745,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_lsn': {
     identity: 'pg_catalog._pg_lsn',
+    oid: 3221,
     category: 'A',
     preferred: false,
     length: -1,
@@ -659,6 +753,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_matviews': {
     identity: 'pg_catalog._pg_matviews',
+    oid: 12039,
     category: 'A',
     preferred: false,
     length: -1,
@@ -666,6 +761,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_namespace': {
     identity: 'pg_catalog._pg_namespace',
+    oid: 10046,
     category: 'A',
     preferred: false,
     length: -1,
@@ -673,6 +769,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_opclass': {
     identity: 'pg_catalog._pg_opclass',
+    oid: 10012,
     category: 'A',
     preferred: false,
     length: -1,
@@ -680,6 +777,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_operator': {
     identity: 'pg_catalog._pg_operator',
+    oid: 10008,
     category: 'A',
     preferred: false,
     length: -1,
@@ -687,6 +785,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_opfamily': {
     identity: 'pg_catalog._pg_opfamily',
+    oid: 10010,
     category: 'A',
     preferred: false,
     length: -1,
@@ -694,6 +793,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_parameter_acl': {
     identity: 'pg_catalog._pg_parameter_acl',
+    oid: 10096,
     category: 'A',
     preferred: false,
     length: -1,
@@ -701,6 +801,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_partitioned_table': {
     identity: 'pg_catalog._pg_partitioned_table',
+    oid: 10098,
     category: 'A',
     preferred: false,
     length: -1,
@@ -708,6 +809,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_policies': {
     identity: 'pg_catalog._pg_policies',
+    oid: 12019,
     category: 'A',
     preferred: false,
     length: -1,
@@ -715,6 +817,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_policy': {
     identity: 'pg_catalog._pg_policy',
+    oid: 10083,
     category: 'A',
     preferred: false,
     length: -1,
@@ -722,6 +825,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_prepared_statements': {
     identity: 'pg_catalog._pg_prepared_statements',
+    oid: 12096,
     category: 'A',
     preferred: false,
     length: -1,
@@ -729,6 +833,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_prepared_xacts': {
     identity: 'pg_catalog._pg_prepared_xacts',
+    oid: 12091,
     category: 'A',
     preferred: false,
     length: -1,
@@ -736,6 +841,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_proc': {
     identity: 'pg_catalog._pg_proc',
+    oid: 272,
     category: 'A',
     preferred: false,
     length: -1,
@@ -743,6 +849,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_publication': {
     identity: 'pg_catalog._pg_publication',
+    oid: 10106,
     category: 'A',
     preferred: false,
     length: -1,
@@ -750,6 +857,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_publication_namespace': {
     identity: 'pg_catalog._pg_publication_namespace',
+    oid: 10108,
     category: 'A',
     preferred: false,
     length: -1,
@@ -757,6 +865,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_publication_rel': {
     identity: 'pg_catalog._pg_publication_rel',
+    oid: 10110,
     category: 'A',
     preferred: false,
     length: -1,
@@ -764,6 +873,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_publication_tables': {
     identity: 'pg_catalog._pg_publication_tables',
+    oid: 12069,
     category: 'A',
     preferred: false,
     length: -1,
@@ -771,6 +881,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_range': {
     identity: 'pg_catalog._pg_range',
+    oid: 10100,
     category: 'A',
     preferred: false,
     length: -1,
@@ -778,6 +889,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_replication_origin': {
     identity: 'pg_catalog._pg_replication_origin',
+    oid: 10085,
     category: 'A',
     preferred: false,
     length: -1,
@@ -785,6 +897,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_replication_origin_status': {
     identity: 'pg_catalog._pg_replication_origin_status',
+    oid: 12344,
     category: 'A',
     preferred: false,
     length: -1,
@@ -792,6 +905,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_replication_slots': {
     identity: 'pg_catalog._pg_replication_slots',
+    oid: 12262,
     category: 'A',
     preferred: false,
     length: -1,
@@ -799,6 +913,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_rewrite': {
     identity: 'pg_catalog._pg_rewrite',
+    oid: 10034,
     category: 'A',
     preferred: false,
     length: -1,
@@ -806,6 +921,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_roles': {
     identity: 'pg_catalog._pg_roles',
+    oid: 12001,
     category: 'A',
     preferred: false,
     length: -1,
@@ -813,6 +929,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_rules': {
     identity: 'pg_catalog._pg_rules',
+    oid: 12024,
     category: 'A',
     preferred: false,
     length: -1,
@@ -820,6 +937,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_seclabel': {
     identity: 'pg_catalog._pg_seclabel',
+    oid: 10091,
     category: 'A',
     preferred: false,
     length: -1,
@@ -827,6 +945,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_seclabels': {
     identity: 'pg_catalog._pg_seclabels',
+    oid: 12100,
     category: 'A',
     preferred: false,
     length: -1,
@@ -834,6 +953,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_sequence': {
     identity: 'pg_catalog._pg_sequence',
+    oid: 10104,
     category: 'A',
     preferred: false,
     length: -1,
@@ -841,6 +961,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_sequences': {
     identity: 'pg_catalog._pg_sequences',
+    oid: 12049,
     category: 'A',
     preferred: false,
     length: -1,
@@ -848,6 +969,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_settings': {
     identity: 'pg_catalog._pg_settings',
+    oid: 12105,
     category: 'A',
     preferred: false,
     length: -1,
@@ -855,6 +977,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shadow': {
     identity: 'pg_catalog._pg_shadow',
+    oid: 12006,
     category: 'A',
     preferred: false,
     length: -1,
@@ -862,6 +985,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shdepend': {
     identity: 'pg_catalog._pg_shdepend',
+    oid: 10059,
     category: 'A',
     preferred: false,
     length: -1,
@@ -869,6 +993,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shdescription': {
     identity: 'pg_catalog._pg_shdescription',
+    oid: 10061,
     category: 'A',
     preferred: false,
     length: -1,
@@ -876,6 +1001,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shmem_allocations': {
     identity: 'pg_catalog._pg_shmem_allocations',
+    oid: 12135,
     category: 'A',
     preferred: false,
     length: -1,
@@ -883,6 +1009,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shmem_allocations_numa': {
     identity: 'pg_catalog._pg_shmem_allocations_numa',
+    oid: 12139,
     category: 'A',
     preferred: false,
     length: -1,
@@ -890,6 +1017,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_shseclabel': {
     identity: 'pg_catalog._pg_shseclabel',
+    oid: 10093,
     category: 'A',
     preferred: false,
     length: -1,
@@ -897,6 +1025,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_snapshot': {
     identity: 'pg_catalog._pg_snapshot',
+    oid: 5039,
     category: 'A',
     preferred: false,
     length: -1,
@@ -904,6 +1033,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_activity': {
     identity: 'pg_catalog._pg_stat_activity',
+    oid: 12227,
     category: 'A',
     preferred: false,
     length: -1,
@@ -911,6 +1041,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_all_indexes': {
     identity: 'pg_catalog._pg_stat_all_indexes',
+    oid: 12188,
     category: 'A',
     preferred: false,
     length: -1,
@@ -918,6 +1049,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_all_tables': {
     identity: 'pg_catalog._pg_stat_all_tables',
+    oid: 12147,
     category: 'A',
     preferred: false,
     length: -1,
@@ -925,6 +1057,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_archiver': {
     identity: 'pg_catalog._pg_stat_archiver',
+    oid: 12290,
     category: 'A',
     preferred: false,
     length: -1,
@@ -932,6 +1065,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_bgwriter': {
     identity: 'pg_catalog._pg_stat_bgwriter',
+    oid: 12294,
     category: 'A',
     preferred: false,
     length: -1,
@@ -939,6 +1073,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_checkpointer': {
     identity: 'pg_catalog._pg_stat_checkpointer',
+    oid: 12298,
     category: 'A',
     preferred: false,
     length: -1,
@@ -946,6 +1081,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_database': {
     identity: 'pg_catalog._pg_stat_database',
+    oid: 12271,
     category: 'A',
     preferred: false,
     length: -1,
@@ -953,6 +1089,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_database_conflicts': {
     identity: 'pg_catalog._pg_stat_database_conflicts',
+    oid: 12276,
     category: 'A',
     preferred: false,
     length: -1,
@@ -960,6 +1097,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_gssapi': {
     identity: 'pg_catalog._pg_stat_gssapi',
+    oid: 12258,
     category: 'A',
     preferred: false,
     length: -1,
@@ -967,6 +1105,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_io': {
     identity: 'pg_catalog._pg_stat_io',
+    oid: 12302,
     category: 'A',
     preferred: false,
     length: -1,
@@ -974,6 +1113,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_analyze': {
     identity: 'pg_catalog._pg_stat_progress_analyze',
+    oid: 12310,
     category: 'A',
     preferred: false,
     length: -1,
@@ -981,6 +1121,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_basebackup': {
     identity: 'pg_catalog._pg_stat_progress_basebackup',
+    oid: 12330,
     category: 'A',
     preferred: false,
     length: -1,
@@ -988,6 +1129,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_cluster': {
     identity: 'pg_catalog._pg_stat_progress_cluster',
+    oid: 12320,
     category: 'A',
     preferred: false,
     length: -1,
@@ -995,6 +1137,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_copy': {
     identity: 'pg_catalog._pg_stat_progress_copy',
+    oid: 12334,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1002,6 +1145,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_create_index': {
     identity: 'pg_catalog._pg_stat_progress_create_index',
+    oid: 12325,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1009,6 +1153,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_progress_vacuum': {
     identity: 'pg_catalog._pg_stat_progress_vacuum',
+    oid: 12315,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1016,6 +1161,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_recovery_prefetch': {
     identity: 'pg_catalog._pg_stat_recovery_prefetch',
+    oid: 12245,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1023,6 +1169,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_replication': {
     identity: 'pg_catalog._pg_stat_replication',
+    oid: 12232,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1030,6 +1177,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_replication_slots': {
     identity: 'pg_catalog._pg_stat_replication_slots',
+    oid: 12267,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1037,6 +1185,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_slru': {
     identity: 'pg_catalog._pg_stat_slru',
+    oid: 12237,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1044,6 +1193,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_ssl': {
     identity: 'pg_catalog._pg_stat_ssl',
+    oid: 12254,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1051,6 +1201,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_subscription': {
     identity: 'pg_catalog._pg_stat_subscription',
+    oid: 12249,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1058,6 +1209,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_subscription_stats': {
     identity: 'pg_catalog._pg_stat_subscription_stats',
+    oid: 12348,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1065,6 +1217,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_sys_indexes': {
     identity: 'pg_catalog._pg_stat_sys_indexes',
+    oid: 12193,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1072,6 +1225,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_sys_tables': {
     identity: 'pg_catalog._pg_stat_sys_tables',
+    oid: 12157,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1079,6 +1233,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_user_functions': {
     identity: 'pg_catalog._pg_stat_user_functions',
+    oid: 12280,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1086,6 +1241,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_user_indexes': {
     identity: 'pg_catalog._pg_stat_user_indexes',
+    oid: 12197,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1093,6 +1249,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_user_tables': {
     identity: 'pg_catalog._pg_stat_user_tables',
+    oid: 12166,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1100,6 +1257,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_wal': {
     identity: 'pg_catalog._pg_stat_wal',
+    oid: 12306,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1107,6 +1265,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_wal_receiver': {
     identity: 'pg_catalog._pg_stat_wal_receiver',
+    oid: 12241,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1114,6 +1273,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_xact_all_tables': {
     identity: 'pg_catalog._pg_stat_xact_all_tables',
+    oid: 12152,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1121,6 +1281,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_xact_sys_tables': {
     identity: 'pg_catalog._pg_stat_xact_sys_tables',
+    oid: 12162,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1128,6 +1289,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_xact_user_functions': {
     identity: 'pg_catalog._pg_stat_xact_user_functions',
+    oid: 12285,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1135,6 +1297,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stat_xact_user_tables': {
     identity: 'pg_catalog._pg_stat_xact_user_tables',
+    oid: 12171,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1142,6 +1305,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_all_indexes': {
     identity: 'pg_catalog._pg_statio_all_indexes',
+    oid: 12201,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1149,6 +1313,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_all_sequences': {
     identity: 'pg_catalog._pg_statio_all_sequences',
+    oid: 12214,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1156,6 +1321,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_all_tables': {
     identity: 'pg_catalog._pg_statio_all_tables',
+    oid: 12175,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1163,6 +1329,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_sys_indexes': {
     identity: 'pg_catalog._pg_statio_sys_indexes',
+    oid: 12206,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1170,6 +1337,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_sys_sequences': {
     identity: 'pg_catalog._pg_statio_sys_sequences',
+    oid: 12219,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1177,6 +1345,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_sys_tables': {
     identity: 'pg_catalog._pg_statio_sys_tables',
+    oid: 12180,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1184,6 +1353,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_user_indexes': {
     identity: 'pg_catalog._pg_statio_user_indexes',
+    oid: 12210,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1191,6 +1361,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_user_sequences': {
     identity: 'pg_catalog._pg_statio_user_sequences',
+    oid: 12223,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1198,6 +1369,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statio_user_tables': {
     identity: 'pg_catalog._pg_statio_user_tables',
+    oid: 12184,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1205,6 +1377,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statistic': {
     identity: 'pg_catalog._pg_statistic',
+    oid: 10028,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1212,6 +1385,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statistic_ext': {
     identity: 'pg_catalog._pg_statistic_ext',
+    oid: 10030,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1219,6 +1393,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_statistic_ext_data': {
     identity: 'pg_catalog._pg_statistic_ext_data',
+    oid: 10032,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1226,6 +1401,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stats': {
     identity: 'pg_catalog._pg_stats',
+    oid: 12054,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1233,6 +1409,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stats_ext': {
     identity: 'pg_catalog._pg_stats_ext',
+    oid: 12059,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1240,6 +1417,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_stats_ext_exprs': {
     identity: 'pg_catalog._pg_stats_ext_exprs',
+    oid: 12064,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1247,6 +1425,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_subscription': {
     identity: 'pg_catalog._pg_subscription',
+    oid: 10112,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1254,6 +1433,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_subscription_rel': {
     identity: 'pg_catalog._pg_subscription_rel',
+    oid: 10113,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1261,6 +1441,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_tables': {
     identity: 'pg_catalog._pg_tables',
+    oid: 12034,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1268,6 +1449,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_tablespace': {
     identity: 'pg_catalog._pg_tablespace',
+    oid: 10055,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1275,6 +1457,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_timezone_abbrevs': {
     identity: 'pg_catalog._pg_timezone_abbrevs',
+    oid: 12123,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1282,6 +1465,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_timezone_names': {
     identity: 'pg_catalog._pg_timezone_names',
+    oid: 12127,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1289,6 +1473,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_transform': {
     identity: 'pg_catalog._pg_transform',
+    oid: 10102,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1296,6 +1481,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_trigger': {
     identity: 'pg_catalog._pg_trigger',
+    oid: 10036,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1303,6 +1489,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ts_config': {
     identity: 'pg_catalog._pg_ts_config',
+    oid: 10063,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1310,6 +1497,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ts_config_map': {
     identity: 'pg_catalog._pg_ts_config_map',
+    oid: 10065,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1317,6 +1505,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ts_dict': {
     identity: 'pg_catalog._pg_ts_dict',
+    oid: 10067,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1324,6 +1513,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ts_parser': {
     identity: 'pg_catalog._pg_ts_parser',
+    oid: 10069,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1331,6 +1521,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_ts_template': {
     identity: 'pg_catalog._pg_ts_template',
+    oid: 10071,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1338,6 +1529,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_type': {
     identity: 'pg_catalog._pg_type',
+    oid: 210,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1345,6 +1537,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_user': {
     identity: 'pg_catalog._pg_user',
+    oid: 12015,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1352,6 +1545,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_user_mapping': {
     identity: 'pg_catalog._pg_user_mapping',
+    oid: 10079,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1359,6 +1553,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_user_mappings': {
     identity: 'pg_catalog._pg_user_mappings',
+    oid: 12339,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1366,6 +1561,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_views': {
     identity: 'pg_catalog._pg_views',
+    oid: 12029,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1373,6 +1569,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._pg_wait_events': {
     identity: 'pg_catalog._pg_wait_events',
+    oid: 12352,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1380,6 +1577,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._point': {
     identity: 'pg_catalog._point',
+    oid: 1017,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1387,6 +1585,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._polygon': {
     identity: 'pg_catalog._polygon',
+    oid: 1027,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1394,6 +1593,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._record': {
     identity: 'pg_catalog._record',
+    oid: 2287,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1401,6 +1601,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._refcursor': {
     identity: 'pg_catalog._refcursor',
+    oid: 2201,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1408,6 +1609,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regclass': {
     identity: 'pg_catalog._regclass',
+    oid: 2210,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1415,6 +1617,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regcollation': {
     identity: 'pg_catalog._regcollation',
+    oid: 4192,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1422,6 +1625,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regconfig': {
     identity: 'pg_catalog._regconfig',
+    oid: 3735,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1429,6 +1633,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regdictionary': {
     identity: 'pg_catalog._regdictionary',
+    oid: 3770,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1436,6 +1641,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regnamespace': {
     identity: 'pg_catalog._regnamespace',
+    oid: 4090,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1443,6 +1649,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regoper': {
     identity: 'pg_catalog._regoper',
+    oid: 2208,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1450,6 +1657,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regoperator': {
     identity: 'pg_catalog._regoperator',
+    oid: 2209,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1457,6 +1665,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regproc': {
     identity: 'pg_catalog._regproc',
+    oid: 1008,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1464,6 +1673,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regprocedure': {
     identity: 'pg_catalog._regprocedure',
+    oid: 2207,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1471,6 +1681,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regrole': {
     identity: 'pg_catalog._regrole',
+    oid: 4097,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1478,6 +1689,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._regtype': {
     identity: 'pg_catalog._regtype',
+    oid: 2211,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1485,6 +1697,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._text': {
     identity: 'pg_catalog._text',
+    oid: 1009,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1492,6 +1705,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tid': {
     identity: 'pg_catalog._tid',
+    oid: 1010,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1499,6 +1713,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._time': {
     identity: 'pg_catalog._time',
+    oid: 1183,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1506,6 +1721,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._timestamp': {
     identity: 'pg_catalog._timestamp',
+    oid: 1115,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1513,6 +1729,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._timestamptz': {
     identity: 'pg_catalog._timestamptz',
+    oid: 1185,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1520,6 +1737,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._timetz': {
     identity: 'pg_catalog._timetz',
+    oid: 1270,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1527,6 +1745,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tsmultirange': {
     identity: 'pg_catalog._tsmultirange',
+    oid: 6152,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1534,6 +1753,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tsquery': {
     identity: 'pg_catalog._tsquery',
+    oid: 3645,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1541,6 +1761,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tsrange': {
     identity: 'pg_catalog._tsrange',
+    oid: 3909,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1548,6 +1769,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tstzmultirange': {
     identity: 'pg_catalog._tstzmultirange',
+    oid: 6153,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1555,6 +1777,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tstzrange': {
     identity: 'pg_catalog._tstzrange',
+    oid: 3911,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1562,6 +1785,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._tsvector': {
     identity: 'pg_catalog._tsvector',
+    oid: 3643,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1569,6 +1793,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._txid_snapshot': {
     identity: 'pg_catalog._txid_snapshot',
+    oid: 2949,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1576,6 +1801,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._uuid': {
     identity: 'pg_catalog._uuid',
+    oid: 2951,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1583,6 +1809,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._varbit': {
     identity: 'pg_catalog._varbit',
+    oid: 1563,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1590,6 +1817,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._varchar': {
     identity: 'pg_catalog._varchar',
+    oid: 1015,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1597,6 +1825,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._xid': {
     identity: 'pg_catalog._xid',
+    oid: 1011,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1604,6 +1833,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._xid8': {
     identity: 'pg_catalog._xid8',
+    oid: 271,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1611,6 +1841,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog._xml': {
     identity: 'pg_catalog._xml',
+    oid: 143,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1618,6 +1849,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.aclitem': {
     identity: 'pg_catalog.aclitem',
+    oid: 1033,
     category: 'U',
     preferred: false,
     length: 16,
@@ -1625,6 +1857,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anyarray': {
     identity: 'pg_catalog.anyarray',
+    oid: 2277,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1632,6 +1865,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anycompatible': {
     identity: 'pg_catalog.anycompatible',
+    oid: 5077,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1639,6 +1873,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anycompatiblearray': {
     identity: 'pg_catalog.anycompatiblearray',
+    oid: 5078,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1646,6 +1881,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anycompatiblemultirange': {
     identity: 'pg_catalog.anycompatiblemultirange',
+    oid: 4538,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1653,6 +1889,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anycompatiblenonarray': {
     identity: 'pg_catalog.anycompatiblenonarray',
+    oid: 5079,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1660,6 +1897,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anycompatiblerange': {
     identity: 'pg_catalog.anycompatiblerange',
+    oid: 5080,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1667,6 +1905,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anyelement': {
     identity: 'pg_catalog.anyelement',
+    oid: 2283,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1674,6 +1913,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anyenum': {
     identity: 'pg_catalog.anyenum',
+    oid: 3500,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1681,6 +1921,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anymultirange': {
     identity: 'pg_catalog.anymultirange',
+    oid: 4537,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1688,6 +1929,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anynonarray': {
     identity: 'pg_catalog.anynonarray',
+    oid: 2776,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1695,6 +1937,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.anyrange': {
     identity: 'pg_catalog.anyrange',
+    oid: 3831,
     category: 'P',
     preferred: false,
     length: -1,
@@ -1702,6 +1945,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.bool': {
     identity: 'pg_catalog.bool',
+    oid: 16,
     category: 'B',
     preferred: true,
     length: 1,
@@ -1709,6 +1953,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.box': {
     identity: 'pg_catalog.box',
+    oid: 603,
     category: 'G',
     preferred: false,
     length: 32,
@@ -1716,6 +1961,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.bpchar': {
     identity: 'pg_catalog.bpchar',
+    oid: 1042,
     category: 'S',
     preferred: false,
     length: -1,
@@ -1723,6 +1969,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.bytea': {
     identity: 'pg_catalog.bytea',
+    oid: 17,
     category: 'U',
     preferred: false,
     length: -1,
@@ -1730,6 +1977,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.cid': {
     identity: 'pg_catalog.cid',
+    oid: 29,
     category: 'U',
     preferred: false,
     length: 4,
@@ -1737,6 +1985,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.cidr': {
     identity: 'pg_catalog.cidr',
+    oid: 650,
     category: 'I',
     preferred: false,
     length: -1,
@@ -1744,6 +1993,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.circle': {
     identity: 'pg_catalog.circle',
+    oid: 718,
     category: 'G',
     preferred: false,
     length: 24,
@@ -1751,6 +2001,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.cstring': {
     identity: 'pg_catalog.cstring',
+    oid: 2275,
     category: 'P',
     preferred: false,
     length: -2,
@@ -1758,6 +2009,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.date': {
     identity: 'pg_catalog.date',
+    oid: 1082,
     category: 'D',
     preferred: false,
     length: 4,
@@ -1765,6 +2017,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.datemultirange': {
     identity: 'pg_catalog.datemultirange',
+    oid: 4535,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1772,6 +2025,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.daterange': {
     identity: 'pg_catalog.daterange',
+    oid: 3912,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1779,6 +2033,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.event_trigger': {
     identity: 'pg_catalog.event_trigger',
+    oid: 3838,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1786,6 +2041,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.fdw_handler': {
     identity: 'pg_catalog.fdw_handler',
+    oid: 3115,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1793,6 +2049,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.float4': {
     identity: 'pg_catalog.float4',
+    oid: 700,
     category: 'N',
     preferred: false,
     length: 4,
@@ -1800,6 +2057,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.float8': {
     identity: 'pg_catalog.float8',
+    oid: 701,
     category: 'N',
     preferred: true,
     length: 8,
@@ -1807,6 +2065,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.gtsvector': {
     identity: 'pg_catalog.gtsvector',
+    oid: 3642,
     category: 'U',
     preferred: false,
     length: -1,
@@ -1814,6 +2073,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.index_am_handler': {
     identity: 'pg_catalog.index_am_handler',
+    oid: 325,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1821,6 +2081,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.inet': {
     identity: 'pg_catalog.inet',
+    oid: 869,
     category: 'I',
     preferred: true,
     length: -1,
@@ -1828,6 +2089,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int2': {
     identity: 'pg_catalog.int2',
+    oid: 21,
     category: 'N',
     preferred: false,
     length: 2,
@@ -1835,6 +2097,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int2vector': {
     identity: 'pg_catalog.int2vector',
+    oid: 22,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1842,6 +2105,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int4': {
     identity: 'pg_catalog.int4',
+    oid: 23,
     category: 'N',
     preferred: false,
     length: 4,
@@ -1849,6 +2113,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int4multirange': {
     identity: 'pg_catalog.int4multirange',
+    oid: 4451,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1856,6 +2121,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int4range': {
     identity: 'pg_catalog.int4range',
+    oid: 3904,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1863,6 +2129,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int8': {
     identity: 'pg_catalog.int8',
+    oid: 20,
     category: 'N',
     preferred: false,
     length: 8,
@@ -1870,6 +2137,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int8multirange': {
     identity: 'pg_catalog.int8multirange',
+    oid: 4536,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1877,6 +2145,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.int8range': {
     identity: 'pg_catalog.int8range',
+    oid: 3926,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1884,6 +2153,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.internal': {
     identity: 'pg_catalog.internal',
+    oid: 2281,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1891,6 +2161,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.jsonb': {
     identity: 'pg_catalog.jsonb',
+    oid: 3802,
     category: 'U',
     preferred: false,
     length: -1,
@@ -1898,6 +2169,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.jsonpath': {
     identity: 'pg_catalog.jsonpath',
+    oid: 4072,
     category: 'U',
     preferred: false,
     length: -1,
@@ -1905,6 +2177,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.language_handler': {
     identity: 'pg_catalog.language_handler',
+    oid: 2280,
     category: 'P',
     preferred: false,
     length: 4,
@@ -1912,6 +2185,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.line': {
     identity: 'pg_catalog.line',
+    oid: 628,
     category: 'G',
     preferred: false,
     length: 24,
@@ -1919,6 +2193,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.lseg': {
     identity: 'pg_catalog.lseg',
+    oid: 601,
     category: 'G',
     preferred: false,
     length: 32,
@@ -1926,6 +2201,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.macaddr': {
     identity: 'pg_catalog.macaddr',
+    oid: 829,
     category: 'U',
     preferred: false,
     length: 6,
@@ -1933,6 +2209,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.macaddr8': {
     identity: 'pg_catalog.macaddr8',
+    oid: 774,
     category: 'U',
     preferred: false,
     length: 8,
@@ -1940,6 +2217,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.money': {
     identity: 'pg_catalog.money',
+    oid: 790,
     category: 'N',
     preferred: false,
     length: 8,
@@ -1947,6 +2225,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.name': {
     identity: 'pg_catalog.name',
+    oid: 19,
     category: 'S',
     preferred: false,
     length: 64,
@@ -1954,6 +2233,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.nummultirange': {
     identity: 'pg_catalog.nummultirange',
+    oid: 4532,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1961,6 +2241,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.numrange': {
     identity: 'pg_catalog.numrange',
+    oid: 3906,
     category: 'R',
     preferred: false,
     length: -1,
@@ -1968,6 +2249,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.oid': {
     identity: 'pg_catalog.oid',
+    oid: 26,
     category: 'N',
     preferred: true,
     length: 4,
@@ -1975,6 +2257,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.oidvector': {
     identity: 'pg_catalog.oidvector',
+    oid: 30,
     category: 'A',
     preferred: false,
     length: -1,
@@ -1982,6 +2265,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.path': {
     identity: 'pg_catalog.path',
+    oid: 602,
     category: 'G',
     preferred: false,
     length: -1,
@@ -1989,6 +2273,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_aggregate': {
     identity: 'pg_catalog.pg_aggregate',
+    oid: 10027,
     category: 'C',
     preferred: false,
     length: -1,
@@ -1996,6 +2281,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_aios': {
     identity: 'pg_catalog.pg_aios',
+    oid: 12357,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2003,6 +2289,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_am': {
     identity: 'pg_catalog.pg_am',
+    oid: 10015,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2010,6 +2297,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_amop': {
     identity: 'pg_catalog.pg_amop',
+    oid: 10017,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2017,6 +2305,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_amproc': {
     identity: 'pg_catalog.pg_amproc',
+    oid: 10019,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2024,6 +2313,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_attrdef': {
     identity: 'pg_catalog.pg_attrdef',
+    oid: 10001,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2031,6 +2321,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_attribute': {
     identity: 'pg_catalog.pg_attribute',
+    oid: 75,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2038,6 +2329,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_auth_members': {
     identity: 'pg_catalog.pg_auth_members',
+    oid: 2843,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2045,6 +2337,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_authid': {
     identity: 'pg_catalog.pg_authid',
+    oid: 2842,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2052,6 +2345,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_available_extension_versions': {
     identity: 'pg_catalog.pg_available_extension_versions',
+    oid: 12087,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2059,6 +2353,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_available_extensions': {
     identity: 'pg_catalog.pg_available_extensions',
+    oid: 12083,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2066,6 +2361,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_backend_memory_contexts': {
     identity: 'pg_catalog.pg_backend_memory_contexts',
+    oid: 12144,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2073,6 +2369,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_brin_bloom_summary': {
     identity: 'pg_catalog.pg_brin_bloom_summary',
+    oid: 4600,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2080,6 +2377,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_brin_minmax_multi_summary': {
     identity: 'pg_catalog.pg_brin_minmax_multi_summary',
+    oid: 4601,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2087,6 +2385,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_cast': {
     identity: 'pg_catalog.pg_cast',
+    oid: 10043,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2094,6 +2393,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_class': {
     identity: 'pg_catalog.pg_class',
+    oid: 83,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2101,6 +2401,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_collation': {
     identity: 'pg_catalog.pg_collation',
+    oid: 10095,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2108,6 +2409,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_config': {
     identity: 'pg_catalog.pg_config',
+    oid: 12132,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2115,6 +2417,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_constraint': {
     identity: 'pg_catalog.pg_constraint',
+    oid: 10003,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2122,6 +2425,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_conversion': {
     identity: 'pg_catalog.pg_conversion',
+    oid: 10049,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2129,6 +2433,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_cursors': {
     identity: 'pg_catalog.pg_cursors',
+    oid: 12079,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2136,6 +2441,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_database': {
     identity: 'pg_catalog.pg_database',
+    oid: 1248,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2143,6 +2449,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_db_role_setting': {
     identity: 'pg_catalog.pg_db_role_setting',
+    oid: 10054,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2150,6 +2457,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ddl_command': {
     identity: 'pg_catalog.pg_ddl_command',
+    oid: 32,
     category: 'P',
     preferred: false,
     length: 4,
@@ -2157,6 +2465,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_default_acl': {
     identity: 'pg_catalog.pg_default_acl',
+    oid: 10088,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2164,6 +2473,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_depend': {
     identity: 'pg_catalog.pg_depend',
+    oid: 10051,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2171,6 +2481,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_dependencies': {
     identity: 'pg_catalog.pg_dependencies',
+    oid: 3402,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2178,6 +2489,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_description': {
     identity: 'pg_catalog.pg_description',
+    oid: 10041,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2185,6 +2497,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_enum': {
     identity: 'pg_catalog.pg_enum',
+    oid: 10045,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2192,6 +2505,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_event_trigger': {
     identity: 'pg_catalog.pg_event_trigger',
+    oid: 10039,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2199,6 +2513,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_extension': {
     identity: 'pg_catalog.pg_extension',
+    oid: 10074,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2206,6 +2521,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_file_settings': {
     identity: 'pg_catalog.pg_file_settings',
+    oid: 12112,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2213,6 +2529,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_foreign_data_wrapper': {
     identity: 'pg_catalog.pg_foreign_data_wrapper',
+    oid: 10076,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2220,6 +2537,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_foreign_server': {
     identity: 'pg_catalog.pg_foreign_server',
+    oid: 10078,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2227,6 +2545,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_foreign_table': {
     identity: 'pg_catalog.pg_foreign_table',
+    oid: 10082,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2234,6 +2553,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_group': {
     identity: 'pg_catalog.pg_group',
+    oid: 12012,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2241,6 +2561,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_hba_file_rules': {
     identity: 'pg_catalog.pg_hba_file_rules',
+    oid: 12116,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2248,6 +2569,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ident_file_mappings': {
     identity: 'pg_catalog.pg_ident_file_mappings',
+    oid: 12120,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2255,6 +2577,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_index': {
     identity: 'pg_catalog.pg_index',
+    oid: 10007,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2262,6 +2585,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_indexes': {
     identity: 'pg_catalog.pg_indexes',
+    oid: 12045,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2269,6 +2593,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_inherits': {
     identity: 'pg_catalog.pg_inherits',
+    oid: 10005,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2276,6 +2601,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_init_privs': {
     identity: 'pg_catalog.pg_init_privs',
+    oid: 10090,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2283,6 +2609,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_language': {
     identity: 'pg_catalog.pg_language',
+    oid: 10021,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2290,6 +2617,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_largeobject': {
     identity: 'pg_catalog.pg_largeobject',
+    oid: 10025,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2297,6 +2625,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_largeobject_metadata': {
     identity: 'pg_catalog.pg_largeobject_metadata',
+    oid: 10023,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2304,6 +2633,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_locks': {
     identity: 'pg_catalog.pg_locks',
+    oid: 12075,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2311,6 +2641,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_lsn': {
     identity: 'pg_catalog.pg_lsn',
+    oid: 3220,
     category: 'U',
     preferred: false,
     length: 8,
@@ -2318,6 +2649,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_matviews': {
     identity: 'pg_catalog.pg_matviews',
+    oid: 12040,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2325,6 +2657,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_mcv_list': {
     identity: 'pg_catalog.pg_mcv_list',
+    oid: 5017,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2332,6 +2665,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_namespace': {
     identity: 'pg_catalog.pg_namespace',
+    oid: 10047,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2339,6 +2673,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ndistinct': {
     identity: 'pg_catalog.pg_ndistinct',
+    oid: 3361,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2346,6 +2681,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_node_tree': {
     identity: 'pg_catalog.pg_node_tree',
+    oid: 194,
     category: 'Z',
     preferred: false,
     length: -1,
@@ -2353,6 +2689,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_opclass': {
     identity: 'pg_catalog.pg_opclass',
+    oid: 10013,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2360,6 +2697,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_operator': {
     identity: 'pg_catalog.pg_operator',
+    oid: 10009,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2367,6 +2705,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_opfamily': {
     identity: 'pg_catalog.pg_opfamily',
+    oid: 10011,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2374,6 +2713,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_parameter_acl': {
     identity: 'pg_catalog.pg_parameter_acl',
+    oid: 10097,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2381,6 +2721,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_partitioned_table': {
     identity: 'pg_catalog.pg_partitioned_table',
+    oid: 10099,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2388,6 +2729,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_policies': {
     identity: 'pg_catalog.pg_policies',
+    oid: 12020,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2395,6 +2737,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_policy': {
     identity: 'pg_catalog.pg_policy',
+    oid: 10084,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2402,6 +2745,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_prepared_statements': {
     identity: 'pg_catalog.pg_prepared_statements',
+    oid: 12097,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2409,6 +2753,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_prepared_xacts': {
     identity: 'pg_catalog.pg_prepared_xacts',
+    oid: 12092,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2416,6 +2761,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_proc': {
     identity: 'pg_catalog.pg_proc',
+    oid: 81,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2423,6 +2769,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_publication': {
     identity: 'pg_catalog.pg_publication',
+    oid: 10107,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2430,6 +2777,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_publication_namespace': {
     identity: 'pg_catalog.pg_publication_namespace',
+    oid: 10109,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2437,6 +2785,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_publication_rel': {
     identity: 'pg_catalog.pg_publication_rel',
+    oid: 10111,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2444,6 +2793,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_publication_tables': {
     identity: 'pg_catalog.pg_publication_tables',
+    oid: 12070,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2451,6 +2801,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_range': {
     identity: 'pg_catalog.pg_range',
+    oid: 10101,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2458,6 +2809,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_replication_origin': {
     identity: 'pg_catalog.pg_replication_origin',
+    oid: 10086,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2465,6 +2817,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_replication_origin_status': {
     identity: 'pg_catalog.pg_replication_origin_status',
+    oid: 12345,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2472,6 +2825,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_replication_slots': {
     identity: 'pg_catalog.pg_replication_slots',
+    oid: 12263,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2479,6 +2833,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_rewrite': {
     identity: 'pg_catalog.pg_rewrite',
+    oid: 10035,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2486,6 +2841,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_roles': {
     identity: 'pg_catalog.pg_roles',
+    oid: 12002,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2493,6 +2849,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_rules': {
     identity: 'pg_catalog.pg_rules',
+    oid: 12025,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2500,6 +2857,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_seclabel': {
     identity: 'pg_catalog.pg_seclabel',
+    oid: 10092,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2507,6 +2865,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_seclabels': {
     identity: 'pg_catalog.pg_seclabels',
+    oid: 12101,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2514,6 +2873,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_sequence': {
     identity: 'pg_catalog.pg_sequence',
+    oid: 10105,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2521,6 +2881,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_sequences': {
     identity: 'pg_catalog.pg_sequences',
+    oid: 12050,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2528,6 +2889,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_settings': {
     identity: 'pg_catalog.pg_settings',
+    oid: 12106,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2535,6 +2897,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shadow': {
     identity: 'pg_catalog.pg_shadow',
+    oid: 12007,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2542,6 +2905,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shdepend': {
     identity: 'pg_catalog.pg_shdepend',
+    oid: 10060,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2549,6 +2913,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shdescription': {
     identity: 'pg_catalog.pg_shdescription',
+    oid: 10062,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2556,6 +2921,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shmem_allocations': {
     identity: 'pg_catalog.pg_shmem_allocations',
+    oid: 12136,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2563,6 +2929,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shmem_allocations_numa': {
     identity: 'pg_catalog.pg_shmem_allocations_numa',
+    oid: 12140,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2570,6 +2937,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_shseclabel': {
     identity: 'pg_catalog.pg_shseclabel',
+    oid: 4066,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2577,6 +2945,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_snapshot': {
     identity: 'pg_catalog.pg_snapshot',
+    oid: 5038,
     category: 'U',
     preferred: false,
     length: -1,
@@ -2584,6 +2953,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_activity': {
     identity: 'pg_catalog.pg_stat_activity',
+    oid: 12228,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2591,6 +2961,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_all_indexes': {
     identity: 'pg_catalog.pg_stat_all_indexes',
+    oid: 12189,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2598,6 +2969,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_all_tables': {
     identity: 'pg_catalog.pg_stat_all_tables',
+    oid: 12148,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2605,6 +2977,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_archiver': {
     identity: 'pg_catalog.pg_stat_archiver',
+    oid: 12291,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2612,6 +2985,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_bgwriter': {
     identity: 'pg_catalog.pg_stat_bgwriter',
+    oid: 12295,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2619,6 +2993,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_checkpointer': {
     identity: 'pg_catalog.pg_stat_checkpointer',
+    oid: 12299,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2626,6 +3001,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_database': {
     identity: 'pg_catalog.pg_stat_database',
+    oid: 12272,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2633,6 +3009,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_database_conflicts': {
     identity: 'pg_catalog.pg_stat_database_conflicts',
+    oid: 12277,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2640,6 +3017,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_gssapi': {
     identity: 'pg_catalog.pg_stat_gssapi',
+    oid: 12259,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2647,6 +3025,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_io': {
     identity: 'pg_catalog.pg_stat_io',
+    oid: 12303,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2654,6 +3033,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_analyze': {
     identity: 'pg_catalog.pg_stat_progress_analyze',
+    oid: 12311,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2661,6 +3041,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_basebackup': {
     identity: 'pg_catalog.pg_stat_progress_basebackup',
+    oid: 12331,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2668,6 +3049,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_cluster': {
     identity: 'pg_catalog.pg_stat_progress_cluster',
+    oid: 12321,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2675,6 +3057,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_copy': {
     identity: 'pg_catalog.pg_stat_progress_copy',
+    oid: 12335,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2682,6 +3065,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_create_index': {
     identity: 'pg_catalog.pg_stat_progress_create_index',
+    oid: 12326,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2689,6 +3073,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_progress_vacuum': {
     identity: 'pg_catalog.pg_stat_progress_vacuum',
+    oid: 12316,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2696,6 +3081,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_recovery_prefetch': {
     identity: 'pg_catalog.pg_stat_recovery_prefetch',
+    oid: 12246,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2703,6 +3089,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_replication': {
     identity: 'pg_catalog.pg_stat_replication',
+    oid: 12233,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2710,6 +3097,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_replication_slots': {
     identity: 'pg_catalog.pg_stat_replication_slots',
+    oid: 12268,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2717,6 +3105,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_slru': {
     identity: 'pg_catalog.pg_stat_slru',
+    oid: 12238,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2724,6 +3113,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_ssl': {
     identity: 'pg_catalog.pg_stat_ssl',
+    oid: 12255,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2731,6 +3121,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_subscription': {
     identity: 'pg_catalog.pg_stat_subscription',
+    oid: 12250,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2738,6 +3129,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_subscription_stats': {
     identity: 'pg_catalog.pg_stat_subscription_stats',
+    oid: 12349,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2745,6 +3137,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_sys_indexes': {
     identity: 'pg_catalog.pg_stat_sys_indexes',
+    oid: 12194,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2752,6 +3145,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_sys_tables': {
     identity: 'pg_catalog.pg_stat_sys_tables',
+    oid: 12158,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2759,6 +3153,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_user_functions': {
     identity: 'pg_catalog.pg_stat_user_functions',
+    oid: 12281,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2766,6 +3161,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_user_indexes': {
     identity: 'pg_catalog.pg_stat_user_indexes',
+    oid: 12198,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2773,6 +3169,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_user_tables': {
     identity: 'pg_catalog.pg_stat_user_tables',
+    oid: 12167,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2780,6 +3177,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_wal': {
     identity: 'pg_catalog.pg_stat_wal',
+    oid: 12307,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2787,6 +3185,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_wal_receiver': {
     identity: 'pg_catalog.pg_stat_wal_receiver',
+    oid: 12242,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2794,6 +3193,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_xact_all_tables': {
     identity: 'pg_catalog.pg_stat_xact_all_tables',
+    oid: 12153,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2801,6 +3201,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_xact_sys_tables': {
     identity: 'pg_catalog.pg_stat_xact_sys_tables',
+    oid: 12163,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2808,6 +3209,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_xact_user_functions': {
     identity: 'pg_catalog.pg_stat_xact_user_functions',
+    oid: 12286,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2815,6 +3217,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stat_xact_user_tables': {
     identity: 'pg_catalog.pg_stat_xact_user_tables',
+    oid: 12172,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2822,6 +3225,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_all_indexes': {
     identity: 'pg_catalog.pg_statio_all_indexes',
+    oid: 12202,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2829,6 +3233,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_all_sequences': {
     identity: 'pg_catalog.pg_statio_all_sequences',
+    oid: 12215,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2836,6 +3241,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_all_tables': {
     identity: 'pg_catalog.pg_statio_all_tables',
+    oid: 12176,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2843,6 +3249,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_sys_indexes': {
     identity: 'pg_catalog.pg_statio_sys_indexes',
+    oid: 12207,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2850,6 +3257,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_sys_sequences': {
     identity: 'pg_catalog.pg_statio_sys_sequences',
+    oid: 12220,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2857,6 +3265,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_sys_tables': {
     identity: 'pg_catalog.pg_statio_sys_tables',
+    oid: 12181,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2864,6 +3273,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_user_indexes': {
     identity: 'pg_catalog.pg_statio_user_indexes',
+    oid: 12211,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2871,6 +3281,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_user_sequences': {
     identity: 'pg_catalog.pg_statio_user_sequences',
+    oid: 12224,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2878,6 +3289,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statio_user_tables': {
     identity: 'pg_catalog.pg_statio_user_tables',
+    oid: 12185,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2885,6 +3297,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statistic': {
     identity: 'pg_catalog.pg_statistic',
+    oid: 10029,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2892,6 +3305,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statistic_ext': {
     identity: 'pg_catalog.pg_statistic_ext',
+    oid: 10031,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2899,6 +3313,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_statistic_ext_data': {
     identity: 'pg_catalog.pg_statistic_ext_data',
+    oid: 10033,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2906,6 +3321,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stats': {
     identity: 'pg_catalog.pg_stats',
+    oid: 12055,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2913,6 +3329,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stats_ext': {
     identity: 'pg_catalog.pg_stats_ext',
+    oid: 12060,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2920,6 +3337,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_stats_ext_exprs': {
     identity: 'pg_catalog.pg_stats_ext_exprs',
+    oid: 12065,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2927,6 +3345,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_subscription': {
     identity: 'pg_catalog.pg_subscription',
+    oid: 6101,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2934,6 +3353,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_subscription_rel': {
     identity: 'pg_catalog.pg_subscription_rel',
+    oid: 10114,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2941,6 +3361,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_tables': {
     identity: 'pg_catalog.pg_tables',
+    oid: 12035,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2948,6 +3369,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_tablespace': {
     identity: 'pg_catalog.pg_tablespace',
+    oid: 10056,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2955,6 +3377,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_timezone_abbrevs': {
     identity: 'pg_catalog.pg_timezone_abbrevs',
+    oid: 12124,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2962,6 +3385,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_timezone_names': {
     identity: 'pg_catalog.pg_timezone_names',
+    oid: 12128,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2969,6 +3393,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_transform': {
     identity: 'pg_catalog.pg_transform',
+    oid: 10103,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2976,6 +3401,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_trigger': {
     identity: 'pg_catalog.pg_trigger',
+    oid: 10037,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2983,6 +3409,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ts_config': {
     identity: 'pg_catalog.pg_ts_config',
+    oid: 10064,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2990,6 +3417,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ts_config_map': {
     identity: 'pg_catalog.pg_ts_config_map',
+    oid: 10066,
     category: 'C',
     preferred: false,
     length: -1,
@@ -2997,6 +3425,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ts_dict': {
     identity: 'pg_catalog.pg_ts_dict',
+    oid: 10068,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3004,6 +3433,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ts_parser': {
     identity: 'pg_catalog.pg_ts_parser',
+    oid: 10070,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3011,6 +3441,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_ts_template': {
     identity: 'pg_catalog.pg_ts_template',
+    oid: 10072,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3018,6 +3449,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_type': {
     identity: 'pg_catalog.pg_type',
+    oid: 71,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3025,6 +3457,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_user': {
     identity: 'pg_catalog.pg_user',
+    oid: 12016,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3032,6 +3465,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_user_mapping': {
     identity: 'pg_catalog.pg_user_mapping',
+    oid: 10080,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3039,6 +3473,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_user_mappings': {
     identity: 'pg_catalog.pg_user_mappings',
+    oid: 12340,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3046,6 +3481,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_views': {
     identity: 'pg_catalog.pg_views',
+    oid: 12030,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3053,6 +3489,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.pg_wait_events': {
     identity: 'pg_catalog.pg_wait_events',
+    oid: 12353,
     category: 'C',
     preferred: false,
     length: -1,
@@ -3060,6 +3497,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.point': {
     identity: 'pg_catalog.point',
+    oid: 600,
     category: 'G',
     preferred: false,
     length: 16,
@@ -3067,6 +3505,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.polygon': {
     identity: 'pg_catalog.polygon',
+    oid: 604,
     category: 'G',
     preferred: false,
     length: -1,
@@ -3074,6 +3513,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.record': {
     identity: 'pg_catalog.record',
+    oid: 2249,
     category: 'P',
     preferred: false,
     length: -1,
@@ -3081,6 +3521,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.refcursor': {
     identity: 'pg_catalog.refcursor',
+    oid: 1790,
     category: 'U',
     preferred: false,
     length: -1,
@@ -3088,6 +3529,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regclass': {
     identity: 'pg_catalog.regclass',
+    oid: 2205,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3095,6 +3537,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regcollation': {
     identity: 'pg_catalog.regcollation',
+    oid: 4191,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3102,6 +3545,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regconfig': {
     identity: 'pg_catalog.regconfig',
+    oid: 3734,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3109,6 +3553,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regdictionary': {
     identity: 'pg_catalog.regdictionary',
+    oid: 3769,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3116,6 +3561,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regnamespace': {
     identity: 'pg_catalog.regnamespace',
+    oid: 4089,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3123,6 +3569,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regoper': {
     identity: 'pg_catalog.regoper',
+    oid: 2203,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3130,6 +3577,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regoperator': {
     identity: 'pg_catalog.regoperator',
+    oid: 2204,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3137,6 +3585,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regproc': {
     identity: 'pg_catalog.regproc',
+    oid: 24,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3144,6 +3593,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regprocedure': {
     identity: 'pg_catalog.regprocedure',
+    oid: 2202,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3151,6 +3601,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regrole': {
     identity: 'pg_catalog.regrole',
+    oid: 4096,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3158,6 +3609,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.regtype': {
     identity: 'pg_catalog.regtype',
+    oid: 2206,
     category: 'N',
     preferred: false,
     length: 4,
@@ -3165,6 +3617,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.table_am_handler': {
     identity: 'pg_catalog.table_am_handler',
+    oid: 269,
     category: 'P',
     preferred: false,
     length: 4,
@@ -3172,6 +3625,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.text': {
     identity: 'pg_catalog.text',
+    oid: 25,
     category: 'S',
     preferred: true,
     length: -1,
@@ -3179,6 +3633,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tid': {
     identity: 'pg_catalog.tid',
+    oid: 27,
     category: 'U',
     preferred: false,
     length: 6,
@@ -3186,6 +3641,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.timestamptz': {
     identity: 'pg_catalog.timestamptz',
+    oid: 1184,
     category: 'D',
     preferred: true,
     length: 8,
@@ -3193,6 +3649,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.timetz': {
     identity: 'pg_catalog.timetz',
+    oid: 1266,
     category: 'D',
     preferred: false,
     length: 12,
@@ -3200,6 +3657,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.trigger': {
     identity: 'pg_catalog.trigger',
+    oid: 2279,
     category: 'P',
     preferred: false,
     length: 4,
@@ -3207,6 +3665,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tsm_handler': {
     identity: 'pg_catalog.tsm_handler',
+    oid: 3310,
     category: 'P',
     preferred: false,
     length: 4,
@@ -3214,6 +3673,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tsmultirange': {
     identity: 'pg_catalog.tsmultirange',
+    oid: 4533,
     category: 'R',
     preferred: false,
     length: -1,
@@ -3221,6 +3681,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tsquery': {
     identity: 'pg_catalog.tsquery',
+    oid: 3615,
     category: 'U',
     preferred: false,
     length: -1,
@@ -3228,6 +3689,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tsrange': {
     identity: 'pg_catalog.tsrange',
+    oid: 3908,
     category: 'R',
     preferred: false,
     length: -1,
@@ -3235,6 +3697,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tstzmultirange': {
     identity: 'pg_catalog.tstzmultirange',
+    oid: 4534,
     category: 'R',
     preferred: false,
     length: -1,
@@ -3242,6 +3705,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tstzrange': {
     identity: 'pg_catalog.tstzrange',
+    oid: 3910,
     category: 'R',
     preferred: false,
     length: -1,
@@ -3249,6 +3713,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.tsvector': {
     identity: 'pg_catalog.tsvector',
+    oid: 3614,
     category: 'U',
     preferred: false,
     length: -1,
@@ -3256,6 +3721,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.txid_snapshot': {
     identity: 'pg_catalog.txid_snapshot',
+    oid: 2970,
     category: 'U',
     preferred: false,
     length: -1,
@@ -3263,6 +3729,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.unknown': {
     identity: 'pg_catalog.unknown',
+    oid: 705,
     category: 'X',
     preferred: false,
     length: -2,
@@ -3270,6 +3737,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.uuid': {
     identity: 'pg_catalog.uuid',
+    oid: 2950,
     category: 'U',
     preferred: false,
     length: 16,
@@ -3277,6 +3745,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.varbit': {
     identity: 'pg_catalog.varbit',
+    oid: 1562,
     category: 'V',
     preferred: true,
     length: -1,
@@ -3284,6 +3753,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.void': {
     identity: 'pg_catalog.void',
+    oid: 2278,
     category: 'P',
     preferred: false,
     length: 4,
@@ -3291,6 +3761,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.xid': {
     identity: 'pg_catalog.xid',
+    oid: 28,
     category: 'U',
     preferred: false,
     length: 4,
@@ -3298,6 +3769,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.xid8': {
     identity: 'pg_catalog.xid8',
+    oid: 5069,
     category: 'U',
     preferred: false,
     length: 8,
@@ -3305,6 +3777,7 @@ export const PG18_TYPE_RESOLUTION = {
   },
   'pg_catalog.xml': {
     identity: 'pg_catalog.xml',
+    oid: 142,
     category: 'U',
     preferred: false,
     length: -1,

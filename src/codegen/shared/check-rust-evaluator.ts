@@ -4587,12 +4587,15 @@ export function emitCheckRustEvaluator(
           const elementType = operand.type.slice(6),
             signature = sendSignature(elementType)
           const payload = bindBinary(invoke('prepare_array_output', ownedOperand(operand)))
+          // A built-in element type's OID is the catalog's own; any other is the deployment's.
+          const elementOid =
+            binaryTypes?.element?.oid ?? builtinTypeResolution(elementType)?.oid ?? -1
           const initial = bindBinary(
             invoke(
               'array_binary_header',
               borrow(payload),
               int(signature === null ? 0 : signature === undefined ? -1 : 1),
-              int(binaryTypes?.element?.oid ?? -1, 'i64'),
+              int(elementOid, 'i64'),
             ),
           )
           const index = fresh('array_binary_index')
@@ -7114,6 +7117,13 @@ export function emitCheckRustEvaluator(
           arguments_.push(int(executionContext.maxIdentifierBytes ?? -1))
         else if (parameter === 'identifier_utf8')
           arguments_.push(bool(executionContext.serverEncoding === 'UTF8'))
+        else if (parameter === 'element_oid') {
+          // The OID the catalog fixes for the built-in element type of the vector sent.
+          const element = arrayLikeElementType(implementation.args[0])
+          arguments_.push(
+            int((element === null ? null : builtinTypeResolution(element)?.oid) ?? -1, 'i64'),
+          )
+        }
       if (profiledCtype && executionContext.regexCharacterProfile !== undefined) {
         const ranges = fresh('regex_profile_ranges'),
           cases = fresh('regex_profile_cases')

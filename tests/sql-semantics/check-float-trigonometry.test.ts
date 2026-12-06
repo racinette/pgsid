@@ -58,15 +58,6 @@ const samples: (string | null)[] = [
   '1e300',
   null,
 ]
-// fdlibm's medium reduction covers arguments whose high word is below that of 2^20 * pi/2, the
-// double with high word 0x413921fb; larger finite arguments defer.
-const reductionLimit = Buffer.from('413921fb00000000', 'hex').readDoubleBE()
-// Degree variants reduce exactly modulo 360 first, so they never defer.
-const reducible = (name: string, sample: string | null) =>
-  ['sind', 'cosd', 'tand', 'cotd'].includes(name) ||
-  sample === null ||
-  !Number.isFinite(Number(sample)) ||
-  Math.abs(Number(sample)) < reductionLimit
 let seed = 0x6a09e667f3bcc909n
 for (let index = 0; index < 512; index++) {
   seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1442695040888963407n)
@@ -195,14 +186,8 @@ describe('float8 sine, cosine and tangent in radians and degrees under the decla
           wire.length === 16 &&
           Number.isNaN(Buffer.from(wire, 'hex').readDoubleBE())
         for (const name of [fn.rustName, fn.rustName + '_wire', fn.rustName + '_lazy'])
-          add(
-            name,
-            row,
-            (nanWire && name !== fn.rustName) || !reducible(fn.name, sample)
-              ? { kind: 'Unknown' }
-              : expected,
-          )
-        if (expected.kind === 'True' && reducible(fn.name, sample)) {
+          add(name, row, nanWire && name !== fn.rustName ? { kind: 'Unknown' } : expected)
+        if (expected.kind === 'True') {
           const wrong: Row = {
             ...row,
             recorded_value: value(

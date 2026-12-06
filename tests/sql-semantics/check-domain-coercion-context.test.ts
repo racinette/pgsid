@@ -220,7 +220,7 @@ it('matches original INSERT behavior for scalar and array coercion modes, nested
   }
 }, 240000)
 
-it('defers only mode-sensitive stored conversions when their catalog context is missing or inconsistent', async () => {
+it('defers only mode-sensitive stored conversions when their catalog context is missing, and refuses an inconsistent one', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-domain-missing-context-'))
   try {
@@ -264,12 +264,14 @@ it('defers only mode-sensitive stored conversions when their catalog context is 
             owner: table.name,
             constraint: constraint.name + '_' + mode,
           },
+          // A stored tree whose conversions the reader cannot match to its text is the reader's
+          // to find, not the database's to decide.
           expected:
-            (mode === 'missing' && constraint.name !== 'numeric_width') ||
-            mode === 'incomplete' ||
-            mode === 'mismatched'
-              ? ({ kind: 'Unknown' } as Outcome)
-              : ({ kind: 'True' } as Outcome),
+            mode === 'incomplete' || mode === 'mismatched'
+              ? ({ kind: 'Unimplemented' } as Outcome)
+              : mode === 'missing' && constraint.name !== 'numeric_width'
+                ? ({ kind: 'Unknown' } as Outcome)
+                : ({ kind: 'True' } as Outcome),
         })
       }
     }

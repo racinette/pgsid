@@ -60,9 +60,16 @@ function readsExpected(value: unknown): boolean {
 }
 
 // Why the binder takes no part of an expression: the part it leaves uncertain is all it says.
+// Why a lowered CHECK is not taken: an undecided expression that keeps no reason is one the
+// binder gave up on, not one the database decides.
+export const unboundReason = (expression: EvalBoolExpression): string | undefined =>
+  expression.kind === 'uncertain' && expression.reason === undefined
+    ? 'the binder does not take it'
+    : undefined
+
 function lowered(expression: EvalBoolExpression): Lowered {
-  if (expression.kind === 'uncertain' && expression.reason === undefined)
-    return { kind: 'unbound', reason: 'the binder does not take it' }
+  const unbound = unboundReason(expression)
+  if (unbound !== undefined) return { kind: 'unbound', reason: unbound }
   const value = compared(expression)
   return value === null
     ? { kind: 'comparison', entry: { expression, type: bool } }
@@ -131,6 +138,17 @@ export class Lowerings {
       await buildNullabilityCatalog(snapshot),
       refused,
     )
+  }
+
+  // The written lowering over a table a snapshot already holds, for a caller that has taken one
+  // for many tables at once.
+  static ofTable(
+    context: CheckExecutionContext,
+    snapshot: CatalogSnapshot,
+    table: TableInfo,
+    names: Awaited<ReturnType<typeof buildNullabilityCatalog>>,
+  ): Lowerings {
+    return new Lowerings(context, snapshot, table, names, new Map())
   }
 
   stored(): Lowered[] {

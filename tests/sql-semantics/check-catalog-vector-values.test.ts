@@ -10,7 +10,7 @@ import {
 } from '../../src/codegen/shared/check-rust-source.js'
 import { checkRustEntryName } from '../../src/codegen/shared/check-rust-names.js'
 import { rustStringLiteral } from '../../src/codegen/shared/rust-literals.js'
-import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
+import { builtinCallables, builtinTypeResolution } from '../../src/postgres/builtins/inventory.js'
 import type { FunctionMetadata } from '../../src/postgres/builtins/catalog.js'
 import {
   runCheckParity,
@@ -18,6 +18,9 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+
+// The OID the catalog fixes for a built-in vector's element type, as the runtime is passed it.
+const elementOid = (type: string): string => `${builtinTypeResolution(type)!.oid}i64`
 
 const known = (value: string | number | bigint | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -285,10 +288,7 @@ it('establishes owned integer/OID vector backends, native grammar, specialized o
             expected: Outcome =
               'error' in result
                 ? failure(result.error)
-                : {
-                    kind:
-                      result.value === null ? 'Null' : op.result === 'wire' ? 'Unknown' : 'True',
-                  }
+                : { kind: result.value === null ? 'Null' : 'True' }
           if (!('error' in result)) {
             if (op.result === 'text' || op.result === 'wire')
               row.expected = known(result.value === null ? null : String(result.value))
@@ -458,7 +458,7 @@ fn vector_owned_states(oid:bool)->BoolValue {
    let partial=catalog_vector_from_coerced(ArrayValue::Value(ArrayPayload {element_type:payload.element_type,element_kind:payload.element_kind,null_bitmap:payload.null_bitmap,dimensions:payload.dimensions,elements}),true);
    if sql__pg_catalog__btoidvectorcmp__6oyf(partial.clone(),catalog_vector_from_text(make_text_value(""),true))!=make_int4_value(2) {return BoolValue::Value(false);};
    if sql__pg_catalog__hashoidvector__hb8d(partial.clone())!=Int4Value::Unknown {return BoolValue::Value(false);};
-   if sql__pg_catalog__length__j2mn(sql__pg_catalog__oidvectorsend__l5tl(partial))!=make_int4_value(36) {return BoolValue::Value(false);};
+   if sql__pg_catalog__length__j2mn(sql__pg_catalog__oidvectorsend__l5tl(partial,${elementOid('pg_catalog.oid')}))!=make_int4_value(36) {return BoolValue::Value(false);};
   };
  };
  let empty=catalog_vector_from_text(make_text_value(""),oid);
@@ -495,7 +495,7 @@ pub fn vector_probe(${parameters},oid:bool)->BoolValue {
    .join('\n')}
  };BoolValue::Unknown
 }
-fn vector_send(input:ArrayValue,oid:bool)->ByteaValue {if oid {return sql__pg_catalog__oidvectorsend__l5tl(input);};sql__pg_catalog__int2vectorsend__4kiy(input)}
+fn vector_send(input:ArrayValue,oid:bool)->ByteaValue {if oid {return sql__pg_catalog__oidvectorsend__l5tl(input,${elementOid('pg_catalog.oid')});};sql__pg_catalog__int2vectorsend__4kiy(input,${elementOid('pg_catalog.int2')})}
 fn make_bytea_value_from_hex(input:TextValue)->ByteaValue {if let TextValue::Value(text)=input {return make_bytea_value(text.as_str());};if let TextValue::Null=input {return ByteaValue::Null;};ByteaValue::Unknown}
 `,
       })

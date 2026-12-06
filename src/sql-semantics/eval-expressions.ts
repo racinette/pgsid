@@ -13,7 +13,7 @@ import type {
   MultirangeType,
   EnumDefinition,
 } from './expressions.js'
-import type { EvalBoolExpression } from './check-expressions.js'
+import type { EvalBoolExpression, Wait } from './check-expressions.js'
 import type { RangeCallInfo } from '../catalog/types.js'
 
 // Facts of PostgreSQL's parse tree that evaluation does not read, recorded only when the binder is
@@ -194,6 +194,8 @@ type EvalNode =
       // A non-NULL constant the server holds whose value the database decides: computing it
       // cannot fail, and only where it is read is it not known.
       literal?: true
+      // What leaves the value to the database, where it is known.
+      waits?: readonly Wait[]
     }
   | {
       kind: 'domain-cast'

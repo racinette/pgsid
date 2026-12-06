@@ -109,12 +109,10 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Its result as a number: how many combinations are decided, undecided for a reason the database
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 - [ ] Undecided answers that name nothing the database decides are defects. The report traces each to
-      the runtime call that first gives it. Left, over pairs over columns: float8 trigonometry of an
-      argument of 2^20·π/2 or more (fdlibm's large-argument reduction is not ported); a session value
-      compared as name with text, and JSON_VALUE over a range domain, left unknown by the emitter;
-      float hashes of NaN, which hash the platform's NaN bits; position over array_send of a bytea
-      array, whose element OID the emitter does not pass; a stored CHECK over constants alone, which
-      keeps nothing of what it waits on. The other forms and the steps alone are still to be traced.
+      the runtime call that first gives it. Over pairs over columns and over constants in every form,
+      and over single steps outside routine bodies, none is left in the samples traced. Left: the
+      routine-body forms, whose cases are those of the item below on the project's own SQL functions;
+      and the pairs and single steps past the samples traced (every 600th pair, every 150th step).
 - [x] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the

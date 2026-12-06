@@ -6,8 +6,14 @@ export type EvalBoolExpression =
   | { kind: 'certain'; expression: SqlExpression }
   | { kind: 'uncertain'; preparation?: 'runtime'; reason?: undefined }
   // Left to the database, with the requirement code of the execution settings whose declaration
-  // would tell it, where one is named.
-  | { kind: 'uncertain'; preparation?: 'runtime'; reason: 'context'; requirement?: number }
+  // would tell it, where one is named, and what leaves it so, where that is known.
+  | {
+      kind: 'uncertain'
+      preparation?: 'runtime'
+      reason: 'context'
+      requirement?: number
+      waits?: readonly Wait[]
+    }
   | {
       kind: 'eval-boolean-logic'
       operation: 'and' | 'or' | 'not'
@@ -23,4 +29,25 @@ export type EvalBoolExpression =
       test: 'true' | 'false' | 'unknown'
       negated: boolean
       operand: EvalBoolExpression
+    }
+
+// What leaves a result to the database: a closed expression the server computes while it plans,
+// or a value of the session the expression reads, a user, role, catalog or schema name or the
+// current date or time at a precision.
+export type Wait =
+  | EvalExpression
+  | EvalBoolExpression
+  | {
+      kind: 'session-read'
+      operation:
+        | 'current_timestamp'
+        | 'localtimestamp'
+        | 'current_time'
+        | 'localtime'
+        | 'current_role'
+        | 'current_user'
+        | 'user'
+        | 'session_user'
+        | 'current_catalog'
+        | 'current_schema'
     }

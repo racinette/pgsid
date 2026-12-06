@@ -1528,18 +1528,25 @@ export function evaluatedExpression(
     planned.kind === 'raises' && planned.failing !== null ? raising(planned.failing, type) : null
   if (failing !== null) return failing
   const context = planned.kind === 'undecided' && planned.reason === 'database'
+  const waits =
+    planned.kind === 'undecided' && planned.reason === 'database' ? planned.waits : undefined
+  // What the result waits on is kept with it, so that what decides it can be named.
+  const kept = waits !== undefined && waits.length > 0 ? { waits } : {}
   if (type === bool) {
     if (!context) return { kind: 'uncertain' }
-    const waits = planned.kind === 'undecided' ? planned.waits : undefined
     const code = waits !== undefined && requirement !== undefined ? requirement(waits) : -1
     // A code naming no requirement explains no unknown, so it is not kept.
     return code > 0
-      ? { kind: 'uncertain', reason: 'context', requirement: code }
-      : { kind: 'uncertain', reason: 'context' }
+      ? { kind: 'uncertain', reason: 'context', requirement: code, ...kept }
+      : { kind: 'uncertain', reason: 'context', ...kept }
   }
   return {
     kind: 'eval-scalar',
-    expression: { kind: 'uncertain', type, ...(context ? { reason: 'context' as const } : {}) },
+    expression: {
+      kind: 'uncertain',
+      type,
+      ...(context ? { reason: 'context' as const, ...kept } : {}),
+    },
   }
 }
 

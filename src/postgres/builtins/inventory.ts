@@ -46,6 +46,14 @@ export function builtinTypeComparison(identity: string): BuiltinTypeComparison |
 export function builtinTypeIO(identity: string): BuiltinTypeIO | null {
   return typeIO[identity] ?? null
 }
+
+export function builtinTypeIOs(): readonly BuiltinTypeIO[] {
+  return Object.values(typeIO)
+}
+
+export function builtinTypeComparisons(): readonly BuiltinTypeComparison[] {
+  return Object.values(comparisons)
+}
 const btree = new Map<string, BuiltinBtreeComparison[]>()
 for (const comparison of PG18_BTREE_COMPARISONS) {
   const entries = btree.get(comparison.operator) ?? []

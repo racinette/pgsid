@@ -9,11 +9,17 @@ import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import type { CheckConstraintIdentity } from '../../src/codegen/shared/check-rust-names.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
+import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { catalogCheckGroups } from '../../src/sql-semantics/catalog-checks.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 import { heldColumn, routineName } from '../../tools/check-combinations/batch.js'
 import { literal, quoted } from '../../tools/check-combinations/catalog.js'
-import { comparison, Lowerings, storedDefinition } from '../../tools/check-combinations/evaluate.js'
+import {
+  comparison,
+  Lowerings,
+  storedDefinition,
+  unboundReason,
+} from '../../tools/check-combinations/evaluate.js'
 import {
   everyForm,
   fixtureQuestion,
@@ -226,6 +232,7 @@ describe('expressions that were answered wrongly, compiled in every target', () 
     const { domains, enums, rangeTypes, compositeTypeGraph, functions } = snapshot
     const tableOf = (name: string): TableInfo =>
       snapshot.tables.find((table) => table.name === name)!
+    const names = await buildNullabilityCatalog(snapshot)
     const stored = new Map(
       catalogCheckGroups(
         cases.map((item) => tableOf(item.table)),
@@ -251,22 +258,20 @@ describe('expressions that were answered wrongly, compiled in every target', () 
       for (const origin of item.origins) {
         const name = `${item.id} ${formName(origin, item.form)}`
         if (origin === 'stored') {
+          const expression: EvalBoolExpression = stored.get(item.table) ?? { kind: 'uncertain' }
+          const unbound = unboundReason(expression)
           lowered.push({
             item,
             origin,
             name,
-            expression: stored.get(item.table) ?? { kind: 'uncertain' },
+            expression,
+            ...(unbound === undefined ? {} : { unbound }),
           })
           continue
         }
-        const [written] = (
-          await Lowerings.over(
-            pg,
-            declared,
-            item.columns.map(({ column }) => `${column.name} ${column.spelled}`),
-            [item.written],
-          )
-        ).written([comparison(item.written)])
+        const [written] = Lowerings.ofTable(declared, snapshot, tableOf(item.table), names).written(
+          [comparison(item.written)],
+        )
         if (written!.kind === 'value')
           lowered.push({ item, origin, name, expression: written!.entry.expression })
         else if (written!.kind === 'unbound')

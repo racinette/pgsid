@@ -531,7 +531,7 @@ const mended: readonly CombinationFixture[] = [
   },
   {
     cause:
-      'A regular expression under the database’s default collation, whose character type is not declared, was left to the database naming nothing. It names the setting that declares it now.',
+      'A regular expression under the database’s default collation, whose character type is not declared, was left to the database naming nothing. It names the setting that declares it now, also where a stored CHECK over constants alone is planned whole and keeps what it waits on.',
     expression: 'regexp_instr($1, $2)',
     operands: [
       ['text', 'abc'],
@@ -542,9 +542,8 @@ const mended: readonly CombinationFixture[] = [
       sql: 'SELECT',
       context: { defaultCtype: undefined, regexCharacterProfile: undefined },
     },
-    // A stored CHECK over constants alone is planned as a whole, and what it waits on is not kept.
-    forms: [...over('columns'), 'written, constants'],
-    open: wrong('unknown', [...over('columns'), 'written, constants']),
+    forms: first,
+    open: wrong('unknown', first),
     named: 'sql.codegen.checks.defaultCtype',
   },
   {
@@ -567,6 +566,82 @@ const mended: readonly CombinationFixture[] = [
     forms: first,
     open: wrong('unknown', first),
     named: 'Metadata name rendering',
+  },
+  {
+    cause:
+      'Sine, cosine and tangent of an argument of 2^20·π/2 or more were left to the database naming nothing under the declared fdlibm: its reduction of a large argument by the bits of 2/π was not ported. It is now.',
+    expression: "sin($1)::text || ' ' || cot($2)::text",
+    operands: [
+      ['float8', '1e22'],
+      ['float8', '4294967295'],
+    ],
+    server: 'value -0.8522008497671888 -1.747483801890237',
+    forms: first,
+  },
+  {
+    cause:
+      'A float hash of NaN was left to the database naming nothing. hashfloat8 hashes the NaN the server was compiled with, whose bits its build and platform choose; that is named now.',
+    expression: 'hashfloat8($1)',
+    operands: [['float8', 'NaN']],
+    server: 'value -1275764840',
+    forms: first,
+    open: wrong('unknown', first),
+    named: 'float NaN',
+  },
+  {
+    cause:
+      'A hash of a "char" past ASCII was left to the database naming nothing. hashchar reads it as a C char, signed or not as the platform has it; that is named now.',
+    expression: 'hashchar($1)',
+    operands: [['"char"', '\\351']],
+    server: 'value 101673994',
+    forms: first,
+    open: wrong('unknown', first),
+    named: 'signed or unsigned char',
+  },
+  {
+    cause:
+      'The bytes array_send writes for an array of a built-in type were left to the database, the element type’s OID not being passed, though the catalog fixes it for a built-in type.',
+    expression: 'position($2 in array_send($1))',
+    operands: [
+      ['bytea[]', '{abc}'],
+      ['bytea', '\\x00000011'],
+    ],
+    server: 'value 9',
+    forms: first,
+  },
+  {
+    cause:
+      'The bytes int2vectorsend and oidvectorsend write were left to the database: only their length was computed, though every element is known and the catalog fixes the element type’s OID.',
+    expression: 'int2vectorsend($1)',
+    operands: [['int2vector', '-1 2']],
+    server: 'value \\x000000010000000000000015000000020000000000000002ffff000000020002',
+    forms: first,
+  },
+  {
+    cause:
+      'A stored CHECK reading the current user was left to the database naming nothing. It names the session’s names now.',
+    expression: 'CURRENT_USER < $1',
+    operands: [['text', 'a']],
+    server: 'value false',
+    forms: over('columns', 'constants').filter((form) => form.startsWith('stored')),
+    open: wrong(
+      'unknown',
+      over('columns', 'constants').filter((form) => form.startsWith('stored')),
+    ),
+    named: 'current user',
+  },
+  {
+    cause:
+      'A stored CHECK whose domain casts the reader could not match to its text, as under JSON_VALUE, which the binder does not take, was left to the database naming nothing. It is not taken now.',
+    expression: "JSON_VALUE($1, '$.a' PASSING $2::combination_checked AS x)",
+    operands: [
+      ['jsonb', '{"a": 1}'],
+      ['int4', '2'],
+    ],
+    server: 'value 1',
+    setup: 'CREATE DOMAIN combination_checked AS int4 CHECK (VALUE <> 0)',
+    forms: first,
+    open: wrong('unsupported: the binder does not take it', first),
   },
 ]
 

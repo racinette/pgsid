@@ -119,7 +119,7 @@ import type {
   RowSet,
   RowSource,
 } from './eval-expressions.js'
-import type { EvalBoolExpression } from './check-expressions.js'
+import type { EvalBoolExpression, Wait } from './check-expressions.js'
 import { validTemporalConstantStorage } from '../catalog/temporal-constant-storage.js'
 import { validBinaryConstantStorage } from '../catalog/binary-constant-storage.js'
 import { validAddressBitConstantStorage } from '../catalog/address-bit-constant-storage.js'
@@ -347,8 +347,13 @@ const settingOnlyStableNames: ReadonlySet<string> = new Set([
   // Only the encoding-counting overload is stable.
   'length',
 ])
-// What left the current lowering unbound: a missing or inconsistent database fact, or anything else.
-let unboundObstacles = { context: false, other: false }
+// What left the current lowering unbound: a missing or inconsistent database fact, or anything else,
+// and the values of the session it reads that the database has.
+let unboundObstacles: { context: boolean; other: boolean; waits: Wait[] } = {
+  context: false,
+  other: false,
+  waits: [],
+}
 // Whether a nested binding of the node being bound came back unbound, so that an unbound result of
 // the node only passes that obstacle on.
 let unboundChild = false
@@ -356,8 +361,12 @@ const unbound = (): Bound => {
   if (!unboundChild) unboundObstacles.other = true
   return unboundBinding
 }
-const unboundContext = (): Bound => {
+// The session values an unbound lowering read, kept with the result left to the database.
+const waitsOf = ({ waits }: typeof unboundObstacles): { waits?: readonly Wait[] } =>
+  waits.length > 0 ? { waits } : {}
+const unboundContext = (wait?: Wait): Bound => {
   unboundObstacles.context = true
+  if (wait !== undefined) unboundObstacles.waits.push(wait)
   return unboundBinding
 }
 // Set while classifying an unbound expression: text callables then bind under any collation, so a
@@ -2447,8 +2456,9 @@ function bindCatalogCheckTree(
     literalOrigin === 'stored' && coercionContext
       ? alignStoredDomainCoercions(root, coercionContext, domains)
       : undefined
-  if (storedCoercions === null)
-    return { expression: { kind: 'uncertain', reason: 'context' }, inputs: [] }
+  // The domain coercions read from the stored tree that cannot be matched to those of its text
+  // are the reader's to find, not the database's to decide.
+  if (storedCoercions === null) return { expression: { kind: 'uncertain' }, inputs: [] }
   const modifierNeedsContext = (type: string): boolean => {
     const base = arrayElementBaseType(type.startsWith('array:') ? type.slice(6) : type)
     const conversion = builtinCast(base, base)
@@ -4881,7 +4891,25 @@ function bindCatalogCheckTree(
           SVFOP_LOCALTIME: { type: 'pg_catalog."time"', operation: 'localtime' },
         } as const
       )[String(sessionValue['op']) as 'SVFOP_CURRENT_DATE']
-      if (read === undefined) return unboundContext()
+      if (read === undefined) {
+        const operation = (
+          {
+            SVFOP_CURRENT_TIME_N: 'current_time',
+            SVFOP_CURRENT_TIMESTAMP_N: 'current_timestamp',
+            SVFOP_LOCALTIME_N: 'localtime',
+            SVFOP_LOCALTIMESTAMP_N: 'localtimestamp',
+            SVFOP_CURRENT_ROLE: 'current_role',
+            SVFOP_CURRENT_USER: 'current_user',
+            SVFOP_USER: 'user',
+            SVFOP_SESSION_USER: 'session_user',
+            SVFOP_CURRENT_CATALOG: 'current_catalog',
+            SVFOP_CURRENT_SCHEMA: 'current_schema',
+          } as const
+        )[String(sessionValue['op']) as 'SVFOP_USER']
+        return unboundContext(
+          operation === undefined ? undefined : { kind: 'session-read', operation },
+        )
+      }
       return { type: read.type, value: { kind: 'session-value', ...read } }
     }
     if (fields(wrapper['PgsidStoredCaseTest'])) return storedCaseTest ?? unbound()
@@ -11383,7 +11411,7 @@ function bindCatalogCheckTree(
       }
     }
     const outer = unboundObstacles
-    unboundObstacles = { context: false, other: false }
+    unboundObstacles = { context: false, other: false, waits: [] }
     let value: Bound, obstacles: typeof unboundObstacles
     try {
       value = bind(node)
@@ -11392,6 +11420,7 @@ function bindCatalogCheckTree(
       unboundObstacles = {
         context: outer.context || obstacles.context,
         other: outer.other || obstacles.other,
+        waits: [...outer.waits, ...obstacles.waits],
       }
     }
     if (value.type === 'pg_catalog.bool' && value.value)
@@ -11406,7 +11435,7 @@ function bindCatalogCheckTree(
       kind: 'uncertain',
       ...(opaque ? { preparation: 'runtime' as const } : {}),
       ...(opaque || (obstacles.context && !obstacles.other) || provider
-        ? { reason: 'context' as const }
+        ? { reason: 'context' as const, ...waitsOf(obstacles) }
         : {}),
     }
   }
@@ -11688,7 +11717,7 @@ function bindCatalogCheckTree(
   if (result === 'value') {
     const outer = unboundObstacles
     const bound = new Set(inputs)
-    unboundObstacles = { context: false, other: false }
+    unboundObstacles = { context: false, other: false, waits: [] }
     let value: Bound, obstacles: typeof unboundObstacles
     try {
       value = bind(root)
@@ -11697,6 +11726,7 @@ function bindCatalogCheckTree(
       unboundObstacles = {
         context: outer.context || obstacles.context,
         other: outer.other || obstacles.other,
+        waits: [...outer.waits, ...obstacles.waits],
       }
     }
     if (value.type !== null && value.type !== 'pg_catalog.bool') {
@@ -11712,7 +11742,7 @@ function bindCatalogCheckTree(
           kind: 'uncertain',
           ...(opaque ? { preparation: 'runtime' as const } : {}),
           ...(opaque || (obstacles.context && !obstacles.other)
-            ? { reason: 'context' as const }
+            ? { reason: 'context' as const, ...waitsOf(obstacles) }
             : {}),
         },
         inputs: [],

@@ -19,7 +19,12 @@ import {
   numericMathLibrary,
   trigonometryContext,
 } from './check-trigonometry-context.js'
-import { builtinCallables, builtinMetadata } from '../../postgres/builtins/inventory.js'
+import {
+  builtinCallables,
+  builtinMetadata,
+  builtinTypeComparisons,
+  builtinTypeIOs,
+} from '../../postgres/builtins/inventory.js'
 import { callableIdentity } from '../../postgres/builtins/catalog.js'
 import {
   isCollationMetadataCallable,
@@ -137,11 +142,28 @@ const clockTimezoneCasts = new Set(
     .filter((item) => isTemporalContextCast(item) && item.args[0] === 'pg_catalog."time"')
     .map(callableIdentity),
 )
+const sessionNames: ReadonlySet<unknown> = new Set([
+  'current_role',
+  'current_user',
+  'user',
+  'session_user',
+  'current_catalog',
+  'current_schema',
+])
 // Whether the expression reads the transaction's date or time.
 function readsSessionValue(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
-  if ((value as { kind?: unknown }).kind === 'session-value') return true
+  const node = value as { kind?: unknown; operation?: unknown }
+  if (node.kind === 'session-value') return true
+  if (node.kind === 'session-read' && !sessionNames.has(node.operation)) return true
   return Object.values(value).some(readsSessionValue)
+}
+// Whether the expression reads the session's user, role, catalog or schema name.
+function readsSessionName(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const node = value as { kind?: unknown; operation?: unknown }
+  if (node.kind === 'session-read' && sessionNames.has(node.operation)) return true
+  return Object.values(value).some(readsSessionName)
 }
 
 function containsSignature(value: unknown, signatures: ReadonlySet<string>): boolean {
@@ -315,6 +337,37 @@ function needsAclRoleCatalog(value: unknown): boolean {
   return Object.values(value).some(needsAclRoleCatalog)
 }
 
+// The hash support functions of the types' default hash classes, and with them the types' binary
+// output functions.
+const valueHashes = new Set(
+  builtinTypeComparisons()
+    .flatMap((comparison) => [comparison.hash, comparison.hashExtended])
+    .filter((identity): identity is string => identity !== null),
+)
+const valueBytes = new Set([
+  ...valueHashes,
+  ...builtinTypeIOs().flatMap((io) => (io.send === null ? [] : [io.send])),
+])
+// Whether the expression calls one of the functions over a value that holds one of the types.
+function readsHeld(
+  value: unknown,
+  signatures: ReadonlySet<string>,
+  types: readonly string[],
+): boolean {
+  if (!value || typeof value !== 'object') return false
+  const node = value as {
+    kind?: string
+    call?: { signature?: string | null }
+    operands?: { type?: string; expression?: { type?: string }; call?: { type?: string } }[]
+  }
+  if (node.kind === 'call' && node.call?.signature && signatures.has(node.call.signature)) {
+    const operand = node.operands?.[0]
+    const type = operand?.type ?? operand?.expression?.type ?? operand?.call?.type
+    if (type !== undefined && types.some((target) => rendersType(type, target))) return true
+  }
+  return Object.values(value).some((item) => readsHeld(item, signatures, types))
+}
+
 function needsByteaOutput(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   const node = value as {
@@ -472,6 +525,9 @@ export function checkDatabaseHints(
   if (readsSessionValue(expression))
     message +=
       ' The current date and time read the transaction current local date, start instant and session timezone, which a generated check does not have.'
+  if (readsSessionName(expression))
+    message +=
+      " The current user, role, catalog and schema names are the session's, which a generated check does not have."
   if (containsSignature(expression, temporalCurrentAge))
     message +=
       ' Finite one-argument calendar age requires the transaction current local date and session timezone; static timezone settings alone do not supply that date.'
@@ -574,6 +630,12 @@ export function checkDatabaseHints(
   if (context.mathLibrary !== 'musl' && needsMemcmpLibrary(expression))
     message +=
       ' A binary, text, bit, network, text search, JSONB or range comparison function result beyond its sign comes from the C library and also requires sql.codegen.checks.mathLibrary: musl.'
+  if (readsHeld(expression, valueBytes, ['pg_catalog.float4', 'pg_catalog.float8']))
+    message +=
+      " The hash or binary output of a float NaN reads the NaN's bits, which the server's build and platform choose and no setting declares."
+  if (readsHeld(expression, valueHashes, ['pg_catalog."char"']))
+    message +=
+      ' A hash of a "char" past ASCII reads it as the platform\'s signed or unsigned char, which no setting declares.'
   if (needsBuildComparison(expression))
     message +=
       ' A fixed-length identifier comparison result beyond its sign depends on how the server was compiled, which no setting declares.'

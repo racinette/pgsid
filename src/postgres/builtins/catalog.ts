@@ -100,6 +100,8 @@ export interface BuiltinSqlFunction {
 
 export interface BuiltinTypeResolution {
   identity: string
+  // The type's OID, which the catalog fixes for a built-in type and binary output writes.
+  oid: number
   category: string
   preferred: boolean
   // typlen and typalign: how a value is stored, an array's elements each at the next multiple of
@@ -274,7 +276,7 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
       WHERE sn.nspname = 'pg_catalog' AND tn.nspname = 'pg_catalog'
       ORDER BY 1, 2`),
       pg.query<BuiltinTypeResolution>(`SELECT quote_ident(n.nspname) || '.' || quote_ident(t.typname) AS identity,
-      t.typcategory AS category, t.typispreferred AS preferred,
+      t.oid::integer AS oid, t.typcategory AS category, t.typispreferred AS preferred,
       t.typlen::integer AS length, t.typalign AS alignment
       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       WHERE n.nspname = 'pg_catalog' ORDER BY 1`),
