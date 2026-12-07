@@ -187,7 +187,7 @@ expression handled and another not; the suites mostly take one feature at a time
       error there is reported as the statement's describe error instead of crashing.
 - [x] Go target creation throws for conflicting query import paths and for a missing go.mod on a query
       route, where the other configuration errors are reported as diagnostics.
-- [ ] Go target creation still throws for a missing go.mod on the schema output (no import path
+- [x] Go target creation still throws for a missing go.mod on the schema output (no import path
       configured), where the query and expression outputs report it as a diagnostic.
 - [x] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
       result. Decided: a defect there crashes, like everywhere else; the tests expecting the warning

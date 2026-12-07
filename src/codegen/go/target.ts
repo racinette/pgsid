@@ -79,9 +79,12 @@ export function createGoCodegenTarget(
       : undefined
   if (jsonOutDir) roots.push(jsonOutDir)
   if (schemaOutDir) roots.push(goNullsOutDir(schemaOutDir))
-  const schemaImportPath = schemaOutDir
-    ? (target.schema?.importPath ?? discoverGoImportPath(schemaOutDir))
+  const schemaModule = schemaOutDir
+    ? (target.schema?.importPath ?? findGoImportPath(schemaOutDir))
     : undefined
+  const schemaImportPath = typeof schemaModule === 'string' ? schemaModule : undefined
+  // Why the schema output has no import path; every render that names its packages reports it.
+  const schemaUnresolved = typeof schemaModule === 'object' ? schemaModule.missing : undefined
   const typeContext = schemaImportPath
     ? createGoTypeContext(schemaImportPath, config, options.catalog)
     : undefined
@@ -127,13 +130,15 @@ export function createGoCodegenTarget(
   // The schema's value package serves every output; without a schema each query or expression
   // output has its own. An output whose import path is unknown fails where it is rendered.
   const valuePackages: GoValuePackage[] = schemaOutDir
-    ? [
-        {
-          directory: goNullsOutDir(schemaOutDir),
-          importPath: goNullsImportPath(schemaImportPath!),
-          module: goModuleDirectory(schemaOutDir),
-        },
-      ]
+    ? schemaImportPath === undefined
+      ? []
+      : [
+          {
+            directory: goNullsOutDir(schemaOutDir),
+            importPath: goNullsImportPath(schemaImportPath),
+            module: goModuleDirectory(schemaOutDir),
+          },
+        ]
     : [...routes, ...expressionRoutes].flatMap((route) => {
         const root = resolve(baseDirectory, route.output)
         const importPath = importPathOf(route)
@@ -163,6 +168,7 @@ export function createGoCodegenTarget(
     key: JSON.stringify([
       options.key,
       typeContext,
+      schemaUnresolved,
       [...helpers],
       [...unresolved],
       valuePackages,
@@ -189,10 +195,12 @@ export function createGoCodegenTarget(
             analyses[0]?.query.path.startsWith(`${item.source}/`),
         )!
         const root = resolve(baseDirectory, configured.output)
-        const rootImportPath = (configured.importPath ?? discoverGoImportPath(root)).replace(
-          /\/$/u,
-          '',
-        )
+        const found = configured.importPath ?? findGoImportPath(root)
+        if (typeof found !== 'string')
+          return { artifacts: [], diagnostics: [unresolvedDiagnostic(queryId, found.missing)] }
+        if (schemaUnresolved !== undefined)
+          return { artifacts: [], diagnostics: [unresolvedDiagnostic(queryId, schemaUnresolved)] }
+        const rootImportPath = found.replace(/\/$/u, '')
         const tail = relative(root, directory).split(sep).join('/')
         const importPath = tail ? `${rootImportPath}/${tail}` : rootImportPath
         // Without a schema output the value package sits under the expressions' own root, as a
@@ -260,12 +268,14 @@ export function createGoCodegenTarget(
     ...(helpers.size || unresolved.size
       ? {
           renderSupport() {
-            if (unresolved.size)
+            const problems = [
+              ...(schemaUnresolved === undefined ? [] : [schemaUnresolved]),
+              ...unresolved.values(),
+            ]
+            if (problems.length)
               return {
                 artifacts: [],
-                diagnostics: [...unresolved.values()].map((message) =>
-                  unresolvedDiagnostic('<helpers>', message),
-                ),
+                diagnostics: problems.map((message) => unresolvedDiagnostic('<helpers>', message)),
               }
             try {
               const shared: GoEvaluatorUse[] = []
@@ -471,9 +481,10 @@ export function createGoCodegenTarget(
       const routeRoot = analyses.length
         ? resolve(baseDirectory, queryRoute(analyses[0]!.query.path).output)
         : undefined
-      const problem = [helperRoot, routeRoot]
-        .map((root) => root && unresolved.get(root))
-        .find((message) => message !== undefined)
+      const problem =
+        [helperRoot, routeRoot]
+          .map((root) => root && unresolved.get(root))
+          .find((message) => message !== undefined) ?? schemaUnresolved
       if (problem !== undefined)
         return {
           artifacts: [],
@@ -562,12 +573,17 @@ export function createGoCodegenTarget(
     ...(schemaOutDir
       ? {
           renderSchema(input): CodegenRenderResult<GoEvaluatorUse> {
+            if (schemaImportPath === undefined)
+              return {
+                artifacts: [],
+                diagnostics: [unresolvedDiagnostic('<schema>', schemaUnresolved!)],
+              }
             const rendered = renderGoSchemaArtifacts(
               input.catalog,
               config,
               schemas,
               schemaOutDir,
-              schemaImportPath!,
+              schemaImportPath,
               input.relations,
               goEvaluatorLocation(goNullsOutDir(schemaOutDir), valuePackages),
             )
@@ -674,10 +690,4 @@ const findGoImportPath = (outputDirectory: string): string | { readonly missing:
   if (!modulePath) return { missing: `Cannot read a module path from ${file}` }
   const tail = relative(directory, outputDirectory).split(sep).join('/')
   return tail ? `${modulePath}/${tail}` : modulePath
-}
-
-const discoverGoImportPath = (outputDirectory: string): string => {
-  const importPath = findGoImportPath(outputDirectory)
-  if (typeof importPath !== 'string') throw new InvalidTypeMappingError(importPath.missing)
-  return importPath
 }

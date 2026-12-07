@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { emptyCatalogSnapshot } from '../../src/catalog/diff.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
@@ -367,16 +368,82 @@ describe('Go codegen target', () => {
     })
   })
 
-  it('reports missing Go module information for schema imports', () => {
+  it('reports missing Go module information for schema imports', async () => {
     const config = parseConfigString(`
       schema: schema.sql
       sql:
+        expressions: [expressions/*.sql]
         codegen:
           go:
             schema: {outDir: internal/db}
+            queries:
+              out:
+                queries: {outDir: internal/queries, importPath: example.com/app/internal/queries}
+            expressions:
+              out:
+                expressions: {outDir: internal/expressions, importPath: example.com/app/internal/expressions}
     `)
-    expect(() => createCodegenTargets(config, {}, { baseDirectory: '/workspace' })).toThrow(
-      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
-    )
+    const message =
+      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration'
+    const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
+    const diagnostic = (queryId: string) => ({
+      code: 'invalid-type-mapping',
+      severity: 'error',
+      queryId,
+      message,
+    })
+    expect(target.renderSchema!({ catalog: emptyCatalogSnapshot(), relations: {} })).toEqual({
+      artifacts: [],
+      diagnostics: [diagnostic('<schema>')],
+    })
+    expect(target.renderSupport!()).toEqual({
+      artifacts: [],
+      diagnostics: [diagnostic('<helpers>')],
+    })
+    const query = {
+      query: {
+        id: 'queries/events.sql#ListEvents',
+        path: 'queries/events.sql',
+        name: 'ListEvents',
+      },
+    } as QueryAnalysisItem
+    expect(target.renderQueries([query], target.routeQuery('queries/events.sql')!)).toEqual({
+      artifacts: [],
+      diagnostics: [diagnostic('queries/events.sql#ListEvents')],
+    })
+    const expression = {
+      query: { id: 'expressions/sum.sql#Sum', path: 'expressions/sum.sql', name: 'Sum' },
+    } as QueryAnalysisItem
+    expect(
+      target.renderExpressions!([expression], target.routeExpression!('expressions/sum.sql')!),
+    ).toEqual({ artifacts: [], diagnostics: [diagnostic('expressions/sum.sql#Sum')] })
+
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-go-module-'))
+    roots.push(root)
+    await writeFile(join(root, 'go.mod'), 'go 1.25\n')
+    expect(
+      createCodegenTargets(config, {}, { baseDirectory: root })[0]!.renderSchema!({
+        catalog: emptyCatalogSnapshot(),
+        relations: {},
+      }).diagnostics,
+    ).toEqual([
+      {
+        code: 'invalid-type-mapping',
+        severity: 'error',
+        queryId: '<schema>',
+        message: `Cannot read a module path from ${join(root, 'go.mod')}`,
+      },
+    ])
+
+    // A defect met reading the schema's go.mod fails the target.
+    await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n')
+    injected.goMod = new Error('injected defect reading go.mod')
+    try {
+      expect(() => createCodegenTargets(config, {}, { baseDirectory: root })).toThrow(
+        injected.goMod,
+      )
+    } finally {
+      injected.goMod = null
+    }
   })
 })
