@@ -155,6 +155,65 @@ func TestTextBuffer(t *testing.T) {
       await rm(directory, { recursive: true, force: true })
     }
   }, 40000)
+  // Characters read only by their count and by position are read from the text itself, so a text
+  // with more characters than the engine's longest array is read whole; characters that go
+  // anywhere else stay an array. A text appended a character at a time holds a string a block.
+  it('reads a text’s characters by position from the text and builds text a block at a time', () => {
+    const source = `
+pub fn evaluate_check_octets(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    let mut size: i64 = 0i64;
+    let mut index: usize = 0;
+    while index < characters.len() {
+        let code = characters[index] as i32;
+        let mut width: i64 = 1i64;
+        if code >= 128 { width = 2i64; }
+        if code >= 2048 { width = 3i64; }
+        if code >= 65536 { width = 4i64; }
+        size = size + width;
+        index += 1;
+    }
+    size
+}
+pub fn evaluate_check_reversed(value: &str) -> String {
+    let characters: Vec<char> = value.chars().collect();
+    let mut output = String::new();
+    let mut index = characters.len();
+    while index > 0 { index = index - 1; output.push(characters[index]); }
+    output
+}
+fn counted(characters: Vec<char>) -> i64 { let size = characters.len() as i32; size as i64 }
+pub fn evaluate_check_passed(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    counted(characters)
+}
+`
+    const generated = transpileCheckRust(source)
+    // Run as a function's body, whose declarations are its own, where a context's globals would
+    // make each call of the runtime a global lookup too slow for these lengths.
+    const functions = {} as {
+      evaluateCheckOctets(value: string): bigint
+      evaluateCheckReversed(value: string): string
+      evaluateCheckPassed(value: string): bigint
+    }
+    new Function(
+      'exports',
+      ts.transpileModule(generated.typescript, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      }).outputText,
+    )(functions)
+    expect(functions.evaluateCheckOctets('aé€😀')).toBe(10n)
+    expect(functions.evaluateCheckReversed('aé€😀')).toBe('😀€éa')
+    expect(functions.evaluateCheckPassed('aé€😀')).toBe(4n)
+    // More characters than the engine's longest array holds, one code unit each and not.
+    expect(() => Array.from('é'.repeat(150_000_000))).toThrow(RangeError)
+    expect(functions.evaluateCheckOctets('é'.repeat(150_000_000))).toBe(300_000_000n)
+    expect(functions.evaluateCheckOctets('😀'.repeat(150_000_000))).toBe(600_000_000n)
+    expect(() => functions.evaluateCheckPassed('é'.repeat(150_000_000))).toThrow()
+    const reversed = functions.evaluateCheckReversed('ab'.repeat(60_000_000))
+    expect(reversed.length).toBe(120_000_000)
+    expect(reversed.startsWith('baba') && reversed.endsWith('baba')).toBe(true)
+  }, 120_000)
   it('rejects mutable aggregates and unsupported string methods', () => {
     for (const rejected of [
       "pub fn f() -> String { let x = String::new(); x.push('a'); x }",

@@ -671,14 +671,14 @@ it('leaves a text past the engine’s longest string to the database, as a value
     'length(pg_catalog."bit"(1, 536870912))',
     "octet_length(format('%536870912s', 'a'))",
   ]
-  // Run, an evaluation tells it met the engine's length, which folding does not.
+  // Run, an evaluation names the engine's length; folded, its unknown is marked as met there.
   expect(run(held)).toEqual(
     held.map((sql) => [
       sql,
       { kind: 'unknown', named: expect.stringContaining('longest string or array') },
     ]),
   )
-  expect(folded(held)).toEqual(held.map((sql) => [sql, { kind: 'Unknown' }]))
+  expect(folded(held)).toEqual(held.map((sql) => [sql, { kind: 'Unknown', engineLength: true }]))
   // Past 1 GB: repeat and the padding functions refuse the length, and a blank-padded text past it
   // is an allocation the server refuses.
   const refused = [
@@ -691,4 +691,72 @@ it('leaves a text past the engine’s longest string to the database, as a value
   expect(folded(sqls)).toEqual(
     refused.map(([sql, code]) => [sql, { kind: 'Error', value: { state: parseInt(code, 36) } }]),
   )
+}, 180_000)
+
+// A text the evaluator reads only by its count and by position is read from the text itself, and
+// one it builds a character at a time is joined a block at a time, so the TypeScript evaluator
+// computes texts of more characters than the engine's longest array within the test's heap, and
+// decides textcat's size check (text_catenate's palloc of both operands past MaxAllocSize) from
+// the operands' lengths, run as an entry and, for that check, folded too. Each is a test of its
+// own that lets the worker answer its messages first, since the computation blocks it.
+const longTexts = [
+  ["octet_length(reverse(repeat('ab', 75000000)))", { kind: 'value', text: '150000000' }],
+  [
+    "octet_length(translate(repeat('a', 150000000), 'a', 'é'))",
+    { kind: 'value', text: '300000000' },
+  ],
+  ["length(~(repeat('1', 150000000)::varbit))", { kind: 'value', text: '150000000' }],
+  [
+    "octet_length(repeat('€', 100000000) || repeat('€', 100000000))",
+    { kind: 'value', text: '600000000' },
+  ],
+  ["repeat('€', 179000000) || repeat('€', 179000000)", { kind: 'error', code: 'XX000' }],
+] as const
+const entryOf = (sql: string) => {
+  const bound = bindCatalogValue(expressionOf(sql))
+  return { expression: bound.expression, type: bound.type! }
+}
+const answered = () => new Promise((resolve) => setTimeout(resolve, 0))
+for (const [sql, expected] of longTexts)
+  it(`computes ${sql} in TypeScript`, async () => {
+    await answered()
+    const [entry] = compileEntries([entryOf(sql)], {})
+    expect(entry?.kind === 'entry' ? entry.run(new Map()) : entry).toEqual(expected)
+  }, 240_000)
+it('decides textcat past MaxAllocSize from the operands’ lengths, folded', async () => {
+  await answered()
+  expect(evaluateBound([entryOf("repeat('€', 179000000) || repeat('€', 179000000)")])).toEqual([
+    { kind: 'Error', value: { state: parseInt('XX000', 36) } },
+  ])
+}, 240_000)
+
+// The server computes a constant while it plans, and what it makes of the rest can turn on it: a
+// strict call over a constant that is NULL is NULL. Where the generator's JavaScript engine cannot
+// hold a text that constant builds, the target computes the constant first and runs the plan the
+// server makes of what it comes to, so Rust and Go hold it; TypeScript names the engine's length.
+it('leaves a constant past the engine’s length for the target to compute, as the server plans it', () => {
+  const columns = [{ name: 'expected', typeName: 'text', collationIsC: false, isRowType: false }]
+  const root = expressionOf("((bpchar('a'::bpchar, 536870916, true) IS NULL)::text) = expected")
+  const [{ planned, simplification }] = planBound(
+    createEvaluatorEngine({}),
+    [
+      {
+        expression: bindCatalogValue(root, columns).expression,
+        withFacts: bindCatalogValue(root, columns, {}, { parseFacts: true }).expression,
+      },
+    ],
+    [],
+    'qual',
+    false,
+  ) as [ReturnType<typeof planBound>[number]]
+  expect(planned.kind).toBe('run')
+  expect(simplification).toBeNull()
+  const [entry] = compileEntries(
+    [{ expression: evaluatedExpression(planned, 'pg_catalog.bool'), type: 'pg_catalog.bool' }],
+    {},
+  )
+  expect(
+    entry?.kind === 'entry' &&
+      entry.run(new Map([['expected', { kind: 'Value', value: 'false' }]])),
+  ).toEqual({ kind: 'unknown', named: expect.stringContaining('longest string or array') })
 }, 180_000)

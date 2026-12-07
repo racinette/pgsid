@@ -258,13 +258,19 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A declarable server encoding, so text whose validity depends on it can be decided.
 - [x] Reading an ACL entry's role names and receiving a name in binary form use the proven
       identifier length every server keeps whole when no limit is declared, as name input now does.
-- [ ] textcat's size check takes its operands' characters, so in TypeScript a text with more
+- [x] textcat's size check takes its operands' characters, so in TypeScript a text with more
       characters than the longest JavaScript array leaves it Unknown where the server's XX000 is
       decided (operands past 1 GB together).
-- [ ] Builders that append a character at a time (bit operations, translate, case mapping and others)
+- [x] Builders that append a character at a time (bit operations, translate, case mapping and others)
       exhaust the TypeScript heap on inputs of hundreds of millions of characters.
-- [ ] Over constants, folding a text past the JavaScript engine's length leaves every target Unknown,
+- [x] Over constants, folding a text past the JavaScript engine's length leaves every target Unknown,
       where Rust and Go could compute it: folding needs a "the target computes it" outcome.
+- [ ] A constant past the JavaScript engine's length reached only after another part not computed, or
+      whose planning again for each value it can take needs more than 32 plans, still leaves the plan
+      undecided in every target.
+- [ ] In TypeScript, a text's characters that are passed, cloned or assigned still go through an array;
+      past about 134 million characters that is Unknown naming the engine's length, where Rust and Go
+      hold them.
 - [x] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
       binder, where the server raises 22023 while it parses: the binder has no node for an error
       raised before anything is computed. (Also varchar, bpchar, numeric, time and timestamp.)

@@ -140,6 +140,14 @@ const exported = (visibility: string): ts.Modifier[] | undefined =>
   visibility === 'public' || visibility === 'crate'
     ? [f.createModifier(ts.SyntaxKind.ExportKeyword)]
     : undefined
+const constant = (name: string, value: ts.Expression): ts.Statement =>
+  f.createVariableStatement(
+    undefined,
+    f.createVariableDeclarationList(
+      [f.createVariableDeclaration(name, undefined, undefined, value)],
+      ts.NodeFlags.Const,
+    ),
+  )
 const comparison = (
   left: ts.Expression,
   operator: ts.BinaryOperator,
@@ -180,7 +188,11 @@ export function vectorElementTypes(items: readonly object[]): Set<string> {
   return elements
 }
 
-class LocalBindings extends Map<string, { type: string; name: string }> {
+// How a local is held where it is not its type's own value: a mutable text as a buffer it is
+// appended to, and the characters of a text read only by position as a view of that text.
+type LocalForm = 'buffer' | 'view'
+
+class LocalBindings extends Map<string, { type: string; name: string; form?: LocalForm }> {
   private readonly usedNames: Set<string>
 
   constructor(parent?: LocalBindings) {
@@ -188,15 +200,71 @@ class LocalBindings extends Map<string, { type: string; name: string }> {
     this.usedNames = new Set(parent?.usedNames)
   }
 
-  bind(rustName: string, type: string): string {
+  bind(rustName: string, type: string, form?: LocalForm): string {
     const base = camelCase(rustName)
     let name = base,
       suffix = 1
     while (this.usedNames.has(name)) name = `${base}${suffix++}`
     this.usedNames.add(name)
-    this.set(rustName, { type, name })
+    this.set(rustName, form === undefined ? { type, name } : { type, name, form })
     return name
   }
+}
+
+// `text.chars().collect()`: a text's characters, one element each.
+function collectedCharacters(value: Expr): Expr | undefined {
+  return value.kind === 'method-call' &&
+    value.method === 'collect' &&
+    value.arguments.length === 0 &&
+    value.receiver.kind === 'method-call' &&
+    value.receiver.method === 'chars' &&
+    value.receiver.arguments.length === 0
+    ? value.receiver.receiver
+    : undefined
+}
+
+// The keys under which a node holds a type, whose paths name no local.
+const typeKeys = new Set(['type', 'targetType', 'returnType', 'typeArguments'])
+
+// The locals of a body bound once, immutably, to a text's characters and read only by their count
+// and by position. Nothing else sees them, so they need no array of their own.
+function positionallyRead(body: readonly Stmt[], parameters: readonly string[]): Set<string> {
+  const bindings = new Map<string, number>(parameters.map((name) => [name, 1]))
+  const bound = (name: string): void => {
+    bindings.set(name, (bindings.get(name) ?? 0) + 1)
+  }
+  const collected = new Set<string>()
+  const otherwiseUsed = new Set<string>()
+  const local = (value: Expr): string | undefined =>
+    value.kind === 'path' && value.segments.length === 1 ? value.segments[0] : undefined
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) return value.forEach(visit)
+    const node = value as Expr | Stmt
+    if (node.kind === 'local') {
+      bound(node.binding.name)
+      if (!node.binding.mutable && collectedCharacters(node.initializer))
+        collected.add(node.binding.name)
+    } else if (node.kind === 'if-let' && node.payloadBinding !== null) bound(node.payloadBinding)
+    else if (node.kind === 'assign' && node.left.kind === 'index') {
+      const name = local(node.left.base)
+      if (name !== undefined) otherwiseUsed.add(name)
+    } else if (
+      node.kind === 'method-call' &&
+      node.method === 'len' &&
+      node.arguments.length === 0 &&
+      local(node.receiver) !== undefined
+    )
+      return
+    else if (node.kind === 'index' && local(node.base) !== undefined) return visit(node.index)
+    else if (node.kind === 'path' && node.segments.length === 1)
+      otherwiseUsed.add(node.segments[0]!)
+    for (const [key, child] of Object.entries(node)) if (!typeKeys.has(key)) visit(child)
+  }
+  visit(body)
+  return new Set(
+    [...collected].filter((name) => bindings.get(name) === 1 && !otherwiseUsed.has(name)),
+  )
 }
 
 class Transpiler {
@@ -213,9 +281,11 @@ class Transpiler {
   private readonly opaque = new Set<string>()
   private returningOpaque = false
   private readonly module: string | undefined
-  // The function whose body is being lowered, the ones that append to a string or take a text's
-  // characters themselves, and the ones each function calls, by Rust name.
+  // The function whose body is being lowered, the ones that append to a string or a vector or
+  // take a text's characters themselves, and the ones each function calls, by Rust name.
   private lowering: string | undefined
+  // The locals of the function being lowered that hold a text's characters as a view of it.
+  private positional: ReadonlySet<string> = new Set()
   private readonly growing = new Set<string>()
   private readonly calls = new Map<string, Set<string>>()
   private readonly growingElsewhere: ReadonlySet<string> | undefined
@@ -306,6 +376,15 @@ class Transpiler {
 
   private type(type: TypeNode): ts.TypeNode {
     return this.typeName(this.path(type))
+  }
+
+  // The buffer a local text is appended to, where the expression names one.
+  private buffered(value: Expr, locals: LocalBindings): ts.Expression | undefined {
+    const local =
+      value.kind === 'path' && value.segments.length === 1
+        ? locals.get(value.segments[0]!)
+        : undefined
+    return local?.form === 'buffer' ? identifier(local.name) : undefined
   }
 
   private vectorElement(name: string): string | undefined {
@@ -498,7 +577,10 @@ class Transpiler {
       case 'path': {
         if (value.segments.length === 1) {
           const name = value.segments[0]!
-          return identifier(locals.get(name)?.name ?? this.names.get(name) ?? camelCase(name))
+          const local = locals.get(name)
+          // A buffer is read as the text appended to it so far.
+          if (local?.form === 'buffer') return call('bufferedText', identifier(local.name))
+          return identifier(local?.name ?? this.names.get(name) ?? camelCase(name))
         }
         const [enumName, variant] = value.segments
         if (
@@ -665,6 +747,11 @@ class Transpiler {
         const index = call('checkedIndex', this.expression(value.index, locals))
         if (element && (this.structs.has(element) || this.enums.has(element)))
           return call('indexStruct', values, index, identifier('copy' + this.names.get(element)!))
+        if (
+          value.base.kind === 'path' &&
+          locals.get(value.base.segments.join('::'))?.form === 'view'
+        )
+          return call('indexView', values, index)
         return call(element === 'usize' ? 'indexNumber' : 'indexChar', values, index)
       }
       case 'method-call':
@@ -765,7 +852,21 @@ class Transpiler {
           ? this.path(statement.type)
           : this.infer(statement.initializer, locals)
         if (!type) throw new Error(`cannot infer ${rustName}`)
+        const characters = collectedCharacters(statement.initializer)
+        if (characters !== undefined && this.positional.has(rustName)) {
+          if (this.lowering !== undefined) this.growing.add(this.lowering)
+          const value = call('textView', this.expression(characters, locals))
+          const name = locals.bind(rustName, type, 'view')
+          result.push(constant(name, value))
+          continue
+        }
         const value = this.clone(this.expression(statement.initializer, locals), type)
+        // A mutable text is appended to through a buffer, whose pieces join a block at a time.
+        if (statement.binding.mutable && type === 'String') {
+          const name = locals.bind(rustName, type, 'buffer')
+          result.push(constant(name, call('textBuffer', value)))
+          continue
+        }
         const name = locals.bind(rustName, type)
         result.push(
           f.createVariableStatement(
@@ -788,7 +889,17 @@ class Transpiler {
           ),
         )
       else if (value.kind === 'break') result.push(f.createBreakStatement())
-      else if (value.kind === 'assign') {
+      else if (value.kind === 'assign' && this.buffered(value.left, locals) !== undefined) {
+        result.push(
+          f.createExpressionStatement(
+            call(
+              'bufferReplace',
+              this.buffered(value.left, locals)!,
+              this.detach(this.expression(value.right, locals), 'String'),
+            ),
+          ),
+        )
+      } else if (value.kind === 'assign') {
         const left =
           value.left.kind === 'index'
             ? f.createElementAccessExpression(
@@ -819,22 +930,21 @@ class Transpiler {
         this.infer(value.receiver, locals) === 'String'
       ) {
         if (this.lowering !== undefined) this.growing.add(this.lowering)
-        const receiver = this.expression(value.receiver, locals)
         const argument = this.expression(value.arguments[0]!, locals)
+        const appended = value.method === 'push' ? call('checkedChar', argument) : argument
+        const buffer = this.buffered(value.receiver, locals)
+        if (buffer !== undefined) {
+          result.push(f.createExpressionStatement(call('bufferAppend', buffer, appended)))
+          continue
+        }
+        const receiver = this.expression(value.receiver, locals)
         result.push(
           f.createExpressionStatement(
-            comparison(
-              receiver,
-              ts.SyntaxKind.EqualsToken,
-              call(
-                'appendText',
-                receiver,
-                value.method === 'push' ? call('checkedChar', argument) : argument,
-              ),
-            ),
+            comparison(receiver, ts.SyntaxKind.EqualsToken, call('appendText', receiver, appended)),
           ),
         )
       } else if (value.kind === 'method-call' && value.method === 'push') {
+        if (this.lowering !== undefined) this.growing.add(this.lowering)
         const element = this.vectorElement(this.infer(value.receiver, locals) ?? '')
         result.push(
           f.createExpressionStatement(
@@ -936,9 +1046,9 @@ class Transpiler {
     return result
   }
 
-  // The functions that append to a string or take a text's characters, themselves or through a
-  // function they call. A function lowered elsewhere may where its own translation is not told,
-  // but for a kernel, which computes digits natively.
+  // The functions that append to a string or a vector or take a text's characters, themselves or
+  // through a function they call. A function lowered elsewhere may where its own translation is
+  // not told, but for a kernel, which computes digits natively.
   private reachesGrowth(): Set<string> {
     const reached = new Set(this.growing)
     const elsewhere = (callee: string): boolean =>
@@ -1241,9 +1351,14 @@ class Transpiler {
           this.returningOpaque =
             item.visibility === 'public' && this.opaque.has(this.path(item.returnType))
           this.lowering = item.name
+          this.positional = positionallyRead(
+            item.body,
+            item.parameters.map((parameter) => parameter.name),
+          )
           this.calls.set(item.name, new Set())
           body.push(...this.statements(item.body, locals))
           this.lowering = undefined
+          this.positional = new Set()
           this.returningOpaque = false
           lowered.push({ at: declarations.length, item, parameters, body })
           declarations.push(

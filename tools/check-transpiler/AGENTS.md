@@ -56,8 +56,12 @@ and both target emitters in this directory.
   `String::new`, borrowed `to_owned`, owned `as_str`, Unicode `chars().collect`,
   and local mutable string `push(char)` / `push_str(&str)`. Mutable Go string
   bindings use byte buffers for appends; reads create immutable string snapshots.
-  Reassignment replaces the buffer. Large XML entity values exercise bounded
-  construction, clones, parameter builders and scoped bindings in `check-owned-text.test.ts`.
+  Mutable TypeScript string bindings append to a buffer whose pieces join a block
+  at a time, and reads join what waits. Reassignment replaces the buffer. In
+  TypeScript, characters a body collects into one immutable local and reads only
+  by `len()` and position are read from the text itself, not an array. Large XML
+  entity values exercise bounded construction, clones, parameter builders and
+  scoped bindings in `check-owned-text.test.ts`.
   String length methods
   remain rejected because target string lengths measure different units.
   Clone-only public wrappers accept scalar or Copy payloads and owned Clone records

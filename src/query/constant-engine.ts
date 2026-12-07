@@ -25,7 +25,7 @@ import {
   mergedRequirement,
   type EvaluatedResult,
 } from './expression-evaluation.js'
-import { closedBound, Lowering } from './planned-expression.js'
+import { closedBound, Lowering, typedNull } from './planned-expression.js'
 
 // Constants the planner's simplification computes, computed by the CHECK evaluator: each node the
 // pass would execute becomes one closed bound expression, and the evaluator's answer for it is
@@ -36,12 +36,18 @@ export type EvaluatorEngine = {
   readonly engine: ConstantEngine
   // What simplifying each root with `engine` gives, with the evaluator run once per round for
   // every node a round asks that is not answered yet.
+  // `assumed` gives what a closed part `refused` names comes to, by its key, where the pass asks it.
   simplifyAll(
     roots: readonly IrNode[],
     facts: SimplificationFacts,
     context?: RootContext,
     parsed?: boolean,
+    assumed?: ReadonlyMap<string, Supposed>,
   ): Simplification[]
+  // The closed part a node the pass executes stands for, where computing it built a text longer
+  // than the generator's JavaScript engine holds: its key, and the bound expression a target
+  // computes it by, of its type. Null for any other node.
+  refused(node: Simplified): RefusedPart | null
   // How many times the evaluator has been run.
   readonly runs: () => number
   // What the evaluator returned for a node it was asked about, in the runtime's own form.
@@ -52,6 +58,31 @@ export type EvaluatorEngine = {
 }
 
 type Question = { readonly expression: EvalExpression; readonly type: string }
+
+export type RefusedPart = {
+  readonly key: string
+  readonly expression: EvalExpression
+  readonly type: string
+}
+
+// What a closed part is supposed to come to where it is computed without failing: NULL, or a
+// value, a boolean's truth apart.
+export type Supposed = 'null' | 'value' | 'true' | 'false'
+
+// The engine's answer for a part supposed to come to the value given. A value other than a
+// boolean is computed again by the target from its expression.
+function supposedAnswer(supposed: Supposed, question: Question): KeptAnswer {
+  if (supposed === 'null')
+    return {
+      kind: 'value',
+      value: { isNull: true, truth: null },
+      literal: typedNull(question.type),
+    }
+  if (supposed === 'value')
+    return { kind: 'value', value: { isNull: false, truth: null }, literal: null }
+  const truth = supposed === 'true'
+  return { kind: 'value', value: { isNull: false, truth }, literal: literal(question.type, truth) }
+}
 
 // What computing a closed part gives: it does not fail, and then whether it is known not to be
 // NULL; or neither is known.
@@ -252,6 +283,12 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
   // or not a statement has asked about them.
   const answers = new Map<string, KeptAnswer>()
   const results = new Map<string, EvaluatedResult | undefined>()
+  // The questions whose computing built a text longer than the JavaScript engine holds.
+  const refusals = new Set<string>()
+  const keep = (key: string, result: EvaluatedResult | undefined): void => {
+    results.set(key, result)
+    if (result?.engineLength === true) refusals.add(key)
+  }
   const closed = new Lowering(new Map(), true)
   let runs = 0
 
@@ -295,7 +332,7 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
   const answerOf = (key: string, question: Question): KeptAnswer => {
     const known = answers.get(key)
     if (known !== undefined) return known
-    if (!results.has(key)) results.set(key, run([question])[0])
+    if (!results.has(key)) keep(key, run([question])[0])
     // What the answer asks of the expression's parts asks of the expression itself first, of which
     // its result is then all that is known.
     const settledPart = (part: EvalExpression): Settled =>
@@ -338,7 +375,7 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
   const learn = (keyed: ReadonlyMap<string, Question>): void => {
     const questions = [...keyed.values()]
     const computed = run(questions)
-    ;[...keyed.keys()].forEach((key, index) => results.set(key, computed[index]))
+    ;[...keyed.keys()].forEach((key, index) => keep(key, computed[index]))
     for (const [key, question] of keyed) answerOf(key, question)
   }
 
@@ -385,7 +422,14 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
   return {
     engine,
     requirement,
-    simplifyAll(roots, facts, context = 'target', parsed = true) {
+    refused(node) {
+      if (refusals.size === 0) return null
+      const asked = question(node)
+      if (asked === null) return null
+      const key = keyOf(asked)
+      return refusals.has(key) ? { key, ...asked } : null
+    },
+    simplifyAll(roots, facts, context = 'target', parsed = true, assumed = new Map()) {
       // Each round answers what is known and records the rest, which one run then answers. A node
       // not answered yet is taken for a value its own question computes, so the nodes above it
       // are asked in the same round; what that guess decides is never kept, since the round with
@@ -397,6 +441,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
           const asked = question(node)
           if (asked === null) return unsupported
           const key = keyOf(asked)
+          const supposed = assumed.get(key)
+          if (supposed !== undefined) return given(supposedAnswer(supposed, asked), asked)
           const known = answers.get(key)
           if (known !== undefined) return given(known, asked)
           missing.set(key, asked)

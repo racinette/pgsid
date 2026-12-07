@@ -47,6 +47,42 @@ function appendText(text: string, more: string): string {
         throw new EngineLengthLimit('a text value is longer than the longest string the engine holds');
     }
 }
+export // A text being built by appending. The pieces appended wait in a list and join into the text a
+// block at a time, so a text appended a character at a time holds a string for each block, not
+// one for each character.
+class TextBuffer {
+    text: string;
+    pieces: string[] = [];
+    constructor(text: string) {
+        this.text = text;
+    }
+}
+export const TEXT_BUFFER_BLOCK = 4096;
+export function textBuffer(text: string): TextBuffer {
+    return new TextBuffer(text);
+}
+export function bufferAppend(buffer: TextBuffer, more: string): void {
+    buffer.pieces.push(more);
+    if (buffer.pieces.length >= TEXT_BUFFER_BLOCK)
+        joinBuffer(buffer);
+}
+export function bufferedText(buffer: TextBuffer): string {
+    if (buffer.pieces.length > 0)
+        joinBuffer(buffer);
+    return buffer.text;
+}
+export // Whatever joining the pieces throws is the engine refusing the length of their text.
+function joinBuffer(buffer: TextBuffer): void {
+    let joined: string;
+    try {
+        joined = buffer.pieces.join('');
+    }
+    catch {
+        throw new EngineLengthLimit('a text value is longer than the longest string the engine holds');
+    }
+    buffer.pieces = [];
+    buffer.text = appendText(buffer.text, joined);
+}
 export // How many times a function has answered unknown for a length the engine refused. An evaluation
 // that reads it before and after knows whether its unknown is that refusal, which no value it
 // returns says.

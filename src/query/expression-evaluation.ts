@@ -20,17 +20,24 @@ import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { DomainInfo } from '../catalog/types.js'
 import {
   catalogSimplificationFacts,
+  irType,
   type PlanningCatalog,
   type RootContext,
   type Simplification,
+  type SimplificationFacts,
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
-import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
+import { createEvaluatorEngine, type EvaluatorEngine, type Supposed } from './constant-engine.js'
 import {
   snapshotRoutineResolver,
   type RoutineResolver,
 } from '../sql-semantics/sql-function-bodies.js'
-import { plannedExpression, type PlannedExpression } from './planned-expression.js'
+import {
+  computedByPart,
+  evaluatedExpression,
+  plannedExpression,
+  type PlannedExpression,
+} from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
 
@@ -379,7 +386,13 @@ export function evaluatorError(error: unknown): { code: string; message: string 
 
 // What the evaluator's entry for one closed expression returns: its state, and the value in the
 // runtime's own form; none where the expression is not supported or its entry fails.
-export type EvaluatedResult = { readonly kind: string; readonly value?: unknown }
+// `engineLength` marks an unknown the evaluation met building a text longer than the JavaScript
+// engine holds.
+export type EvaluatedResult = {
+  readonly kind: string
+  readonly value?: unknown
+  readonly engineLength?: true
+}
 
 // Every expression computed by one generated module, in one generate-translate-run cycle; null
 // where the module itself cannot be built, which says nothing of any one expression.
@@ -404,7 +417,12 @@ export function evaluateBound(
     if (value.kind !== 'supported') return
     const entry = module[typescriptRuntimeName(value.entryName)]
     if (typeof entry !== 'function') return
-    results[index] = (entry as () => EvaluatedResult)()
+    const refused = engineLengthRefused()
+    const result = (entry as () => EvaluatedResult)()
+    results[index] =
+      result.kind === 'Unknown' && engineLengthRefused() !== refused
+        ? { ...result, engineLength: true }
+        : result
   })
   return results
 }
@@ -578,21 +596,92 @@ export function planBound(
     if (unparsed(item))
       return { simplification: null, planned: { kind: 'run', expression: item.expression } }
     const simplification = simplifications[next++]!
-    return {
-      simplification,
-      planned:
-        simplification === null
-          ? {
-              kind: 'undecided',
-              reason: 'unsupported',
-              detail: 'the simplification does not take this expression',
-            }
-          : plannedExpression(simplification, {
-              withFacts: item.withFacts,
-              plain: item.expression,
-            }),
-    }
+    if (simplification === null)
+      return {
+        simplification,
+        planned: {
+          kind: 'undecided',
+          reason: 'unsupported',
+          detail: 'the simplification does not take this expression',
+        },
+      }
+    const planned = plannedExpression(simplification, {
+      withFacts: item.withFacts,
+      plain: item.expression,
+    })
+    if (planned.kind !== 'undecided') return { simplification, planned }
+    const computed = computedByTarget(engine, item, simplification, facts, context, parsed)
+    return computed === null
+      ? { simplification, planned }
+      : { simplification: null, planned: { kind: 'run', expression: computed } }
   })
+}
+
+// How many times a plan is simplified again for what the closed parts it could not compute come
+// to, at most.
+const supposedPlans = 32
+
+// What the server runs for an expression whose plan is left undecided by closed parts whose
+// computing built a text longer than the generator's JavaScript engine holds, which a target
+// holds. The server computes each such part while it plans, so the target computes it first, for
+// its failure, and then runs the plan the server makes of what it comes to: the expression is
+// simplified again for each, as it would be for that value. A part another left maybe reached,
+// and a plan undecided for anything else, leave it undecided.
+function computedByTarget(
+  engine: EvaluatorEngine,
+  item: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
+  simplification: Simplification,
+  facts: SimplificationFacts,
+  context: RootContext,
+  parsed: boolean,
+): EvalBoolExpression | null {
+  const type =
+    item.expression.kind === 'eval-scalar' ? irType(item.expression.expression) : 'pg_catalog.bool'
+  if (type === null) return null
+  let plans = 0
+  const supposing = (
+    simplified: Simplification,
+    assumed: ReadonlyMap<string, Supposed>,
+  ): EvalBoolExpression | null => {
+    const planned = plannedExpression(simplified, {
+      withFacts: item.withFacts,
+      plain: item.expression,
+    })
+    if (planned.kind === 'run') return planned.expression
+    if (planned.kind === 'raises')
+      return planned.failing === null ? null : evaluatedExpression(planned, type)
+    const refusal = simplified.evaluations.find((evaluation) => {
+      const part = engine.refused(evaluation.node)
+      return part !== null && !assumed.has(part.key)
+    })
+    if (refusal === undefined || refusal.reached !== 'certain') return null
+    const part = engine.refused(refusal.node)!
+    const plan = (supposed: Supposed): EvalBoolExpression | null => {
+      if (++plans > supposedPlans) return null
+      const [again] = engine.simplifyAll(
+        [item.withFacts],
+        facts,
+        context,
+        parsed,
+        new Map([...assumed, [part.key, supposed]]),
+      )
+      return again === undefined || again === null
+        ? null
+        : supposing(again, new Map([...assumed, [part.key, supposed]]))
+    }
+    const whenNull = plan('null')
+    if (whenNull === null) return null
+    if (part.type !== 'pg_catalog.bool') {
+      const otherwise = plan('value')
+      return otherwise === null ? null : computedByPart(part.expression, { whenNull, otherwise })
+    }
+    const whenTrue = plan('true')
+    const otherwise = whenTrue === null ? null : plan('false')
+    return whenTrue === null || otherwise === null
+      ? null
+      : computedByPart(part.expression, { whenNull, whenTrue, otherwise })
+  }
+  return supposing(simplification, new Map())
 }
 
 // What the evaluator gives for a whole expression it planned to run, where the simplification

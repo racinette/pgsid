@@ -1707,6 +1707,47 @@ export function computedFirst(
   return fit(guarded, familyOf(expression) ?? 'bool') as EvalBoolExpression
 }
 
+// The expression that computes a closed part first, for its failure alone, and then evaluates
+// what the server runs for what the part comes to: NULL, or a value, a boolean's true apart from
+// its false. Null where the expression's type has no typed NULL.
+export function computedByPart(
+  part: EvalExpression,
+  outcomes: {
+    readonly whenNull: EvalBoolExpression
+    readonly whenTrue?: EvalBoolExpression
+    readonly otherwise: EvalBoolExpression
+  },
+): EvalBoolExpression | null {
+  const otherwise = fit(outcomes.otherwise, 'scalar') as EvalExpression
+  const type = irType(otherwise)
+  if (type === null) return null
+  const branches = [
+    {
+      when: {
+        kind: 'null-test',
+        type: bool,
+        negated: false,
+        datum: true,
+        operand: part,
+      } as EvalExpression,
+      then: fit(outcomes.whenNull, 'scalar') as EvalExpression,
+    },
+    ...(outcomes.whenTrue === undefined
+      ? []
+      : [{ when: part, then: fit(outcomes.whenTrue, 'scalar') as EvalExpression }]),
+  ]
+  const chosen: EvalExpression = {
+    kind: 'case',
+    type: baseOf(type) as Extract<EvalExpression, { kind: 'case' }>['type'],
+    branches,
+    otherwise,
+  }
+  return computedFirst(
+    [part],
+    fit(chosen, familyOf(outcomes.otherwise) ?? 'bool') as EvalBoolExpression,
+  )
+}
+
 // The bound expression a generated function evaluates for a planned one of the given type: what
 // the server runs; an expression failing as planning fails; or a value undecided for the reason
 // given, the database's or one not supported. `requirement` names the execution settings whose

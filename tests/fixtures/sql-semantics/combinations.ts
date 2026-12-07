@@ -645,7 +645,7 @@ const mended: readonly CombinationFixture[] = [
   },
   {
     cause:
-      'A text padded to a computed length past the longest string JavaScript holds made the TypeScript evaluator throw, where Rust and Go hold it and the server builds it or runs out of memory. TypeScript leaves it to the database now, naming that; over constants the generator computes it as the server plans, in TypeScript, so every target does.',
+      'A text padded to a computed length past the longest string JavaScript holds made the TypeScript evaluator throw, where Rust and Go hold it and the server builds it or runs out of memory. TypeScript leaves it to the database now, naming that. Over constants the generator, which computes them in TypeScript as the server plans, left every target to the database; each target now computes the constant first, as the server does while it plans, and runs the plan the server makes of what it comes to, so Rust and Go hold it there too.',
     expression: 'bpchar($1, $2, true) IS NULL',
     operands: [
       ['bpchar', 'a'],
@@ -654,7 +654,7 @@ const mended: readonly CombinationFixture[] = [
     server: 'value false',
     forms: first,
     open: wrong('unknown', first),
-    typescriptOnly: over('columns'),
+    typescriptOnly: first,
     named: 'longest string',
   },
   {
