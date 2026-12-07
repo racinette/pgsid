@@ -534,7 +534,7 @@ use db::public::*;
 fn show(label: &str, table: &str, result: Result<(), CheckError>) {
     match result {
         Ok(()) => println!("case {label}: ok"),
-        Err(CheckError::Violation { owner, constraint }) if owner == table => println!("case {label}: violation {constraint}"),
+        Err(CheckError::Violation { owner, constraint, .. }) if owner == table => println!("case {label}: violation {constraint}"),
         Err(error @ CheckError::DomainViolation { .. }) => println!("case {label}: {} {error}", error.sqlstate()),
         Err(CheckError::Evaluation { error, .. }) => println!("case {label}: {} {}", error.code(), error.message()),
         Err(error) => panic!("{error}"),

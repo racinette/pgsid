@@ -137,7 +137,7 @@ async fn main() {
             failures += 1;
             continue;
         }
-        let expected = validate_checks(evaluations.clone()).err();
+        let expected = validate_checks("items", evaluations.clone()).err();
         let placeholders = (1..=19).map(|index| format!("\${index}")).collect::<Vec<_>>().join(", ");
         let stored = client
             .execute(
@@ -149,6 +149,13 @@ async fn main() {
         if expected.as_ref().map(|error| error.sqlstate().to_owned()) != server {
             eprintln!("{name}: evaluated {expected:?} from {evaluations:?}, the server answered {stored:?}");
             failures += 1;
+        }
+        // A violation of the table's own check reads as the server's message.
+        if let (Some(error @ CheckError::Violation { relation, owner, .. }), Err(stored)) = (&expected, &stored) {
+            if *owner == format!("public.{relation}") && Some(error.to_string().as_str()) != stored.as_db_error().map(|error| error.message()) {
+                eprintln!("{name}: {error} where the server answered {stored:?}");
+                failures += 1;
+            }
         }
     }
     let day = |year, month, date| Date::Finite(NaiveDate::from_ymd_opt(year, month, date).unwrap());
@@ -201,7 +208,7 @@ async fn main() {
             failures += 1;
             continue;
         }
-        let expected = validate_checks(evaluations.clone()).err();
+        let expected = validate_checks("boxes", evaluations.clone()).err();
         let stored = client
             .execute(
                 "INSERT INTO boxes (id, nums, grid, either, pos, span, days, many, couple, couples, moods, vec, labels, ratios) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",

@@ -1,7 +1,5 @@
 import type { CompositeTypeGraph } from '../../../catalog/types.js'
 import {
-  catalogCompositeType,
-  compositeContainerProfile,
   compositeFieldType,
   compositePhysicalType,
   compositeProfile,
@@ -16,11 +14,8 @@ import {
 } from '../../../sql-semantics/range-profiles.js'
 import {
   arrayElementFamily,
-  arrayRangeProfile,
-  arrayMultirangeProfile,
   rangeBoundProfiles,
   arrayElementIdentity,
-  arrayInputPlan,
 } from '../../shared/check-array-types.js'
 import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
 import {
@@ -47,36 +42,6 @@ import {
   catalogCheckGroups,
   type CatalogCheckGroup,
 } from '../../../sql-semantics/catalog-checks.js'
-import {
-  catalogTemporalType,
-  catalogArrayType,
-  catalogVectorType,
-  catalogRangeType,
-  catalogMultirangeType,
-  catalogNumericType,
-  catalogJsonType,
-  catalogJsonbType,
-  catalogJsonpathType,
-  catalogXmlType,
-  catalogPointType,
-  catalogLineType,
-  catalogLsegType,
-  catalogMoneyType,
-  catalogTsvectorType,
-  catalogTsqueryType,
-  catalogAclitemType,
-  catalogXidType,
-  catalogCidType,
-  catalogPgLsnType,
-  catalogTidType,
-  catalogInternalCharType,
-  catalogXid8Type,
-  catalogOidType,
-  catalogPolygonType,
-  catalogPathType,
-  catalogCircleType,
-  catalogBoxType,
-} from '../../../sql-semantics/catalog-types.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { domainChecked } from '../../shared/check-inputs.js'
@@ -94,7 +59,6 @@ import {
 import { exportModifier, factory, identifier, printFile } from '../ast.js'
 import { typeName } from '../type-mapping.js'
 import { typescriptSqlRuntime } from './runtime.js'
-import { typescriptPublicCheckInput } from './codecs.js'
 
 // A jsonpath parameter reaches the server through jsonpath's input, which needs the evaluator's
 // regular expressions, so a CHECK reads such a column as text and parses it in the expression.
@@ -233,89 +197,6 @@ export function renderTypescriptSchemaCheckArtifacts(
   rustParts?: CheckRustParts | null
 } {
   const typedInputs = options.typedInputs ?? false
-  // A domain chain takes the same public value as its base type.
-  const publicColumn = (name: string, oid: number | undefined): boolean => {
-    const seen = new Set<number>()
-    let domain = domains.find((item) => item.oid === oid)
-    while (domain && !seen.has(domain.oid)) {
-      seen.add(domain.oid)
-      name = domain.baseTypeName
-      domain = domains.find((item) => item.oid === domain!.baseTypeOid)
-    }
-    return (
-      typescriptPublicCheckInput(name) ||
-      Boolean(catalogRangeType(name, oid, domains, options.rangeTypes)) ||
-      Boolean(catalogMultirangeType(name, oid, domains, options.rangeTypes)) ||
-      Boolean(
-        catalogArrayType(
-          name,
-          oid,
-          domains,
-          options.enums,
-          options.rangeTypes,
-          undefined,
-          options.compositeTypeGraph,
-        ),
-      ) ||
-      Boolean(catalogCompositeType(name, options.compositeTypeGraph, options.rangeTypes))
-    )
-  }
-  const portableValueType = (name: string, oid: number | undefined): string | null => {
-    if (catalogCompositeType(name, options.compositeTypeGraph, options.rangeTypes))
-      return 'CompositeValue'
-    if (
-      catalogArrayType(
-        name,
-        oid,
-        domains,
-        options.enums,
-        options.rangeTypes,
-        undefined,
-        options.compositeTypeGraph,
-      )
-    )
-      return 'ArrayValue'
-    if (catalogRangeType(name, oid, domains, options.rangeTypes)) return 'RangeValue'
-    if (catalogMultirangeType(name, oid, domains, options.rangeTypes)) return 'MultirangeValue'
-    if (catalogJsonType(name, oid, domains)) return 'JsonValue'
-    if (catalogJsonbType(name, oid, domains)) return 'JsonbValue'
-    if (catalogXmlType(name, oid, domains)) return 'XmlValue'
-    if (catalogJsonpathType(name, oid, domains)) return 'JsonpathValue'
-    if (catalogNumericType(name, oid, domains)) return 'NumericValue'
-    if (catalogPointType(name, oid, domains)) return 'PointValue'
-    if (catalogLineType(name, oid, domains)) return 'LineValue'
-    if (catalogLsegType(name, oid, domains)) return 'LsegValue'
-    if (catalogMoneyType(name, oid, domains)) return 'MoneyValue'
-    if (catalogTsvectorType(name, oid, domains)) return 'TsvectorValue'
-    if (catalogTsqueryType(name, oid, domains)) return 'TsqueryValue'
-    if (catalogAclitemType(name, oid, domains)) return 'AclitemValue'
-    if (catalogXidType(name, oid, domains)) return 'XidValue'
-    if (catalogCidType(name, oid, domains)) return 'CidValue'
-    if (catalogPgLsnType(name, oid, domains)) return 'PgLsnValue'
-    if (catalogInternalCharType(name, oid, domains)) return 'InternalCharValue'
-    if (catalogVectorType(name, oid, domains)) return 'ArrayValue'
-    if (catalogTidType(name, oid, domains)) return 'TidValue'
-    if (catalogXid8Type(name, oid, domains)) return 'Xid8Value'
-    if (catalogOidType(name, oid, domains)) return 'OidValue'
-    if (catalogPolygonType(name, oid, domains)) return 'PolygonValue'
-    if (catalogPathType(name, oid, domains)) return 'PathValue'
-    if (catalogCircleType(name, oid, domains)) return 'CircleValue'
-    if (catalogBoxType(name, oid, domains)) return 'BoxValue'
-    const type = catalogTemporalType(name, oid, domains)
-    return type === 'pg_catalog."time"'
-      ? 'TimeValue'
-      : type === 'pg_catalog.timetz'
-        ? 'TimetzValue'
-        : type === 'pg_catalog."interval"'
-          ? 'IntervalValue'
-          : type === 'pg_catalog.date'
-            ? 'DateValue'
-            : type === 'pg_catalog."timestamp"'
-              ? 'TimestampValue'
-              : type === 'pg_catalog.timestamptz'
-                ? 'TimestamptzValue'
-                : null
-  }
   const catalogGroups = catalogCheckGroups(
     tables,
     domains,
@@ -1113,9 +994,6 @@ export function renderTypescriptSchemaCheckArtifacts(
         const read = (item: (typeof prepared.inputs)[number]): ts.Expression => {
           if (!checkRustReadTypes.has(item.rustType))
             throw new Error(`Unsupported TypeScript Rust CHECK input: ${item.rustType}`)
-          const compositeArray =
-            isArrayLikeType(item.type) &&
-            compositeContainerProfile(arrayLikeElementType(item.type)!)
           const textRead = item.nullness ? undefined : publicText.get(group)?.get(item.name)
           const textInput =
             item.nullness ||
@@ -1147,128 +1025,124 @@ export function renderTypescriptSchemaCheckArtifacts(
             ].includes(item.rustType)
           )
             throw new Error(`CHECK input ${item.name} of ${item.type} must read its public text`)
+          if (
+            (isArrayLikeType(item.type) && !isCatalogVectorType(item.type)) ||
+            item.rustType === 'CompositeValue'
+          ) {
+            if (item.nullness) {
+              inputHelpers.add('checkInputNullness')
+              rustInputAdapters.add('checkRustNullness')
+              return factory.createCallExpression(identifier('checkRustNullness'), undefined, [
+                row,
+                factory.createStringLiteral(item.name),
+              ])
+            }
+            const composite = !isArrayLikeType(item.type)
+            const convert = composite
+              ? compositeConverter(item.type)
+              : arrayConverter(
+                  item.type,
+                  columnDimensions(group, item.name),
+                  inputTypeMod(group, item.name),
+                )
+            const column = composite ? 'checkRustCompositeColumn' : 'checkRustArrayColumn'
+            rustInputAdapters.add(column)
+            rustInputAdapters.add(convert)
+            return factory.createCallExpression(identifier(column), undefined, [
+              row,
+              factory.createStringLiteral(item.name),
+              identifier(convert),
+            ])
+          }
           const helper = textRead
             ? textRead === 'json'
               ? 'checkRustJsonText'
               : 'checkRustTypeText'
-            : compositeArray
-              ? item.nullness
-                ? 'checkRustCompositeArrayNullness'
-                : 'checkRustCompositeArray'
-              : item.rustType === 'CompositeValue'
-                ? 'checkRustComposite'
-                : isArrayLikeType(item.type)
-                  ? item.nullness
-                    ? 'checkRustArrayNullness'
-                    : 'checkRustArray'
-                  : item.rustType === 'MultirangeValue'
-                    ? 'checkRustMultirangeColumn'
-                    : item.rustType === 'RangeValue'
-                      ? 'checkRustRangeColumn'
-                      : item.type === 'pg_catalog.refcursor' && item.rustType === 'TextValue'
-                        ? 'checkRustRefcursor'
-                        : item.type === 'pg_catalog.name' && item.rustType === 'TextValue'
-                          ? 'checkRustName'
-                          : item.rustType === 'InternalCharValue'
-                            ? 'checkRustInternalChar'
-                            : item.rustType === 'XidValue'
-                              ? 'checkRustXid'
-                              : item.rustType === 'CidValue'
-                                ? 'checkRustCid'
-                                : item.rustType === 'Xid8Value'
-                                  ? 'checkRustXid8'
-                                  : item.rustType === 'OidValue'
-                                    ? 'checkRustOid'
-                                    : item.rustType === 'PolygonValue'
-                                      ? 'checkRustPolygon'
-                                      : item.rustType === 'PathValue'
-                                        ? 'checkRustPath'
-                                        : item.rustType === 'CircleValue'
-                                          ? 'checkRustCircle'
-                                          : item.rustType === 'BoxValue'
-                                            ? 'checkRustBox'
-                                            : item.rustType === 'LsegValue'
-                                              ? 'checkRustLseg'
-                                              : item.rustType === 'LineValue'
-                                                ? 'checkRustLine'
-                                                : item.rustType === 'PointValue'
-                                                  ? 'checkRustPoint'
-                                                  : item.rustType === 'TimeValue'
-                                                    ? 'checkRustTime'
-                                                    : item.rustType === 'TimetzValue'
-                                                      ? 'checkRustTimetz'
-                                                      : item.rustType === 'IntervalValue'
-                                                        ? 'checkRustInterval'
-                                                        : item.rustType === 'Float4Value'
-                                                          ? 'checkRustFloat4'
-                                                          : item.rustType === 'Float8Value'
-                                                            ? 'checkRustFloat8'
-                                                            : item.rustType === 'BitValue'
-                                                              ? 'checkRustBit'
-                                                              : item.rustType === 'UuidValue'
-                                                                ? 'checkRustUuid'
-                                                                : item.rustType === 'ByteaValue'
-                                                                  ? 'checkRustBytea'
-                                                                  : item.rustType === 'MacaddrValue'
-                                                                    ? 'checkRustMacaddr'
-                                                                    : item.rustType ===
-                                                                        'Macaddr8Value'
-                                                                      ? 'checkRustMacaddr8'
+            : item.rustType === 'MultirangeValue'
+              ? 'checkRustMultirangeColumn'
+              : item.rustType === 'RangeValue'
+                ? 'checkRustRangeColumn'
+                : item.type === 'pg_catalog.refcursor' && item.rustType === 'TextValue'
+                  ? 'checkRustRefcursor'
+                  : item.type === 'pg_catalog.name' && item.rustType === 'TextValue'
+                    ? 'checkRustName'
+                    : item.rustType === 'InternalCharValue'
+                      ? 'checkRustInternalChar'
+                      : item.rustType === 'XidValue'
+                        ? 'checkRustXid'
+                        : item.rustType === 'CidValue'
+                          ? 'checkRustCid'
+                          : item.rustType === 'Xid8Value'
+                            ? 'checkRustXid8'
+                            : item.rustType === 'OidValue'
+                              ? 'checkRustOid'
+                              : item.rustType === 'PolygonValue'
+                                ? 'checkRustPolygon'
+                                : item.rustType === 'PathValue'
+                                  ? 'checkRustPath'
+                                  : item.rustType === 'CircleValue'
+                                    ? 'checkRustCircle'
+                                    : item.rustType === 'BoxValue'
+                                      ? 'checkRustBox'
+                                      : item.rustType === 'LsegValue'
+                                        ? 'checkRustLseg'
+                                        : item.rustType === 'LineValue'
+                                          ? 'checkRustLine'
+                                          : item.rustType === 'PointValue'
+                                            ? 'checkRustPoint'
+                                            : item.rustType === 'TimeValue'
+                                              ? 'checkRustTime'
+                                              : item.rustType === 'TimetzValue'
+                                                ? 'checkRustTimetz'
+                                                : item.rustType === 'IntervalValue'
+                                                  ? 'checkRustInterval'
+                                                  : item.rustType === 'Float4Value'
+                                                    ? 'checkRustFloat4'
+                                                    : item.rustType === 'Float8Value'
+                                                      ? 'checkRustFloat8'
+                                                      : item.rustType === 'BitValue'
+                                                        ? 'checkRustBit'
+                                                        : item.rustType === 'UuidValue'
+                                                          ? 'checkRustUuid'
+                                                          : item.rustType === 'ByteaValue'
+                                                            ? 'checkRustBytea'
+                                                            : item.rustType === 'MacaddrValue'
+                                                              ? 'checkRustMacaddr'
+                                                              : item.rustType === 'Macaddr8Value'
+                                                                ? 'checkRustMacaddr8'
+                                                                : item.rustType === 'NetworkValue'
+                                                                  ? 'checkRustNetwork'
+                                                                  : item.rustType === 'NumericValue'
+                                                                    ? 'checkRustNumeric'
+                                                                    : item.rustType === 'DateValue'
+                                                                      ? 'checkRustDate'
                                                                       : item.rustType ===
-                                                                          'NetworkValue'
-                                                                        ? 'checkRustNetwork'
+                                                                          'TimestampValue'
+                                                                        ? 'checkRustTimestamp'
                                                                         : item.rustType ===
-                                                                            'NumericValue'
-                                                                          ? 'checkRustNumeric'
-                                                                          : item.rustType ===
-                                                                              'DateValue'
-                                                                            ? 'checkRustDate'
-                                                                            : item.rustType ===
-                                                                                'TimestampValue'
-                                                                              ? 'checkRustTimestamp'
+                                                                            'TimestamptzValue'
+                                                                          ? 'checkRustTimestamptz'
+                                                                          : item.nullness
+                                                                            ? 'checkRustNullness'
+                                                                            : item.enum
+                                                                              ? 'checkRustEnum'
                                                                               : item.rustType ===
-                                                                                  'TimestamptzValue'
-                                                                                ? 'checkRustTimestamptz'
-                                                                                : item.nullness
-                                                                                  ? 'checkRustNullness'
-                                                                                  : item.enum
-                                                                                    ? 'checkRustEnum'
+                                                                                  'Int2Value'
+                                                                                ? 'checkRustInt2'
+                                                                                : item.rustType ===
+                                                                                    'Int4Value'
+                                                                                  ? 'checkRustInt4'
+                                                                                  : item.rustType ===
+                                                                                      'Int8Value'
+                                                                                    ? 'checkRustInt8'
                                                                                     : item.rustType ===
-                                                                                        'Int2Value'
-                                                                                      ? 'checkRustInt2'
-                                                                                      : item.rustType ===
-                                                                                          'Int4Value'
-                                                                                        ? 'checkRustInt4'
-                                                                                        : item.rustType ===
-                                                                                            'Int8Value'
-                                                                                          ? 'checkRustInt8'
-                                                                                          : item.rustType ===
-                                                                                              'TextValue'
-                                                                                            ? 'checkRustText'
-                                                                                            : 'checkRustBool'
+                                                                                        'TextValue'
+                                                                                      ? 'checkRustText'
+                                                                                      : 'checkRustBool'
           rustInputAdapters.add(helper)
-          if (item.rustType === 'CompositeValue' || compositeArray)
-            rustInputAdapters.add('checkRustCompositeCell')
-          if (compositeArray) rustInputAdapters.add('checkRustCompositeArray')
           if (helper === 'checkRustPolygon') {
             rustInputAdapters.add('checkRustPath')
             rustInputAdapters.add('checkRustBox')
-          }
-          if (
-            isArrayLikeType(item.type) ||
-            item.rustType === 'RangeValue' ||
-            item.rustType === 'MultirangeValue' ||
-            item.rustType === 'CompositeValue'
-          ) {
-            if (item.rustType === 'MultirangeValue') rustInputAdapters.add('checkRustRange')
-            rustInputAdapters.add('checkRustArray')
-            rustInputAdapters.add('checkRustArrayValue')
-            rustInputAdapters.add('checkRustCompositeCell')
-            rustInputAdapters.add('checkRustArrayElement')
-            rustInputAdapters.add('checkRustProfiledBound')
-            rustInputAdapters.add('checkRustArrayField')
-            rustInputAdapters.add('checkRustArrayProfiles')
-            rustInputAdapters.add('checkRustArrayRecords')
           }
           if (
             item.rustType !== 'LineValue' &&
@@ -1327,51 +1201,6 @@ export function renderTypescriptSchemaCheckArtifacts(
                         ? 'checkInputText'
                         : 'checkInputBoolean',
             )
-          const multirange = multirangeTypeProfile(item.type)
-          const range = rangeTypeProfile(item.type)
-          const compiledProfile =
-            range ??
-            multirange ??
-            (isArrayLikeType(item.type)
-              ? (arrayRangeProfile(item.type) ?? arrayMultirangeProfile(item.type))
-              : null)
-          const nodes = compiledProfile
-            ? rangeBoundProfiles(compiledProfile, options.executionContext)
-            : []
-          if (!nodes) throw new Error('Missing compiled array-bound range context')
-          const boundContext = literal({
-            nodes: nodes.map((node) => ({ ...node, fields: node.fields ?? [] })),
-          })
-          const enumDefinition = (range ?? multirange)?.subtypeEnum
-          if (
-            (isArrayLikeType(item.type) && !isCatalogVectorType(item.type)) ||
-            item.rustType === 'CompositeValue'
-          ) {
-            if (item.nullness) {
-              inputHelpers.add('checkInputNullness')
-              rustInputAdapters.add('checkRustNullness')
-              return factory.createCallExpression(identifier('checkRustNullness'), undefined, [
-                row,
-                factory.createStringLiteral(item.name),
-              ])
-            }
-            const composite = !isArrayLikeType(item.type)
-            const convert = composite
-              ? compositeConverter(item.type)
-              : arrayConverter(
-                  item.type,
-                  columnDimensions(group, item.name),
-                  inputTypeMod(group, item.name),
-                )
-            const column = composite ? 'checkRustCompositeColumn' : 'checkRustArrayColumn'
-            rustInputAdapters.add(column)
-            rustInputAdapters.add(convert)
-            return factory.createCallExpression(identifier(column), undefined, [
-              row,
-              factory.createStringLiteral(item.name),
-              identifier(convert),
-            ])
-          }
           if (helper === 'checkRustRangeColumn' || helper === 'checkRustMultirangeColumn') {
             const convert =
               helper === 'checkRustRangeColumn'
@@ -1395,48 +1224,6 @@ export function renderTypescriptSchemaCheckArtifacts(
                 ]
               : []),
             ...(textAdapters.has(helper) ? textEncoding() : []),
-            ...(item.rustType === 'CompositeValue' || compositeArray
-              ? [compositeContext(compositeArray ? arrayLikeElementType(item.type)! : item.type)]
-              : []),
-            ...(compositeArray
-              ? [
-                  factory.createStringLiteral(
-                    arrayElementIdentity(arrayLikeElementType(item.type)!),
-                  ),
-                ]
-              : []),
-            ...(multirange
-              ? [
-                  factory.createStringLiteral(multirange.multirange),
-                  factory.createStringLiteral(multirange.identity),
-                  factory.createStringLiteral(multirange.subtype),
-                  factory.createNumericLiteral(arrayElementFamily(multirange.elementType)!),
-                ]
-              : []),
-            ...(range || multirange
-              ? [
-                  factory.createStringLiteral(enumDefinition?.values.join('\0') ?? ''),
-                  enumDefinition
-                    ? factory.createNumericLiteral(enumDefinition.values.length)
-                    : factory.createPrefixUnaryExpression(
-                        ts.SyntaxKind.MinusToken,
-                        factory.createNumericLiteral(1),
-                      ),
-                ]
-              : []),
-            ...(range || multirange ? (nodes.length ? [boundContext] : []) : []),
-            ...(isArrayLikeType(item.type) && !compositeArray
-              ? [
-                  factory.createStringLiteral(
-                    arrayElementIdentity(arrayLikeElementType(item.type)!),
-                  ),
-                  factory.createNumericLiteral(
-                    arrayElementFamily(arrayLikeElementType(item.type)!)!,
-                  ),
-                  boundContext,
-                  ...arrayInputPlan(item.type).map((value) => factory.createStringLiteral(value)),
-                ]
-              : []),
             ...(item.enum
               ? [
                   factory.createArrayLiteralExpression(
@@ -1657,81 +1444,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       factory.createStringLiteral(module),
       undefined,
     )
-  const portableInputType = (type: string): ts.TypeNode =>
-    type === 'NumericValue'
-      ? factory.createUnionTypeNode([
-          factory.createTypeReferenceNode('_checkRust.NumericValue'),
-          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-        ])
-      : type === 'ArrayValue'
-        ? factory.createUnionTypeNode([
-            factory.createTypeReferenceNode('Exclude', [
-              factory.createTypeReferenceNode('_checkRust.ArrayValue'),
-              factory.createTypeLiteralNode([
-                factory.createPropertySignature(
-                  undefined,
-                  'kind',
-                  undefined,
-                  factory.createLiteralTypeNode(factory.createStringLiteral('Value')),
-                ),
-              ]),
-            ]),
-            factory.createTypeLiteralNode([
-              factory.createPropertySignature(
-                undefined,
-                'kind',
-                undefined,
-                factory.createLiteralTypeNode(factory.createStringLiteral('Value')),
-              ),
-              factory.createPropertySignature(
-                undefined,
-                'value',
-                undefined,
-                factory.createIntersectionTypeNode([
-                  factory.createTypeReferenceNode('Omit', [
-                    factory.createTypeReferenceNode('_checkRust.ArrayPayload'),
-                    factory.createLiteralTypeNode(factory.createStringLiteral('nullBitmap')),
-                  ]),
-                  factory.createTypeReferenceNode('Partial', [
-                    factory.createTypeReferenceNode('Pick', [
-                      factory.createTypeReferenceNode('_checkRust.ArrayPayload'),
-                      factory.createLiteralTypeNode(factory.createStringLiteral('nullBitmap')),
-                    ]),
-                  ]),
-                ]),
-              ),
-            ]),
-          ])
-        : factory.createTypeReferenceNode(`_checkRust.${type}`)
   const inputType = (group: (typeof groups)[number]): ts.TypeNode => {
-    const table =
-      group.kind === 'table'
-        ? tables.find(
-            (table) => table.schema === group.source.schema && table.name === group.source.name,
-          )
-        : undefined
-    const domain =
-      group.kind === 'domain'
-        ? domains.find(
-            (domain) => domain.schema === group.source.schema && domain.name === group.source.name,
-          )
-        : undefined
-    const portableInputs = new Map<string, string>(
-      rustGroup.source
-        ? table
-          ? table.columns.flatMap((column) => {
-              const type = portableValueType(column.typeName, column.typeOid)
-              return type && !publicColumn(column.typeName, column.typeOid)
-                ? [[column.name, type] as const]
-                : []
-            })
-          : domain &&
-              portableValueType(domain.baseTypeName, domain.baseTypeOid) &&
-              !publicColumn(domain.baseTypeName, domain.baseTypeOid)
-            ? [['value', portableValueType(domain.baseTypeName, domain.baseTypeOid)!]]
-            : []
-        : [],
-    )
     if (group.kind === 'domain')
       return factory.createTypeLiteralNode([
         factory.createPropertySignature(
@@ -1739,9 +1452,7 @@ export function renderTypescriptSchemaCheckArtifacts(
           'value',
           factory.createToken(ts.SyntaxKind.QuestionToken),
           factory.createUnionTypeNode([
-            portableInputs.has('value')
-              ? portableInputType(portableInputs.get('value')!)
-              : factory.createTypeReferenceNode(domainTypeName(group)),
+            factory.createTypeReferenceNode(domainTypeName(group)),
             factory.createLiteralTypeNode(factory.createNull()),
           ]),
         ),
@@ -1760,25 +1471,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       undefined,
       factory.createToken(ts.SyntaxKind.QuestionToken),
       factory.createUnionTypeNode([
-        [...new Set(portableInputs.values())].reduceRight(
-          (otherwise, type) =>
-            factory.createConditionalTypeNode(
-              factory.createTypeReferenceNode('K'),
-              factory.createUnionTypeNode(
-                [...portableInputs]
-                  .filter(([, value]) => value === type)
-                  .map(([name]) =>
-                    factory.createLiteralTypeNode(factory.createStringLiteral(name)),
-                  ),
-              ),
-              portableInputType(type),
-              otherwise,
-            ),
-          factory.createIndexedAccessTypeNode(
-            selected,
-            factory.createTypeReferenceNode('K'),
-          ) as ts.TypeNode,
-        ),
+        factory.createIndexedAccessTypeNode(selected, factory.createTypeReferenceNode('K')),
         factory.createLiteralTypeNode(factory.createNull()),
       ]),
       undefined,
@@ -2062,9 +1755,7 @@ const keepWithDependencies = (
   return statements.filter((statement) => kept.has(statement))
 }
 
-const typescriptRustAdapterSource = `const checkRustArrayRecords: Readonly<Record<string,Readonly<Record<string,string>>>> = {"TsqueryPayload":{"nodes":"Vec<TsqueryNode>","root":"usize","nativeBytes":"i32"},"TsqueryNode":{"kind":"i32","text":"String","weight":"i32","prefix":"bool","distance":"i32","left":"usize","right":"usize"},"TsvectorPayload":{"lexemes":"Vec<TsvectorLexeme>","nativeBytes":"i32"},"TsvectorLexeme":{"text":"String","positions":"Vec<TsvectorPosition>"},"TsvectorPosition":{"position":"i32","weight":"i32"},"AclitemPayload":{"grantee":"i64","grantor":"i64","privileges":"i64","grantOptions":"i64"},"SqlError":{"state":"u32"},"ArrayDimension":{"lower":"i32","length":"i32"},"BoxPayload":{"highX":"i64","highY":"i64","lowX":"i64","lowY":"i64","wireKnown":"bool"},"CirclePayload":{"x":"i64","y":"i64","radius":"i64","wireKnown":"bool"},"EnumPayload":{"ordinal":"i32","labelOid":"i64"},"IntervalPayload":{"months":"i32","days":"i32","time":"i64"},"JsonPayload":{"source":"String","kind":"i32","depth":"usize"},"JsonbNode":{"kind":"i32","child":"usize","next":"usize","keyStart":"usize","keyEnd":"usize","textStart":"usize","textEnd":"usize"},"JsonbPayload":{"characters":"Vec<char>","nodes":"Vec<JsonbNode>","root":"usize"},"JsonpathNode":{"kind":"i32","next":"usize","left":"usize","right":"usize","textStart":"usize","textEnd":"usize","first":"i32","last":"i32","flags":"i32"},"JsonpathPayload":{"characters":"Vec<char>","nodes":"Vec<JsonpathNode>","root":"usize","lax":"bool"},"LinePayload":{"a":"i64","b":"i64","c":"i64","wireKnown":"bool"},"LsegPayload":{"x1":"i64","y1":"i64","x2":"i64","y2":"i64","wireKnown":"bool"},"MacAddress":{"word0":"i32","word1":"i32","word2":"i32","word3":"i32"},"NetworkAddress":{"family":"usize","prefix":"i32","word0":"i32","word1":"i32","word2":"i32","word3":"i32","word4":"i32","word5":"i32","word6":"i32","word7":"i32"},"PathPayload":{"closed":"bool","points":"Vec<PointPayload>"},"PointPayload":{"x":"i64","y":"i64","wireKnown":"bool"},"PolygonPayload":{"points":"Vec<PointPayload>","bounds":"BoxValue"},"SnapshotPayload":{"xmin":"i64","xmax":"i64","xip":"Vec<SnapshotXid>"},"SnapshotXid":{"bits":"i64"},"TimetzPayload":{"time":"i64","zone":"i32"},"Uuid":{"word0":"i32","word1":"i32","word2":"i32","word3":"i32","word4":"i32","word5":"i32","word6":"i32","word7":"i32"}}
-const checkRustArrayProfiles: Readonly<Record<string,readonly [number,string]>> = {"Int2":[1,"i16"],"Int4":[2,"i32"],"Int8":[3,"i64"],"Timestamp":[4,"i64"],"Timestamptz":[5,"i64"],"Enum":[6,"EnumPayload"],"Date":[7,"i32"],"Text":[8,"String"],"Bool":[9,"bool"],"Numeric":[10,"String"],"Json":[11,"JsonPayload"],"Jsonb":[12,"JsonbPayload"],"Network":[13,"NetworkAddress"],"Bit":[14,"String"],"Bytea":[15,"String"],"Macaddr":[16,"MacAddress"],"Macaddr8":[17,"MacAddress"],"Uuid":[18,"Uuid"],"Float4":[19,"i32"],"Float8":[20,"i64"],"Time":[21,"i64"],"Timetz":[22,"TimetzPayload"],"Interval":[23,"IntervalPayload"],"Point":[24,"PointPayload"],"Line":[25,"LinePayload"],"Lseg":[26,"LsegPayload"],"Box":[27,"BoxPayload"],"Path":[28,"PathPayload"],"Polygon":[29,"PolygonPayload"],"Circle":[30,"CirclePayload"],"Money":[31,"i64"],"InternalChar":[32,"i32"],"Oid":[33,"i64"],"Xid":[34,"i64"],"Cid":[35,"i64"],"Snapshot":[36,"SnapshotPayload"],"Xid8":[37,"i64"],"PgLsn":[38,"i64"],"Tid":[39,"i64"],"Jsonpath":[40,"JsonpathPayload"],"JsonpathStoredText":[40,"String"],"Xml":[45,"String"],"XmlRenderedText":[45,"String"],"Aclitem":[46,"AclitemPayload"],"Tsvector":[47,"TsvectorPayload"],"Tsquery":[48,"TsqueryPayload"]}
-// A value the caller supplied that its declared type rules out is a caller error, not an unknown
+const typescriptRustAdapterSource = `// A value the caller supplied that its declared type rules out is a caller error, not an unknown
 // CHECK input, so it rejects instead of evaluating.
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? 'CHECK input holds a malformed value' : 'CHECK input ' + name + ' holds a malformed value') }
 // How reading a supplied value fails every check that reads it, before any check runs: with the
@@ -2092,248 +1783,6 @@ function checkRustUndecidedFault(name: string, kind: 'database' | 'unsupported')
   return new CheckReadFault(kind === 'database'
     ? { kind: 'database', waits: [], message: 'How the server reads the value given for ' + name + ' depends on the database or the session.' }
     : { kind: 'unsupported', message: 'The evaluator does not read the value given for ' + name + '.' })
-}
-function checkRustArrayNullness(row: object,name: string,elementType: string,elementKind: number,boundProfile: _checkRust.RangeBoundContext,...tree: string[]): _checkRust.BoolValue { return _checkRust.arrayIsNull(checkRustArray(row,name,elementType,elementKind,boundProfile,...tree)) }
-function checkRustArray(row: object, name: string, elementType: string, elementKind: number,boundProfile: _checkRust.RangeBoundContext,...tree: string[]): _checkRust.ArrayValue {
-  const input = Reflect.get(row,name)
-  if (!Object.hasOwn(row,name) || input === undefined) return _checkRust.arrayUnknown()
-  return checkRustArrayValue(input,elementType,elementKind,tree.length>=2 ? tree[1]!.length-1 : 0,tree,false,boundProfile)
-}
-function checkRustCompositeArrayNullness(row: object,name: string,plan: _checkRust.CompositeTypePlan,elementType:string): _checkRust.BoolValue {return _checkRust.arrayIsNull(checkRustCompositeArray(row,name,plan,elementType))}
-function checkRustCompositeArray(row: object,name: string,plan: _checkRust.CompositeTypePlan,elementType:string): _checkRust.ArrayValue {
-  if(!Object.hasOwn(row,name)||Reflect.get(row,name)===undefined)return _checkRust.arrayUnknown()
-  return checkRustArrayValue(Reflect.get(row,name),elementType,plan.value.nodes[0]?.kind ?? 0,0,[],false,{nodes:[]},plan)
-}
-function checkRustArrayValue(input: unknown, elementType: string, elementKind: number, depth: number, tree: string[]=[], nested=false,boundProfile: _checkRust.RangeBoundContext={nodes:[]},compositePlan?: _checkRust.CompositeTypePlan): _checkRust.ArrayValue {
-  if (input === null) return _checkRust.arrayNull()
-  if (!input || typeof input !== 'object' || !('kind' in input)) return checkRustInvalid()
-  if (input.kind === 'Unknown' || input.kind === 'Null') return {kind:input.kind}
-  if (input.kind === 'Error') {
-    if (!('value' in input) || !checkRustArrayField(input.value,'SqlError')) return checkRustInvalid()
-    return {kind:'Error',value:input.value as _checkRust.SqlError}
-  }
-  if (input.kind !== 'Value' || !('value' in input) || !input.value || typeof input.value !== 'object') return checkRustInvalid()
-  const value=input.value
-  if (!('elementType' in value) || value.elementType !== elementType || !('elementKind' in value) || value.elementKind !== elementKind || !('dimensions' in value) || !Array.isArray(value.dimensions) || value.dimensions.length>6 || !('elements' in value) || !Array.isArray(value.elements) || value.elements.length>2147483647) return checkRustInvalid()
-  const dimensions: _checkRust.ArrayDimension[]=[]
-  for(const dimension of value.dimensions) {
-    if (!checkRustArrayField(dimension,'ArrayDimension')) return checkRustInvalid()
-    dimensions.push(dimension as _checkRust.ArrayDimension)
-  }
-  const elements: _checkRust.ArrayElement[]=[]
-  for(const cell of value.elements) {
-    const element=compositePlan ? checkRustCompositeCell(cell,compositePlan,0) : checkRustArrayElement(cell,elementKind,depth,tree,boundProfile)
-    if (element===null) return checkRustInvalid()
-    elements.push(element)
-  }
-  let nullBitmap: _checkRust.BoolValue={kind:'Unknown'}
-  if ('nullBitmap' in value && value.nullBitmap !== undefined) {
-    const flag=value.nullBitmap
-    if (!flag || typeof flag !== 'object' || !('kind' in flag)) return checkRustInvalid()
-    if (flag.kind==='Value' && 'value' in flag && typeof flag.value==='boolean') nullBitmap={kind:'Value',value:flag.value}
-    else if (flag.kind==='Null' || flag.kind==='Error') nullBitmap={kind:'Null'}
-    else if (flag.kind!=='Unknown') return checkRustInvalid()
-  }
-  const payload: _checkRust.ArrayPayload={elementType,elementKind,dimensions,elements,nullBitmap}
-  if (!_checkRust.arrayDimensionsValid(dimensions,elements.length) || (nullBitmap.kind==='Value'&&!nullBitmap.value&&elements.some((cell)=>cell.kind==='Null'))) return checkRustInvalid()
-  const result: _checkRust.ArrayValue={kind:'Value',value:payload}
-  if(compositePlan)return _checkRust.arrayFromCoercedCompositePlan(result,elementType,compositePlan)
-  if(nested) return result
-  if(boundProfile.nodes.length) {
-    if(tree.length===7) return _checkRust.arrayFromCoercedRangeTypedProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!.codePointAt(0)!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!,boundProfile)
-    if(tree.length===8) return _checkRust.arrayFromCoercedMultirangeTypedProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!,tree[7]!.codePointAt(0)!,boundProfile)
-    return _checkRust.arrayUnresolved(2)
-  }
-  if(tree.length===9) return _checkRust.arrayFromCoercedRangeDefinedProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!.codePointAt(0)!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!,tree[7]!,Number(tree[8]))
-  if(tree.length===10) return _checkRust.arrayFromCoercedMultirangeDefinedProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!,tree[7]!.codePointAt(0)!,tree[8]!,Number(tree[9]))
-  if(tree.length===7 && tree[4]!.length===1 && tree[5]!.length===1 && tree[6]!.length===1) return _checkRust.arrayFromCoercedRangeProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!.codePointAt(0)!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!)
-  if(tree.length===8 && tree[5]!.length===1 && tree[6]!.length===1 && tree[7]!.length===1) return _checkRust.arrayFromCoercedMultirangeProfileTree(result,tree[0]!,tree[1]!,tree[2]!,tree[3]!,tree[4]!,tree[5]!.codePointAt(0)!,tree[6]!.codePointAt(0)!,tree[7]!.codePointAt(0)!)
-  return tree.length>=2 ? _checkRust.arrayFromCoercedTree(result,tree[0]!,tree[1]!) : _checkRust.arrayFromCoercedValue(result,elementType,elementKind)
-}
-function checkRustComposite(row:object,name:string,plan:_checkRust.CompositeTypePlan):_checkRust.CompositeValue {
-  if(!Object.hasOwn(row,name)||Reflect.get(row,name)===undefined)return _checkRust.compositeUnknown()
-  const input=Reflect.get(row,name)
-  if(input===null)return _checkRust.compositeNull()
-  if(!input||typeof input!=='object'||!('kind' in input))return checkRustInvalid(name)
-  if(input.kind==='Null')return _checkRust.compositeNull()
-  if(input.kind==='Unknown')return _checkRust.compositeUnknown()
-  if(input.kind==='Error')return 'value' in input&&checkRustArrayField(input.value,'SqlError')?{kind:'Error',value:input.value as _checkRust.SqlError}:checkRustInvalid(name)
-  if(input.kind!=='Value'||!('value' in input))return checkRustInvalid(name)
-  const value=checkRustCompositeCell({kind:'Composite',value:input.value},plan,0)
-  return value?.kind==='Composite'?_checkRust.compositeFromCoercedPlan({kind:'Value',value:value.value},plan):checkRustInvalid(name)
-}
-function checkRustCompositeCell(input:unknown,plan:_checkRust.CompositeTypePlan,index:number):_checkRust.ArrayElement|null {
-  if(!input||typeof input!=='object'||!('kind' in input))return null
-  if(input.kind==='Unknown'||input.kind==='Null'||input.kind==='Error')return checkRustArrayElement(input,0,0)
-  const node=plan.value.nodes[index]
-  if(!node)return null
-  if(node.kind===42||node.kind===43)return checkRustProfiledBound(input,node.boundProfile,0)
-  if(node.kind!==41&&node.kind!==44)return checkRustArrayElement(input,node.kind,0)
-  if(!('value' in input)||!input.value||typeof input.value!=='object')return null
-  const p=input.value
-  if(node.kind===44){
-    if(input.kind!=='Composite'||!('typeName' in p)||p.typeName!==node.typeName||!('fields' in p)||!Array.isArray(p.fields)||p.fields.length!==node.fields.length)return null
-    const fields:_checkRust.ArrayElement[]=[]
-    for(let i=0;i<p.fields.length;i++){const child=checkRustCompositeCell(p.fields[i],plan,node.fields[i]!);if(child===null)return null;fields.push(child)}
-    return {kind:'Composite',value:{typeName:node.typeName,fields}}
-  }
-  const child=plan.value.nodes[node.child]
-  if(!child||input.kind!=='Array'||!('elementType' in p)||p.elementType!==node.elementType||!('elementKind' in p)||p.elementKind!==child.kind||!('dimensions' in p)||!Array.isArray(p.dimensions)||p.dimensions.length>6||!('elements' in p)||!Array.isArray(p.elements)||p.elements.length>2147483647)return null
-  const dimensions:_checkRust.ArrayDimension[]=[],elements:_checkRust.ArrayElement[]=[]
-  for(const dimension of p.dimensions){if(!checkRustArrayField(dimension,'ArrayDimension'))return null;dimensions.push(dimension as _checkRust.ArrayDimension)}
-  for(const element of p.elements){const value=checkRustCompositeCell(element,plan,node.child);if(value===null)return null;elements.push(value)}
-  let nullBitmap:_checkRust.BoolValue={kind:'Unknown'}
-  if('nullBitmap' in p&&p.nullBitmap!==undefined){
-    const flag=p.nullBitmap
-    if(!flag||typeof flag!=='object'||!('kind' in flag))return null
-    if(flag.kind==='Value'&&'value' in flag&&typeof flag.value==='boolean')nullBitmap={kind:'Value',value:flag.value}
-    else if(flag.kind==='Null'||flag.kind==='Error')nullBitmap={kind:'Null'}
-    else if(flag.kind!=='Unknown')return null
-  }
-  const array:_checkRust.ArrayPayload={elementType:node.elementType,elementKind:child.kind,dimensions,elements,nullBitmap}
-  return _checkRust.arrayDimensionsValid(dimensions,elements.length)&&!(nullBitmap.kind==='Value'&&!nullBitmap.value&&elements.some((cell)=>cell.kind==='Null'))?{kind:'Array',value:array}:null
-}
-
-function checkRustProfiledBound(input:unknown,profile:_checkRust.RangeBoundContext,index:number):_checkRust.ArrayElement|null {
-  if(!input || typeof input!=='object' || !('kind' in input))return null
-  if(input.kind==='Unknown' || input.kind==='Null' || input.kind==='Error')return checkRustArrayElement(input,0,0)
-  const node=profile.nodes[index]
-  if(!node)return null
-  if(node.kind===6 && input.kind==='Enum' && 'value' in input && input.value && typeof input.value==='object' && 'ordinal' in input.value)return checkRustArrayElement({kind:'Enum',value:{ordinal:input.value.ordinal,labelOid:0n}},6,0)
-  if(node.kind===44){
-    if(input.kind!=='Composite' || !('value' in input) || !input.value || typeof input.value!=='object')return null
-    const p=input.value
-    if(!('typeName' in p) || p.typeName!==node.typeName || !('fields' in p) || !Array.isArray(p.fields) || p.fields.length!==node.fields.length)return null
-    const fields:_checkRust.ArrayElement[]=[]
-    for(let i=0;i<p.fields.length;i++){const cell=checkRustProfiledBound(p.fields[i],profile,node.fields[i]!.child);if(cell===null)return null;fields.push(cell)}
-    return{kind:'Composite',value:{typeName:node.typeName,fields}}
-  }
-  if(node.kind<41 || node.kind>=45)return checkRustArrayElement(input,node.kind,0)
-  const child=profile.nodes[node.child]
-  if(!child || !('value' in input) || !input.value || typeof input.value!=='object')return null
-  const p=input.value
-  if(node.kind===41) {
-    if(input.kind!=='Array' || !('elementType' in p) || p.elementType!==node.elementType || !('elementKind' in p) || p.elementKind!==child.kind || !('dimensions' in p) || !Array.isArray(p.dimensions) || p.dimensions.length>6 || !('elements' in p) || !Array.isArray(p.elements) || p.elements.length>2147483647)return null
-    const dimensions:_checkRust.ArrayDimension[]=[],elements:_checkRust.ArrayElement[]=[]
-    for(const d of p.dimensions){if(!checkRustArrayField(d,'ArrayDimension'))return null;dimensions.push(d as _checkRust.ArrayDimension)}
-    for(const cell of p.elements){const value=checkRustProfiledBound(cell,profile,node.child);if(value===null)return null;elements.push(value)}
-    let nullBitmap:_checkRust.BoolValue={kind:'Unknown'}
-    if('nullBitmap' in p && p.nullBitmap!==undefined){
-      const flag=p.nullBitmap
-      if(!flag || typeof flag!=='object' || !('kind' in flag))return null
-      if(flag.kind==='Value' && 'value' in flag && typeof flag.value==='boolean')nullBitmap={kind:'Value',value:flag.value}
-      else if(flag.kind==='Null' || flag.kind==='Error')nullBitmap={kind:'Null'}
-      else if(flag.kind!=='Unknown')return null
-    }
-    const array:_checkRust.ArrayPayload={elementType:node.elementType,elementKind:child.kind,dimensions,elements,nullBitmap}
-    return _checkRust.arrayDimensionsValid(dimensions,elements.length)&&!(nullBitmap.kind==='Value'&&!nullBitmap.value&&elements.some((cell)=>cell.kind==='Null'))?{kind:'Array',value:array}:null
-  }
-  if(node.kind===42) {
-    if(input.kind!=='Range' || !('typeName' in p) || p.typeName!==node.typeName || !('elementType' in p) || p.elementType!==node.elementType || !('elementKind' in p) || p.elementKind!==child.kind || !('empty' in p) || typeof p.empty!=='boolean' || !('lowerInclusive' in p) || typeof p.lowerInclusive!=='boolean' || !('upperInclusive' in p) || typeof p.upperInclusive!=='boolean' || !('bounds' in p) || !Array.isArray(p.bounds) || p.bounds.length>2)return null
-    const bounds:_checkRust.ArrayElement[]=[]
-    for(const bound of p.bounds){const value=checkRustProfiledBound(bound,profile,node.child);if(value===null)return null;bounds.push(value)}
-    return{kind:'Range',value:{typeName:node.typeName,elementType:node.elementType,elementKind:child.kind,empty:p.empty,lowerInclusive:p.lowerInclusive,upperInclusive:p.upperInclusive,bounds,support:_checkRust.makeRangeSupport(child.comparison,node.canonical),boundProfile:_checkRust.rangeBoundContextBranch(profile,node.child),enumLabels:child.enumLabels,enumCount:child.enumCount}}
-  }
-  if(node.kind===43) {
-    const leaf=profile.nodes[child.child]
-    if(input.kind!=='Multirange' || child.kind!==42 || !leaf || !('typeName' in p) || p.typeName!==node.typeName || !('rangeType' in p) || p.rangeType!==node.elementType || !('elementType' in p) || p.elementType!==child.elementType || !('elementKind' in p) || p.elementKind!==leaf.kind || !('ranges' in p) || !Array.isArray(p.ranges) || p.ranges.length>2147483647)return null
-    const ranges:_checkRust.RangeValue[]=[]
-    for(const span of p.ranges){
-      if(!span || typeof span!=='object' || !('kind' in span))return null
-      if(span.kind==='Unknown' || span.kind==='Null'){ranges.push({kind:span.kind});continue}
-      if(span.kind==='Error'){if(!('value' in span) || !checkRustArrayField(span.value,'SqlError'))return null;ranges.push({kind:'Error',value:span.value as _checkRust.SqlError});continue}
-      if(span.kind!=='Value' || !('value' in span))return null
-      const value=checkRustProfiledBound({kind:'Range',value:span.value},profile,node.child)
-      if(value===null || value.kind!=='Range')return null
-      ranges.push({kind:'Value',value:value.value})
-    }
-    return{kind:'Multirange',value:{typeName:node.typeName,rangeType:node.elementType,elementType:child.elementType,elementKind:leaf.kind,support:_checkRust.makeRangeSupport(leaf.comparison,child.canonical),ranges}}
-  }
-  return null
-}
-function checkRustArrayElement(input: unknown, family: number, depth: number, tree: string[]=[],boundProfile: _checkRust.RangeBoundContext={nodes:[]}): _checkRust.ArrayElement | null {
-  if (!input || typeof input !== 'object' || !('kind' in input)) return null
-  if (input.kind==='Unknown' || input.kind==='Null') return {kind:input.kind}
-  if (input.kind==='Error') return 'value' in input && checkRustArrayField(input.value,'SqlError') ? {kind:'Error',value:input.value as _checkRust.SqlError} : null
-  if(input.kind==='Array' && family===41) {
-    if(depth<1 || !('value' in input) || !input.value || typeof input.value!=='object') return null
-    const value=input.value
-    if(!('elementType' in value) || typeof value.elementType!=='string' || !('elementKind' in value) || !checkRustArrayField(value.elementKind,'i32')) return null
-    const result=checkRustArrayValue({kind:'Value',value},value.elementType,value.elementKind as number,depth-1,tree,true,boundProfile)
-    return result.kind==='Value' ? {kind:'Array',value:result.value} : null
-  }
-  if(input.kind==='Multirange') {
-    if(family!==43 || (tree.length!==6 && tree.length!==8 && tree.length!==10) || tree[5]!.length!==1 || !('value' in input) || !input.value || typeof input.value!=='object') return null
-    const p=input.value,kind=tree[5]!.codePointAt(0)!
-    if(!('typeName' in p) || p.typeName!==tree[2] || !('rangeType' in p) || p.rangeType!==tree[3] || !('elementType' in p) || p.elementType!==tree[4] || !('elementKind' in p) || p.elementKind!==kind || !('ranges' in p) || !Array.isArray(p.ranges) || p.ranges.length>2147483647) return null
-    const ranges:_checkRust.RangeValue[]=[]
-    for(const span of p.ranges) {
-      if(!span || typeof span!=='object' || !('kind' in span)) return null
-      if(span.kind==='Unknown' || span.kind==='Null') {ranges.push({kind:span.kind});continue}
-      if(span.kind==='Error') {
-        if(!('value' in span) || !checkRustArrayField(span.value,'SqlError')) return null
-        ranges.push({kind:'Error',value:span.value as _checkRust.SqlError});continue
-      }
-      if(span.kind!=='Value' || !('value' in span)) return null
-      const value=checkRustArrayElement({kind:'Range',value:span.value},42,0,[tree[0]!,tree[1]!,tree[3]!,tree[4]!,tree[5]!,...(tree.length===10 ? [tree[6]!,tree[7]!,tree[8]!,tree[9]!] : [])],boundProfile)
-      if(value===null || value.kind!=='Range') return null
-      ranges.push({kind:'Value',value:value.value})
-    }
-    return {kind:'Multirange',value:{typeName:tree[2]!,rangeType:tree[3]!,elementType:tree[4]!,elementKind:kind,support:_checkRust.rangeBuiltinSupport(tree[3]!,tree[4]!,kind),ranges}}
-  }
-  if(input.kind==='Range') {
-    if(family!==42 || (tree.length!==5 && tree.length!==7 && tree.length!==9) || tree[4]!.length!==1 || !('value' in input) || !input.value || typeof input.value!=='object') return null
-    const p=input.value
-    const kind=tree[4]!.codePointAt(0)!
-    if(!('typeName' in p) || p.typeName!==tree[2] || !('elementType' in p) || p.elementType!==tree[3] || !('elementKind' in p) || p.elementKind!==kind || !('empty' in p) || typeof p.empty!=='boolean' || !('lowerInclusive' in p) || typeof p.lowerInclusive!=='boolean' || !('upperInclusive' in p) || typeof p.upperInclusive!=='boolean' || !('bounds' in p) || !Array.isArray(p.bounds) || p.bounds.length>2) return null
-    const bounds:_checkRust.ArrayElement[]=[]
-    for(const bound of p.bounds) {
-      const cell=boundProfile.nodes.length?checkRustProfiledBound(bound,boundProfile,0):checkRustArrayElement(bound,kind,0)
-      if(cell===null) return null
-      bounds.push(cell)
-    }
-    return {kind:'Range',value:{typeName:tree[2]!,elementType:tree[3]!,elementKind:kind,enumLabels:tree.length===9 ? tree[7]! : '',enumCount:tree.length===9 ? Number(tree[8]) : -1,boundProfile,support:_checkRust.rangeBuiltinSupport(tree[2]!,tree[3]!,kind),empty:p.empty,lowerInclusive:p.lowerInclusive,upperInclusive:p.upperInclusive,bounds}}
-  }
-  if (input.kind==='Float4UnspecifiedNan' && family===19) return {kind:'Float4UnspecifiedNan'}
-  if (input.kind==='Float8UnspecifiedNan' && family===20) return {kind:'Float8UnspecifiedNan'}
-  if (input.kind==='TextNonNull' && family===8) return {kind:'TextNonNull'}
-  if (input.kind==='BoxNonNull' && family===27) return {kind:'BoxNonNull'}
-  if(input.kind==='XmlNonNull' && family===45) {
-    if(!('value' in input)||!input.value||typeof input.value!=='object'||!('document' in input.value))return null
-    const document=input.value.document,content='content' in input.value?input.value.content:{kind:'Unknown'}
-    const valid=(flag:unknown):flag is _checkRust.BoolValue=>!!flag&&typeof flag==='object'&&'kind' in flag&&(flag.kind==='Unknown'||flag.kind==='Value'&&'value' in flag&&typeof flag.value==='boolean')
-    if(!valid(document)||!valid(content))return null
-    const checked=_checkRust.makeXmlKnowledge(document,content)
-    return checked.kind==='NonNull'?{kind:'XmlNonNull',value:checked.value}:null
-  }
-  if (input.kind==='ByteaUnspecified' && family===15 && 'value' in input && checkRustArrayField(input.value,'i32') && (input.value as number)>=0) return {kind:'ByteaUnspecified',value:input.value as number}
-  if(input.kind==='JsonpathStoredText' && 'value' in input && input.value==='') return null
-  const variants = checkRustArrayProfiles
-  const variant=typeof input.kind==='string' ? variants[input.kind] : undefined
-  if (!variant || variant[0]!==family || !('value' in input) || !checkRustArrayField(input.value,variant[1])) return null
-  return input as _checkRust.ArrayElement
-}
-function checkRustArrayField(value: unknown, shape: string): boolean {
-  if (shape==='AclitemPayload') return !!value && typeof value==='object' && ['grantee','grantor','privileges','grantOptions'].every(field=>{const word=Reflect.get(value,field);return typeof word==='bigint' && word>=0n && word<=4294967295n})
-
-  if (shape==='i16') return typeof value==='number' && Number.isInteger(value) && value>=-32768 && value<=32767
-  if (shape==='i32') return typeof value==='number' && Number.isInteger(value) && value>=-2147483648 && value<=2147483647
-  if (shape==='u32') return typeof value==='number' && Number.isInteger(value) && value>=0 && value<=4294967295
-  if (shape==='usize') return typeof value==='number' && Number.isInteger(value) && value>=0 && value<=2147483647
-  if (shape==='i64') return typeof value==='bigint' && value>=-9223372036854775808n && value<=9223372036854775807n
-  if (shape==='bool') return typeof value==='boolean'
-  if (shape==='String') return typeof value==='string' && !value.includes(String.fromCharCode(0)) && Array.from(value).every(character=>{const code=character.codePointAt(0)!;return code<55296 || code>57343})
-  if (shape==='char') return typeof value==='string' && Array.from(value).length===1 && checkRustArrayField(value,'String')
-  if (shape.startsWith('Vec<')) return Array.isArray(value) && value.length<=2147483647 && Array.from(value).every(element=>checkRustArrayField(element,shape.slice(4,-1)))
-  if (!value || typeof value!=='object') return false
-  if (shape==='BoxValue') {
-    if (!('kind' in value)) return false
-    if (value.kind==='Unknown' || value.kind==='NonNull') return true
-    return value.kind==='Value' && 'value' in value && checkRustArrayField(value.value,'BoxPayload')
-  }
-  const records = checkRustArrayRecords
-  const fields=records[shape]
-  return fields!==undefined && Object.entries(fields).every(([name,type])=>Object.hasOwn(value,name) && checkRustArrayField(Reflect.get(value,name),type))
 }
 // The driver sends an identifier as its decimal text, which the type's input reads as
 // uint32in_subr does: a negative number down to -2^31 wraps around, and one past 2^32 - 1 or
@@ -2375,45 +1824,6 @@ function checkRustInternalChar(row: object, name: string, utf8: boolean): _check
   if (bytes.length === 4 && bytes[0] === 92 && octal(bytes[1]!) && octal(bytes[2]!) && octal(bytes[3]!))
     return _checkRust.makeInternalCharValue((((bytes[1]! - 48) << 6) + ((bytes[2]! - 48) << 3) + (bytes[3]! - 48)) & 255)
   return _checkRust.makeInternalCharValue(bytes[0] ?? 0)
-}
-function checkRustMultirange(row: object, name: string, typeName: string, rangeType: string, elementType: string, elementKind: number, enumLabels: string, enumCount: number,boundProfile: _checkRust.RangeBoundContext={nodes:[]}): _checkRust.MultirangeValue {
-  const input=Reflect.get(row,name)
-  if (!Object.hasOwn(row,name) || input===undefined) return _checkRust.multirangeUnknown()
-  if (input===null) return _checkRust.multirangeNull()
-  if (!input || typeof input!=='object' || !('kind' in input)) return checkRustInvalid(name)
-  if (input.kind==='Unknown' || input.kind==='Null') return {kind:input.kind}
-  if (input.kind==='Error') return 'value' in input && checkRustArrayField(input.value,'SqlError') ? {kind:'Error',value:input.value as _checkRust.SqlError} : checkRustInvalid(name)
-  if (input.kind!=='Value' || !('value' in input) || !input.value || typeof input.value!=='object') return checkRustInvalid(name)
-  const p=input.value
-  if (!('typeName' in p) || p.typeName!==typeName || !('rangeType' in p) || p.rangeType!==rangeType || !('elementType' in p) || p.elementType!==elementType || !('elementKind' in p) || p.elementKind!==elementKind || !('ranges' in p) || !Array.isArray(p.ranges)) return checkRustInvalid(name)
-  const ranges: _checkRust.RangeValue[]=[]
-  for (const span of p.ranges) {
-    if (span && typeof span==='object' && 'kind' in span && span.kind==='Value') {
-      if (!('value' in span) || !span.value || typeof span.value!=='object' || !('typeName' in span.value) || span.value.typeName!==rangeType || !('elementType' in span.value) || span.value.elementType!==elementType || !('elementKind' in span.value) || span.value.elementKind!==elementKind) return checkRustInvalid(name)
-    }
-    const value=checkRustRange({span},'span',enumLabels,enumCount,boundProfile)
-    ranges.push(value)
-    if(value.kind==='Unknown' || value.kind==='Error') break
-  }
-  return _checkRust.makeCoercedMultirangeValue({typeName,rangeType,elementType,elementKind,support:_checkRust.rangeBuiltinSupport(rangeType,elementType,elementKind),ranges})
-}
-function checkRustRange(row: object, name: string, enumLabels: string, enumCount: number,boundProfile: _checkRust.RangeBoundContext={nodes:[]}): _checkRust.RangeValue {
-  const input=Reflect.get(row,name)
-  if (!Object.hasOwn(row,name) || input===undefined) return _checkRust.rangeUnknown()
-  if (input===null) return _checkRust.rangeNull()
-  if (!input || typeof input!=='object' || !('kind' in input)) return checkRustInvalid(name)
-  if (input.kind==='Unknown' || input.kind==='Null') return {kind:input.kind}
-  if (input.kind==='Error') return 'value' in input && checkRustArrayField(input.value,'SqlError') ? {kind:'Error',value:input.value as _checkRust.SqlError} : checkRustInvalid(name)
-  if (input.kind!=='Value' || !('value' in input) || !input.value || typeof input.value!=='object') return checkRustInvalid(name)
-  const p=input.value
-  if (!('typeName' in p) || !checkRustArrayField(p.typeName,'String') || !('elementType' in p) || !checkRustArrayField(p.elementType,'String') || !('elementKind' in p) || !checkRustArrayField(p.elementKind,'i32') || !('empty' in p) || typeof p.empty!=='boolean' || !('lowerInclusive' in p) || typeof p.lowerInclusive!=='boolean' || !('upperInclusive' in p) || typeof p.upperInclusive!=='boolean' || !('bounds' in p) || !Array.isArray(p.bounds) || p.bounds.length>2) return checkRustInvalid(name)
-  const bounds: _checkRust.ArrayElement[]=[]
-  for (const bound of p.bounds) {
-    const cell=boundProfile.nodes.length?checkRustProfiledBound(bound,boundProfile,0):checkRustArrayElement(bound,p.elementKind as number,0)
-    if (cell===null) return checkRustInvalid(name)
-    bounds.push(cell)
-  }
-  return _checkRust.makeCoercedRangeValue({typeName:p.typeName as string,elementType:p.elementType as string,elementKind:p.elementKind as number,enumLabels,enumCount,boundProfile,support:_checkRust.rangeBuiltinSupport(p.typeName as string,p.elementType as string,p.elementKind as number),empty:p.empty,lowerInclusive:p.lowerInclusive,upperInclusive:p.upperInclusive,bounds})
 }
 function checkRustRangeColumn(row: object, name: string, convert: (value: unknown, name: string) => _checkRust.RangeValue | CheckReadFault): _checkRust.RangeValue | CheckReadFault {
   const value = Reflect.get(row, name)

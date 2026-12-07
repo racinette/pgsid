@@ -752,6 +752,7 @@ export function rustCheckItems(
                 ? rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })
                 : rust.call(
                     valueExpression('validate_checks'),
+                    rust.string(table.name),
                     apart ? rowEvaluations : rust.method(rust.ident('self'), 'evaluate'),
                   ),
             ),

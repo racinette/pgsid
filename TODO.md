@@ -163,9 +163,15 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
       Decide whether a hand-made value of that form stays a defect or becomes an error value. (No
       input type admits that form, so it stays a type error; a test pins it.)
-- [ ] Remove TypeScript's unreachable readers of CHECK inputs in the evaluator's own value form.
-- [ ] Go's message for a table CHECK violation leaves out the relation and the quotes, and Rust's names
-      the table unquoted, where the server prints both quoted. Give the server's message.
+- [x] Remove TypeScript's unreachable readers of CHECK inputs in the evaluator's own value form.
+- [x] Go's message for a table CHECK violation leaves out the relation and the quotes, and Rust's names
+      the table unquoted, where the server prints both quoted. Give the server's message. (TypeScript's
+      differed too; all three now give it.)
+- [ ] A table CHECK violation written through a partitioned table names that table, where the server
+      names the partition the row is routed to; an UPDATE through an inheritance parent names the
+      parent, where the server names the child holding the row (which depends on the data).
+- [ ] TypeScript's zod refinement and table evaluation give a false domain check the table's message,
+      where the server prints the domain's.
 - [ ] Catches that turn any error into a diagnostic or a fallback remain: the schema generators of all
       three targets, a built-in lookup in the Rust expression generator, the query catalog adapter
       (parsing CHECK, partition-bound, view and function definitions), type delegation (deparsing, and

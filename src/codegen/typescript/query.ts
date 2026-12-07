@@ -1352,7 +1352,8 @@ const renderWrapper = (
           undefined,
           [row],
         ),
-        'new row violates check constraint "',
+        // Unqualified, as the server names the relation.
+        `new row for relation "${plan.table.name}" violates check constraint "`,
       ),
     )
   }

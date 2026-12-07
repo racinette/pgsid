@@ -37,7 +37,7 @@ function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unk
 }
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
 type PgsidCheckEvaluations = { readonly ok: true; readonly value: readonly { constraint: string; result: PgsidCheckResult }[] } | { readonly ok: false; readonly error: { readonly input: string; readonly message: string } }
-function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => PgsidCheckEvaluations): S {
+function pgsidChecked<S extends z.ZodType>(schema: S, relation: string, evaluate: (row: never) => PgsidCheckEvaluations): S {
   return schema.superRefine((row, context) => {
     const evaluated = evaluate(row as never)
     if (!evaluated.ok) {
@@ -48,7 +48,7 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
       if (!check.result.ok && check.result.error.kind === 'sql')
         context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
       else if (check.result.ok && check.result.value === false)
-        context.addIssue({ code: 'custom', message: 'new row violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint } })
+        context.addIssue({ code: 'custom', message: 'new row for relation "' + relation + '" violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint } })
     }
   })
 }`
@@ -343,6 +343,7 @@ export function renderTypescriptZodSchemas(input: {
             factory.createReturnStatement(
               factory.createCallExpression(identifier('pgsidChecked'), undefined, [
                 identifier('schema'),
+                factory.createStringLiteral(table.name),
                 identifier(evaluator),
               ]),
             ),

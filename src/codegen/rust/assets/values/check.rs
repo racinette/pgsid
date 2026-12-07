@@ -109,7 +109,9 @@ pub struct CheckEvaluation {
 /// read as a domain, or one whose evaluation fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
-    Violation { owner: &'static str, constraint: &'static str },
+    /// A check false for a row of `relation`, named as the server's message names it, unqualified;
+    /// `owner` is the table qualified.
+    Violation { relation: &'static str, owner: &'static str, constraint: &'static str },
     /// A check false for a value read as `domain`, named as the server's message names it,
     /// qualified and quoted where a part needs it. The check is `owner`'s: that domain's, or a
     /// domain it is based on.
@@ -129,8 +131,8 @@ impl CheckError {
 impl fmt::Display for CheckError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Violation { owner, constraint } => {
-                write!(formatter, "new row for {owner} violates check constraint \"{constraint}\"")
+            Self::Violation { relation, constraint, .. } => {
+                write!(formatter, "new row for relation \"{relation}\" violates check constraint \"{constraint}\"")
             }
             Self::DomainViolation { domain, constraint, .. } => {
                 write!(formatter, "value for domain {domain} violates check constraint \"{constraint}\"")
@@ -168,10 +170,14 @@ fn first_failure(
     Ok(())
 }
 
-/// The first check a row fails, in order, as the server would reject the row. A check undecided
-/// here passes, since the server decides it.
-pub fn validate_checks(evaluations: impl IntoIterator<Item = CheckEvaluation>) -> Result<(), CheckError> {
-    first_failure(evaluations, |owner, constraint| CheckError::Violation { owner, constraint })
+/// The first check a row of `relation` fails, in order, as the server would reject the row;
+/// `relation` is the name its message prints. A check undecided here passes, since the server
+/// decides it.
+pub fn validate_checks(
+    relation: &'static str,
+    evaluations: impl IntoIterator<Item = CheckEvaluation>,
+) -> Result<(), CheckError> {
+    first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint })
 }
 
 /// The first check a value read as `domain` fails, in order, as the server would reject the value;

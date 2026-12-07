@@ -1340,17 +1340,21 @@ export function renderGoSchemaCheckArtifacts(
   // given to its domain's checks in the domain's Go type: the column's own, or that made nullable
   // where only the column is NOT NULL; a column mapped to another type is not.
   const failureType = go.selector(go.ident('pgsid'), 'CheckValidationFailure')
-  // One evaluation the validator walks, with the domain a value it checks is read as, which a
-  // violation names as the server's message prints it qualified; none for a row's own checks.
+  // One evaluation the validator walks, with what a violation names: the domain a value it checks
+  // is read as, qualified, or the relation whose row it checks.
   const evaluation = (
     call: GoExpression,
-    source?: { schema: string; name: string },
+    owner: { domain: { schema: string; name: string } } | { relation: string },
   ): GoExpression => {
-    const domain =
-      source && domains.find((item) => item.schema === source.schema && item.name === source.name)
-    if (source && !domain) throw new Error(`No domain ${source.schema}.${source.name}`)
+    let named: GoExpression
+    if ('domain' in owner) {
+      const { schema, name } = owner.domain
+      const domain = domains.find((item) => item.schema === schema && item.name === name)
+      if (!domain) throw new Error(`No domain ${schema}.${name}`)
+      named = go.keyValue('domain', go.string(domain.quotedName))
+    } else named = go.keyValue('relation', go.string(owner.relation))
     return go.composite(go.ident('checkStage'), [
-      ...(domain ? [go.keyValue('domain', go.string(domain.quotedName))] : []),
+      named,
       go.keyValue('evaluate', {
         kind: 'function-literal',
         parameters: [],
@@ -1393,7 +1397,7 @@ export function renderGoSchemaCheckArtifacts(
                 go.keyValue(goName(domain.fields[0]!.name), given),
               ]),
             ]),
-            checked.source,
+            { domain: checked.source },
           ),
         ]
       },
@@ -1410,7 +1414,9 @@ export function renderGoSchemaCheckArtifacts(
               ...domainEvaluations,
               evaluation(
                 go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
-                group.kind === 'domain' ? group.source : undefined,
+                group.kind === 'domain'
+                  ? { domain: group.source }
+                  : { relation: group.source.name },
               ),
             ]),
           ),
@@ -1817,9 +1823,10 @@ func checkMalformed(input string) error { return pgsid.NewConversionError(&Check
 // or one whose evaluation raises an error. A NULL or undecided check does not reject here: the
 // server decides it. An evaluation refusing a supplied input no server input reads ends the
 // validation with that conversion error. A value read as a domain is reported naming that domain,
-// however deep the domain declaring the check lies; a row's own checks, as Go has reported them.
+// however deep the domain declaring the check lies; a row's own checks naming its relation, as the
+// server prints both, the relation unqualified.
 const goCheckValidationSource = `type checkStage struct {
-  domain string
+  domain, relation string
   evaluate func() ([]CheckEvaluation, error)
 }
 func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
@@ -1830,7 +1837,7 @@ func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
       value, failure := check.Result()
       if sql, ok := failure.(*pgsid.SQLError); ok { return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
       if failure == nil && value.Valid && !value.V {
-        message := "new row violates check constraint " + check.constraint
+        message := "new row for relation \\"" + stage.relation + "\\" violates check constraint \\"" + check.constraint + "\\""
         if stage.domain != "" { message = "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"" }
         return pgsid.NewCheckViolation(check.owner, check.constraint, message)
       }

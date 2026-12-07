@@ -247,8 +247,8 @@ func checkMalformed(input string) error {
 }
 
 type checkStage struct {
-	domain   string
-	evaluate func() ([]CheckEvaluation, error)
+	domain, relation string
+	evaluate         func() ([]CheckEvaluation, error)
 }
 
 func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
@@ -263,7 +263,7 @@ func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
 				return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
 			}
 			if failure == nil && value.Valid && !value.V {
-				message := "new row violates check constraint " + check.constraint
+				message := "new row for relation \"" + stage.relation + "\" violates check constraint \"" + check.constraint + "\""
 				if stage.domain != "" {
 					message = "value for domain " + stage.domain + " violates check constraint \"" + check.constraint + "\""
 				}

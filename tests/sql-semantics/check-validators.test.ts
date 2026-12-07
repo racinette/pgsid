@@ -345,11 +345,19 @@ describe('generated CHECK validators', () => {
       (error: Error) => error.message,
     )
     expect(sent).toBe(local!.message!.replace('public.', ''))
-    expect(await rejected({ id: 1, amount: -3, label: 'x', divisor: 1 })).toMatchObject({
+    // A table check's message names the relation unqualified, as the server's does.
+    const table = await rejected({ id: 1, amount: -3, label: 'x', divisor: 1 })
+    expect(table).toMatchObject({
       code: '23514',
       constraint: 'b_amount',
-      message: 'new row violates check constraint "b_amount"',
+      message: 'new row for relation "ledger" violates check constraint "b_amount"',
     })
+    expect(
+      await db.query('INSERT INTO ledger (id, amount) VALUES ($1, $2)', [1, -3]).then(
+        () => null,
+        (error: Error) => error.message,
+      ),
+    ).toBe(table!.message)
     expect(await rejected({ id: 1, amount: -10, label: 'x', divisor: 0 })).toMatchObject({
       code: '22012',
       constraint: 'd_divisor',
@@ -407,6 +415,7 @@ describe('generated CHECK validators', () => {
     expect(await rejected(insertOdd, { o: 200 })).toMatchObject({
       code: '23514',
       constraint: 'o_small',
+      message: 'new row for relation "odds" violates check constraint "o_small"',
     })
     expect(await server({ o: 200 }, 'odds')).toEqual({ code: '23514', constraint: 'o_small' })
     expect(calls).toBe(0)
@@ -815,21 +824,33 @@ describe('generated Go CHECK validators', () => {
     )
     expect(sent).toBe(prevalidation.domain!.message.replace('public.', ''))
     expect(prevalidation.debtDomain).toEqual(prevalidation.domain)
-    // A table check's message is the one Go prevalidation has always given.
+    // A table check's message is the server's, naming the relation unqualified.
     expect(prevalidation.table).toEqual({
       type: 'violation',
       code: '23514',
       owner: 'public.ledger',
       constraint: 'b_amount',
-      message: 'new row violates check constraint b_amount',
+      message: 'new row for relation "ledger" violates check constraint "b_amount"',
     })
+    expect(
+      await db.query('INSERT INTO ledger (id, amount) VALUES ($1, $2)', [1, -3]).then(
+        () => null,
+        (error: Error) => error.message,
+      ),
+    ).toBe(prevalidation.table!.message)
     expect(prevalidation.debtTable).toEqual({
       type: 'violation',
       code: '23514',
       owner: 'public.debts',
       constraint: 'bounded',
-      message: 'new row violates check constraint bounded',
+      message: 'new row for relation "debts" violates check constraint "bounded"',
     })
+    expect(
+      await db.query('INSERT INTO debts (amount) VALUES ($1)', [-200]).then(
+        () => null,
+        (error: Error) => error.message,
+      ),
+    ).toBe(prevalidation.debtTable!.message)
     expect(prevalidation.evaluation).toEqual({
       type: 'evaluation',
       code: '22012',
@@ -871,7 +892,7 @@ describe('generated Go CHECK validators', () => {
       code: '23514',
       owner: 'public.odds',
       constraint: 'o_small',
-      message: 'new row violates check constraint o_small',
+      message: 'new row for relation "odds" violates check constraint "o_small"',
     })
     expect(await server({ count: 0, note: 'x' }, 'tallies')).toEqual({
       code: '23514',
@@ -883,7 +904,7 @@ describe('generated Go CHECK validators', () => {
     expect(validations.messages).toEqual({
       'ledger amount': 'value for domain public.negative violates check constraint "z_nonzero"',
       'ledger tiny': 'value for domain other.tiny violates check constraint "tiny_bound"',
-      'ledger label': 'new row violates check constraint c_label',
+      'ledger label': 'new row for relation "ledger" violates check constraint "c_label"',
       nonzero: 'value for domain public.nonzero violates check constraint "z_nonzero"',
       negative: 'value for domain public.negative violates check constraint "z_nonzero"',
       debts: 'value for domain public.negative violates check constraint "z_nonzero"',
@@ -898,6 +919,9 @@ describe('generated Go CHECK validators', () => {
     )
     expect(await read('SELECT 0::negative')).toBe(
       validations.messages.negative!.replace('public.', ''),
+    )
+    expect(await read(`INSERT INTO ledger (id, label) VALUES (1, '')`)).toBe(
+      validations.messages['ledger label'],
     )
   })
 })
