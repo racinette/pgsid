@@ -34,6 +34,8 @@ import {
   bodyQuery,
   builtinRoutineFacts,
   executableByEveryone,
+  routineSettings,
+  snapshotRoutineResolver,
   textOutputs,
   typeIo,
   userRoutineFacts,
@@ -347,9 +349,9 @@ export type CalledBody =
       readonly body: IrNode
       readonly plan: Simplification
       readonly parameters: readonly string[]
-      // Whether a custom plan, which folds the body over the arguments' values, may compute what
-      // the generic plan's run does not, or in another order.
-      readonly custom: 'yes' | 'no' | 'maybe'
+      // Where a custom plan, which folds the body over the arguments' values, may compute what
+      // the generic plan's run does not, or in another order; 'maybe' where that is not told.
+      readonly custom: readonly PlanHazard[] | 'maybe'
     }
   | { readonly kind: 'refused'; readonly detail: string }
 
@@ -408,11 +410,13 @@ export type SimplificationFacts = {
   readonly support: (identity: string) => string | null | undefined
   // The pg_proc facts of a routine, undefined where they are not known.
   readonly routine: (identity: string) => RoutineFacts | undefined
-  // A SQL function body's target bound with parse facts, its parameters the given columns; null
-  // where the binder does not bind it.
+  // A SQL function body's target bound with parse facts, its parameters the given columns, its
+  // names resolved through the given search path or, for null, as the catalog's own routines
+  // resolve; null where the binder does not bind it.
   readonly bindBody: (
     target: unknown,
     columns: readonly CheckColumn[],
+    searchPath?: readonly string[] | null,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
 }
 
@@ -436,7 +440,7 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(target, parameters) {
+    bindBody(target, parameters, searchPath = null) {
       // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
       const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
       const columns = parameters.map((column) => {
@@ -447,6 +451,15 @@ export function catalogSimplificationFacts(
           (catalog.enums ?? []).find((item) => named(item.schema, item.name) === column.typeName)
         return owner?.oid === undefined ? column : { ...column, typeOid: owner.oid }
       })
+      // The parser searches pg_catalog first, where the path does not put it later; the routines
+      // a name resolves to are then the deployment's in the path's schemas.
+      const resolve =
+        searchPath === null
+          ? catalog.resolve
+          : snapshotRoutineResolver(
+              catalog.functions ?? [],
+              searchPath.filter((schema) => schema !== 'pg_catalog'),
+            )
       const bindTarget = (node: unknown) =>
         bindCatalogValue(
           node,
@@ -457,7 +470,7 @@ export function catalogSimplificationFacts(
             rangeTypes: catalog.rangeTypes ?? [],
             ...(catalog.compositeGraph ? { compositeGraph: catalog.compositeGraph } : {}),
           },
-          { parseFacts: true, ...(catalog.resolve ? { routines: catalog.resolve } : {}) },
+          { parseFacts: true, ...(resolve ? { routines: resolve } : {}) },
         )
       let bound = bindTarget(target)
       // The binder leaves a typed literal alone unbound; cast to its own type, the parser builds
@@ -1081,7 +1094,14 @@ function constantInteger(constant: SimplifiedConstant): number | null {
 
 function withOrigins(node: Simplified, more: Origins): Simplified {
   if (more.length === 0) return node
-  return { ...node, origins: [...more, ...node.origins] } as Simplified
+  const copy = { ...node, origins: [...more, ...node.origins] } as Simplified
+  // The node stands for the same part of a custom plan.
+  const dropped = droppedParts.get(node)
+  if (dropped !== undefined) droppedParts.set(copy, dropped)
+  if (rowTestExpansions.has(node)) rowTestExpansions.add(copy)
+  const expanded = expandedCalls.get(node)
+  if (expanded !== undefined) expandedCalls.set(copy, expanded)
+  return copy
 }
 
 // type_is_rowtype: a composite or record type, or a domain over a composite.
@@ -1301,51 +1321,422 @@ function containsFunctions(
   return result
 }
 
-// Whether a custom plan of a SQL function's query, which folds every part it can over the
-// arguments' values while it is planned, may compute a part the generic plan's run does not reach,
-// or compute two in another order. Both run alike where every part folds: the planner folds an
-// expression in the order the executor computes it, and skips what a constant decides away. Where
-// a part does not fold, a later part that folds is computed before it, and computed even where
-// the part that does not fold decides it away.
-function customDiffers(node: Simplified, facts: SimplificationFacts): Three {
-  const unfolded = (part: Simplified): Three => {
-    const mutable = containsFunctions(part, new Set(['s', 'v']), facts)
-    if (mutable === 'yes') return 'yes'
-    return [...simplifiedNodes(part)].some(
-      (item) => item.kind === 'coerce-domain' || item.kind === 'sublink' || item.kind === 'unknown',
-    )
-      ? 'yes'
-      : mutable
+// What eval_const_expressions makes of a node of a SQL function's generic plan when the
+// parameters are constants, as a custom plan simplifies the query: a constant it computes while
+// planning, a node the query computes as it runs, or not told.
+type Stage = 'plan' | 'run' | 'maybe'
+
+// The parts of a generic plan's tree that the generic planner dropped, as it does with the other
+// fields of a row constructor a field selection or a NULL test reads where a field is not a
+// constant, and that a custom plan computes while it simplifies the row's fields.
+const droppedParts = new WeakMap<Simplified, readonly Simplified[]>()
+// A test of a row constructor for NULL the generic planner replaced with the tests of its fields
+// it does not decide, where a custom plan computes every field into a constant row first and
+// keeps the test over that row for the query's run.
+const rowTestExpansions = new WeakSet<Simplified>()
+// A call of a SQL function of the deployment's the planner expanded in place: an immutable one
+// over constants alone is executed instead, as fmgr_sql runs it, so a custom plan runs the
+// function's own query through its own plans.
+const expandedCalls = new WeakMap<
+  Simplified,
+  { readonly immutable: boolean; readonly called: () => CallOutcome }
+>()
+
+// A part of a SQL function's query, with the parts within it a custom plan computes while it is
+// planned.
+export type PlanPart = { readonly node: Simplified; readonly early: readonly Simplified[] }
+
+// A part a custom plan computes while it is planned, where the generic plan's run over the same
+// arguments may compute other parts first or not compute it at all, and those parts. The two
+// plans compute the call alike unless the part fails and one of those parts fails or skips it.
+export type PlanHazard = {
+  readonly early: PlanPart
+  // Whether a part the generic plan computes first decides whether it computes this one.
+  readonly skipped: boolean
+  // The parts the generic plan computes first, any of which fails before this one.
+  readonly before: readonly PlanPart[]
+}
+
+// A constant the generic planner computes that may fail: an execution whose value is not
+// computed here.
+function failingConstant(node: Simplified): node is SimplifiedConstant {
+  return (
+    node.kind === 'constant' &&
+    node.from !== undefined &&
+    node.value.kind === 'not-computed' &&
+    !node.value.present &&
+    !node.value.noFailure
+  )
+}
+
+// Whether a node computes anything beyond reading a parameter or a constant.
+function computes(node: Simplified): boolean {
+  return [...simplifiedNodes(node)].some(
+    (item) =>
+      item.kind !== 'var' &&
+      item.kind !== 'param' &&
+      item.kind !== 'constant' &&
+      item.kind !== 'relabel' &&
+      item.kind !== 'case-test',
+  )
+}
+
+// The hazards of a SQL function's generic plan against the custom plans the plan cache may run
+// instead (GetCachedPlan, choose_custom_plan): each custom plan simplifies the query with the
+// arguments as constants (PARAM_FLAG_CONST), so it computes while planning every part over them it
+// can fold, in the planner's order, before the query runs; the generic plan computes those parts
+// as the query runs, in the executor's order, and only those its run reaches. 'maybe' where a
+// part is not told. Where the generic plan fails while it is planned, `failing` is the constant
+// it fails at: the custom plan fails there too unless it computes another part first.
+function planHazards(
+  tree: Simplified,
+  parameters: ReadonlySet<string>,
+  facts: SimplificationFacts,
+  failing?: Simplified,
+): readonly PlanHazard[] | 'maybe' {
+  const walk = new HazardWalk(parameters, facts, failing)
+  walk.planned(tree, 'plan', [], false)
+  if (failing !== undefined) return walk.found ? walk.hazards : 'maybe'
+  walk.run(tree, 'plan', [], false)
+  return walk.maybe ? 'maybe' : walk.hazards
+}
+
+class HazardWalk {
+  readonly hazards: PlanHazard[] = []
+  maybe = false
+  // Whether the constant the generic plan fails at was reached.
+  found = false
+  private readonly stages = { plan: new WeakMap(), run: new WeakMap(), maybe: new WeakMap() } as {
+    readonly [K in Stage]: WeakMap<Simplified, Stage>
   }
-  const computes = (part: Simplified): boolean =>
-    [...simplifiedNodes(part)].some(
-      (item) =>
-        item.kind !== 'var' &&
-        item.kind !== 'param' &&
-        item.kind !== 'constant' &&
-        item.kind !== 'relabel',
-    )
-  if (unfolded(node) === 'no') return 'no'
-  // An array cast's element conversion runs over the operand's elements, after the operand.
-  const children = (
-    node.kind === 'array-coerce' ? [node.operand] : simplifiedChildren(node)
-  ).filter((child) => child !== null)
-  let result: Three = 'no'
-  let before: Three = 'no'
-  for (const child of children) {
-    const mark = unfolded(child)
-    if (mark === 'no' && before !== 'no' && computes(child)) {
-      if (before === 'yes') return 'yes'
-      result = 'maybe'
+
+  constructor(
+    private readonly parameters: ReadonlySet<string>,
+    private readonly facts: SimplificationFacts,
+    private readonly failing?: Simplified,
+  ) {}
+
+  stage(node: Simplified, test: Stage): Stage {
+    const known = this.stages[test].get(node)
+    if (known !== undefined) return known
+    const stage = this.computeStage(node, test)
+    this.stages[test].set(node, stage)
+    return stage
+  }
+
+  private own(signature: string): Three {
+    const routine = routineOf(signature, this.facts)
+    return routine === null ? 'maybe' : routine.metadata.volatility === 'i' ? 'yes' : 'no'
+  }
+
+  // `test` is the stage of the CASE test value a placeholder reads.
+  private computeStage(node: Simplified, test: Stage): Stage {
+    // A node folds where every child folds and its own processing folds over constants.
+    const combine = (children: readonly Stage[], own: Three): Stage =>
+      own === 'no' || children.includes('run')
+        ? 'run'
+        : own === 'maybe' || children.includes('maybe')
+          ? 'maybe'
+          : 'plan'
+    const of = (children: readonly (Simplified | null)[], inner = test): Stage[] =>
+      children.flatMap((child) => (child === null ? [] : [this.stage(child, inner)]))
+    if (rowTestExpansions.has(node)) return 'run'
+    switch (node.kind) {
+      case 'constant':
+        return 'plan'
+      // The function's parameters, and the values a session reads as the query runs.
+      case 'var':
+      case 'param':
+        return this.parameters.has(node.name) ? 'plan' : 'run'
+      case 'case-test':
+        return test
+      case 'unknown':
+      case 'sublink':
+        return 'maybe'
+      // eval_const_expressions keeps an XmlExpr, a RowCompareExpr and a CoerceToDomain of a
+      // domain with constraints over constants alike.
+      case 'xml':
+      case 'row-compare':
+      case 'coerce-domain':
+        return 'run'
+      // Over a constant array, an element conversion that is immutable and no domain coercion.
+      case 'array-coerce':
+        return combine(
+          [
+            this.stage(node.operand, test),
+            node.element.kind === 'coerce-domain' ? 'run' : this.stage(node.element, 'plan'),
+          ],
+          'yes',
+        )
+      case 'case': {
+        const arg = node.arg === null ? null : this.stage(node.arg, test)
+        const inner = arg ?? test
+        return combine(
+          [
+            ...(arg === null ? [] : [arg]),
+            ...of(
+              node.branches.flatMap((branch) => [branch.condition, branch.result]),
+              inner,
+            ),
+            ...of([node.otherwise], inner),
+          ],
+          'yes',
+        )
+      }
+      // A NULL test reading a composite as a row keeps a constant row.
+      case 'null-test':
+        return combine(
+          of([node.operand]),
+          node.row === false ? 'yes' : node.row === true ? 'no' : 'maybe',
+        )
+      case 'call':
+        return combine(of(node.operands), this.own(node.call.signature))
+      case 'distinct':
+      case 'nullif':
+      case 'scalar-array-op':
+        return combine(of(node.operands), this.own(node.comparison.signature))
+      case 'coerce-io': {
+        const output = this.own(node.output)
+        const input = this.own(node.input)
+        return combine(
+          of([node.operand]),
+          output === 'no' || input === 'no'
+            ? 'no'
+            : output === 'maybe' || input === 'maybe'
+              ? 'maybe'
+              : 'yes',
+        )
+      }
+      default:
+        return combine(of(simplifiedChildren(node)), 'yes')
     }
-    if (mark === 'yes' || (mark === 'maybe' && before === 'no')) before = mark
   }
-  for (const child of children) {
-    const inner = customDiffers(child, facts)
-    if (inner === 'yes') return 'yes'
-    if (inner === 'maybe') result = 'maybe'
+
+  // A part, with the parts within it a custom plan computes while planning.
+  private part(node: Simplified, test: Stage): PlanPart {
+    const early: Simplified[] = []
+    const visit = (item: Simplified, inner: Stage): void => {
+      if (this.stage(item, inner) === 'plan') {
+        if (failingConstant(item) || computes(item)) early.push(item)
+        return
+      }
+      if (item.kind === 'case') {
+        if (item.arg !== null) visit(item.arg, inner)
+        const own = item.arg === null ? inner : this.stage(item.arg, inner)
+        for (const child of simplifiedChildren(item).slice(1)) if (child) visit(child, own)
+        return
+      }
+      if (item.kind === 'array-coerce') {
+        visit(item.operand, inner)
+        visit(item.element, 'run')
+        return
+      }
+      for (const child of simplifiedChildren(item)) if (child !== null) visit(child, inner)
+    }
+    if (this.stage(node, test) !== 'plan') visit(node, test)
+    else for (const item of simplifiedNodes(node)) if (failingConstant(item)) early.push(item)
+    return { node, early }
   }
-  return result
+
+  // The parts the generic plan computes as the query runs, in the executor's order
+  // (ExecInitExprRec): `before` the parts computed earlier on the way, `skipped` whether one of
+  // them decides whether this one is reached.
+  run(node: Simplified, test: Stage, before: readonly PlanPart[], skipped: boolean): void {
+    const stage = this.stage(node, test)
+    if (stage === 'maybe') {
+      this.maybe = true
+      return
+    }
+    if (stage === 'plan') {
+      for (const item of simplifiedNodes(node)) {
+        // A part the generic planner dropped is one its run never computes.
+        for (const dropped of droppedParts.get(item) ?? []) this.run(dropped, test, before, true)
+        // A custom plan runs the function's own query through the plans its plan cache picks.
+        const expanded = expandedCalls.get(item)
+        if (expanded?.immutable) {
+          const outcome = expanded.called()
+          if (outcome.kind !== 'kept' || outcome.called?.kind !== 'run') this.maybe = true
+          else if (outcome.called.custom === 'maybe') this.maybe = true
+          else this.hazards.push(...outcome.called.custom)
+        }
+      }
+      if ((skipped || before.length > 0) && computes(node))
+        this.hazards.push({ early: this.part(node, test), skipped, before })
+      return
+    }
+    for (const dropped of droppedParts.get(node) ?? []) this.run(dropped, test, before, true)
+    // Each child in turn, a part computed as the query runs counting for those after it.
+    const sequence = (
+      children: readonly (Simplified | null)[],
+      inner: Stage,
+      from: readonly PlanPart[],
+      decided: boolean,
+      // Whether a child decides whether those after it are computed.
+      control: (index: number) => boolean,
+    ): { readonly before: readonly PlanPart[]; readonly skipped: boolean } => {
+      let parts = from
+      let skips = decided
+      children.forEach((child, index) => {
+        if (child === null) return
+        this.run(child, inner, parts, skips || (index > 0 && rowTestExpansions.has(node)))
+        if (this.stage(child, inner) !== 'plan') {
+          parts = [...parts, this.part(child, inner)]
+          if (control(index)) skips = true
+        }
+      })
+      return { before: parts, skipped: skips }
+    }
+    const never = () => false
+    const always = () => true
+    switch (node.kind) {
+      // AND and OR stop at the first argument that decides them, COALESCE at the first that is
+      // not NULL.
+      case 'bool':
+        sequence(node.operands, test, before, skipped, node.operation === 'not' ? never : always)
+        return
+      case 'coalesce':
+        sequence(node.operands, test, before, skipped, always)
+        return
+      // The test value, then each WHEN in turn, its result only where it holds and the ELSE where
+      // none does.
+      case 'case': {
+        let parts = before
+        let skips = skipped
+        let inner = test
+        if (node.arg !== null) {
+          ;({ before: parts, skipped: skips } = sequence([node.arg], test, parts, skips, always))
+          inner = this.stage(node.arg, test)
+        }
+        for (const branch of node.branches) {
+          ;({ before: parts, skipped: skips } = sequence(
+            [branch.condition],
+            inner,
+            parts,
+            skips,
+            always,
+          ))
+          this.run(branch.result, inner, parts, skips)
+        }
+        this.run(node.otherwise, inner, parts, skips)
+        return
+      }
+      // The container, then the subscripts, none of them where the container is NULL.
+      case 'subscript': {
+        const container = sequence([node.operand], test, before, skipped, always)
+        sequence([...node.upper, ...node.lower], test, container.before, container.skipped, never)
+        return
+      }
+      // The array, then the element conversion over each element it has.
+      case 'array-coerce': {
+        const array = sequence([node.operand], test, before, skipped, never)
+        this.run(node.element, 'run', array.before, true)
+        return
+      }
+      // Each pair of fields in turn, a pair only where the fields before it are equal.
+      case 'row-compare': {
+        let parts = before
+        let skips = skipped
+        node.left.forEach((left, index) => {
+          ;({ before: parts } = sequence(
+            [left, node.right[index] ?? null],
+            test,
+            parts,
+            skips,
+            never,
+          ))
+          skips = true
+        })
+        return
+      }
+      default:
+        sequence(simplifiedChildren(node), test, before, skipped, never)
+    }
+  }
+
+  // The constants the generic planner computes, which a custom plan computes too, in the
+  // planner's order: `earlier` the parts over the arguments a custom plan computed before, and
+  // `controlled` whether one of them decides whether the planner reaches this one.
+  planned(
+    node: Simplified,
+    test: Stage,
+    earlier: readonly PlanPart[],
+    controlled: boolean,
+  ): readonly PlanPart[] {
+    // The constant the generic plan fails at is taken for one not NULL, which it never is.
+    const fails =
+      this.failing !== undefined && node.kind === 'constant' && node.from === this.failing
+    if (fails || failingConstant(node)) {
+      const counted = this.failing === undefined || fails
+      if (fails) this.found = true
+      if (counted && (earlier.length > 0 || controlled))
+        this.hazards.push({
+          early: { node: fails ? this.failing! : node, early: [] },
+          skipped: controlled,
+          before: earlier,
+        })
+      return earlier
+    }
+    let parts = earlier
+    for (const dropped of droppedParts.get(node) ?? [])
+      parts = this.planned(dropped, test, parts, controlled)
+    // A part over the arguments the custom planner folds decides what it reaches as a constant.
+    const folds = (child: Simplified, inner: Stage) =>
+      this.stage(child, inner) === 'plan' && this.overArguments(child)
+    const sequence = (
+      children: readonly (Simplified | null)[],
+      inner: Stage,
+      decided: boolean,
+      control: boolean,
+    ): boolean => {
+      let skips = decided
+      for (const child of children) {
+        if (child === null) continue
+        parts = this.planned(child, inner, parts, skips)
+        if (control && folds(child, inner)) skips = true
+      }
+      return skips
+    }
+    switch (node.kind) {
+      case 'bool':
+        sequence(node.operands, test, controlled, node.operation !== 'not')
+        break
+      case 'coalesce':
+        sequence(node.operands, test, controlled, true)
+        break
+      case 'case': {
+        let skips = controlled
+        let inner = test
+        if (node.arg !== null) {
+          skips = sequence([node.arg], test, skips, true)
+          inner = this.stage(node.arg, test)
+        }
+        for (const branch of node.branches) {
+          skips = sequence([branch.condition], inner, skips, true)
+          sequence([branch.result], inner, skips, false)
+        }
+        sequence([node.otherwise], inner, skips, false)
+        break
+      }
+      case 'array-coerce':
+        sequence([node.operand], test, controlled, false)
+        sequence([node.element], 'run', controlled, false)
+        break
+      default:
+        sequence(simplifiedChildren(node), test, controlled, false)
+    }
+    if (this.stage(node, test) === 'plan' && computes(node))
+      parts = [...parts, this.part(node, test)]
+    return parts
+  }
+
+  // Whether a node reads an argument: a parameter, or a CASE test value over one.
+  private overArguments(node: Simplified): boolean {
+    return [...simplifiedNodes(node)].some(
+      (item) =>
+        ((item.kind === 'param' || item.kind === 'var') && this.parameters.has(item.name)) ||
+        item.kind === 'case-test',
+    )
+  }
 }
 
 // contain_subplans over a simplified tree.
@@ -1541,8 +1932,15 @@ class Simplifier {
     // The SQL functions whose call this pass plans the body of, which none of their calls in it
     // expands.
     calling: readonly string[] = [],
+    // The search path a SQL function's SET clause runs the planned body under, null for the
+    // session's.
+    private searchPath: readonly string[] | null = null,
+    // Whether a computation that fails leaves a constant not computed, taken for one that is not
+    // NULL, instead of failing the pass, so the pass gives the whole tree.
+    private readonly throughFailures = false,
   ) {
     this.active.push(...calling)
+    if (throughFailures) this.reached = 'maybe'
   }
 
   // A node not told here may hide an execution that fails planning before any later one.
@@ -1663,7 +2061,7 @@ class Simplifier {
     this.evaluations.push(this.reachedEvaluation(node, answer))
     if (answer.kind === 'raises') {
       if (this.reached === 'certain') throw new PlanningFailed(answer.error)
-      return this.pending(type, 'unsupported', origins, facts, node)
+      return this.pending(type, 'unsupported', origins, facts, node, this.throughFailures)
     }
     if (answer.kind === 'value') {
       return {
@@ -2726,8 +3124,12 @@ class Simplifier {
     if (metadata.kind !== 'function' || metadata.returnsSet || metadata.returnsRecord)
       return refused(`a call of ${identity}, which returns a set or a record`)
     if (this.active.includes(identity)) return refused(`a SQL function whose body calls itself`)
-    if (sql.securityDefiner) return refused('a call of a SECURITY DEFINER SQL function')
-    if (sql.config !== null) return refused('a call of a SQL function with SET clauses')
+    // fmgr_security_definer runs the body as the function's owner, which only what reads the
+    // current user tells apart, and under the settings its SET clauses give.
+    const settings = routineSettings(sql.config)
+    if (settings.other !== null)
+      return refused(`a call of a SQL function whose SET clause sets ${settings.other}`)
+    const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
     if (!executableByEveryone(sql.acl))
       return {
@@ -2743,18 +3145,28 @@ class Simplifier {
         reason: 'catalog-fact',
         detail: 'the type of a SQL function call',
       }
-    const bound = this.boundBody(metadata, sql, args, type, facts)
+    const bound = this.boundBody(metadata, sql, args, type, facts, searchPath)
     if (!('body' in bound))
       return bound.kind === 'kept'
         ? refused('a call of a SQL function whose body is not one SELECT of one expression')
         : bound
     const { body, columns } = bound
+    const parameters = new Set(columns.map((column) => column.name))
+    const calling = [...this.active, identity]
     // The body's query is planned with its parameters as they are, not folded, as the generic
     // plan plans it; a body kept as text is parsed first, and its literals read.
-    const planner = new Simplifier(this.engine, this.facts, [...this.active, identity])
+    const planner = new Simplifier(this.engine, this.facts, calling, searchPath)
     let plan: Simplification
+    let custom: readonly PlanHazard[] | 'maybe'
     try {
       if (bound.text) planner.parse(body.expression)
+    } catch (error) {
+      if (!(error instanceof PlanningFailed)) throw error
+      // Both plans parse the body first, and fail there alike.
+      plan = { outcome: 'raises', error: error.failure, evaluations: planner.evaluations }
+      return this.run(body.expression, plan, columns, [])
+    }
+    try {
       plan = {
         outcome: 'simplified',
         tree: planner.root(body.expression, 'target'),
@@ -2762,20 +3174,55 @@ class Simplifier {
         sublinks: planner.sublinks,
         untold: planner.untold,
       }
+      custom = planHazards(plan.tree, parameters, this.facts)
     } catch (error) {
       if (!(error instanceof PlanningFailed)) throw error
       plan = { outcome: 'raises', error: error.failure, evaluations: planner.evaluations }
+      custom = this.failingHazards(body.expression, bound.text, parameters, calling, searchPath)
     }
+    return this.run(body.expression, plan, columns, custom)
+  }
+
+  private run(
+    body: IrNode,
+    plan: Simplification,
+    columns: readonly CheckColumn[],
+    custom: readonly PlanHazard[] | 'maybe',
+  ): CallOutcome {
     return {
       kind: 'kept',
       called: {
         kind: 'run',
-        body: body.expression,
+        body,
         plan,
         parameters: columns.map((column) => column.name),
-        custom: plan.outcome === 'simplified' ? customDiffers(plan.tree, this.facts) : 'maybe',
+        custom,
       },
     }
+  }
+
+  // Where the generic plan of a SQL function's query fails while it is planned: the hazards of the
+  // constant it fails at, from the whole tree a pass that goes on past failures gives.
+  private failingHazards(
+    body: IrNode,
+    text: boolean,
+    parameters: ReadonlySet<string>,
+    calling: readonly string[],
+    searchPath: readonly string[] | null,
+  ): readonly PlanHazard[] | 'maybe' {
+    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, true)
+    let tree: Simplified
+    try {
+      if (text) planner.parse(body)
+      tree = planner.root(body, 'target')
+    } catch (error) {
+      if (!(error instanceof PlanningFailed)) throw error
+      // An error the server raises while it parses the body, before either plan.
+      return []
+    }
+    const failing = planner.evaluations.find((evaluation) => evaluation.answer.kind === 'raises')
+    if (failing === undefined) return 'maybe'
+    return planHazards(tree, parameters, this.facts, failing.node)
   }
 
   // inline_function: a SQL function whose body is one plain SELECT of one expression, passing
@@ -2945,7 +3392,12 @@ class Simplifier {
     }
     if (collate !== null)
       expanded = this.applyRelabel(expanded, expanded.type, expanded.facts.typmod, collate, [])
-    return { kind: 'replaced', node: withOrigins(expanded, origins) }
+    const replaced = withOrigins(expanded, origins)
+    expandedCalls.set(replaced, {
+      immutable: metadata.volatility === 'i',
+      called: () => this.called(routine, args, type, facts),
+    })
+    return { kind: 'replaced', node: replaced }
   }
 
   // A SQL function's body as the parser analyzes it for the call: one plain SELECT of one
@@ -2957,6 +3409,8 @@ class Simplifier {
     args: readonly Simplified[],
     type: string,
     facts: NodeFacts,
+    // The search path a body kept as text is parsed under, null for the session's.
+    searchPath: readonly string[] | null = this.searchPath,
   ):
     | {
         readonly body: { readonly expression: IrNode; readonly type: string | null }
@@ -2965,7 +3419,7 @@ class Simplifier {
         readonly text: boolean
       }
     | CallOutcome {
-    const query = bodyQuery(sql)
+    const query = bodyQuery(sql, searchPath)
     if (query.kind === 'kept') return { kind: 'kept' }
     if (query.kind === 'undecided')
       return { kind: 'undecided', reason: query.reason, detail: query.detail }
@@ -2974,7 +3428,9 @@ class Simplifier {
       return { kind: 'undecided', reason: 'unbound', detail: 'a parameter reference in a SQL body' }
     const columns = this.parameterColumns(metadata, args, type, facts, query.text)
     if (!Array.isArray(columns)) return columns as CallOutcome
-    let body = this.facts.bindBody(target, columns)
+    // A body kept as text resolves its names through the search path; a stored one holds them.
+    const path = query.text ? searchPath : null
+    let body = this.facts.bindBody(target, columns, path)
     // check_sql_fn_retval coerces the expression to the declared type where they differ, in
     // assignment context: an untyped literal becomes a constant of that type, and a type with an
     // implicit or assignment cast takes the cast an explicit one would pick.
@@ -2985,7 +3441,7 @@ class Simplifier {
         : builtinCast(body.type, type)?.context
     const typeName = pgCatalogTypeName(type)
     if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
-      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns)
+      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns, path)
     if (body === null)
       return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body the binder does not bind' }
     if (body.type !== type)
@@ -3005,13 +3461,17 @@ class Simplifier {
     body: IrNode,
     columns: readonly CheckColumn[],
     stand: (index: number) => Simplified,
+    // The search path the function's SET clause runs its query under, null for the session's.
+    searchPath: readonly string[] | null,
   ):
     | { readonly kind: 'tree'; readonly tree: Simplified; readonly clean: boolean }
     | { readonly kind: 'raises'; readonly error: PlanningError; readonly node: Evaluation } {
     const evaluations = this.evaluations.length
     const causes = this.causes.length
     const reached = this.reached
+    const outerPath = this.searchPath
     this.reached = 'certain'
+    this.searchPath = searchPath ?? outerPath
     this.active.push(identity)
     this.substitutions.push(new Map(columns.map((column, index) => [column.name, stand(index)])))
     try {
@@ -3032,6 +3492,7 @@ class Simplifier {
       this.evaluations.length = evaluations
       this.causes.length = causes
       this.reached = reached
+      this.searchPath = outerPath
     }
   }
 
@@ -3094,10 +3555,13 @@ class Simplifier {
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
     if (sql !== undefined && sql !== null && !executableByEveryone(sql.acl))
       return notComputed('database')
-    if (sql === undefined || sql === null || sql.config !== null || type === null)
-      return notComputed('unsupported')
+    if (sql === undefined || sql === null || type === null) return notComputed('unsupported')
+    // fmgr_security_definer runs the function under the settings its SET clauses give.
+    const settings = routineSettings(sql.config)
+    if (settings.other !== null) return notComputed('unsupported')
+    const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
     if (operands.some((operand) => operand.kind !== 'constant')) return notComputed('unsupported')
-    const bound = this.boundBody(metadata, sql, operands, type, facts)
+    const bound = this.boundBody(metadata, sql, operands, type, facts, searchPath)
     if (!('body' in bound))
       return notComputed(
         bound.kind === 'undecided' && sessionReasons.has(bound.reason) ? 'database' : 'unsupported',
@@ -3105,14 +3569,26 @@ class Simplifier {
     const { body, columns } = bound
     // Running a body kept as text parses it first, and its literals with it, whichever plan runs.
     if (bound.text) this.parse(body.expression)
-    const custom = this.bodyPlanned(identity, body.expression, columns, (index) => operands[index]!)
-    const generic = this.bodyPlanned(identity, body.expression, columns, (index) => ({
-      kind: 'param',
-      type: operands[index]!.type,
-      name: columns[index]!.name,
-      origins: [],
-      facts: operands[index]!.facts,
-    }))
+    const custom = this.bodyPlanned(
+      identity,
+      body.expression,
+      columns,
+      (index) => operands[index]!,
+      searchPath,
+    )
+    const generic = this.bodyPlanned(
+      identity,
+      body.expression,
+      columns,
+      (index) => ({
+        kind: 'param',
+        type: operands[index]!.type,
+        name: columns[index]!.name,
+        origins: [],
+        facts: operands[index]!.facts,
+      }),
+      searchPath,
+    )
     if (generic.kind === 'tree' && !generic.clean) return notComputed('unsupported')
     if (custom.kind === 'raises') {
       // The generic plan fails too: while it is planned, or where its run computes what the
@@ -3973,6 +4449,15 @@ class Simplifier {
       )
     if (row === true && argument.kind === 'row') {
       const tests: Simplified[] = []
+      // The fields a test the planner decides from a constant field leaves out.
+      const decided = (field: Simplified): Simplified => {
+        const made = this.made(bool, false, false, [node])
+        droppedParts.set(
+          made,
+          argument.operands.filter((other) => other !== field),
+        )
+        return made
+      }
       for (const field of argument.operands) {
         if (field.kind === 'unknown')
           return this.unknown(bool, 'undecided-child', 'whether a row field is a constant', [node])
@@ -3980,7 +4465,7 @@ class Simplifier {
           const known = constantKnown(field)
           if (known === null)
             return this.unknown(bool, 'constant-value', 'whether a row field is NULL', [node])
-          if (known.isNull === negated) return this.made(bool, false, false, [node])
+          if (known.isNull === negated) return decided(field)
           continue
         }
         tests.push({
@@ -3994,15 +4479,19 @@ class Simplifier {
         })
       }
       if (tests.length === 0) return this.made(bool, false, true, [node])
-      if (tests.length === 1) return tests[0]!
-      return {
-        kind: 'bool',
-        type: bool,
-        operation: 'and',
-        operands: tests,
-        origins: [node],
-        facts: plainFacts,
-      }
+      const expansion: Simplified =
+        tests.length === 1
+          ? tests[0]!
+          : {
+              kind: 'bool',
+              type: bool,
+              operation: 'and',
+              operands: tests,
+              origins: [node],
+              facts: plainFacts,
+            }
+      rowTestExpansions.add(expansion)
+      return expansion
     }
     if (row === null && (argument.kind === 'row' || argument.kind === 'constant'))
       return this.unknown(bool, 'catalog-fact', 'whether a NULL test reads a row', [node])
@@ -4399,7 +4888,13 @@ class Simplifier {
           'whether a row field matches its selection',
           [node],
         )
-      return field === null ? build : withOrigins(field, [node])
+      if (field === null) return build
+      const selected = withOrigins(field, [node])
+      droppedParts.set(
+        selected,
+        operand.operands.filter((other) => other !== field),
+      )
+      return selected
     }
     if (operand.kind === 'constant') return this.evaluate(build, node.type, build.facts, [node])
     return build

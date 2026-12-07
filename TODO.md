@@ -239,7 +239,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
       only for the units that are a calendar position; year, epoch and the others are still taken as
       able to fail.
-- [ ] A call of the project's own SQL function that the planner keeps is Unknown, naming the plan
+- [x] A call of the project's own SQL function that the planner keeps is Unknown, naming the plan
       cache, where its custom and generic plans may compute differently; the test of that is coarse
       (any part that does not fold before a later part that does), so some calls the two plans agree
       on are left. A generated function could declare the generic plan instead.
@@ -247,9 +247,20 @@ expression handled and another not; the suites mostly take one feature at a time
       no partition.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
-- [ ] A SQL function with SET clauses is refused, though one that sets only search_path names the
+- [x] A SQL function with SET clauses is refused, though one that sets only search_path names the
       schemas its body is parsed under; and a SECURITY DEFINER one is refused, though only what reads
       the current user differs.
+- [ ] A SQL function that SETs a setting the project can declare (DateStyle, TimeZone, IntervalStyle and
+      the like) is refused: the evaluator needs to run part of a CHECK under other settings. SET
+      plan_cache_mode would also settle a kept call's plan.
+- [ ] Session names (current_user and the like) read inside a larger expression or a function body give
+      an Unknown that names nothing; under SECURITY DEFINER they are the owner's, and so is a $user
+      entry in the function's search path.
+- [ ] A function body parsed from text resolves type names through the session's temporary schema
+      first, even under the function's own search path, and through schemas the current user needs
+      USAGE on: name both as session state (or let them be declared), instead of assuming neither.
+- [ ] A kept call whose body fails while parsing or planning, at a part other than a call, is refused
+      instead of decided.
 
 ## 6. Project rule violations in tests
 

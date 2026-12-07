@@ -271,7 +271,80 @@ const rejectedClauses = [
 const present = (value: unknown): boolean =>
   value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)
 
-export function bodyQuery(sql: SqlRoutine): BodyQuery {
+// The settings a SQL function's SET clauses give it (pg_proc.proconfig, each "name=value"),
+// which fmgr_security_definer applies around each call: the search path, null where none is set,
+// its schemas null where they turn on the session, naming the current user's schema or a bare
+// name whose case the server's encoding folds; and the first other setting, null where there is
+// none.
+export function routineSettings(config: readonly string[] | null): {
+  readonly searchPath: { readonly schemas: readonly string[] | null } | null
+  readonly other: string | null
+} {
+  let searchPath: { readonly schemas: readonly string[] | null } | null = null
+  let other: string | null = null
+  for (const item of config ?? []) {
+    const at = item.indexOf('=')
+    const name = at < 0 ? item : item.slice(0, at)
+    // guc_name_compare: names match whatever the case of their ASCII letters.
+    if (name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase()) !== 'search_path') {
+      other ??= name
+      continue
+    }
+    const schemas = identifierList(item.slice(at + 1))
+    searchPath = { schemas: schemas === null || schemas.includes('$user') ? null : schemas }
+  }
+  return { searchPath, other }
+}
+
+// SplitIdentifierString over a comma-separated list: each name quoted, with doubled quotes
+// collapsed, or bare and downcased; null for a list that does not parse, or for a bare name with
+// a letter beyond ASCII, which downcase_identifier folds only in a single-byte encoding. A name
+// longer than any the catalog holds is kept whole, so it names no schema.
+function identifierList(text: string): string[] | null {
+  const space = (char: string | undefined) =>
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v'
+  const names: string[] = []
+  let at = 0
+  while (space(text[at])) at++
+  if (at === text.length) return names
+  for (;;) {
+    let name: string
+    if (text[at] === '"') {
+      name = ''
+      for (;;) {
+        const end = text.indexOf('"', at + 1)
+        if (end < 0) return null
+        name += text.slice(at + 1, end)
+        if (text[end + 1] !== '"') {
+          at = end + 1
+          break
+        }
+        name += '"'
+        at = end + 1
+      }
+    } else {
+      const start = at
+      while (at < text.length && text[at] !== ',' && !space(text[at])) at++
+      if (at === start) return null
+      name = text.slice(start, at)
+      if ([...name].some((char) => char.charCodeAt(0) > 0x7f)) return null
+      name = name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase())
+    }
+    while (space(text[at])) at++
+    names.push(name)
+    if (at === text.length) return names
+    if (text[at] !== ',') return null
+    at++
+    while (space(text[at])) at++
+  }
+}
+
+export function bodyQuery(sql: SqlRoutine, searchPath: readonly string[] | null = null): BodyQuery {
   const text = sql.source !== ''
   let statements: unknown[]
   if (text) {
@@ -296,13 +369,23 @@ export function bodyQuery(sql: SqlRoutine): BodyQuery {
     else if (inner) statements = Array.isArray(inner['items']) ? inner['items'] : []
     else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
   }
-  // A body parsed at each use resolves its names through the session's search path then.
-  if (text && statements.some((statement) => searchedName(statement)))
-    return {
-      kind: 'undecided',
-      reason: 'search-path',
-      detail: 'a SQL body whose names the search path resolves',
-    }
+  // A body parsed at each use resolves its names through the search path then: the session's,
+  // or the one the function's SET clause gives.
+  if (text && statements.some((statement) => searchedName(statement))) {
+    if (searchPath === null)
+      return {
+        kind: 'undecided',
+        reason: 'search-path',
+        detail: 'a SQL body whose names the search path resolves',
+      }
+    // The binder resolves a name as the parser does where pg_catalog is searched first.
+    if (searchPath.indexOf('pg_catalog') > 0)
+      return {
+        kind: 'undecided',
+        reason: 'unbound',
+        detail: 'a SQL body whose search path puts a schema before pg_catalog',
+      }
+  }
   const kept = (detail: string): BodyQuery =>
     !text || statements.every(namesOnlyPgCatalog)
       ? { kind: 'kept', detail }

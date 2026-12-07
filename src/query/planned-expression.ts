@@ -12,7 +12,9 @@ import {
   simplifiedNodes,
   type IrNode,
   type NotComputedReason,
+  type PlanHazard,
   type PlanningError,
+  type PlanPart,
   type Simplification,
   type Simplified,
   type SimplifiedConstant,
@@ -21,6 +23,7 @@ import {
 import { builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { canRelabelAnonymousRecords } from '../sql-semantics/anonymous-records.js'
 import { textOutputs } from '../sql-semantics/sql-function-bodies.js'
+import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
 
 // What the server runs for a bound expression once its planner has simplified it, as a bound
 // expression; that planning fails with an error; or what the server runs cannot be told here, for
@@ -792,8 +795,9 @@ export class Lowering {
 
   // A call of a SQL function of the deployment's that the server keeps: its arguments computed in
   // order, NULL for a NULL argument of a strict one without its body run, and otherwise its body
-  // over them as its query's plan computes it. Where the plan the plan cache runs the query with
-  // decides the value, or the body waits on the database, the value is the database's.
+  // over them as its query's plan computes it, or the error planning it fails with. Where the plan
+  // the plan cache runs the query with decides the value, or the body waits on the database, the
+  // value is the database's.
   private userCall(node: CallNode): IrNode {
     const called = node.called
     if (called === undefined)
@@ -809,23 +813,65 @@ export class Lowering {
       ...(waits.length > 0 ? { waits } : {}),
     })
     const planCache: Wait = { kind: 'session-state', state: 'plan-cache' }
+    const planned = plannedExpression(called.plan, {
+      withFacts: called.body as EvalBoolExpression,
+      plain: null,
+    })
+    // Whether the custom plans can compute the call otherwise than the generic plan; null where
+    // that is not told.
+    const divergent = called.custom === 'maybe' ? null : called.custom.some(diverges)
     let value: EvalExpression
-    if (called.plan.outcome === 'raises' || called.custom !== 'no') value = unknown([planCache])
-    else {
-      const planned = plannedExpression(called.plan, {
-        withFacts: called.body as EvalBoolExpression,
-        plain: null,
-      })
-      if (planned.kind === 'run') {
-        const body = fit(planned.expression, 'scalar') as EvalExpression
-        value = relabelled(
-          withArguments(body, new Map(called.parameters.map((name, at) => [name, args[at]!]))),
-          node.type,
-        ) as EvalExpression
-      } else if (planned.kind === 'undecided' && planned.reason === 'database')
-        value = unknown(planned.waits ?? [])
-      else if (planned.kind === 'raises') value = unknown([planCache])
-      else throw new Unlowerable(`the body of ${node.call.signature}: ${planned.detail}`)
+    if (planned.kind === 'undecided') {
+      if (planned.reason !== 'database')
+        throw new Unlowerable(`the body of ${node.call.signature}: ${planned.detail}`)
+      value = unknown([...(planned.waits ?? []), ...(divergent === true ? [planCache] : [])])
+    } else if (divergent !== false) value = unknown([planCache])
+    else if (planned.kind === 'raises') {
+      // The failure is the call's, computed where the call runs: a constant of the failing part
+      // is read through a choice over an argument, so the generated function does not compute
+      // the part while it prepares, as it does the constants of the expression the server plans.
+      const part = planned.failing
+      const at =
+        part?.kind === 'call' ? part.operands.findIndex((item) => item.kind === 'certain') : -1
+      const failing =
+        part?.kind === 'call' && at >= 0 && args[0] !== undefined
+          ? raising(
+              {
+                ...part,
+                operands: part.operands.map((item, index) =>
+                  index !== at
+                    ? item
+                    : {
+                        kind: 'case',
+                        type: irType(item),
+                        branches: [
+                          {
+                            when: {
+                              kind: 'null-test',
+                              type: bool,
+                              negated: false,
+                              datum: true,
+                              operand: args[0]!,
+                            },
+                            then: item,
+                          },
+                        ],
+                        otherwise: item,
+                      },
+                ),
+              } as IrNode,
+              node.type,
+            )
+          : null
+      if (failing === null)
+        throw new Unlowerable(`the failure planning the body of ${node.call.signature}`)
+      value = (failing.kind === 'eval-scalar' ? failing.expression : failing) as EvalExpression
+    } else {
+      const body = fit(planned.expression, 'scalar') as EvalExpression
+      value = relabelled(
+        withArguments(body, new Map(called.parameters.map((name, at) => [name, args[at]!]))),
+        node.type,
+      ) as EvalExpression
     }
     if (node.strict && node.operands.length > 0) {
       const none = typedNull(baseOf(node.type))
@@ -1377,6 +1423,44 @@ export function closedBound(
   }
 }
 
+// Whether a custom plan and the generic plan of a SQL function's query can compute a call
+// differently: the part the custom plan computes while planning fails, and a part the generic
+// plan computes first fails or skips it.
+function diverges(hazard: PlanHazard): boolean {
+  return (
+    partFails(hazard.early) && (hazard.skipped || hazard.before.some((part) => partFails(part)))
+  )
+}
+
+// Whether computing a part of a SQL function's query can fail, the parts within it a custom plan
+// computes while planning aside: a constant the planner computes fails only where its value is
+// not computed and not known to be computed without failing.
+function partFails(part: PlanPart): boolean {
+  const node = part.node
+  if (node.kind === 'constant')
+    return node.value.kind === 'not-computed' && !node.value.present && !node.value.noFailure
+  const lowering = new Lowering()
+  const image = (item: Simplified): IrNode | null => {
+    try {
+      return lowering.lower(item, undefined, 'scalar')
+    } catch (error) {
+      if (error instanceof Unlowerable) return null
+      throw error
+    }
+  }
+  const lowered = image(node)
+  if (lowered === null) return true
+  const early = new Set<string>()
+  for (const item of part.early) {
+    const inner = image(item)
+    if (inner !== null) early.add(keyOf(inner))
+  }
+  return rustExpressionCanFail(lowered, {}, (item) => early.has(keyOf(item)))
+}
+
+const keyOf = (node: unknown): string =>
+  JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))
+
 // An expression of the given type whose evaluation fails as the given one does, before it reads
 // anything: it computes the failing expression first, and nothing else.
 function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
@@ -1628,8 +1712,6 @@ export function renderedExpression(
 ): EvalBoolExpression | null {
   if (planned.kind !== 'run') return evaluatedExpression(planned, type, requirement)
   if (planned.expression === value) return rendered
-  const keyOf = (node: unknown) =>
-    JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))
   // The value as the rendering holds it: as bound, or without its wrapper as a value.
   const wanted = new Set([
     keyOf(value),
