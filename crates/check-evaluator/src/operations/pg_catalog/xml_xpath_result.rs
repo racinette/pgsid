@@ -77,8 +77,10 @@ pub(crate) fn xpath_result_to_xml(input: XPathValue, tree: &XmlTree, graph: &XPa
         let xml = XmlValue::Value(value);
         return xpath_xml_result_push(result,xml,0);
     };
+    // float8out renders every number under each extra_float_digits, so a number's text is unknown
+    // only while the session's setting is.
     let mut state = XPATH_RESULT_FLOAT_CONTEXT;
-    if input.kind != XPATH_KIND_NUMBER || (known && extra >= -15 && extra <= 3) { state = 3; };
+    if input.kind != XPATH_KIND_NUMBER { state = 3; };
     let value = make_xml_knowledge(BoolValue::Value(false),BoolValue::Value(true));
     xpath_xml_result_push(result,value,state)
 }

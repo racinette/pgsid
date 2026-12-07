@@ -199,15 +199,17 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 5. Precision gaps (correct today, but less decided than possible)
 
-- [ ] XPath numbers whose text form the evaluator cannot compute report "unsupported", not "depends on
+- [x] XPath numbers whose text form the evaluator cannot compute report "unsupported", not "depends on
       the database" (needs an evaluator change and a rebuild).
 - [ ] The two error rows in the custom-range-defaults suite: the server always raises division by zero
       there, because the other default cannot fail first; the evaluator should prove that too.
 - [ ] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
-      bytes.
+      bytes. (TypeScript already does; Rust expression functions give the general message for it too.)
+- [ ] XPath number text is ported from the libxml2 that PGlite ships; whether other libxml2 releases
+      format numbers the same is not verified (if not, it is a platform fact to name).
 - [x] The declared regex character profile is read by every regex function, not only `substring`.
 - [ ] A declarable server encoding, so text whose validity depends on it can be decided.
-- [ ] Reading an ACL entry's role names and receiving a name in binary form use the proven
+- [x] Reading an ACL entry's role names and receiving a name in binary form use the proven
       identifier length every server keeps whole when no limit is declared, as name input now does.
 - [ ] textcat's size check takes its operands' characters, so in TypeScript a text with more
       characters than the longest JavaScript array leaves it Unknown where the server's XX000 is

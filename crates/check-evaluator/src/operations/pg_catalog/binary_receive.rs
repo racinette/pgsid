@@ -259,11 +259,16 @@ pub fn sql__pg_catalog__namerecv__em4s(
     let limit = identifier_limit;
     let text = text_receive_context(input, client_utf8, server_utf8);
     if let TextValue::Value(value) = text {
-        // NAMEDATALEN is one more than the longest identifier the deployment allows.
+        // NAMEDATALEN is one more than the longest identifier the deployment allows. Without it,
+        // a name is known to fit only within what every server keeps whole.
+        let length = receive_utf8_length(value.as_str());
         if limit < 0 {
-            return text_unresolved(resolution_context(0));
+            if length > IDENTIFIER_BYTES_EVERY_SERVER_KEEPS {
+                return text_unresolved(resolution_context(0));
+            };
+            return TextValue::Value(value);
         };
-        if receive_utf8_length(value.as_str()) >= limit + 1 {
+        if length >= limit + 1 {
             return TextValue::Error(make_sql_error(RECEIVE_NAME_TOO_LONG));
         };
         return TextValue::Value(value);

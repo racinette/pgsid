@@ -8,6 +8,7 @@ import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 import {
   runCheckParity,
   type Input,
@@ -20,7 +21,7 @@ const known = (value: string | number | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const error = (state: string): Outcome => ({ kind: 'Error', value: { state: parseInt(state, 36) } })
 
-it.each(['declared', 'width_only', 'absent'])(
+it.each(['declared', 'width_only', 'encoded', 'absent'])(
   'preserves ACL text grammar errors before catalog lookup with explicit identifier-byte context in every target (%s)',
   async (profileName) => {
     const pg = await PGlite.create(),
@@ -32,6 +33,10 @@ it.each(['declared', 'width_only', 'absent'])(
         )
       ).rows[0]!.maxIdentifierBytes
       expect(maxIdentifierBytes).toBeGreaterThan(0)
+      const kept = await identifierBytesEveryServerKeeps(pg)
+      // Role names of exactly the bytes every server keeps, in ASCII and in UTF8.
+      const keptAscii = 'a'.repeat(kept),
+        keptUtf8 = 'é'.repeat(Math.floor(kept / 2)) + 'a'.repeat(kept % 2)
       const expressions: Record<string, string> = {
         cast: 'source::aclitem IS NULL',
         constructor: 'pg_catalog.aclitem(source) IS NULL',
@@ -99,8 +104,15 @@ it.each(['declared', 'width_only', 'absent'])(
           '="foo',
         ].map((source) => ({ source, state: '22P02' })),
         ...['word', 'USER foo=r/', '"user" ', '"a""b"', '"unterminated', 'does_not_exist=z/'].map(
-          (source) => ({ source, state: '22P02', width: true }),
+          (source) => ({ source, state: '22P02' }),
         ),
+        // A name every server keeps whole is read without the server's limit; one byte more is not.
+        { source: keptAscii + '=z/', state: '22P02' },
+        { source: keptAscii + 'a=z/', state: '22P02', width: true },
+        { source: 'user "' + keptAscii + '"=z/', state: '22P02' },
+        { source: 'user "' + keptAscii + 'a"=z/', state: '22P02', width: true },
+        { source: keptUtf8 + '=z/', state: '22P02', utf8: true },
+        { source: keptUtf8 + 'a=z/', state: '22P02', utf8: true, width: true },
         // Without a grantor the server records the bootstrap superuser, so no role lookup is needed.
         ...['=', '=*', '=r'].map((source) => ({ source })),
         ...[
@@ -142,6 +154,10 @@ it.each(['declared', 'width_only', 'absent'])(
         {
           name: 'width_only',
           context: { maxIdentifierBytes, arrayNulls: true, defaultCollation: 'C' },
+        },
+        {
+          name: 'encoded',
+          context: { serverEncoding: 'UTF8', arrayNulls: true, defaultCollation: 'C' },
         },
         { name: 'absent', context: { arrayNulls: true, defaultCollation: 'C' } },
       ]

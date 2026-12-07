@@ -39,7 +39,7 @@ fn float_output_shortest(exact: NumericWork, coefficient: i64, power: i32, manti
     let upper = float_output_dyadic(coefficient*4i64+2i64,power-2);
     let mut maximum: i32 = 17; if single { maximum = 9; };
     let mut precision: i32 = 1;
-    while precision <= maximum {
+    while precision < maximum {
         let nearest = float_output_rounded(exact.clone(),precision);
         if float_output_inside(nearest.clone(),lower.clone(),upper.clone()) { return nearest; };
         let scale = precision-1-exact.weight;
@@ -50,7 +50,10 @@ fn float_output_shortest(exact: NumericWork, coefficient: i64, power: i32, manti
         if float_output_inside(above.clone(),lower.clone(),upper.clone()) { return above; };
         precision = precision+1;
     }
-    NumericWork { valid: false, special: 1, sign: 1, weight: 0, scale: 0, digits: String::new() }
+    // Both bounds lie at least a quarter of the value's unit in the last place away, more than the
+    // half unit of the 17th significant digit (the 9th for float4) that rounding there errs by, so
+    // the nearest rendering at that precision is always inside.
+    float_output_rounded(exact,maximum)
 }
 
 fn float_output_decimal(work: NumericWork, negative: bool, threshold: i32) -> String {
@@ -100,7 +103,6 @@ fn float_output_bits(bits: i64, single: bool, negative: bool, extra: i32, known:
         return TextValue::Value(text);
     };
     let shortest = float_output_shortest(exact.clone(),coefficient,power,mantissa,exponent,single);
-    if shortest.valid == false { return text_unresolved(unresolved_flavor); };
     let text = float_output_decimal(shortest,negative,digits);
     if known { return TextValue::Value(text); };
     let first_value = float_output_rounded(exact.clone(),1);

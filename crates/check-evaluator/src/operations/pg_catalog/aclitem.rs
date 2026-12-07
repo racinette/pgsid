@@ -42,8 +42,11 @@ fn aclitem_read_identifier(input: &str, start: usize, limit: i32, utf8: bool) ->
                     else if point >= 2048 { width = 3; }
                     else { width = 2; };
                 };
-                if limit < 0 { return AclitemIdentifier {value: output,next: position,state: -1}; };
-                if bytes > limit - width { return AclitemIdentifier {value: output,next: position,state: -2}; };
+                // Without the server's limit, a name is known to fit only within what every server
+                // keeps whole.
+                if limit < 0 {
+                    if bytes > IDENTIFIER_BYTES_EVERY_SERVER_KEEPS - width { return AclitemIdentifier {value: output,next: position,state: -1}; };
+                } else if bytes > limit - width { return AclitemIdentifier {value: output,next: position,state: -2}; };
                 bytes = bytes + width;
                 output.push(character);
             };
@@ -90,7 +93,8 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
     if let TextValue::Value(text) = input {
         let characters: Vec<char> = text.chars().collect();
         let mut identifier = aclitem_read_identifier(text.as_str(),0,limit,utf8);
-        // An undeclared encoding or identifier length limit leaves the role name unread.
+        // An undeclared encoding, or an undeclared identifier length limit a name may exceed,
+        // leaves the role name unread.
         if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
         if identifier.state == -2 { return AclitemValue::Error(make_sql_error(ACLITEM_NAME_TOO_LONG)); };
         let mut position = identifier.next;
