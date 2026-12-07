@@ -82,11 +82,15 @@ again on every run.
 - [x] Check: the server does not apply a foreign table's CHECKs on writes, yet the validators and
       queries check them, directly and for a foreign child reached through an inheritance parent.
       (Confirmed; a foreign table's checks are now left to its wrapper.)
-- [ ] The server does not apply a foreign table's NOT NULL on writes either, yet the TypeScript and zod
+- [x] The server does not apply a foreign table's NOT NULL on writes either, yet the TypeScript and zod
       insert and update shapes of a foreign table (and the update shape of a parent with a foreign
       relation in its tree) treat such a column as non-nullable.
-- [ ] Check: a direct write to a foreign partition is not checked against its partition bound by the
-      server; review the bound check the CHECK routing makes for that case.
+- [x] Check: a direct write to a foreign partition is not checked against its partition bound by the
+      server; review the bound check the CHECK routing makes for that case. (Matched already; an UPDATE
+      through the partitioned table, which may change a row the foreign partition stores in place, is
+      now left to the server.)
+- [ ] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
+      before sending, which can reject a statement the server always accepts.
 
 ## 3a. Combinations, compared with the server
 
@@ -286,6 +290,8 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
+- [ ] The catalog features list says no code reads a foreign table and that the test server cannot make
+      one; both are false now. Mark it handled and add a foreign table to the fixture schema.
 - [ ] The world test finds unsupported columns by pattern-matching generated code; read the generator's
       own data instead.
 - [x] The int8 and predicates suites check generated code structurally, not by matching its text.

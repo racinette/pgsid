@@ -51,10 +51,19 @@ every relation of the tree, so its select schema is nullable wherever any of
 them may hold a NULL.
 
 The server checks no constraint of a row it hands a foreign table's wrapper to
-write. A foreign table has no CHECK refinement, a row a partitioned table may
-route to a foreign partition meets none there, and where a foreign table is in
-an inheritance tree the `'update'` refinement keeps only the domains' checks
-and the update schema takes no CHECK literals.
+write, and no partition bound: only a domain's NOT NULL and CHECKs, which it
+applies as it coerces each value. A foreign table has no CHECK refinement, and
+its insert and update schemas take NULL wherever the column's domain does. A
+partitioned table with a foreign partition routes an INSERT's row by its key,
+and a row routed to the foreign partition meets nothing there, so its insert
+schema takes NULL the same way. An UPDATE through a partitioned table with a
+foreign partition, or through a table with a foreign table in its inheritance
+tree, may change a row the wrapper writes in place: its
+`with<Table>Checks(schema, write)` takes which write the row is, the
+`'update'` refinement keeps only the domains' checks, and the update schema
+takes no CHECK literals and NULL wherever the domain does. A select schema
+keeps a foreign table's NOT NULL, which the server's planner also takes as
+holding for the rows it reads.
 
 The inferred types are the flat field types; the case unions CHECKs derive
 (see `check-unions.md`) are checked by the refinement, not carried by zod's

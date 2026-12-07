@@ -380,10 +380,14 @@ export function planCheckWrites(
     ),
   )
   // An UPDATE through an inheritance parent changes rows of its children too, each checked in the
-  // child that stores it; a partitioned table's rows are routed by their new key, and ONLY keeps
-  // to the parent's own rows.
+  // child that stores it; a partitioned table's rows are routed by their new key, except a row a
+  // foreign partition stores, which its wrapper changes in place unchecked; ONLY keeps to the
+  // parent's own rows.
   const updated = (relation: { inh?: boolean } | undefined): CheckRelation =>
-    relation?.inh === true && table.relkind !== 'p' && table.hasDescendants ? 'stored' : 'written'
+    (relation?.inh === true && table.relkind !== 'p' && table.hasDescendants) ||
+    (table.relkind === 'p' && table.foreignInTree)
+      ? 'stored'
+      : 'written'
   const domainColumns = table.columns.filter((column) => {
     const domain = catalog.domains.find((item) => item.oid === column.typeOid)
     return domain !== undefined && domainChecked(domain, catalog.domains)

@@ -164,6 +164,8 @@ function columnRejection(
       ? c.catalog.resolveColumnNotNullTree(schema, table, column)
       : c.catalog.resolveColumnNotNull(schema, table, column)
   if (rejects) {
+    // A row a foreign-data wrapper writes meets no NOT NULL of the relation.
+    if (c.catalog.resolveWriteReachesForeign(schema, table, command)) return null
     // The TREE hooks: a partition's or child's BEFORE ROW trigger rewrites
     // rows written through the parent (measured — a partition trigger
     // rescued a NULL binding routed through the parent), so the gate must

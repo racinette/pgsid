@@ -16,7 +16,8 @@ import { typeName } from './type-mapping.js'
 // and `.pick()` included, since a column left out of a row leaves the checks reading it undecided.
 // An UPDATE through a table with inheritance children may change a row a child stores, which meets
 // only what every relation of the tree shares; ONLY, a conflict's update and a partitioned table's
-// routing store the row where an INSERT would.
+// routing store the row where an INSERT would, except a row a foreign partition stores, which an
+// UPDATE leaves there.
 
 const helpers = `// A value is accepted where its encoder sends it: one of the wrong shape throws, and one its type
 // allows that no driver sends is refused.
@@ -73,6 +74,12 @@ function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly str
     if ('domain' in check) shared.push(check)
     else if (!unshared.includes(check.constraint)) shared.push({ ...check, relation: null })
   return { ok: true, value: shared }
+}
+// A row an UPDATE may change in a foreign table is handed to its wrapper, which the server neither
+// checks nor routes: only the domains' checks, applied as each value is coerced, bind it.
+function pgsidDomainsOnly(evaluated: PgsidCheckEvaluations): PgsidCheckEvaluations {
+  if (!evaluated.ok) return evaluated.error.kind === 'partition' ? { ok: true, value: [] } : evaluated
+  return { ok: true, value: evaluated.value.filter((check) => 'domain' in check) }
 }`
 
 export const parsedHelpers = (): ts.Statement[] => {
@@ -140,6 +147,8 @@ interface Column {
   notNull: boolean
   // Whether every relation of the inheritance tree holds the column NOT NULL.
   notNullTree: boolean
+  // Whether its domain does, which binds a row a foreign-data wrapper writes too.
+  notNullDomain: boolean
   defaulted: boolean
 }
 
@@ -161,18 +170,30 @@ export function renderTypescriptZodSchemas(input: {
   const domainEvaluators = new Set<string>()
   let custom = false
   let refinesInherited = false
+  let refinesForeign = false
   const declarations: ts.Statement[] = []
   const evaluators: string[] = []
   for (const table of [...input.tables].sort((left, right) => compare(left.name, right.name))) {
     const tableType = typeName(table.name)
     const analysis = input.relations[`${table.schema}.${table.name}`]
     const inherited = table.relkind !== 'p' && table.hasDescendants
+    // The server hands a foreign-data wrapper the row an INSERT into a foreign table writes, or one
+    // a partitioned table routes to a foreign partition, and the row an UPDATE changes in a foreign
+    // table of the tree, with none of the relation's constraints applied.
+    const foreign = {
+      insert: table.relkind === 'f' || (table.relkind === 'p' && table.foreignInTree),
+      update: table.foreignInTree,
+    }
+    // Where an UPDATE may change a row an inheritance child or a foreign partition stores, which an
+    // INSERT never writes, the caller says which write the row is.
+    const writeKinds = inherited || (table.relkind === 'p' && table.foreignInTree)
     const columns: Column[] = table.columns.map((column) => {
       const semantics = input.storedSemantics(column)
       return {
         column,
         notNull: semantics.notNull,
         notNullTree: input.storedSemantics({ ...column, notNull: column.notNullTree }).notNull,
+        notNullDomain: input.storedSemantics({ ...column, notNull: false }).notNull,
         defaulted: semantics.hasDefault || column.identity === 'byDefault',
       }
     })
@@ -320,9 +341,14 @@ export function renderTypescriptZodSchemas(input: {
           return []
         let schema = field(item, index, cases, operation)
         // A read of the table reads every row of its inheritance tree.
-        if (!(operation === 'select' || tree ? item.notNullTree : item.notNull))
-          schema = method(schema, 'nullable')
-        if (operation === 'update' || (operation === 'insert' && (item.defaulted || !item.notNull)))
+        const notNull =
+          operation !== 'select' && foreign[operation]
+            ? item.notNullDomain
+            : operation === 'select' || tree
+              ? item.notNullTree
+              : item.notNull
+        if (!notNull) schema = method(schema, 'nullable')
+        if (operation === 'update' || (operation === 'insert' && (item.defaulted || !notNull)))
           schema = method(schema, 'optional')
         return [
           factory.createPropertyAssignment(factory.createStringLiteral(item.column.name), schema),
@@ -352,7 +378,8 @@ export function renderTypescriptZodSchemas(input: {
     ) {
       const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Checks`
       evaluators.push(evaluator)
-      if (inherited) refinesInherited = true
+      if (inherited && !table.foreignInTree) refinesInherited = true
+      if (writeKinds && table.foreignInTree) refinesForeign = true
       const schemaType = factory.createTypeReferenceNode('S')
       const write = identifier('write')
       const row = identifier('row')
@@ -379,8 +406,7 @@ export function renderTypescriptZodSchemas(input: {
               undefined,
               schemaType,
             ),
-            // Where an UPDATE may change a child's row, the caller says which write the row is.
-            ...(inherited
+            ...(writeKinds
               ? [
                   factory.createParameterDeclaration(
                     undefined,
@@ -401,7 +427,7 @@ export function renderTypescriptZodSchemas(input: {
             factory.createReturnStatement(
               factory.createCallExpression(identifier('pgsidChecked'), undefined, [
                 identifier('schema'),
-                inherited
+                writeKinds
                   ? factory.createConditionalExpression(
                       factory.createStrictEquality(write, factory.createStringLiteral('insert')),
                       undefined,
@@ -421,21 +447,31 @@ export function renderTypescriptZodSchemas(input: {
                         ],
                         undefined,
                         undefined,
-                        factory.createCallExpression(identifier('pgsidInherited'), undefined, [
-                          factory.createCallExpression(identifier(evaluator), undefined, [row]),
-                          // A foreign relation of the tree checks no row it stores, so then
-                          // none of the table's checks binds the row.
-                          factory.createArrayLiteralExpression(
-                            table.constraints
-                              .filter(
-                                (constraint) =>
-                                  constraint.type === 'check' &&
-                                  constraint.enforced &&
-                                  (constraint.noInherit || table.foreignInTree),
-                              )
-                              .map((constraint) => factory.createStringLiteral(constraint.name)),
-                          ),
-                        ]),
+                        table.foreignInTree
+                          ? factory.createCallExpression(
+                              identifier('pgsidDomainsOnly'),
+                              undefined,
+                              [
+                                factory.createCallExpression(identifier(evaluator), undefined, [
+                                  row,
+                                ]),
+                              ],
+                            )
+                          : factory.createCallExpression(identifier('pgsidInherited'), undefined, [
+                              factory.createCallExpression(identifier(evaluator), undefined, [row]),
+                              factory.createArrayLiteralExpression(
+                                table.constraints
+                                  .filter(
+                                    (constraint) =>
+                                      constraint.type === 'check' &&
+                                      constraint.enforced &&
+                                      constraint.noInherit,
+                                  )
+                                  .map((constraint) =>
+                                    factory.createStringLiteral(constraint.name),
+                                  ),
+                              ),
+                            ]),
                       ),
                     )
                   : identifier(evaluator),
@@ -511,7 +547,8 @@ export function renderTypescriptZodSchemas(input: {
         ((statement.name?.text === 'pgsidAccepts' && custom) ||
           (statement.name?.text === 'pgsidDomain' && domainEvaluators.size > 0) ||
           (statement.name?.text === 'pgsidChecked' && evaluators.length > 0) ||
-          (statement.name?.text === 'pgsidInherited' && refinesInherited))),
+          (statement.name?.text === 'pgsidInherited' && refinesInherited) ||
+          (statement.name?.text === 'pgsidDomainsOnly' && refinesForeign))),
   )
   return printFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
 }

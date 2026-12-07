@@ -316,6 +316,16 @@ const renderRelations = (
     // meets only what every relation of the tree holds, and no CHECK where a foreign table of the
     // tree may store it.
     const inherited = relation.relkind !== 'p' && relation.hasDescendants
+    // A row the server hands a foreign-data wrapper meets none of the relation's NOT NULL, only a
+    // domain's, which holds as the value is coerced: an INSERT may hand it to one through a foreign
+    // table or a partitioned table with a foreign partition, an UPDATE wherever a foreign table of
+    // the tree may store the row.
+    const unconstrained = columns.map((item) => ({
+      ...item,
+      notNull: storedColumnSemantics({ ...item.column, notNull: false }, catalog).notNull,
+    }))
+    const foreignInsert =
+      relation.relkind === 'f' || (relation.relkind === 'p' && relation.foreignInTree)
     declarations.push(
       factory.createTypeAliasDeclaration(
         [exportModifier],
@@ -323,10 +333,18 @@ const renderRelations = (
         undefined,
         factory.createTypeReferenceNode('TableTypes', [
           rowType(tree, 'select', analysis?.outputCases),
-          rowType(columns, 'insert', analysis?.writeCases),
+          rowType(foreignInsert ? unconstrained : columns, 'insert', analysis?.writeCases),
           inherited
-            ? rowType(tree, 'update', relation.foreignInTree ? undefined : analysis?.outputCases)
-            : rowType(columns, 'update', analysis?.writeCases),
+            ? rowType(
+                relation.foreignInTree ? unconstrained : tree,
+                'update',
+                relation.foreignInTree ? undefined : analysis?.outputCases,
+              )
+            : rowType(
+                relation.foreignInTree ? unconstrained : columns,
+                'update',
+                analysis?.writeCases,
+              ),
         ]),
       ),
     )

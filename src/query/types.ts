@@ -465,6 +465,16 @@ export interface NullabilityCatalog {
   resolveColumnNotNullTree(schema: string, table: string, column: string): boolean
 
   /**
+   * Whether a write through `schema.table` may hand its row to a foreign-data
+   * wrapper, which the server does without applying any NOT NULL, CHECK or
+   * partition bound of the relation: an INSERT into a foreign table or into a
+   * partitioned table with a foreign partition, an UPDATE through a relation
+   * whose inheritance tree holds a foreign table. A domain's NOT NULL still
+   * holds there, as the server applies it while it coerces the value.
+   */
+  resolveWriteReachesForeign(schema: string, table: string, command: 'insert' | 'update'): boolean
+
+  /**
    * The write-path rewriting hooks on `schema.table`, as command sets
    * ('insert' | 'update' | 'delete'). RETURNING reports the row AFTER the
    * rewrite stage — a BEFORE ROW trigger may replace NEW wholesale, an

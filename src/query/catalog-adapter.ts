@@ -709,6 +709,25 @@ export async function buildNullabilityCatalog(
     return t.notNullTreeCols.has(column)
   }
 
+  // ExecInsert and ExecUpdate apply a relation's constraints only to rows they store themselves:
+  // an INSERT routes through a partitioned table to a foreign partition, and an UPDATE through a
+  // parent changes the row in whichever relation of its tree stores it.
+  const foreignWrites = {
+    insert: new Set(
+      snapshot.tables
+        .filter((t) => t.relkind === 'f' || (t.relkind === 'p' && t.foreignInTree))
+        .map((t) => `${t.schema}.${t.name}`),
+    ),
+    update: new Set(
+      snapshot.tables.filter((t) => t.foreignInTree).map((t) => `${t.schema}.${t.name}`),
+    ),
+  }
+  const resolveWriteReachesForeign = (
+    schema: string,
+    table: string,
+    command: 'insert' | 'update',
+  ): boolean => foreignWrites[command].has(`${schema}.${table}`)
+
   const resolveColumnTypeOid = (schema: string, table: string, column: string): number | null => {
     const t = tableMap.get(`${schema}.${table}`)
     return t?.colTypeOids.get(column) ?? null
@@ -2173,6 +2192,7 @@ export async function buildNullabilityCatalog(
     resolveBuiltinFunctionShape,
     resolveColumnNotNull,
     resolveColumnNotNullTree,
+    resolveWriteReachesForeign,
     resolveWriteRewrites,
     resolveWriteRewritesTree,
     resolveIsPartitioned,
