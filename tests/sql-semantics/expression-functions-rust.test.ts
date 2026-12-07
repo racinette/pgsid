@@ -52,6 +52,11 @@ const expressions: Record<string, string> = {
   Field: "@doc::jsonb -> 'a'",
   Merged: '@doc::jsonb || @more::jsonb',
   Path: '@path::jsonpath',
+  // Values tokio-postgres sends as their text, which the server converts before the input reads.
+  Markup: '@doc::xml',
+  Vector: '@v::tsvector',
+  Searched: '@q::tsquery',
+  Granted: '@a::aclitem = @a::aclitem',
   Matched: '@doc::jsonb @? @path::jsonpath',
   Bytes: 'length(@data::bytea)',
   Echoed: '@data::bytea',
@@ -178,6 +183,14 @@ const cases: [string, Parameter[]][] = [
   ['Path', ['$.a[*] ? (@ > 1)']],
   ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a[".to_owned()))' }]],
   ['Matched', ['{"a": [1, 2]}', '$.a[*] ? (@ > 1)']],
+  ['Path', [{ rust: 'Some(db::pgsid::Jsonpath("$.a\\0".to_owned()))' }]],
+  ['Markup', ['<a>héllo</a>']],
+  ['Markup', [{ rust: 'Some(db::pgsid::Xml("<a>\\0</a>".to_owned()))' }]],
+  ['Vector', ['a héllo']],
+  ['Vector', [{ rust: 'Some(db::pgsid::Tsvector("a\\0b".to_owned()))' }]],
+  ['Searched', ['a & héllo']],
+  ['Searched', [{ rust: 'Some(db::pgsid::Tsquery("a\\0".to_owned()))' }]],
+  ['Granted', [{ rust: 'Some(db::pgsid::Aclitem("=r/\\0postgres".to_owned()))' }]],
   ['Bytes', ['\\x010203']],
   ['Echoed', ['\\x00ff']],
   ['Identified', ['4294967295']],
@@ -465,7 +478,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 94 26 1')
+    expect(result.stdout).toContain('outcomes 97 31 1')
   },
   1_000_000,
 )

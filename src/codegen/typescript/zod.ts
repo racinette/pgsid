@@ -14,6 +14,9 @@ import { typeName } from './type-mapping.js'
 // enum labels and CHECK literals natively, every other shape through the query codec's own
 // encoder. CHECKs apply as a refinement the caller adds to whichever shape it picked, `.partial()`
 // and `.pick()` included, since a column left out of a row leaves the checks reading it undecided.
+// An UPDATE through a table with inheritance children may change a row a child stores, which meets
+// only what every relation of the tree shares; ONLY, a conflict's update and a partitioned table's
+// routing store the row where an INSERT would.
 
 const helpers = `// A value is accepted where its encoder sends it: one of the wrong shape throws, and one its type
 // allows that no driver sends is refused.
@@ -59,6 +62,17 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
       }
     }
   })
+}
+// A row an UPDATE through a table with inheritance children changes is checked in the relation that
+// stores it, which only the stored rows decide: a NO INHERIT check of the table binds no child's
+// row, and a violation names no relation.
+function pgsidInherited(evaluated: PgsidCheckEvaluations, noInherit: readonly string[]): PgsidCheckEvaluations {
+  if (!evaluated.ok) return evaluated
+  const shared: (typeof evaluated.value)[number][] = []
+  for (const check of evaluated.value)
+    if ('domain' in check) shared.push(check)
+    else if (!noInherit.includes(check.constraint)) shared.push({ ...check, relation: null })
+  return { ok: true, value: shared }
 }`
 
 export const parsedHelpers = (): ts.Statement[] => {
@@ -124,6 +138,8 @@ export const literalSchema = (literals: OutputLiterals): ts.Expression =>
 interface Column {
   column: ColumnInfo
   notNull: boolean
+  // Whether every relation of the inheritance tree holds the column NOT NULL.
+  notNullTree: boolean
   defaulted: boolean
 }
 
@@ -144,16 +160,19 @@ export function renderTypescriptZodSchemas(input: {
   const encoders = new Set<string>()
   const domainEvaluators = new Set<string>()
   let custom = false
+  let refinesInherited = false
   const declarations: ts.Statement[] = []
   const evaluators: string[] = []
   for (const table of [...input.tables].sort((left, right) => compare(left.name, right.name))) {
     const tableType = typeName(table.name)
     const analysis = input.relations[`${table.schema}.${table.name}`]
+    const inherited = table.relkind !== 'p' && table.hasDescendants
     const columns: Column[] = table.columns.map((column) => {
       const semantics = input.storedSemantics(column)
       return {
         column,
         notNull: semantics.notNull,
+        notNullTree: input.storedSemantics({ ...column, notNull: column.notNullTree }).notNull,
         defaulted: semantics.hasDefault || column.identity === 'byDefault',
       }
     })
@@ -282,7 +301,9 @@ export function renderTypescriptZodSchemas(input: {
       )
     }
     for (const operation of ['select', 'insert', 'update'] as const) {
-      const cases = operation === 'select' ? analysis?.outputCases : analysis?.writeCases
+      // A row an UPDATE writes anywhere in the tree meets the CHECKs every row stored there meets.
+      const tree = operation === 'update' && inherited
+      const cases = operation === 'select' || tree ? analysis?.outputCases : analysis?.writeCases
       const properties = columns.flatMap((item, index) => {
         if (
           operation !== 'select' &&
@@ -290,7 +311,7 @@ export function renderTypescriptZodSchemas(input: {
         )
           return []
         let schema = field(item, index, cases, operation)
-        if (!item.notNull) schema = method(schema, 'nullable')
+        if (!(tree ? item.notNullTree : item.notNull)) schema = method(schema, 'nullable')
         if (operation === 'update' || (operation === 'insert' && (item.defaulted || !item.notNull)))
           schema = method(schema, 'optional')
         return [
@@ -321,7 +342,10 @@ export function renderTypescriptZodSchemas(input: {
     ) {
       const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Checks`
       evaluators.push(evaluator)
+      if (inherited) refinesInherited = true
       const schemaType = factory.createTypeReferenceNode('S')
+      const write = identifier('write')
+      const row = identifier('row')
       declarations.push(
         factory.createFunctionDeclaration(
           [exportModifier],
@@ -345,13 +369,64 @@ export function renderTypescriptZodSchemas(input: {
               undefined,
               schemaType,
             ),
+            // Where an UPDATE may change a child's row, the caller says which write the row is.
+            ...(inherited
+              ? [
+                  factory.createParameterDeclaration(
+                    undefined,
+                    undefined,
+                    write,
+                    undefined,
+                    factory.createUnionTypeNode(
+                      ['insert', 'update'].map((item) =>
+                        factory.createLiteralTypeNode(factory.createStringLiteral(item)),
+                      ),
+                    ),
+                  ),
+                ]
+              : []),
           ],
           schemaType,
           factory.createBlock([
             factory.createReturnStatement(
               factory.createCallExpression(identifier('pgsidChecked'), undefined, [
                 identifier('schema'),
-                identifier(evaluator),
+                inherited
+                  ? factory.createConditionalExpression(
+                      factory.createStrictEquality(write, factory.createStringLiteral('insert')),
+                      undefined,
+                      identifier(evaluator),
+                      undefined,
+                      factory.createArrowFunction(
+                        undefined,
+                        undefined,
+                        [
+                          factory.createParameterDeclaration(
+                            undefined,
+                            undefined,
+                            row,
+                            undefined,
+                            factory.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword),
+                          ),
+                        ],
+                        undefined,
+                        undefined,
+                        factory.createCallExpression(identifier('pgsidInherited'), undefined, [
+                          factory.createCallExpression(identifier(evaluator), undefined, [row]),
+                          factory.createArrayLiteralExpression(
+                            table.constraints
+                              .filter(
+                                (constraint) =>
+                                  constraint.type === 'check' &&
+                                  constraint.enforced &&
+                                  constraint.noInherit,
+                              )
+                              .map((constraint) => factory.createStringLiteral(constraint.name)),
+                          ),
+                        ]),
+                      ),
+                    )
+                  : identifier(evaluator),
               ]),
             ),
           ]),
@@ -423,7 +498,8 @@ export function renderTypescriptZodSchemas(input: {
       (ts.isFunctionDeclaration(statement) &&
         ((statement.name?.text === 'pgsidAccepts' && custom) ||
           (statement.name?.text === 'pgsidDomain' && domainEvaluators.size > 0) ||
-          (statement.name?.text === 'pgsidChecked' && evaluators.length > 0))),
+          (statement.name?.text === 'pgsidChecked' && evaluators.length > 0) ||
+          (statement.name?.text === 'pgsidInherited' && refinesInherited))),
   )
   return printFile([...imports, ...codecStatements(encoders), ...runtime, ...declarations])
 }

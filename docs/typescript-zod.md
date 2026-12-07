@@ -37,6 +37,17 @@ everything to fix. A value of the right shape
 that the server's input rejects, such as month 13 in a date, fails the checks
 that read it with the server's error. Refinements run once the fields parse.
 
+A table with inheritance children stores a row an UPDATE or MERGE through it
+changes in whichever relation of the tree already held it, and checks it there.
+Its `with<Table>Checks(schema, write)` takes which write the row is: `'insert'`
+for a row stored in the table itself (an INSERT, an UPDATE ONLY, a conflict's
+update), checked against every CHECK of the table and named by it; `'update'`
+(and a call that leaves `write` out) for a row an UPDATE through the table may
+change, checked only against what every relation of the tree shares, without
+the table's NO INHERIT checks, and naming no relation. Its update schema
+likewise takes what any relation of the tree takes: a NO INHERIT CHECK's
+literals and a NO INHERIT NOT NULL do not narrow it.
+
 The inferred types are the flat field types; the case unions CHECKs derive
 (see `check-unions.md`) are checked by the refinement, not carried by zod's
 types.

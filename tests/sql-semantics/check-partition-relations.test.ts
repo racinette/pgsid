@@ -343,7 +343,10 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
   >
   const zod = (await import(join(root, 'generated/schema/public/zod.ts'))) as Record<
     string,
-    (schema: unknown) => {
+    (
+      schema: unknown,
+      write?: 'insert' | 'update',
+    ) => {
       safeParse(value: unknown): { success: boolean; error?: { issues: { message: string }[] } }
     }
   >
@@ -356,7 +359,8 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
     const shape = z.object(
       Object.fromEntries(Object.keys(item.params).map((name) => [name, z.unknown()])),
     )
-    const parsed = zod[`with${table}Checks`]!(shape).safeParse(typescriptParams(item))
+    // Each validated row is stored in the table written, as an INSERT's is.
+    const parsed = zod[`with${table}Checks`]!(shape, 'insert').safeParse(typescriptParams(item))
     expect(
       parsed.success ? 'accepted' : parsed.error!.issues[0]!.message,
       `zod ${caseName(item)}`,
@@ -373,6 +377,12 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
     { message: 'new row violates check constraint "parent_ok"', params: { relation: null } },
   ])
   expect(checks['validatePublicNChecks']!({ v: 0 })).toEqual({ ok: true, value: undefined })
+  // An UPDATE through the inheritance parent meets the checks every child shares, naming none.
+  const inherited = zod['withPChecks']!(z.object({ v: z.number() }), 'update')
+  expect(inherited.safeParse({ v: 0 }).error!.issues).toMatchObject([
+    { message: 'new row violates check constraint "pv"', params: { relation: null } },
+  ])
+  expect(inherited.safeParse({ v: 200 }).success).toBe(true)
   // A row no partition takes names the partitioned table.
   expect(checks['validatePublicNChecks']!({ k: 2, v: 1 })).toEqual({
     ok: false,

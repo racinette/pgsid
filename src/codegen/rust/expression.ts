@@ -1,7 +1,7 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
-import { builtinCallable } from '../../postgres/builtins/inventory.js'
+import { builtinCallable, builtinTypeIO } from '../../postgres/builtins/inventory.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   plannedExpressionFunction,
@@ -84,15 +84,16 @@ fn expression_bytes(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_ty
     }
 }
 
-fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::TextValue, ExpressionError> {
+// The bytes of the text a value is sent as, which the server converts before its input reads them.
+fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_types::Type) -> Result<evaluator::checkruntime::ByteaValue, ExpressionError> {
     if !matches!(value.encode_format(ty), postgres_types::Format::Text) {
         return Err(ExpressionError::Unsupported { reason: "The evaluator reads this parameter only as text.".to_owned() });
     }
     let mut out = bytes::BytesMut::new();
     match value.to_sql_checked(ty, &mut out).map_err(ExpressionError::Conversion)? {
-        postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::TextValue::Null),
-        postgres_types::IsNull::No => Ok(evaluator::checkruntime::TextValue::Value(
-            String::from_utf8(out.to_vec()).map_err(|error| ExpressionError::Conversion(Box::new(error)))?,
+        postgres_types::IsNull::Yes => Ok(evaluator::checkruntime::ByteaValue::Null),
+        postgres_types::IsNull::No => Ok(evaluator::checkruntime::ByteaValue::Value(
+            out.iter().map(|byte| format!("{byte:02x}")).collect(),
         )),
     }
 }
@@ -443,12 +444,19 @@ export function renderRustExpressionModule(
         )
       roots.add(reading.root)
       for (const item of reading.roots) roots.add(item)
+      const carried = rust.try(rust.call(rust.ident(reading.carrier), sent, ty))
       statements.push(
         rust.let(
           variable,
           rust.call(
             rust.expressionPath('evaluator', ...reading.root.split('::')),
-            rust.try(rust.call(rust.ident(reading.carrier), sent, ty)),
+            reading.through
+              ? rust.call(
+                  rust.expressionPath('evaluator', ...reading.through.root.split('::')),
+                  carried,
+                  ...reading.through.arguments,
+                )
+              : carried,
             ...reading.arguments,
           ),
         ),
@@ -617,14 +625,23 @@ export function renderRustExpressionModule(
 }
 
 // How a parameter's value reaches the evaluator: the support function carrying it, as bytes or
-// as text, and the evaluator function reading it with its arguments after the carried value; or
-// why it cannot.
+// as its text's bytes, the function converting the text as the server does before its input
+// function reads it, and the evaluator function reading it with its arguments after the carried
+// value; or why it cannot.
 function receiving(
   type: DescribedType,
   rustType: RustType,
   context: CheckExecutionContext,
   modifier = -1,
-): { carrier: string; root: string; arguments: RustExpression[]; roots: string[] } | string {
+):
+  | {
+      carrier: string
+      through?: { root: string; arguments: RustExpression[] }
+      root: string
+      arguments: RustExpression[]
+      roots: string[]
+    }
+  | string {
   const valueName = rustValueName(rustType)
   if (valueName && rustTextParameterValues.has(valueName)) {
     const input =
@@ -632,9 +649,16 @@ function receiving(
         ? checkRustJsonpathTextInput(context)
         : checkRustTextInput(type.name, context)
     if (!input) return `the evaluator cannot read a ${type.name} parameter's text`
+    // The server converts a parameter's text from the client's encoding before the type's input
+    // reads it, as it converts a text it receives in binary.
+    const textReceive = builtinTypeIO('pg_catalog.text')?.receive
+    const converting = textReceive ? receiveFunction(textReceive, type, context, modifier) : null
+    if (typeof converting === 'string' || converting === null)
+      return converting ?? `the evaluator cannot convert a ${type.name} parameter's text`
     return {
-      roots: [],
+      roots: [converting.root, ...converting.roots],
       carrier: 'expression_text',
+      through: { root: converting.root, arguments: converting.arguments },
       root: `${input.module === 'operations' ? 'pg_catalog' : 'checkruntime'}::${input.callable}`,
       arguments: input.args.map((argument) =>
         typeof argument === 'boolean' ? rust.bool(argument) : rust.number(argument),
@@ -642,7 +666,19 @@ function receiving(
     }
   }
   if (!type.receive) return `a ${type.name} parameter has no binary input`
-  const callable = builtinCallable(type.receive)
+  const reading = receiveFunction(type.receive, type, context, modifier)
+  if (typeof reading === 'string') return reading
+  return { carrier: 'expression_bytes', ...reading }
+}
+
+// The evaluator's port of a receive function, with its arguments after the bytes it reads.
+function receiveFunction(
+  signature: string,
+  type: DescribedType,
+  context: CheckExecutionContext,
+  modifier: number,
+): { root: string; arguments: RustExpression[]; roots: string[] } | string {
+  const callable = builtinCallable(signature)
   if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog')
     return `a ${type.name} parameter is read by a function outside pg_catalog`
   const parameters = evaluatorParameters(callable.rustName)
@@ -667,12 +703,7 @@ function receiving(
       arguments_.push(rust.number(context.maxIdentifierBytes ?? -1))
     else return `the evaluator's ${callable.name} takes ${parameter}, which no setting gives`
   }
-  return {
-    carrier: 'expression_bytes',
-    root: `pg_catalog::${callable.rustName}`,
-    arguments: arguments_,
-    roots,
-  }
+  return { root: `pg_catalog::${callable.rustName}`, arguments: arguments_, roots }
 }
 
 // An array parameter, read as array_recv reads one: its header and each element's bytes, then
