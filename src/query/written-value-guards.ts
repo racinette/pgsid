@@ -268,35 +268,29 @@ export function writtenColumnConstants(
   for (const [column, value] of writtenConstants(shape, catalog, table.columns)) {
     const rendered = catalog.resolveColumnTypeName(table.schema, table.name, column)
     if (!rendered) continue
-    try {
-      const parsed = parseSync(`SELECT NULL::${rendered}`)
-      const cast = (firstSelectTargetValue(parsed) as { TypeCast?: { typeName?: TypeName } })
-        .TypeCast
-      if (!cast?.typeName) continue
-      let typeName = cast.typeName
-      const string = (value as { A_Const?: { sval?: { sval?: string } } }).A_Const?.sval?.sval
-      const limit = (typeName.typmods?.[0] as { A_Const?: { ival?: { ival?: number } } })?.A_Const
-        ?.ival?.ival
-      const typeParts = typeName.names?.map(
-        (n) => (n as { String?: { sval?: string } }).String?.sval,
-      )
-      // A varchar bound that already contains the literal cannot change it.
-      // Count PostgreSQL characters, not UTF-16 code units; bpchar pads and
-      // every other modifier remains part of the unevaluated expression.
-      if (
-        typeParts?.length === 2 &&
-        typeParts[0] === 'pg_catalog' &&
-        typeParts[1] === 'varchar' &&
-        typeof string === 'string' &&
-        typeof limit === 'number' &&
-        [...string].length <= limit
-      ) {
-        typeName = { ...typeName, typmods: undefined }
-      }
-      out.set(column, { TypeCast: { arg: value, typeName } } as Node)
-    } catch {
-      // An unreadable destination type cannot license a stored-value fact.
+    // The server's own rendering of the type, which parses.
+    const parsed = parseSync(`SELECT NULL::${rendered}`)
+    const cast = (firstSelectTargetValue(parsed) as { TypeCast?: { typeName?: TypeName } }).TypeCast
+    if (!cast?.typeName) continue
+    let typeName = cast.typeName
+    const string = (value as { A_Const?: { sval?: { sval?: string } } }).A_Const?.sval?.sval
+    const limit = (typeName.typmods?.[0] as { A_Const?: { ival?: { ival?: number } } })?.A_Const
+      ?.ival?.ival
+    const typeParts = typeName.names?.map((n) => (n as { String?: { sval?: string } }).String?.sval)
+    // A varchar bound that already contains the literal cannot change it.
+    // Count PostgreSQL characters, not UTF-16 code units; bpchar pads and
+    // every other modifier remains part of the unevaluated expression.
+    if (
+      typeParts?.length === 2 &&
+      typeParts[0] === 'pg_catalog' &&
+      typeParts[1] === 'varchar' &&
+      typeof string === 'string' &&
+      typeof limit === 'number' &&
+      [...string].length <= limit
+    ) {
+      typeName = { ...typeName, typmods: undefined }
     }
+    out.set(column, { TypeCast: { arg: value, typeName } } as Node)
   }
   return out
 }
@@ -360,14 +354,10 @@ export function evaluateWrittenConstants(
       !q.typeName.arrayBounds?.length &&
       ['int2', 'int4', 'int8', 'numeric', 'float4', 'float8', 'bool'].includes(name ?? '')
     ) {
-      try {
-        // Reparse PostgreSQL's scalar spelling; no arithmetic is performed here.
-        const parsed = parseSync(`SELECT ${answer.value}`)
-        const value = firstSelectTargetValue(parsed)
-        if (value && 'A_Const' in value) literal = value
-      } catch {
-        // Non-token spellings such as NaN remain typed string literals.
-      }
+      // Reparse PostgreSQL's scalar spelling; no arithmetic is performed here. A spelling that is
+      // not a constant token, such as NaN, reads as a name and stays a typed string literal.
+      const value = firstSelectTargetValue(parseSync(`SELECT ${answer.value}`))
+      if (value && 'A_Const' in value) literal = value
     }
     // Unbounded varchar and numeric preserve their already-coerced values.
     // Other declarations keep the modifier: bare bit defaults to one bit,

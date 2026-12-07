@@ -11,13 +11,13 @@ import {
 import { runtimeSource } from './nulls.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
-import type { CheckInputPlan } from '../shared/check-inputs.js'
+import { inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js'
 
-// A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, in column
-// order, as that domain's checks take it. The table's inputs may be none where only its domains'
-// checks take a parameter.
+// A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, as that
+// domain's checks take it. The table's inputs may be none where only its domains' checks take a
+// parameter.
 export interface GoCheckInputPlan extends CheckInputPlan {
-  domains: readonly { domain: DomainInfo; value: GoExpression }[]
+  domains: readonly { domain: DomainInfo; parameter: number; value: GoExpression }[]
 }
 
 const id = go.ident
@@ -306,6 +306,14 @@ export function goExecutorDeclaration(
       go.return(id('items'), id('nil')),
     )
   }
+  const failure =
+    command === 'exec'
+      ? [id('err')]
+      : command === 'execrows'
+        ? [go.number(0), id('err')]
+        : command === 'one'
+          ? [go.composite(id(`${name}Row`), []), id('err')]
+          : [id('nil'), id('err')]
   const inputChecks: GoStatement[] = parameterFields.flatMap((item, index) => {
     if (!item.jsonValidation && !item.arrayValidation) return []
     const value = item.sqlNullable
@@ -313,14 +321,6 @@ export function goExecutorDeclaration(
           member('params', item.names![0]!),
         ])
       : member('params', item.names![0]!)
-    const failure =
-      command === 'exec'
-        ? [id('err')]
-        : command === 'execrows'
-          ? [go.number(0), id('err')]
-          : command === 'one'
-            ? [go.composite(id(`${name}Row`), []), id('err')]
-            : [id('nil'), id('err')]
     return [
       go.assign(
         [id(`${item.arrayValidation ? 'array' : 'json'}Input${index + 1}`), id('err')],
@@ -361,7 +361,29 @@ export function goExecutorDeclaration(
         statement.operator = '='
     }
   }
-  const checkStatements: GoStatement[] = checkInputs.flatMap((plan) => {
+  const rejected = (call: GoExpression): GoStatement =>
+    go.if(
+      go.notEqual(id('err'), id('nil')),
+      [go.return(...failure)],
+      go.assign([id('err')], [call]),
+    )
+  // A domain parameter meets its domain's checks first, as the server reads it through the
+  // domain's input; the domain's validation reports a violation naming that domain.
+  const domainStatements = inParameterOrder(checkInputs.flatMap((plan) => plan.domains)).map(
+    ({ domain, value }) => {
+      const domainName = goName(`${domain.schema}_${domain.name}`)
+      return rejected(
+        go.call(member('pgsidpgx', `Validate${domainName}DomainChecks`), [
+          go.composite(member('pgsidpgx', `${domainName}CheckInput`), [
+            go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
+          ]),
+        ]),
+      )
+    },
+  )
+  // A table's checks given none of its columns decide nothing.
+  const tableStatements: GoStatement[] = checkInputs.flatMap((plan) => {
+    if (!plan.columns.length) return []
     const values = go.composite(
       member('pgsidpgx', `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`),
       plan.columns.map(({ name: column, parameter }) => {
@@ -374,54 +396,20 @@ export function goExecutorDeclaration(
         )
       }),
     )
-    const failure =
-      command === 'exec'
-        ? [id('err')]
-        : command === 'execrows'
-          ? [go.number(0), id('err')]
-          : command === 'one'
-            ? [go.composite(id(`${name}Row`), []), id('err')]
-            : [id('nil'), id('err')]
-    const rejected = (call: GoExpression): GoStatement =>
-      go.if(
-        go.notEqual(id('err'), id('nil')),
-        [go.return(...failure)],
-        go.assign([id('err')], [call]),
-      )
-    // A domain parameter meets its domain's checks first, as the server reads it through the
-    // domain's input; the domain's validation reports a violation naming that domain.
     return [
-      ...plan.domains.map(({ domain, value }) => {
-        const domainName = goName(`${domain.schema}_${domain.name}`)
-        return rejected(
-          go.call(member('pgsidpgx', `Validate${domainName}DomainChecks`), [
-            go.composite(member('pgsidpgx', `${domainName}CheckInput`), [
-              go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
-            ]),
-          ]),
-        )
-      }),
-      // A table's checks given none of its columns decide nothing.
-      ...(plan.columns.length
-        ? [
-            rejected(
-              go.call(
-                member(
-                  'pgsidpgx',
-                  `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
-                ),
-                [values],
-              ),
-            ),
-          ]
-        : []),
+      rejected(
+        go.call(
+          member('pgsidpgx', `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
+          [values],
+        ),
+      ),
     ]
   })
   return go.function(
     name,
     parameters,
     results,
-    [...inputChecks, ...checkStatements, ...body],
+    [...inputChecks, ...domainStatements, ...tableStatements, ...body],
     [field('q', go.pointer(id('Queries')))],
   )
 }

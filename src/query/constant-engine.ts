@@ -147,15 +147,12 @@ function presentWithout(
   // A type's output function returns a string for any value; it never returns NULL.
   if (expression.kind === 'io-to-text' && presentWithout(expression.operand, settled)) return true
   if (expression.kind === 'call' && expression.call.signature !== null) {
-    let classification
-    try {
-      classification =
-        expression.call.kind === 'operator'
-          ? operatorNullability(expression.call.signature)
-          : functionNullability(expression.call.signature)
-    } catch {
-      classification = null
-    }
+    // A routine of the deployment has no builtin's classification; its own computation decides.
+    const classification = !builtinCall(expression.call.signature)
+      ? null
+      : expression.call.kind === 'operator'
+        ? operatorNullability(expression.call.signature)
+        : functionNullability(expression.call.signature)
     if (
       classification !== null &&
       classification.strict &&

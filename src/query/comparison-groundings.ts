@@ -87,17 +87,12 @@ export async function collectComparisonQuestions(
   const typeNameAstOf = async (rendered: string): Promise<unknown | null> => {
     const hit = typeNameCache.get(rendered)
     if (hit !== undefined) return hit
-    let ast: unknown | null = null
-    try {
-      const parsed = await parseSql(`SELECT NULL::${rendered}`)
-      const target = (
-        (parsed.stmts?.[0]?.stmt as Fields | undefined)?.['SelectStmt'] as
-          { targetList?: { ResTarget?: { val?: Fields } }[] } | undefined
-      )?.targetList?.[0]?.ResTarget?.val
-      ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
-    } catch {
-      ast = null
-    }
+    const parsed = await parseSql(`SELECT NULL::${rendered}`)
+    const target = (
+      (parsed.stmts?.[0]?.stmt as Fields | undefined)?.['SelectStmt'] as
+        { targetList?: { ResTarget?: { val?: Fields } }[] } | undefined
+    )?.targetList?.[0]?.ResTarget?.val
+    const ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
     typeNameCache.set(rendered, ast)
     return ast
   }

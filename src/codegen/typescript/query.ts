@@ -13,7 +13,12 @@ import {
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import { checkInputCases, planCheckInputs, type CheckInputPlan } from '../shared/check-inputs.js'
+import {
+  checkInputCases,
+  inParameterOrder,
+  planCheckInputs,
+  type CheckInputPlan,
+} from '../shared/check-inputs.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
@@ -1232,120 +1237,124 @@ const renderWrapper = (
       ),
     )
   }
+  const raw = (parameter: number) => {
+    const parameterName = named.find((item) => item.index === parameter)?.name
+    return factory.createElementAccessExpression(
+      factory.createIdentifier('params'),
+      parameterName
+        ? factory.createStringLiteral(parameterName)
+        : factory.createNumericLiteral(parameter - 1),
+    )
+  }
+  // A rejection as the server reports it: a false check as a violation in the message given, a
+  // check whose evaluation raises as that error; or an input no driver sends, naming it.
+  const rejection = (call: ts.Expression, message: string): ts.Statement => {
+    const validation = factory.createIdentifier('validation')
+    const failed = factory.createPropertyAccessExpression(validation, 'error')
+    const owner = factory.createPropertyAccessExpression(failed, 'owner')
+    const constraint = factory.createPropertyAccessExpression(failed, 'constraint')
+    const raised = factory.createPropertyAccessExpression(failed, 'error')
+    return factory.createBlock(
+      [
+        constant(validation, call),
+        factory.createIfStatement(
+          factory.createLogicalNot(factory.createPropertyAccessExpression(validation, 'ok')),
+          failure(
+            factory.createConditionalExpression(
+              factory.createStrictEquality(
+                factory.createPropertyAccessExpression(failed, 'kind'),
+                factory.createStringLiteral('conversion'),
+              ),
+              factory.createToken(ts.SyntaxKind.QuestionToken),
+              factory.createNewExpression(runtime('ConversionError'), undefined, [
+                factory.createPropertyAccessExpression(failed, 'message'),
+                failed,
+              ]),
+              factory.createToken(ts.SyntaxKind.ColonToken),
+              factory.createConditionalExpression(
+                factory.createStrictEquality(
+                  factory.createPropertyAccessExpression(failed, 'kind'),
+                  factory.createStringLiteral('evaluation'),
+                ),
+                factory.createToken(ts.SyntaxKind.QuestionToken),
+                factory.createNewExpression(runtime('SqlError'), undefined, [
+                  factory.createPropertyAccessExpression(raised, 'code'),
+                  factory.createPropertyAccessExpression(raised, 'message'),
+                  owner,
+                  constraint,
+                ]),
+                factory.createToken(ts.SyntaxKind.ColonToken),
+                factory.createNewExpression(runtime('SqlError'), undefined, [
+                  factory.createStringLiteral('23514'),
+                  factory.createBinaryExpression(
+                    factory.createStringLiteral(message),
+                    ts.SyntaxKind.PlusToken,
+                    factory.createBinaryExpression(
+                      constraint,
+                      ts.SyntaxKind.PlusToken,
+                      factory.createStringLiteral('"'),
+                    ),
+                  ),
+                  owner,
+                  constraint,
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ],
+      true,
+    )
+  }
+  // A parameter of a domain column meets the domain's checks first, as the server reads it
+  // through the domain's input, whose message names the column's domain however deep the
+  // domain declaring the check lies. The tables' validations then find those passed.
+  for (const { table, name, parameter } of inParameterOrder(
+    checkInputs.flatMap((plan) =>
+      plan.domainColumns.map((column) => ({ ...column, table: plan.table })),
+    ),
+  )) {
+    const typeOid = table.columns.find((column) => column.name === name)?.typeOid
+    const domain = domains.find((item) => item.oid === typeOid)
+    if (!domain) continue
+    inputStatements.push(
+      rejection(
+        factory.createCallExpression(
+          factory.createIdentifier(
+            `validate${typeName(`${domain.schema}_${domain.name}`)}DomainChecks`,
+          ),
+          undefined,
+          [
+            factory.createObjectLiteralExpression([
+              factory.createPropertyAssignment('value', raw(parameter)),
+            ]),
+          ],
+        ),
+        // Qualified, since the name the server prints depends on the session's search_path.
+        `value for domain ${domain.quotedName} violates check constraint "`,
+      ),
+    )
+  }
+  // A table's checks given none of its columns decide nothing.
   for (const plan of checkInputs) {
-    const raw = (parameter: number) => {
-      const parameterName = named.find((item) => item.index === parameter)?.name
-      return factory.createElementAccessExpression(
-        factory.createIdentifier('params'),
-        parameterName
-          ? factory.createStringLiteral(parameterName)
-          : factory.createNumericLiteral(parameter - 1),
-      )
-    }
+    if (!plan.columns.length) continue
     const row = factory.createObjectLiteralExpression(
       plan.columns.map(({ name, parameter }) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
       ),
     )
-    // A rejection as the server reports it: a false check as a violation in the message given, a
-    // check whose evaluation raises as that error; or an input no driver sends, naming it.
-    const rejection = (call: ts.Expression, message: string): ts.Statement => {
-      const validation = factory.createIdentifier('validation')
-      const failed = factory.createPropertyAccessExpression(validation, 'error')
-      const owner = factory.createPropertyAccessExpression(failed, 'owner')
-      const constraint = factory.createPropertyAccessExpression(failed, 'constraint')
-      const raised = factory.createPropertyAccessExpression(failed, 'error')
-      return factory.createBlock(
-        [
-          constant(validation, call),
-          factory.createIfStatement(
-            factory.createLogicalNot(factory.createPropertyAccessExpression(validation, 'ok')),
-            failure(
-              factory.createConditionalExpression(
-                factory.createStrictEquality(
-                  factory.createPropertyAccessExpression(failed, 'kind'),
-                  factory.createStringLiteral('conversion'),
-                ),
-                factory.createToken(ts.SyntaxKind.QuestionToken),
-                factory.createNewExpression(runtime('ConversionError'), undefined, [
-                  factory.createPropertyAccessExpression(failed, 'message'),
-                  failed,
-                ]),
-                factory.createToken(ts.SyntaxKind.ColonToken),
-                factory.createConditionalExpression(
-                  factory.createStrictEquality(
-                    factory.createPropertyAccessExpression(failed, 'kind'),
-                    factory.createStringLiteral('evaluation'),
-                  ),
-                  factory.createToken(ts.SyntaxKind.QuestionToken),
-                  factory.createNewExpression(runtime('SqlError'), undefined, [
-                    factory.createPropertyAccessExpression(raised, 'code'),
-                    factory.createPropertyAccessExpression(raised, 'message'),
-                    owner,
-                    constraint,
-                  ]),
-                  factory.createToken(ts.SyntaxKind.ColonToken),
-                  factory.createNewExpression(runtime('SqlError'), undefined, [
-                    factory.createStringLiteral('23514'),
-                    factory.createBinaryExpression(
-                      factory.createStringLiteral(message),
-                      ts.SyntaxKind.PlusToken,
-                      factory.createBinaryExpression(
-                        constraint,
-                        ts.SyntaxKind.PlusToken,
-                        factory.createStringLiteral('"'),
-                      ),
-                    ),
-                    owner,
-                    constraint,
-                  ]),
-                ),
-              ),
-            ),
+    inputStatements.push(
+      rejection(
+        factory.createCallExpression(
+          factory.createIdentifier(
+            `validate${typeName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
           ),
-        ],
-        true,
-      )
-    }
-    // A parameter of a domain column meets the domain's checks first, as the server reads it
-    // through the domain's input, whose message names the column's domain however deep the
-    // domain declaring the check lies. The table's validation then finds those passed.
-    for (const { name, parameter } of plan.domainColumns) {
-      const typeOid = plan.table.columns.find((column) => column.name === name)?.typeOid
-      const domain = domains.find((item) => item.oid === typeOid)
-      if (!domain) continue
-      inputStatements.push(
-        rejection(
-          factory.createCallExpression(
-            factory.createIdentifier(
-              `validate${typeName(`${domain.schema}_${domain.name}`)}DomainChecks`,
-            ),
-            undefined,
-            [
-              factory.createObjectLiteralExpression([
-                factory.createPropertyAssignment('value', raw(parameter)),
-              ]),
-            ],
-          ),
-          // Qualified, since the name the server prints depends on the session's search_path.
-          `value for domain ${domain.quotedName} violates check constraint "`,
+          undefined,
+          [row],
         ),
-      )
-    }
-    // A table's checks given none of its columns decide nothing.
-    if (plan.columns.length)
-      inputStatements.push(
-        rejection(
-          factory.createCallExpression(
-            factory.createIdentifier(
-              `validate${typeName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
-            ),
-            undefined,
-            [row],
-          ),
-          'new row violates check constraint "',
-        ),
-      )
+        'new row violates check constraint "',
+      ),
+    )
   }
   // Each parameter is encoded in order, once its checks and JSON Schema pass, and one whose encoder
   // may refuse its value is bound so a refusal fails the query.

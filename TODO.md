@@ -153,7 +153,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] A domain column that no table CHECK reads, or any domain column of a table without CHECKs, gets
       no check of its parameter before sending, in TypeScript and Go: the plan holds only the columns
       the table's checks read. (Also a domain whose name needs quoting.)
-- [ ] TypeScript and Go check domain parameters before sending in the table's column order; the server
+- [x] TypeScript and Go check domain parameters before sending in the table's column order; the server
       reads parameters in their own order, so with two failing the first error may differ. Compare with
       the server and follow its order.
 - [ ] Catch-alls that turn any error into "undecided" remain outside reading CHECKs: query folding's

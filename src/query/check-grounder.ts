@@ -269,27 +269,20 @@ function collectWrites(stmt: Node, catalog: GrounderCatalog): Write[] {
 // --- Grounding ----------------------------------------------------------------
 
 /** The parsed TypeName of a column's declared type, harvested by parsing
- *  `SELECT NULL::<type>` — `format_type` renders SQL-valid spellings
- *  (typmods included, `character(4)`), so the round trip is total in
- *  practice; a spelling that will not parse just leaves its column
- *  unsubstituted. */
+ *  `SELECT NULL::<type>`: `format_type` renders SQL-valid spellings
+ *  (typmods included, `character(4)`). */
 async function typeNameAst(
   rendered: string,
   cache: Map<string, unknown | null>,
 ): Promise<unknown | null> {
   const hit = cache.get(rendered)
   if (hit !== undefined) return hit
-  let ast: unknown | null = null
-  try {
-    const parsed = await parseSql(`SELECT NULL::${rendered}`)
-    const target = (
-      (parsed.stmts?.[0]?.stmt as Fields | undefined)?.['SelectStmt'] as
-        { targetList?: { ResTarget?: { val?: Fields } }[] } | undefined
-    )?.targetList?.[0]?.ResTarget?.val
-    ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
-  } catch {
-    ast = null
-  }
+  const parsed = await parseSql(`SELECT NULL::${rendered}`)
+  const target = (
+    (parsed.stmts?.[0]?.stmt as Fields | undefined)?.['SelectStmt'] as
+      { targetList?: { ResTarget?: { val?: Fields } }[] } | undefined
+  )?.targetList?.[0]?.ResTarget?.val
+  const ast = (target?.['TypeCast'] as { typeName?: unknown } | undefined)?.typeName ?? null
   cache.set(rendered, ast)
   return ast
 }

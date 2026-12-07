@@ -532,12 +532,8 @@ export function valueBinding(
           ? 'pg_catalog.int8'
           : 'pg_catalog."numeric"'
     }
-    try {
-      const value = bind(node, names)
-      return value.expression.kind === 'uncertain' || value.type === null ? undefined : value.type
-    } catch {
-      return undefined
-    }
+    const value = bind(node, names)
+    return value.expression.kind === 'uncertain' || value.type === null ? undefined : value.type
   }
   return { bind, bindWithFacts, typeOf }
 }
@@ -635,20 +631,10 @@ export function createExpressionEvaluator(): ExpressionEvaluator {
   const engine = createEvaluatorEngine()
   const bound = (node: Node, names: NameResolution): Candidate | undefined => {
     if (!namesReachBuiltins(node, names, typeOf)) return undefined
-    let value: ReturnType<typeof bindCatalogValue>
-    try {
-      value = bind(node, names)
-    } catch {
-      return undefined
-    }
+    const value = bind(node, names)
     if (value.expression.kind === 'uncertain' || value.type === null) return undefined
     if (!callsAreImmutable(value.expression)) return undefined
-    let withFacts: ReturnType<typeof bindCatalogValue>
-    try {
-      withFacts = bindWithFacts(node, names)
-    } catch {
-      return undefined
-    }
+    const withFacts = bindWithFacts(node, names)
     return { node, expression: value.expression, withFacts: withFacts.expression, type: value.type }
   }
   // A bound expression's answer is a fact of the expression alone, so one learned for any

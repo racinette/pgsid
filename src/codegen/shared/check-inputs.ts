@@ -489,6 +489,18 @@ export function planCheckInputs(
   return [...plans.values()]
 }
 
+// The checks of domain parameters across a statement's rows, in the order the server meets them:
+// it converts each bound parameter through its type's input, first to last and before the
+// statement runs, so before any table CHECK, and a parameter has one type however many columns
+// it is written to.
+export function inParameterOrder<Item extends { parameter: number }>(
+  items: readonly Item[],
+): Item[] {
+  const first = new Map<number, Item>()
+  for (const item of items) if (!first.has(item.parameter)) first.set(item.parameter, item)
+  return [...first.values()].sort((left, right) => left.parameter - right.parameter)
+}
+
 const parameterColumns = (
   table: TableInfo,
   written: CheckWritePlan['columns'],

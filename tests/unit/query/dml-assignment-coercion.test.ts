@@ -161,23 +161,33 @@ it('retains conservative typed evidence when evaluation fails', async () => {
   expect(result.outputs[0]?.alwaysNull ?? false).toBe(false)
 })
 
-it.each([null, 'not a valid type spelling'])(
-  'withholds written facts without a readable target type (%s)',
-  async (type) => {
-    const sql =
-      "UPDATE integer_state SET state = 1.4 RETURNING CASE WHEN state = 1 THEN NULL ELSE 'nonnull' END AS result"
-    expect(await execute(sql)).toEqual([{ result: null }])
-    const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-    const result = await inferQueryContract(
+it.each([null])('withholds written facts without a readable target type (%s)', async (type) => {
+  const sql =
+    "UPDATE integer_state SET state = 1.4 RETURNING CASE WHEN state = 1 THEN NULL ELSE 'nonnull' END AS result"
+  expect(await execute(sql)).toEqual([{ result: null }])
+  const stmt = (await parseSql(sql)).stmts![0]!.stmt!
+  const result = await inferQueryContract(
+    stmt,
+    { ...catalog, resolveColumnTypeName: () => type },
+    { evaluate: expressionEvaluator },
+  )
+  if (result.outputs[0]?.notNull)
+    expect(
+      (await execute(sql))[0]!.result,
+      'PostgreSQL returned NULL for a notNull claim',
+    ).not.toBeNull()
+  expect(result.outputs[0]?.notNull).toBe(false)
+})
+
+it("fails on a target type the catalog renders that does not parse, the catalog's defect", async () => {
+  const sql =
+    "UPDATE integer_state SET state = 1.4 RETURNING CASE WHEN state = 1 THEN NULL ELSE 'nonnull' END AS result"
+  const stmt = (await parseSql(sql)).stmts![0]!.stmt!
+  await expect(
+    inferQueryContract(
       stmt,
-      { ...catalog, resolveColumnTypeName: () => type },
+      { ...catalog, resolveColumnTypeName: () => 'not a valid type spelling' },
       { evaluate: expressionEvaluator },
-    )
-    if (result.outputs[0]?.notNull)
-      expect(
-        (await execute(sql))[0]!.result,
-        'PostgreSQL returned NULL for a notNull claim',
-      ).not.toBeNull()
-    expect(result.outputs[0]?.notNull).toBe(false)
-  },
-)
+    ),
+  ).rejects.toThrow('syntax error')
+})
