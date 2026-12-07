@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
+import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
@@ -76,15 +76,11 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-const evalWarnings: EvalWarning[] = []
 
 /** What the engine claims for the first output column of `sql`. */
 async function claim(sql: string): Promise<boolean> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, {
-    evaluate: expressionEvaluator,
-    evalWarnings,
-  })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   return cols[0]!.notNull
 }
 
@@ -280,11 +276,5 @@ describe('a cast over a computed argument — what the evaluator computes', () =
         value: undefined,
         type: 'pg_catalog.text',
       })
-  })
-})
-
-describe('a cast over a computed argument — the probe budget', () => {
-  it('no evaluation failed', () => {
-    expect(evalWarnings).toEqual([])
   })
 })

@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
+import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
@@ -47,15 +47,11 @@ const ROWS = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-const evalWarnings: EvalWarning[] = []
 
 /** The engine's claims, by output column name. */
 async function claims(sql: string): Promise<Record<string, boolean>> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, {
-    evaluate: expressionEvaluator,
-    evalWarnings,
-  })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   return Object.fromEntries(cols.map((c) => [c.name, c.notNull]))
 }
 
@@ -182,9 +178,5 @@ describe('MERGE arm kinds — boundary guards', () => {
 
   it('a live BY SOURCE arm still makes the source optional', async () => {
     expect((await claims(DELETE_SOURCE))['sk']).toBe(false)
-  })
-
-  it('no evaluation failed', () => {
-    expect(evalWarnings).toEqual([])
   })
 })

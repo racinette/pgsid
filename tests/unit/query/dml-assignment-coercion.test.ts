@@ -146,19 +146,20 @@ it('keeps explicit source casts inside the assignment coercion', async () => {
   expect((await infer(sql, true)).outputs[0]).toMatchObject({ notNull: false, alwaysNull: true })
 })
 
-it('retains conservative typed evidence when evaluation fails', async () => {
+it('fails the statement when evaluation fails', async () => {
   const sql = "UPDATE text_state SET state = 'a ' RETURNING amount AS result"
   expect(await execute(sql)).toEqual([{ result: null }])
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const result = await inferQueryContract(stmt, catalog, {
-    evaluate: {
-      evaluateClosed: () => {
-        throw new Error('probe unavailable')
+  const defect = new Error('probe unavailable')
+  await expect(
+    inferQueryContract(stmt, catalog, {
+      evaluate: {
+        evaluateClosed: () => {
+          throw defect
+        },
       },
-    },
-  })
-  expect(result.outputs[0]).toMatchObject({ notNull: false })
-  expect(result.outputs[0]?.alwaysNull ?? false).toBe(false)
+    }),
+  ).rejects.toThrow(defect)
 })
 
 it.each([null])('withholds written facts without a readable target type (%s)', async (type) => {

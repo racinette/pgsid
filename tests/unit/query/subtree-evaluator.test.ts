@@ -642,14 +642,15 @@ describe('evaluation protocol', () => {
     expect(map.size).toBe(0)
   })
 
-  it('an evaluator that fails outright leaves the round empty instead of failing it', async () => {
+  it('an evaluator that fails outright fails the round', async () => {
     const { stmt } = await subtreesOf('SELECT 2 + 2 AS ok')
+    const defect = new Error('evaluator unavailable')
     const broken = {
       evaluateClosed: (): never => {
-        throw new Error('evaluator unavailable')
+        throw defect
       },
     }
-    expect(evaluateClosedSubtrees(stmt, catalog, broken).size).toBe(0)
+    expect(() => evaluateClosedSubtrees(stmt, catalog, broken)).toThrow(defect)
   })
 
   it('computes a closed expression within the call that asks for it', async () => {

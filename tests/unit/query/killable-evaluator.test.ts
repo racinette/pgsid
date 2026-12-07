@@ -1,4 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
+import { DatabaseError } from '../../../src/errors.js'
 import {
   createKillableEvaluator,
   DEFAULT_EVAL_TIMEOUT_MS,
@@ -40,7 +41,9 @@ describe('killable evaluator', () => {
   it('kills a probe PGlite would never finish', async () => {
     const ev = await make(500)
     const t0 = Date.now()
-    await expect(ev.evaluate(WEDGE)).rejects.toThrow(/terminated after 500ms/)
+    const killed = ev.evaluate(WEDGE)
+    await expect(killed).rejects.toThrow(/terminated after 500ms/)
+    await expect(killed).rejects.not.toBeInstanceOf(DatabaseError)
     const elapsed = Date.now() - t0
     expect(elapsed).toBeGreaterThanOrEqual(450)
     // The kill itself is ~8ms; anything near the vitest timeout means the
@@ -88,6 +91,9 @@ describe('killable evaluator', () => {
     // rounds already degrade on that, and it must not be counted as a wedge
     // or cost a rebuild.
     await expect(ev.evaluate(`SELECT 1 / 0 AS n`)).rejects.toThrow(/division by zero/)
+    const refused = await ev.evaluate(`SELECT 1 / 0 AS n`).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(DatabaseError)
+    expect((refused as DatabaseError).code).toBe('22012')
     expect(ev.kills).toBe(0)
     expect((await ev.evaluate(`SELECT 3 AS n`))?.['n']).toBe(3)
   })

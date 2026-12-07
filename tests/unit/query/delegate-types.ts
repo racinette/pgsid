@@ -1,3 +1,4 @@
+import { DatabaseError } from '../../../src/errors.js'
 import type { Evaluate } from './killable-evaluator.js'
 import type { ResolveColumnTypes } from '../../../src/query/types.js'
 
@@ -10,12 +11,9 @@ import type { ResolveColumnTypes } from '../../../src/query/types.js'
 // time-bounded evaluator gets a time-bounded delegation round for free, and
 // the module keeps `src/query`'s no-database-type discipline.
 //
-// EVERY failure answers `[]`, which the walk reads as "no delegation" and
-// falls back to the symbolic union. That is the whole error contract, and it
-// has to be, because the failures are ordinary: a probe PostgreSQL will not
-// plan, a statement kind PREPARE refuses, an evaluator killed mid-sequence.
-// A delegation round that threw would turn a conservative answer into a
-// suite failure.
+// A probe the server refuses answers `[]`, which the walk reads as "no
+// delegation" and falls back to the symbolic union. Any other failure, a kill
+// among them, fails the walk.
 // ---------------------------------------------------------------------------
 
 let counter = 0
@@ -27,8 +25,9 @@ export function delegateTypesVia(evaluate: Evaluate): ResolveColumnTypes {
     const name = `pgsid_delegate_${counter++}`
     try {
       await evaluate(`PREPARE ${name} AS ${sql}`)
-    } catch {
-      return []
+    } catch (error) {
+      if (error instanceof DatabaseError) return []
+      throw error
     }
     try {
       const row = await evaluate(
@@ -36,16 +35,8 @@ export function delegateTypesVia(evaluate: Evaluate): ResolveColumnTypes {
       )
       const types = row?.['rt']
       return Array.isArray(types) ? (types as string[]) : []
-    } catch {
-      return []
     } finally {
-      // A kill between the PREPARE and here leaves nothing to deallocate, and
-      // the rebuilt instance has no prepared statements at all.
-      try {
-        await evaluate(`DEALLOCATE ${name}`)
-      } catch {
-        /* the statement is gone with the session that held it */
-      }
+      await evaluate(`DEALLOCATE ${name}`)
     }
   }
 }

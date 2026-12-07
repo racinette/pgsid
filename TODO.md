@@ -177,13 +177,17 @@ expression handled and another not; the suites mostly take one feature at a time
       (parsing CHECK, partition-bound, view and function definitions), type delegation (deparsing, and
       server prepares where a refusal is expected but not named), and the nullability walk. Keep a
       catch only for a named, expected error.
-- [ ] Catch-alls remain in the query analysis (its nullability, lineage, describe and dependency
-      steps turn any error into a diagnostic), in two test resolvers, and around a pattern in the JSON
-      Schema lineage. Keep a catch only for a named, expected error. (The query and expression
+- [x] Catch-alls remain in the query analysis (its nullability, lineage, describe and dependency
+      steps turn any error into a diagnostic) and in two test resolvers. (The query and expression
       generators and target routing are done.)
+- [ ] Catch-alls remain around a pattern in the JSON Schema lineage (catch only the pattern's syntax
+      error) and in the contract gate (any error from describing becomes "undescribed"; catch only the
+      expected one, or take the missing description as a value).
+- [ ] The project's describe runs its own catalog queries after describing the statement; a server
+      error there is reported as the statement's describe error instead of crashing.
 - [ ] Go target creation throws for conflicting query import paths and for a missing go.mod on a query
       route, where the other configuration errors are reported as diagnostics.
-- [ ] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
+- [x] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
       result. Decided: a defect there crashes, like everywhere else; the tests expecting the warning
       change to expect the crash.
 - [x] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.

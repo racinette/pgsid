@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
+import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
@@ -30,16 +30,12 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-const evalWarnings: EvalWarning[] = []
 
 type Claim = 'notNull' | 'alwaysNull' | 'nullable'
 
 async function claim(sql: string): Promise<Claim> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, {
-    evaluate: expressionEvaluator,
-    evalWarnings,
-  })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   const c = cols[0]!
   return c.notNull ? 'notNull' : c.alwaysNull ? 'alwaysNull' : 'nullable'
 }
@@ -234,11 +230,5 @@ describe('the kinds that stay open, each for a MEASURED reason', () => {
       expect(Object.values(r.rows[0]!)[0], expr).toEqual(expected)
       expect(await closesWhole(expr), expr).toBe(false)
     }
-  })
-})
-
-describe('the closed grammar — the probe budget', () => {
-  it('no evaluation failed', () => {
-    expect(evalWarnings).toEqual([])
   })
 })

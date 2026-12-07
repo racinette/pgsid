@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads'
-import { PGlite } from '@electric-sql/pglite'
+import { PGlite, messages } from '@electric-sql/pglite'
 
 // The worker half of the killable evaluator (see killable-evaluator.ts).
 //
@@ -67,7 +67,10 @@ parentPort.on('message', async ({ id, sql, scope, session }) => {
     const result = await pg.query(sql)
     parentPort.postMessage({ id, ok: true, row: result.rows[0] })
   } catch (e) {
-    parentPort.postMessage({ id, ok: false, error: e?.message ?? String(e) })
+    // The server's refusal carries its SQLSTATE across, so the parent can tell it from a failure of
+    // this thread.
+    const sqlstate = e instanceof messages.DatabaseError ? e.code : undefined
+    parentPort.postMessage({ id, ok: false, error: e?.message ?? String(e), sqlstate })
   } finally {
     if (scope === 'end') inScope = false
   }

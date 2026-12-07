@@ -28,16 +28,11 @@ export interface EvalResult {
 
 /** Every outermost closed subtree under `root`, computed by the CHECK evaluator inside the
  *  generator, keyed by node identity over the caller's own AST. A subtree the evaluator cannot
- *  decide contributes nothing, and an evaluator that fails outright leaves the round with no
- *  answers rather than failing the statement. */
+ *  decide contributes nothing; an evaluator that throws fails the statement. */
 export function evaluateClosedSubtrees(
   root: Node,
   catalog: SubtreeEvaluationCatalog,
   evaluator: ExpressionEvaluator,
 ): Map<Node, EvalResult> {
-  try {
-    return evaluator.evaluateClosed(root, catalog)
-  } catch {
-    return new Map()
-  }
+  return evaluator.evaluateClosed(root, catalog)
 }

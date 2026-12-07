@@ -8,7 +8,6 @@ import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { catalogCache } from './fixture-catalog.js'
 import { inferNullability, inferPresenceGroups } from '../../../src/query/nullability-walk.js'
 import type { OutputNullability, OutputPresenceGroup } from '../../../src/query/types.js'
-import type { EvalWarning } from '../../../src/query/nullability-walk.js'
 import { createKillableEvaluator } from './killable-evaluator.js'
 import { delegateTypesVia } from './delegate-types.js'
 import { bindParams, parseFixtureDirectives, type FixtureBinding } from './fixture-args.js'
@@ -156,22 +155,11 @@ async function popSearchPath(pg: PGlite, searchPath: string[] | null): Promise<v
 const results = new Map<string, FixtureResult>()
 let dataStates: DataState[] = []
 /**
- * Probes that went unanswered, and the subset that went unanswered because
- * the evaluator was KILLED. The two are not the same failure and only the
- * second is one.
- *
- * A closed subtree may raise on its own — `5 / 0`, a NULL into a NOT NULL
- * domain, an untyped empty array — and the evaluator core is built around
- * that: the subtree contributes nothing and the walk keeps its earlier claim.
- * Those show up here as warnings and are entirely ordinary.
- *
- * A KILL is different: it means the probe could not be answered in the time
- * allowed, which before the evaluator was killable did not fail the suite —
- * it hung it. Classification belongs to whoever owns the timeout, which is
- * why the engine's `EvalWarning` records what was said rather than trying to
- * judge it, and the harness reads `killedSql` from its own evaluator.
+ * Probes the evaluator KILLED: a probe that could not be answered in the time
+ * allowed, which before the evaluator was killable did not fail the suite — it
+ * hung it. The harness reads `killedSql` from its own evaluator, because
+ * classification belongs to whoever owns the timeout.
  */
-const evalWarnings: EvalWarning[] = []
 let killedProbes: readonly string[] = []
 
 describe('nullability soundness (engine vs PostgreSQL)', () => {
@@ -216,7 +204,6 @@ describe('nullability soundness (engine vs PostgreSQL)', () => {
       // so the claims the oracle adjudicates are the claims the pins assert.
       const claimed = await inferNullability(parsed.stmts![0]!.stmt!, catalog, {
         evaluate: expressionEvaluator,
-        evalWarnings,
         // Type-resolution delegation. It shipped wired into the walk
         // and switched off in every suite that adjudicates against PostgreSQL,
         // so its answers had never met a real row — the only thing watching
@@ -373,19 +360,9 @@ describe('nullability soundness (engine vs PostgreSQL)', () => {
     // A probe PGlite will not finish blocks the thread it runs on, so before
     // the evaluator was killable this did not fail — it HUNG, and the run had
     // to be killed from the shell with nothing to show for it. A kill now
-    // reports the statement instead.
-    //
-    // Not a soundness failure: the round degrades and the claim falls back to
-    // what it was before evaluation existed. It is a failure of this SUITE,
-    // because a corpus probe that cannot be answered in half a second is a
-    // fixture or a rule that wants looking at.
-    //
-    // RAISING probes are deliberately not counted. A closed subtree may raise
-    // on its own and the evaluator core is designed around it — the corpus has
-    // five, all of them a NULL reaching a NOT NULL domain or an untyped empty
-    // array, and each correctly contributes nothing.
+    // reports the statement instead: a corpus probe that cannot be answered in
+    // half a second is a fixture or a rule that wants looking at.
     expect(killedProbes, 'analysis probes killed on timeout').toEqual([])
-    expect(evalWarnings.every((w) => !/terminated after/.test(w.detail))).toBe(true)
   })
 
   for (const fixture of fixtures) {

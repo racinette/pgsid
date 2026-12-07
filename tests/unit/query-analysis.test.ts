@@ -275,6 +275,72 @@ describe('reconcileQueryAnalysis', () => {
     ])
   })
 
+  it('reports a statement the server refuses', async () => {
+    const batch = await reconcileQueryBatch([
+      source('-- name: Read :one\nSELECT nope FROM events;'),
+    ])
+    const analysis = (await reconcileQueryAnalysis(batch.state, options)).state.analyses[
+      'queries.sql#Read'
+    ]!
+
+    expect(analysis.description).toBeNull()
+    expect(analysis.diagnostics).toContainEqual({
+      code: 'describe-error',
+      severity: 'error',
+      message: 'column "nope" does not exist',
+    })
+  })
+
+  it('degrades a statement PostgreSQL accepts but nests deeper than the walk descends', async () => {
+    const depth = 250
+    const sql = `SELECT ${'('.repeat(depth)}id${' + 1)'.repeat(depth)} AS n FROM events`
+    expect((await pg.describeQuery(sql)).resultFields.map((field) => field.name)).toEqual(['n'])
+    const batch = await reconcileQueryBatch([source(`-- name: Deep :one\n${sql};`)])
+    const analysis = (await reconcileQueryAnalysis(batch.state, options)).state.analyses[
+      'queries.sql#Deep'
+    ]!
+
+    expect(analysis.contract.outputs).toEqual([{ name: 'n', notNull: false }])
+    expect(analysis.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+      'nullability-unsupported',
+    ])
+  })
+
+  // Each step meets a defect through what only it reads, or what it reads before any later step.
+  const defect = new Error('injected analysis defect')
+  const failing = (
+    method: 'resolveTable' | 'resolveOperatorIdentity',
+  ): ReconcileQueryAnalysisOptions['catalog'] => ({
+    ...options.catalog,
+    [method]: () => {
+      throw defect
+    },
+  })
+  it.each([
+    ['describing it', () => ({ ...options, describe: () => Promise.reject(defect) })],
+    ['collecting its dependencies', () => ({ ...options, catalog: failing('resolveTable') })],
+    [
+      'inferring its nullability',
+      () => ({
+        ...options,
+        walkOptions: {
+          evaluate: {
+            evaluateClosed: () => {
+              throw defect
+            },
+          },
+        },
+      }),
+    ],
+    ['tracing its lineage', () => ({ ...options, catalog: failing('resolveOperatorIdentity') })],
+  ])('fails where %s meets a defect', async (_step, withDefect) => {
+    const batch = await reconcileQueryBatch([
+      source('-- name: Read :one\nSELECT id + 1 AS n FROM events WHERE 2 + 2 = 4;'),
+    ])
+    await expect(reconcileQueryAnalysis(batch.state, options)).resolves.toBeDefined()
+    await expect(reconcileQueryAnalysis(batch.state, withDefect())).rejects.toThrow(defect)
+  })
+
   it('emits contract and diagnostic recovery after a failed gate is invalidated', async () => {
     const batch = await reconcileQueryBatch([
       source('-- name: Read :one\nSELECT id, payload FROM events;'),

@@ -2,8 +2,13 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
+import { DatabaseError } from '../../../src/errors.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type WalkOptions } from '../../../src/query/nullability-walk.js'
+import {
+  inferNullability,
+  UnsupportedNodeError,
+  type WalkOptions,
+} from '../../../src/query/nullability-walk.js'
 import type {
   NullabilityCatalog,
   ResolveColumnTypes,
@@ -47,8 +52,10 @@ let catalog: NullabilityCatalog
 const resolveColumnTypes: ResolveColumnTypes = async (sql) => {
   try {
     await pg.exec(`PREPARE d AS ${sql}`)
-  } catch {
-    return [] // a probe PostgreSQL rejects drops to the symbolic path
+  } catch (error) {
+    // A probe PostgreSQL refuses drops to the symbolic path.
+    if (error instanceof DatabaseError) return []
+    throw error
   }
   try {
     const r = await pg.query<{ rt: string[] }>(
@@ -348,8 +355,9 @@ describe('delegation over the fixture corpus', () => {
     fresolve = async (sql) => {
       try {
         await fpg.exec(`PREPARE c AS ${sql}`)
-      } catch {
-        return []
+      } catch (error) {
+        if (error instanceof DatabaseError) return []
+        throw error
       }
       try {
         const r = await fpg.query<{ rt: string[] }>(
@@ -393,8 +401,10 @@ describe('delegation over the fixture corpus', () => {
           typeSetAudit: on,
           resolveColumnTypes: counting,
         })
-      } catch {
-        continue // a statement the walk refuses is not this test's subject
+      } catch (error) {
+        // A statement the walk refuses is not this test's subject.
+        if (error instanceof UnsupportedNodeError) continue
+        throw error
       }
       const byNode = new Map<unknown, string[] | null>()
       for (const r of on) if (!byNode.has(r.expr)) byNode.set(r.expr, r.set)
@@ -454,8 +464,9 @@ describe('delegation over the fixture corpus', () => {
             claimChanges.push(`${file}: ${c.name} ${c.notNull} → ${on[i]!.notNull}`)
           }
         })
-      } catch {
-        continue
+      } catch (error) {
+        if (error instanceof UnsupportedNodeError) continue
+        throw error
       }
     }
     console.log(

@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
+import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
@@ -54,16 +54,12 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-const evalWarnings: EvalWarning[] = []
 
 /** What the engine claims for the named column of `lit_check`. */
 async function claim(column: string): Promise<boolean> {
   const sql = `SELECT c.${column} AS v FROM lit_check c`
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, {
-    evaluate: expressionEvaluator,
-    evalWarnings,
-  })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   return cols[0]!.notNull
 }
 
@@ -161,9 +157,5 @@ describe('boolean literals in CHECK — boundary guards', () => {
     // any literal arm as droppable — claims this column, and PostgreSQL has
     // the NULL to contradict it.
     expect(await claim('z')).toBe(false)
-  })
-
-  it('no evaluation failed', () => {
-    expect(evalWarnings).toEqual([])
   })
 })

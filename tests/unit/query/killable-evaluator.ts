@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import { DatabaseError } from '../../../src/errors.js'
 
 /** The single row of a single SELECT, as the driver returns it — or undefined where the
  *  statement returns no row. */
@@ -127,14 +128,29 @@ export async function createKillableEvaluator(opts: {
     worker = w
     w.on(
       'message',
-      (m: { ready?: boolean; id?: number; ok?: boolean; row?: EvaluateRow; error?: string }) => {
+      (m: {
+        ready?: boolean
+        id?: number
+        ok?: boolean
+        row?: EvaluateRow
+        error?: string
+        sqlstate?: string
+      }) => {
         if (m.ready || m.id === undefined) return
         const p = pending.get(m.id)
         if (!p) return
         pending.delete(m.id)
         clearTimeout(p.timer)
+        const message = m.error ?? 'evaluator error'
         if (m.ok) p.resolve(m.row)
-        else p.reject(new Error(m.error ?? 'evaluator error'))
+        else if (m.sqlstate === undefined) p.reject(new Error(message))
+        else {
+          // The server's refusal stays the driver's error, so a caller tells it from a failure
+          // of the evaluator the way it would in process.
+          const refusal = new DatabaseError(message, 0, 'error')
+          refusal.code = m.sqlstate
+          p.reject(refusal)
+        }
       },
     )
     // A worker that dies for any reason — terminate, or a crash we did not

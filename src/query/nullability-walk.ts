@@ -115,35 +115,10 @@ const MAX_SETOP_DEPTH = 64
  * requires a catalog built by the adapter, which carries the
  * `SubtreeEvaluationCatalog` face beside the walk's own.
  */
-/**
- * One pre-walk evaluation that failed outright.
- *
- * A failed evaluation costs the statement PRECISION and never soundness:
- * the round records nothing and the walk falls back to what it claimed before
- * evaluation existed. The reason this is reported at all is that the
- * degradation is otherwise SILENT — a consumer whose evaluator broke gets a
- * weaker contract with no way to diagnose it.
- *
- * Not an error, and deliberately not on `QueryContract`: a consumer that does
- * not pass a sink pays no bookkeeping and gets the identical answer.
- */
-export interface EvalWarning {
-  /** Which pre-walk round lost its answer. */
-  round: 'statement-map' | 'check-grounder' | 'comparison-groundings' | 'closed-truths'
-  /** What the evaluator raised. */
-  detail: string
-}
-
 export interface WalkOptions {
   paramTypes?: readonly string[]
   evaluate?: ExpressionEvaluator
   materializedViews?: MaterializedViewNullabilityPolicy
-  /**
-   * Sink for evaluations that failed (see `EvalWarning`) — the same opt-in
-   * shape as `joinAudit` and `typeSetAudit`, so the consumer contract is
-   * unchanged and absence costs nothing.
-   */
-  evalWarnings?: EvalWarning[]
   /**
    * Test-side sink for the presence fixpoint's per-join verdicts (see
    * `JoinAudit` in types.ts). When present, every analyzed scope appends one
@@ -182,46 +157,6 @@ export type MaterializedViewNullabilityMode = 'definition' | 'conservative'
 export interface MaterializedViewNullabilityPolicy {
   default?: MaterializedViewNullabilityMode
   overrides?: Readonly<Record<string, MaterializedViewNullabilityMode>>
-}
-
-/**
- * The consumer's evaluator, wrapped so a failed evaluation is RECORDED on its
- * way past — then rethrown unchanged, because every round's own degradation is
- * already correct and must keep running. Only failures are recorded: an
- * expression the evaluator cannot decide is an ordinary conservative outcome.
- */
-function recordingEvaluate(
-  evaluator: ExpressionEvaluator,
-  round: EvalWarning['round'],
-  sink: EvalWarning[] | undefined,
-): ExpressionEvaluator {
-  if (!sink) return evaluator
-  const recorded =
-    <T extends unknown[], R>(run: (...args: T) => R) =>
-    (...args: T): R => {
-      try {
-        return run(...args)
-      } catch (e) {
-        sink.push({ round, detail: e instanceof Error ? e.message : String(e) })
-        throw e
-      }
-    }
-  return {
-    evaluateClosed: recorded(
-      (root: Node, catalog: Parameters<ExpressionEvaluator['evaluateClosed']>[1]) =>
-        evaluator.evaluateClosed(root, catalog),
-    ),
-  }
-}
-
-/** `options.evaluate` under this round's recorder, or undefined without one. */
-function evalWith(
-  round: EvalWarning['round'],
-  options?: WalkOptions,
-): ExpressionEvaluator | undefined {
-  return options?.evaluate
-    ? recordingEvaluate(options.evaluate, round, options.evalWarnings)
-    : undefined
 }
 
 interface StatementEvaluation {
@@ -370,20 +305,15 @@ export async function inferNullability(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<OutputNullability[]> {
-  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   const comparisons = await comparisonGroundings(
     stmt,
     catalog,
-    evalWith('comparison-groundings', options),
+    options?.evaluate,
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = closedTruths(
-    stmt,
-    catalog,
-    evalWith('closed-truths', options),
-    evaluation?.expressions,
-  )
+  const truths = closedTruths(stmt, catalog, options?.evaluate, evaluation?.expressions)
   const engine = new NullabilityEngine(
     catalog,
     false,
@@ -471,13 +401,13 @@ export async function inferQueryContract(
   catalog: NullabilityCatalog,
   options?: WalkOptions,
 ): Promise<QueryContract> {
-  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   // The CHECK grounder: the same pre-walk step over synthesized
   // trees, answers consumed by
   // the collector as data. Same catalog-face requirement as `evaluate`
   // documents; no evaluator → no E claims, everything else identical.
   let mechanismE: MechanismEClaims | undefined
-  const grounderEvaluate = evalWith('check-grounder', options)
+  const grounderEvaluate = options?.evaluate
   if (grounderEvaluate) {
     const grounderCatalog = catalog as NullabilityCatalog & SubtreeEvaluationCatalog
     const grounded = await groundEnforcedChecks(stmt, grounderCatalog)
@@ -490,16 +420,11 @@ export async function inferQueryContract(
   const comparisons = await comparisonGroundings(
     stmt,
     catalog,
-    evalWith('comparison-groundings', options),
+    options?.evaluate,
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = closedTruths(
-    stmt,
-    catalog,
-    evalWith('closed-truths', options),
-    evaluation?.expressions,
-  )
+  const truths = closedTruths(stmt, catalog, options?.evaluate, evaluation?.expressions)
   const engine = new NullabilityEngine(
     catalog,
     false,
@@ -566,20 +491,15 @@ export async function inferNullabilityTraced(
   onUnhandled?: UnhandledNodeObserver,
   options?: WalkOptions,
 ): Promise<OutputNullabilityTraced[]> {
-  const evaluation = statementEvaluation(stmt, catalog, evalWith('statement-map', options))
+  const evaluation = statementEvaluation(stmt, catalog, options?.evaluate)
   const comparisons = await comparisonGroundings(
     stmt,
     catalog,
-    evalWith('comparison-groundings', options),
+    options?.evaluate,
     evaluation?.written,
   )
   const delegated = await delegatedTypes(stmt, catalog, options)
-  const truths = closedTruths(
-    stmt,
-    catalog,
-    evalWith('closed-truths', options),
-    evaluation?.expressions,
-  )
+  const truths = closedTruths(stmt, catalog, options?.evaluate, evaluation?.expressions)
   const engine = new NullabilityEngine(
     catalog,
     true,
@@ -639,6 +559,21 @@ export class UnsupportedNodeError extends Error {
         `Treat every column of this statement as nullable.`,
     )
     this.name = 'UnsupportedNodeError'
+  }
+}
+
+/**
+ * A statement nested deeper than the walk descends. PostgreSQL accepts such a statement, so this
+ * is a limit of the analysis the user can reach, not a defect: the caller treats every column of
+ * the statement as nullable, as for an unsupported node.
+ */
+export class NestingTooDeepError extends Error {
+  constructor() {
+    super(
+      `Nullability analysis does not descend more than ${MAX_DEPTH} levels into a statement. ` +
+        `Treat every column of this statement as nullable.`,
+    )
+    this.name = 'NestingTooDeepError'
   }
 }
 
@@ -14486,12 +14421,7 @@ class NullabilityEngine {
   // -------------------------------------------------------------------------
 
   private checkDepth(depth: number): void {
-    if (depth > MAX_DEPTH) {
-      throw new Error(
-        `Nullability walk exceeded maximum recursion depth (${MAX_DEPTH}). ` +
-          `This may indicate a cycle in CTE/subquery references or function body recursion.`,
-      )
-    }
+    if (depth > MAX_DEPTH) throw new NestingTooDeepError()
   }
 
   // -------------------------------------------------------------------------

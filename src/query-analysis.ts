@@ -7,11 +7,12 @@ import {
   type GateOutcome,
 } from './contract-gate.js'
 import type { EntityId } from './catalog/types.js'
+import { DatabaseError } from './errors.js'
 import type { QueryBatchItem, QueryBatchState } from './query-batch.js'
 import {
   inferQueryContract,
+  NestingTooDeepError,
   UnsupportedNodeError,
-  type EvalWarning,
   type QueryContract,
   type WalkOptions,
 } from './query/nullability-walk.js'
@@ -34,14 +35,10 @@ export type QueryAnalysisCatalog = NullabilityCatalog & DepCatalog & ValueLineag
 
 export type QueryAnalysisDiagnosticCode =
   | 'contract-shape'
-  | 'dependency-error'
   | 'describe-error'
-  | 'evaluation-warning'
   | 'expression-unsupported'
-  | 'lineage-error'
   | 'lineage-shape'
   | 'lineage-unsupported'
-  | 'nullability-error'
   | 'nullability-unsupported'
   | 'parameter-types-shape'
 
@@ -158,12 +155,10 @@ const analyzeQuery = async (
   const diagnostics: QueryAnalysisDiagnostic[] = []
   const description = await describe(query, options.describe, diagnostics)
   const parameterTypes = validParameterTypes(description, diagnostics)
-  const dependencies = dependenciesOf(query, options, diagnostics)
-  const evalWarnings: EvalWarning[] = []
+  const dependencies = extractDeps(query.definition.stmt, options.catalog, [...options.searchPath])
   const walkOptions: WalkOptions = {
     ...options.walkOptions,
     ...(parameterTypes ? { paramTypes: parameterTypes } : {}),
-    evalWarnings,
   }
 
   let contract: QueryContract
@@ -181,27 +176,14 @@ const analyzeQuery = async (
       })
     }
   } catch (error) {
+    if (!(error instanceof UnsupportedNodeError || error instanceof NestingTooDeepError)) {
+      throw error
+    }
     contract = degradedContract(description)
-    diagnostics.push(
-      error instanceof UnsupportedNodeError
-        ? {
-            code: 'nullability-unsupported',
-            severity: 'warning',
-            message: error.message,
-          }
-        : {
-            code: 'nullability-error',
-            severity: 'error',
-            message: errorMessage(error),
-          },
-    )
-  }
-
-  for (const warning of evalWarnings) {
     diagnostics.push({
-      code: 'evaluation-warning',
+      code: 'nullability-unsupported',
       severity: 'warning',
-      message: `${warning.round}: ${warning.detail}`,
+      message: error.message,
     })
   }
 
@@ -229,19 +211,12 @@ const analyzeQuery = async (
       }
     }
   } catch (error) {
-    diagnostics.push(
-      error instanceof UnsupportedValueLineageError
-        ? {
-            code: 'lineage-unsupported',
-            severity: 'warning',
-            message: error.message,
-          }
-        : {
-            code: 'lineage-error',
-            severity: 'error',
-            message: errorMessage(error),
-          },
-    )
+    if (!(error instanceof UnsupportedValueLineageError)) throw error
+    diagnostics.push({
+      code: 'lineage-unsupported',
+      severity: 'warning',
+      message: error.message,
+    })
   }
 
   let expressionBindings: ExpressionFunctionBindings | undefined
@@ -274,7 +249,9 @@ const describe = async (
   try {
     return await describeStatement(query.definition.sql)
   } catch (error) {
-    diagnostics.push({ code: 'describe-error', severity: 'error', message: errorMessage(error) })
+    // The server's refusal of the statement, an error with its SQLSTATE.
+    if (!(error instanceof DatabaseError)) throw error
+    diagnostics.push({ code: 'describe-error', severity: 'error', message: error.message })
     return null
   }
 }
@@ -292,19 +269,6 @@ const validParameterTypes = (
     message: `Description reported ${description.params} parameters but ${types.length} parameter types`,
   })
   return undefined
-}
-
-const dependenciesOf = (
-  query: QueryBatchItem,
-  options: ReconcileQueryAnalysisOptions,
-  diagnostics: QueryAnalysisDiagnostic[],
-): readonly EntityId[] => {
-  try {
-    return extractDeps(query.definition.stmt, options.catalog, [...options.searchPath])
-  } catch (error) {
-    diagnostics.push({ code: 'dependency-error', severity: 'error', message: errorMessage(error) })
-    return []
-  }
 }
 
 const fixedDescription =
@@ -397,9 +361,6 @@ const gateMessage = (
   }
   return `${subject} has ${outcome.engine.length} columns; PostgreSQL described ${outcome.database.length}`
 }
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error)
 
 const hash = (content: string): string => createHash('sha256').update(content).digest('hex')
 

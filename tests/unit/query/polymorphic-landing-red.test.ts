@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../../src/ast.js'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
-import { inferNullability, type EvalWarning } from '../../../src/query/nullability-walk.js'
+import { inferNullability } from '../../../src/query/nullability-walk.js'
 import type { NullabilityCatalog, SubtreeEvaluationCatalog } from '../../../src/query/types.js'
 import { createExpressionEvaluator } from '../../../src/query/expression-evaluation.js'
 
@@ -57,16 +57,12 @@ const DDL = `
 
 let pg: PGlite
 let catalog: NullabilityCatalog
-const evalWarnings: EvalWarning[] = []
 
 type Claim = 'notNull' | 'alwaysNull' | 'nullable'
 
 async function claim(sql: string): Promise<Claim> {
   const stmt = (await parseSql(sql)).stmts![0]!.stmt!
-  const cols = await inferNullability(stmt, catalog, {
-    evaluate: expressionEvaluator,
-    evalWarnings,
-  })
+  const cols = await inferNullability(stmt, catalog, { evaluate: expressionEvaluator })
   const c = cols[0]!
   return c.notNull ? 'notNull' : c.alwaysNull ? 'alwaysNull' : 'nullable'
 }
@@ -277,11 +273,5 @@ describe('a polymorphic landing — boundary guards', () => {
     // `anycompatiblearray` fed a scalar cannot contribute an element type,
     // and PostgreSQL finds no function; nothing may be invented.
     expect(await answersWhole("array_position('a'::text, 'a')")).toBe(false)
-  })
-})
-
-describe('a polymorphic landing — the probe budget', () => {
-  it('no evaluation failed', () => {
-    expect(evalWarnings).toEqual([])
   })
 })
