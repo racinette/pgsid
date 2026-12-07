@@ -166,6 +166,14 @@ function readsSessionName(value: unknown): boolean {
   return Object.values(value).some(readsSessionName)
 }
 
+// Whether the expression waits on the given state of the session a routine's run reads.
+function waitsOnSession(value: unknown, state: string): boolean {
+  if (!value || typeof value !== 'object') return false
+  const node = value as { kind?: unknown; state?: unknown }
+  if (node.kind === 'session-state' && node.state === state) return true
+  return Object.values(value).some((item) => waitsOnSession(item, state))
+}
+
 function containsSignature(value: unknown, signatures: ReadonlySet<string>): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(
@@ -528,6 +536,12 @@ export function checkDatabaseHints(
   if (readsSessionName(expression))
     message +=
       " The current user, role, catalog and schema names are the session's, which a generated check does not have."
+  if (waitsOnSession(expression, 'search-path'))
+    message +=
+      " A SQL function body kept as text is parsed under the session's search path when the function is called, which a generated check does not have."
+  if (waitsOnSession(expression, 'plan-cache'))
+    message +=
+      " A SQL function's query runs a custom plan or its generic plan as the session's plan cache chooses by the function's earlier calls, and the two may compute its value differently."
   if (containsSignature(expression, temporalCurrentAge))
     message +=
       ' Finite one-argument calendar age requires the transaction current local date and session timezone; static timezone settings alone do not supply that date.'

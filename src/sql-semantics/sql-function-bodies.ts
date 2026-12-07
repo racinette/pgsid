@@ -15,6 +15,7 @@ import { catalogScalarType, type ScalarType } from './expressions.js'
 import { anonymousRecordProfile } from './anonymous-records.js'
 import { compositeProfile } from './composite-profiles.js'
 import { rangeTypeInput, rangeTypeOutput } from './range-profiles.js'
+import { deploymentTypeName } from './expression-simplification.js'
 
 type IrNode = EvalExpression | EvalBoolExpression
 type Raw = Record<string, unknown>
@@ -103,7 +104,10 @@ export function userRoutineFacts(routine: FunctionInfo): RoutineFacts | null {
         : routine.isWindow
           ? 'window'
           : 'function',
-    args,
+    // A type of the deployment's by the name the catalog gives it, as a value's type names it.
+    args: args.map((arg, at) =>
+      arg.startsWith('pg_catalog.') || inputs[at] === undefined ? arg : inputs[at].typeName,
+    ),
     returnsRecord: routine.returnTypeOid === recordOid,
     strict: routine.strict,
     volatility: volatilities[routine.volatile],
@@ -129,8 +133,9 @@ const recordOid = 2249
 // The user routine a call names, where PostgreSQL's resolution can only pick it: a routine of the
 // deployment, the only one of its name the searched schemas hold with as many parameters, none of
 // them with defaults or variadic, whose parameter types equal the arguments' (an untyped literal
-// takes any), with no routine of that name in pg_catalog, which is searched first, and with
-// parameter and result types of pg_catalog.
+// takes any), with no routine of that name in pg_catalog, which is searched first, and with a
+// result type of pg_catalog. A parameter of a type of the deployment's takes only a value of that
+// type, which an untyped literal does not bind as.
 export type UserRoutine = {
   readonly identity: string
   readonly args: readonly ScalarType[]
@@ -189,7 +194,17 @@ export function snapshotRoutineResolver(
         : name.startsWith('pg_catalog.') || !name.includes('.')
           ? catalogScalarType(name)
           : null
-    const args = declared.map(typeOf)
+    const inputs = routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table')
+    // A parameter of a type of the deployment's takes an argument of that very type.
+    const args = declared.map((name, at) => {
+      if (name.startsWith('pg_catalog.') || !name.includes('.')) return typeOf(name)
+      const given = argumentTypes[at]
+      return given !== null &&
+        given !== undefined &&
+        deploymentTypeName(given)?.name === inputs[at]?.typeName
+        ? (given as ScalarType)
+        : null
+    })
     const result = typeOf(routine.returnType)
     if (args.some((arg) => arg === null) || result === null) return null
     if (argumentTypes.some((type, index) => type !== null && type !== args[index])) return null

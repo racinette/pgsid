@@ -110,9 +110,10 @@ expression handled and another not; the suites mostly take one feature at a time
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
 - [ ] Undecided answers that name nothing the database decides are defects. The report traces each to
       the runtime call that first gives it. Over pairs over columns and over constants in every form,
-      and over single steps outside routine bodies, none is left in the samples traced. Left: the
-      routine-body forms, whose cases are those of the item below on the project's own SQL functions;
-      and the pairs and single steps past the samples traced (every 600th pair, every 150th step).
+      and over single steps and pairs over constants in the routine-body forms, none is left in the
+      samples traced but range_union and multirange_union over ranges of float8, which name nothing
+      over columns too (rangeToText, multirangeToText). Left: those, and the pairs and single steps
+      past the samples traced (every 600th pair, every 150th step).
 - [x] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the
@@ -121,7 +122,7 @@ expression handled and another not; the suites mostly take one feature at a time
       a computed length) throws in the TypeScript evaluator, where Rust and Go hold it; the server gives
       the value or runs out of memory, which is the platform's. Return Unknown naming that, not a throw
       (646 cases of one three-level batch).
-- [ ] A CHECK that calls the project's own SQL function over columns: the binder refuses it as written
+- [x] A CHECK that calls the project's own SQL function over columns: the binder refuses it as written
       and leaves it undecided, naming nothing, as the catalog stores it. Take it as PostgreSQL does
       (inlined where the planner inlines it, evaluated as a call where not), and then ask the body forms
       over pairs as the other forms are.
@@ -171,6 +172,13 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
       binder, where the server raises 22023 while it parses: the binder has no node for an error
       raised before anything is computed.
+- [ ] A call of the project's own SQL function that the planner keeps is Unknown, naming the plan
+      cache, where its custom and generic plans may compute differently; the test of that is coarse
+      (any part that does not fold before a later part that does), so some calls the two plans agree
+      on are left. A generated function could declare the generic plan instead.
+- [ ] A SQL function with SET clauses is refused, though one that sets only search_path names the
+      schemas its body is parsed under; and a SECURITY DEFINER one is refused, though only what reads
+      the current user differs.
 
 ## 6. Project rule violations in tests
 

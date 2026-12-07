@@ -10629,16 +10629,30 @@ function bindCatalogCheckTree(
     if (!Array.isArray(nodes) || nodes.some((node) => fields(node)?.['NamedArgExpr'])) return null
     const args = nodes.map((node) => bind(node))
     if (args.some((arg) => !arg.value && !arg.literal)) return null
-    const routine = resolve(
-      names,
-      args.map((arg) => (arg.value ? arg.type : null)),
-    )
+    // A column of a domain is a value of the domain, though the bound tree reads its base type:
+    // a parameter of the domain takes it as it is, and one of its base type as that.
+    const nominal = (arg: Bound): string | null =>
+      arg.value?.kind === 'input' && arg.value.nominalType !== undefined
+        ? arg.value.nominalType
+        : arg.type
+    const routine =
+      resolve(
+        names,
+        args.map((arg) => (arg.value ? nominal(arg) : null)),
+      ) ??
+      resolve(
+        names,
+        args.map((arg) => (arg.value ? arg.type : null)),
+      )
     if (routine === null) return null
     const operands: EvalExpression[] = []
     const collations: (BoundCollation | undefined)[] = []
     for (const [index, arg] of args.entries()) {
       const type = routine.args[index]!
-      const value = arg.value && arg.type === type ? arg.value : materialize(arg, type)
+      const value =
+        arg.value && (arg.type === type || nominal(arg) === type)
+          ? arg.value
+          : materialize(arg, type)
       if (!value) return null
       operands.push(value)
       collations.push(

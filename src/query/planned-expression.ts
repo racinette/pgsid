@@ -1,5 +1,5 @@
 import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
-import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
+import type { EvalBoolExpression, Wait } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import {
   arrayLikeElementType,
@@ -16,6 +16,7 @@ import {
   type Simplification,
   type Simplified,
   type SimplifiedConstant,
+  sessionStateReasons,
 } from '../sql-semantics/expression-simplification.js'
 import { builtinCast, builtinTypeIO } from '../postgres/builtins/inventory.js'
 import { canRelabelAnonymousRecords } from '../sql-semantics/anonymous-records.js'
@@ -37,8 +38,9 @@ export type PlannedExpression =
       readonly reason: NotComputedReason
       readonly detail: string
       // For the database's reason: the closed expressions the server computes while it plans,
-      // not computed here, that leave it undecided, where nothing else does.
-      readonly waits?: readonly IrNode[]
+      // not computed here, and the states of the session, that leave it undecided, where nothing
+      // else does.
+      readonly waits?: readonly Wait[]
     }
 
 // The keys only a binding with parse facts records.
@@ -260,6 +262,32 @@ function clauseLeaves(
     return node.operands.flatMap((operand) => clauseLeaves(operand, operation, inner))
   }
   return [{ node, family }]
+}
+
+// A SQL function's body as bound over its parameter columns, each read of a parameter the
+// argument given for it.
+function withArguments(body: EvalExpression, args: ReadonlyMap<string, EvalExpression>): IrNode {
+  const replace = (value: unknown): unknown => {
+    if (value === null || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(replace)
+    const node = value as { readonly kind?: unknown; readonly name?: unknown }
+    if (typeof node.name === 'string') {
+      const arg = args.get(node.name)
+      if (arg !== undefined && node.kind === 'input')
+        return relabelled(arg, (node as { readonly type: string }).type)
+      // A parameter is no composite, so its test reads it as a scalar.
+      if (arg !== undefined && node.kind === 'input-null-test')
+        return {
+          kind: 'null-test',
+          type: bool,
+          negated: (node as { readonly negated: boolean }).negated,
+          datum: true,
+          operand: arg,
+        }
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replace(item)]))
+  }
+  return replace(body) as IrNode
 }
 
 // A simplified tree turned back into the bound tree evaluation reads. A part the pass left as it
@@ -704,7 +732,7 @@ export class Lowering {
   }
 
   private call(node: CallNode, own: IrNode | undefined): IrNode {
-    if (node.strict !== undefined) return this.userCall(node, own)
+    if (node.strict !== undefined) return this.userCall(node)
     const coercion = this.coercion(node, own)
     if (coercion !== null) return coercion
     const bound = kindOf(own, 'call')
@@ -762,37 +790,62 @@ export class Lowering {
     }
   }
 
-  // A call of a routine of the deployment's that the server keeps, which the evaluator does not
-  // run: where the binding left it to the database, that node; otherwise a strict routine gives
-  // NULL for a NULL argument without being called, and any other call is the database's.
-  private userCall(node: CallNode, own: IrNode | undefined): IrNode {
-    const bound = kindOf(own, 'call')
-    if (bound !== null && bound.call.signature === node.call.signature) {
-      const plain = this.plain(bound) as IrNode
-      if (plain.kind === 'uncertain') return plain
-    }
-    const unknown: EvalExpression = {
+  // A call of a SQL function of the deployment's that the server keeps: its arguments computed in
+  // order, NULL for a NULL argument of a strict one without its body run, and otherwise its body
+  // over them as its query's plan computes it. Where the plan the plan cache runs the query with
+  // decides the value, or the body waits on the database, the value is the database's.
+  private userCall(node: CallNode): IrNode {
+    const called = node.called
+    if (called === undefined)
+      throw new Unlowerable(`a call of ${node.call.signature}, which the server keeps`)
+    if (called.kind === 'refused') throw new Unlowerable(called.detail)
+    const args = node.operands.map(
+      (operand) => fit(this.lower(operand, undefined, 'scalar'), 'scalar') as EvalExpression,
+    )
+    const unknown = (waits: readonly Wait[]): EvalExpression => ({
       kind: 'uncertain',
       type: node.type,
       reason: 'context',
-    } as EvalExpression
-    const none = node.strict ? typedNull(baseOf(node.type)) : null
-    if (none === null || node.operands.length === 0) return unknown
-    return {
-      kind: 'case',
-      type: baseOf(node.type),
-      branches: node.operands.map((operand) => ({
-        when: {
-          kind: 'null-test',
-          type: bool,
-          negated: false,
-          datum: true,
-          operand: this.lower(operand, undefined, 'scalar') as EvalExpression,
-        },
-        then: none,
-      })),
-      otherwise: unknown,
-    } as EvalExpression
+      ...(waits.length > 0 ? { waits } : {}),
+    })
+    const planCache: Wait = { kind: 'session-state', state: 'plan-cache' }
+    let value: EvalExpression
+    if (called.plan.outcome === 'raises' || called.custom !== 'no') value = unknown([planCache])
+    else {
+      const planned = plannedExpression(called.plan, {
+        withFacts: called.body as EvalBoolExpression,
+        plain: null,
+      })
+      if (planned.kind === 'run') {
+        const body = fit(planned.expression, 'scalar') as EvalExpression
+        value = relabelled(
+          withArguments(body, new Map(called.parameters.map((name, at) => [name, args[at]!]))),
+          node.type,
+        ) as EvalExpression
+      } else if (planned.kind === 'undecided' && planned.reason === 'database')
+        value = unknown(planned.waits ?? [])
+      else if (planned.kind === 'raises') value = unknown([planCache])
+      else throw new Unlowerable(`the body of ${node.call.signature}: ${planned.detail}`)
+    }
+    if (node.strict && node.operands.length > 0) {
+      const none = typedNull(baseOf(node.type))
+      if (none === null) throw new Unlowerable(`a NULL of ${node.type}`)
+      value = {
+        kind: 'case',
+        type: baseOf(node.type),
+        branches: args.map((arg) => ({
+          when: { kind: 'null-test', type: bool, negated: false, datum: true, operand: arg },
+          then: none,
+        })),
+        otherwise: value,
+      } as EvalExpression
+    }
+    // Every argument is computed before the call, whatever the body reads of it.
+    const first = args.filter((arg) => arg.kind !== 'input' && arg.kind !== 'certain')
+    if (first.length === 0) return value
+    const ordered = computedFirst(first, { kind: 'eval-scalar', expression: value })
+    if (ordered === null) throw new Unlowerable(`a NULL of ${node.type}`)
+    return fit(ordered, 'scalar')
   }
 
   // A cast through text arrives as its output function, then its input function over the text.
@@ -1368,9 +1421,11 @@ function raising(failing: IrNode, type: string | null): EvalBoolExpression | nul
 // the order the server computes them, even where the rest never reads it, as when a closed part
 // the server does not fold decides the branch it stands in. A constant that decides which parts
 // the server computes leaves the node it decides not told.
+// `plain` is null for a tree only the binding with parse facts made, whose nodes are taken without
+// those facts.
 export function plannedExpression(
   simplification: Simplification,
-  bound: { readonly withFacts: EvalBoolExpression; readonly plain: EvalBoolExpression },
+  bound: { readonly withFacts: EvalBoolExpression; readonly plain: EvalBoolExpression | null },
   engineLowering?: Lowering,
 ): PlannedExpression {
   if (simplification.outcome === 'raises') {
@@ -1396,14 +1451,16 @@ export function plannedExpression(
     // The first node not told for a reason of its own is why.
     const first = simplification.untold[0] ?? untold[0]
     // Every node not told leaves the result so, the first or not.
-    const waits = untold.every((node) => node.waits !== undefined)
-      ? untold.flatMap((node) => node.waits!)
+    // A node not told for a state of the session waits on that state, which it names itself.
+    const waits = untold.every((node) => node.waits !== undefined || sessionState(node) !== null)
+      ? untold.flatMap((node) => node.waits ?? [node])
       : undefined
     return undecided(untold[0].cause, `${first.reason}: ${first.detail}`, waits, engineLowering)
   }
   let counterparts: Map<object, object>
   try {
-    counterparts = plainCounterparts(bound.withFacts, bound.plain)
+    counterparts =
+      bound.plain === null ? new Map() : plainCounterparts(bound.withFacts, bound.plain)
   } catch (error) {
     if (!(error instanceof Unlowerable)) throw error
     return { kind: 'undecided', reason: 'unsupported', detail: error.message }
@@ -1447,9 +1504,16 @@ export function plannedExpression(
   }
 }
 
+// The state of the session a node not told for its own reason waits on, where it names one.
+function sessionState(node: Simplified): Wait | null {
+  if (node.kind !== 'unknown' || !sessionStateReasons.has(node.reason)) return null
+  return { kind: 'session-state', state: node.reason as 'search-path' }
+}
+
 // A result undecided for the reason given, with the closed expressions of the executions that leave
-// it so for the database's reason, where each can be built. An execution computed as part of
-// another is left out: computing the other computes it.
+// it so for the database's reason, where each can be built, and the states of the session it
+// waits on. An execution computed as part of another is left out: computing the other computes
+// it.
 function undecided(
   reason: NotComputedReason,
   detail: string,
@@ -1467,10 +1531,11 @@ function undecided(
       }
   }
   executions.forEach(absorb)
-  const waits: IrNode[] = []
+  const waits: Wait[] = []
   for (const execution of new Set(executions)) {
     if (inner.has(execution)) continue
-    const closed = closedBound(execution, engineLowering)
+    const state = sessionState(execution)
+    const closed = state ?? closedBound(execution, engineLowering)
     if (closed === null) return { kind: 'undecided', reason, detail }
     waits.push(closed)
   }
@@ -1534,7 +1599,8 @@ export function evaluatedExpression(
   const kept = waits !== undefined && waits.length > 0 ? { waits } : {}
   if (type === bool) {
     if (!context) return { kind: 'uncertain' }
-    const code = waits !== undefined && requirement !== undefined ? requirement(waits) : -1
+    const closed = waits?.filter((wait): wait is IrNode => wait.kind !== 'session-state')
+    const code = closed !== undefined && requirement !== undefined ? requirement(closed) : -1
     // A code naming no requirement explains no unknown, so it is not kept.
     return code > 0
       ? { kind: 'uncertain', reason: 'context', requirement: code, ...kept }

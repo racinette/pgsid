@@ -27,7 +27,10 @@ import {
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from './constant-engine.js'
-import { snapshotRoutineResolver } from '../sql-semantics/sql-function-bodies.js'
+import {
+  snapshotRoutineResolver,
+  type RoutineResolver,
+} from '../sql-semantics/sql-function-bodies.js'
 import { plannedExpression, type PlannedExpression } from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
 import type { SubtreeEvaluationCatalog } from './types.js'
@@ -513,8 +516,12 @@ export function mergedRequirement(codes: readonly number[]): number {
 }
 
 // Binding over the given columns, without and with the parse facts the planner's simplification
-// reads, and the type PostgreSQL selects routines by for an operand.
-export function valueBinding(columns: readonly CheckColumn[] = []): {
+// reads, and the type PostgreSQL selects routines by for an operand. `routines` names the
+// deployment's routines a call may resolve to, which only the binding with parse facts reads.
+export function valueBinding(
+  columns: readonly CheckColumn[] = [],
+  routines?: RoutineResolver,
+): {
   bind(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
   bindWithFacts(node: unknown, names: NameResolution): ReturnType<typeof bindCatalogValue>
   typeOf(node: unknown, names: NameResolution): string | null | undefined
@@ -524,6 +531,7 @@ export function valueBinding(columns: readonly CheckColumn[] = []): {
   const bindWithFacts = (node: unknown, names: NameResolution) =>
     bindCatalogValue(qualifiedTypeNames(node, names), columns, names.valueBindingCatalog(), {
       parseFacts: true,
+      ...(routines === undefined ? {} : { routines }),
     })
   const typeOf = (node: unknown, names: NameResolution): string | null | undefined => {
     // A constant takes the type the parser gives it: a string or NULL stays unknown, an integer

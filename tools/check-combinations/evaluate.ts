@@ -14,6 +14,7 @@ import {
 } from '../../src/query/expression-evaluation.js'
 import { evaluatedExpression } from '../../src/query/planned-expression.js'
 import { catalogCheckGroups, checkEngine } from '../../src/sql-semantics/catalog-checks.js'
+import { snapshotRoutineResolver } from '../../src/sql-semantics/sql-function-bodies.js'
 import type { EvalBoolExpression } from '../../src/sql-semantics/check-expressions.js'
 import { messageOf, type Entry } from './run-entries.js'
 
@@ -171,7 +172,11 @@ export class Lowerings {
   }
 
   written(expressions: readonly string[]): Lowered[] {
-    const { bind, bindWithFacts } = valueBinding(this.table.columns)
+    const { functions } = this.snapshot
+    const { bind, bindWithFacts } = valueBinding(
+      this.table.columns,
+      functions.length > 0 ? snapshotRoutineResolver(functions, ['public']) : undefined,
+    )
     const bound = expressions.map((expression) => {
       const node = (
         parseSync(`SELECT ${expression}`).stmts![0]!.stmt as {
@@ -180,11 +185,24 @@ export class Lowerings {
       ).SelectStmt.targetList[0]!.ResTarget.val
       try {
         const value = bind(node, this.names)
-        if (value.expression.kind === 'uncertain' || value.type === null)
-          return { kind: 'unbound' as const, reason: 'the binder does not take it' }
+        // A call of a routine of the deployment's only the binding with parse facts resolves.
+        const withFacts =
+          value.expression.kind === 'uncertain' || value.type === null
+            ? bindWithFacts(node, this.names)
+            : null
+        if (withFacts !== null) {
+          if (withFacts.expression.kind === 'uncertain' || withFacts.type === null)
+            return { kind: 'unbound' as const, reason: 'the binder does not take it' }
+          return {
+            kind: 'bound' as const,
+            type: withFacts.type,
+            expression: value.expression,
+            withFacts: withFacts.expression,
+          }
+        }
         return {
           kind: 'bound' as const,
-          type: value.type,
+          type: value.type!,
           expression: value.expression,
           withFacts: bindWithFacts(node, this.names).expression,
         }
@@ -206,6 +224,7 @@ export class Lowerings {
           {
             enums,
             rangeTypes,
+            functions,
             ...(compositeTypeGraph ? { compositeGraph: compositeTypeGraph } : {}),
           },
         ),

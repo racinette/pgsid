@@ -109,8 +109,17 @@ function plannedChecks(
     const plan = planned[at]!.planned
     const check = checks[index]!
     const resolved = check.expression.kind === 'uncertain'
-    // What planning does not tell of a CHECK the binding leaves to the database stays so.
-    if (resolved && plan.kind === 'undecided') return
+    // What planning does not tell of a CHECK the binding leaves to the database, naming what
+    // decides it, stays so; where the binding names nothing, planning tells why.
+    if (
+      resolved &&
+      plan.kind === 'undecided' &&
+      check.expression.kind === 'uncertain' &&
+      (check.expression.reason !== 'context' ||
+        check.expression.requirement !== undefined ||
+        check.expression.waits !== undefined)
+    )
+      return
     const expression = evaluatedExpression(plan, 'pg_catalog.bool', engine.requirement)
     result[index] = {
       ...result[index]!,

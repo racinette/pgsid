@@ -32,8 +32,8 @@ export type EvalBoolExpression =
     }
 
 // What leaves a result to the database: a closed expression the server computes while it plans,
-// or a value of the session the expression reads, a user, role, catalog or schema name or the
-// current date or time at a precision.
+// a value of the session the expression reads, a user, role, catalog or schema name or the
+// current date or time at a precision, or a state of the session a routine's run reads.
 export type Wait =
   | EvalExpression
   | EvalBoolExpression
@@ -51,3 +51,6 @@ export type Wait =
         | 'current_catalog'
         | 'current_schema'
     }
+  // What the session holds when a routine of the deployment's runs: the search path a body kept
+  // as text is parsed under, or which of its plans the plan cache runs the body's query with.
+  | { kind: 'session-state'; state: 'search-path' | 'plan-cache' }

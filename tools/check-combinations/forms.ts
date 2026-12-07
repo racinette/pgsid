@@ -128,8 +128,8 @@ export const operandForms: readonly OperandForm[] = [
         made: (routine, types, expression) =>
           `CREATE FUNCTION ${signature(routine, types)} ${declared} AS ${literal(`SELECT ${expression}`)}`,
       },
-      reach: 'single steps',
-      cut: 'our side takes no call of a user’s SQL function over columns, so no pair tells more than its steps do',
+      reach: 'pairs over constants',
+      cut: representative,
     },
     {
       name: `${name}atomic bodies`,
@@ -139,8 +139,8 @@ export const operandForms: readonly OperandForm[] = [
         made: (routine, types, expression) =>
           `CREATE FUNCTION ${signature(routine, types)} ${declared} BEGIN ATOMIC SELECT ${expression}; END`,
       },
-      reach: 'single steps',
-      cut: 'our side takes no call of a user’s SQL function over columns, so no pair tells more than its steps do',
+      reach: 'pairs over constants',
+      cut: representative,
     },
   ]),
 ]

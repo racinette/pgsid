@@ -155,6 +155,8 @@ type SimplifiedNode =
       readonly origins: Origins
       // For a routine of the deployment's, whether it is strict.
       readonly strict?: boolean
+      // For a SQL function of the deployment's the server calls: its body, as its query runs.
+      readonly called?: CalledBody
       // A strict call the planner replaces with a NULL constant where an argument, a constant
       // whose value only the database has, is NULL, and keeps otherwise. Either tree computes the
       // same values without executing anything while planning, so the call stands for both.
@@ -336,6 +338,21 @@ type SimplifiedNode =
     }
 
 export type Simplified = SimplifiedNode & { readonly facts: NodeFacts }
+
+// The body of a SQL function fmgr_sql runs at each call over its arguments: the body bound with
+// parse facts over its parameter columns, and its query as the plan cache's generic plan plans it,
+// each parameter a column the plan does not fold; or why the evaluator does not run the call.
+export type CalledBody =
+  | {
+      readonly kind: 'run'
+      readonly body: IrNode
+      readonly plan: Simplification
+      readonly parameters: readonly string[]
+      // Whether a custom plan, which folds the body over the arguments' values, may compute what
+      // the generic plan's run does not, or in another order.
+      readonly custom: 'yes' | 'no' | 'maybe'
+    }
+  | { readonly kind: 'refused'; readonly detail: string }
 
 export type SimplifiedConstant = Extract<Simplified, { kind: 'constant' }>
 
@@ -905,7 +922,16 @@ function parsedCollation(node: IrNode): CollationFact | null {
     default: {
       // The collation parse analysis gave a node that records it, such as a CASE.
       const recorded = (node as { readonly parsedCollation?: CollationFact }).parsedCollation
-      return recorded ?? fixedCollation(irType(node))
+      if (recorded !== undefined) return recorded
+      // A conversion to text is a CoerceViaIO or a call over its operand alone: the operand's
+      // collation where it has one, and text's own where its type has none.
+      if (node.kind.endsWith('-to-text') && 'operand' in node) {
+        const operand = node.operand as IrNode
+        const own = collatable(irType(operand))
+        if (own === false) return typeCollation(irType(node))
+        return own === true ? parsedCollation(operand) : null
+      }
+      return fixedCollation(irType(node))
     }
   }
 }
@@ -920,6 +946,8 @@ const sessionReasons: ReadonlySet<UnknownReason> = new Set([
   'planner-setting',
 ])
 const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 'undecided-child'])
+// The reasons that are a state of the session the node waits on, which the node itself names.
+export const sessionStateReasons: ReadonlySet<UnknownReason> = new Set(['search-path'])
 
 // Why a node is not told or a constant not computed; the executions whose values, not computed
 // for the database's reason, it comes down to, null where it comes down to anything else; and
@@ -952,7 +980,7 @@ type Three = 'yes' | 'no' | 'maybe'
 
 type CallOutcome =
   | { readonly kind: 'replaced'; readonly node: Simplified }
-  | { readonly kind: 'kept'; readonly nullOrKept?: true }
+  | { readonly kind: 'kept'; readonly nullOrKept?: true; readonly called?: CalledBody }
   | { readonly kind: 'undecided'; readonly reason: UnknownReason; readonly detail: string }
 
 type Source =
@@ -1282,6 +1310,53 @@ function containsFunctions(
   return result
 }
 
+// Whether a custom plan of a SQL function's query, which folds every part it can over the
+// arguments' values while it is planned, may compute a part the generic plan's run does not reach,
+// or compute two in another order. Both run alike where every part folds: the planner folds an
+// expression in the order the executor computes it, and skips what a constant decides away. Where
+// a part does not fold, a later part that folds is computed before it, and computed even where
+// the part that does not fold decides it away.
+function customDiffers(node: Simplified, facts: SimplificationFacts): Three {
+  const unfolded = (part: Simplified): Three => {
+    const mutable = containsFunctions(part, new Set(['s', 'v']), facts)
+    if (mutable === 'yes') return 'yes'
+    return [...simplifiedNodes(part)].some(
+      (item) => item.kind === 'coerce-domain' || item.kind === 'sublink' || item.kind === 'unknown',
+    )
+      ? 'yes'
+      : mutable
+  }
+  const computes = (part: Simplified): boolean =>
+    [...simplifiedNodes(part)].some(
+      (item) =>
+        item.kind !== 'var' &&
+        item.kind !== 'param' &&
+        item.kind !== 'constant' &&
+        item.kind !== 'relabel',
+    )
+  if (unfolded(node) === 'no') return 'no'
+  // An array cast's element conversion runs over the operand's elements, after the operand.
+  const children = (
+    node.kind === 'array-coerce' ? [node.operand] : simplifiedChildren(node)
+  ).filter((child) => child !== null)
+  let result: Three = 'no'
+  let before: Three = 'no'
+  for (const child of children) {
+    const mark = unfolded(child)
+    if (mark === 'no' && before !== 'no' && computes(child)) {
+      if (before === 'yes') return 'yes'
+      result = 'maybe'
+    }
+    if (mark === 'yes' || (mark === 'maybe' && before === 'no')) before = mark
+  }
+  for (const child of children) {
+    const inner = customDiffers(child, facts)
+    if (inner === 'yes') return 'yes'
+    if (inner === 'maybe') result = 'maybe'
+  }
+  return result
+}
+
 // contain_subplans over a simplified tree.
 function containsSubplans(node: Simplified): Three {
   let result: Three = 'no'
@@ -1382,7 +1457,9 @@ function quotedName(name: string): string {
 
 // The qualified name the catalog gives a type of the deployment's, and whether it is a row type;
 // null for a type not named here.
-function deploymentTypeName(type: string): { readonly name: string; readonly row: boolean } | null {
+export function deploymentTypeName(
+  type: string,
+): { readonly name: string; readonly row: boolean } | null {
   const qualified = (schema: unknown, name: unknown): string | null =>
     typeof schema === 'string' && typeof name === 'string'
       ? `${quotedName(schema)}.${quotedName(name)}`
@@ -1470,7 +1547,12 @@ class Simplifier {
   constructor(
     private readonly engine: ConstantEngine,
     private readonly facts: SimplificationFacts,
-  ) {}
+    // The SQL functions whose call this pass plans the body of, which none of their calls in it
+    // expands.
+    calling: readonly string[] = [],
+  ) {
+    this.active.push(...calling)
+  }
 
   // A node not told here may hide an execution that fails planning before any later one.
   private unknown(
@@ -1490,10 +1572,10 @@ class Simplifier {
       beneath.every((item) => item.reason === 'database')
     const cause: NotComputedReason =
       sessionReasons.has(reason) || inherited ? 'database' : 'unsupported'
-    // A reason of the node's own comes down to no execution.
+    // A reason of the node's own comes down to no execution, but a state of the session comes
+    // down to the node, which names it.
     const waits = inherited ? causeWaits(beneath) : null
-    this.causes.push({ reason: cause, waits, leavesMaybe: true })
-    return {
+    const node: Simplified = {
       kind: 'unknown',
       type,
       reason,
@@ -1503,6 +1585,12 @@ class Simplifier {
       origins,
       facts: unknownFacts,
     }
+    this.causes.push({
+      reason: cause,
+      waits: sessionStateReasons.has(reason) ? [node] : waits,
+      leavesMaybe: true,
+    })
+    return node
   }
 
   // One execution as reached after the nodes before it.
@@ -2557,12 +2645,16 @@ class Simplifier {
     if (outcome.kind === 'replaced') return outcome.node
     if (outcome.kind === 'undecided')
       return this.unknown(type, outcome.reason, outcome.detail, origins)
-    if (outcome.nullOrKept) return keptCall(outcome, build(args))
+    const kept = (node: Simplified): Simplified =>
+      outcome.called === undefined || node.kind !== 'call'
+        ? node
+        : { ...node, called: outcome.called }
+    if (outcome.nullOrKept) return kept(keptCall(outcome, build(args)))
     if (call.kind === 'operator' && isBooleanEquality(signature)) {
       const equality = this.booleanEquality(signature === booleanEqual, args, origins)
       if (equality) return equality
     }
-    return build(args)
+    return kept(build(args))
   }
 
   // simplify_function: execution first; then, where a non-constant result is allowed, the planner
@@ -2591,7 +2683,7 @@ class Simplifier {
     if (evaluated.nullOrKept) {
       const rest = this.keptBeyondExecution(routine, operands, type, facts, origins)
       return rest.kind === 'kept'
-        ? evaluated
+        ? { ...evaluated, ...(rest.called === undefined ? {} : { called: rest.called }) }
         : {
             kind: 'undecided',
             reason: this.undecidedReason(operands),
@@ -2622,7 +2714,85 @@ class Simplifier {
       } else if (!otherSupport.has(support))
         return { kind: 'undecided', reason: 'support-function', detail: support }
     }
-    return this.inline(routine, operands, type, facts, origins)
+    const inlined = this.inline(routine, operands, type, facts, origins)
+    if (inlined.kind !== 'kept' || builtinRoutineFacts(identity) !== null) return inlined
+    return this.called(routine, operands, type, facts)
+  }
+
+  // A SQL function of the deployment's the planner keeps as a call: fmgr_sql runs its body at
+  // each call, as a query of its own whose parameters are the arguments, so the call is that
+  // query's value. fmgr_security_definer runs a SECURITY DEFINER function as its owner and one
+  // with SET clauses under their settings, and a body of other than one SELECT of one expression
+  // is a query the evaluator does not run.
+  private called(
+    routine: Routine,
+    args: readonly Simplified[],
+    type: string | null,
+    facts: NodeFacts,
+  ): CallOutcome {
+    const { identity, metadata } = routine
+    // The planner keeps the call all the same.
+    const refused = (detail: string): CallOutcome => ({
+      kind: 'kept',
+      called: { kind: 'refused', detail },
+    })
+    const sql = metadata.sql
+    if (sql === null) return refused(`a call of ${identity}, a function not written in SQL`)
+    if (sql === undefined)
+      return { kind: 'undecided', reason: 'catalog-fact', detail: `the SQL body of ${identity}` }
+    if (metadata.kind !== 'function' || metadata.returnsSet || metadata.returnsRecord)
+      return refused(`a call of ${identity}, which returns a set or a record`)
+    if (this.active.includes(identity)) return refused(`a SQL function whose body calls itself`)
+    if (sql.securityDefiner) return refused('a call of a SECURITY DEFINER SQL function')
+    if (sql.config !== null) return refused('a call of a SQL function with SET clauses')
+    // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
+    if (!executableByEveryone(sql.acl))
+      return {
+        kind: 'undecided',
+        reason: 'execute-privilege',
+        detail: `whether the session may execute ${identity}`,
+      }
+    if (metadata.args.length !== args.length)
+      return refused(`a call of ${identity} with arguments its parameters do not match`)
+    if (type === null)
+      return {
+        kind: 'undecided',
+        reason: 'catalog-fact',
+        detail: 'the type of a SQL function call',
+      }
+    const bound = this.boundBody(metadata, sql, args, type, facts)
+    if (!('body' in bound))
+      return bound.kind === 'kept'
+        ? refused('a call of a SQL function whose body is not one SELECT of one expression')
+        : bound
+    const { body, columns } = bound
+    // The body's query is planned with its parameters as they are, not folded, as the generic
+    // plan plans it; a body kept as text is parsed first, and its literals read.
+    const planner = new Simplifier(this.engine, this.facts, [...this.active, identity])
+    let plan: Simplification
+    try {
+      if (bound.text) planner.parse(body.expression)
+      plan = {
+        outcome: 'simplified',
+        tree: planner.root(body.expression, 'target'),
+        evaluations: planner.evaluations,
+        sublinks: planner.sublinks,
+        untold: planner.untold,
+      }
+    } catch (error) {
+      if (!(error instanceof PlanningFailed)) throw error
+      plan = { outcome: 'raises', error: error.failure, evaluations: planner.evaluations }
+    }
+    return {
+      kind: 'kept',
+      called: {
+        kind: 'run',
+        body: body.expression,
+        plan,
+        parameters: columns.map((column) => column.name),
+        custom: plan.outcome === 'simplified' ? customDiffers(plan.tree, this.facts) : 'maybe',
+      },
+    }
   }
 
   // inline_function: a SQL function whose body is one plain SELECT of one expression, passing

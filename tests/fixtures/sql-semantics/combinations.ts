@@ -657,6 +657,35 @@ const mended: readonly CombinationFixture[] = [
     typescriptOnly: over('columns'),
     named: 'longest string',
   },
+  {
+    cause:
+      'A CHECK that calls a SQL function of the deployment’s over columns was left to the database naming nothing, and a written one was not bound: the binder took no call of a function that is not a builtin, and the body of one stored as a tree was not expanded, its collation not read from its conversion to text. The planner expands it now, as inline_function does. A body kept as text is parsed under the session’s search path when the function is called, which is the database’s, and named.',
+    expression: '$1 + 1',
+    operands: [['int4', '1']],
+    server: 'value 2',
+    forms: bodies,
+    open: wrong(
+      'unknown',
+      bodies.filter((form) => form.includes('string')),
+    ),
+    named: 'search path',
+  },
+  {
+    cause:
+      'A SQL function the planner does not expand, here one declared strict whose body is not strict in every node, was left to the database. fmgr_sql runs its body at each call over the arguments, and a strict one gives NULL for a NULL argument without running it.',
+    expression: 'COALESCE($1, 0) + 1',
+    operands: [['int4', null]],
+    server: 'null',
+    forms: over('immutable strict atomic bodies'),
+  },
+  {
+    cause:
+      'The same for a function declared immutable whose body is stable, which the planner does not expand either: the body runs over the argument under the session’s settings.',
+    expression: '$1',
+    operands: [['timestamptz', '2001-02-03 04:05:06+00']],
+    server: 'value 2001-02-03 04:05:06+00',
+    forms: over('atomic bodies', 'immutable strict atomic bodies'),
+  },
 ]
 
 // Expressions that are answered wrongly today, each with what is answered.
@@ -749,24 +778,6 @@ const open: readonly CombinationFixture[] = [
     server: 'error 22023',
     forms: first,
     open: wrong('unknown', first),
-  },
-  {
-    cause:
-      'A CHECK that calls a user’s SQL function over columns is left to the database naming nothing, though the body is the catalog’s and read with it: the binder takes no call of a function that is not a builtin, and marks what it leaves as the context’s. A written expression is not bound at all.',
-    expression: '$1 + 1',
-    operands: [['int4', '1']],
-    server: 'value 2',
-    forms: bodies,
-    open: {
-      ...wrong(
-        'unknown',
-        bodies.filter((form) => form.startsWith('stored')),
-      ),
-      ...wrong(
-        'unsupported: the binder does not take it',
-        bodies.filter((form) => form.startsWith('written')),
-      ),
-    },
   },
   {
     cause:
