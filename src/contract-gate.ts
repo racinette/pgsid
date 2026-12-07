@@ -31,6 +31,8 @@
 // claim, and the point of the gate is that the wrongness stops being silent.
 // ---------------------------------------------------------------------------
 
+import type { DescribeQueryResult } from '@electric-sql/pglite'
+import { DatabaseError } from './errors.js'
 import type { QueryContract } from './query/nullability-walk.js'
 
 /**
@@ -41,10 +43,10 @@ import type { QueryContract } from './query/nullability-walk.js'
  * every DML query a consumer analysed. PGlite's `describeQuery` is the
  * reference implementation and the whole adapter is:
  *
- *     const describe = async sql => {
- *       const d = await pg.describeQuery(sql);
- *       return { columns: d.resultFields.map(f => f.name), params: d.queryParams.length };
- *     };
+ *     const describe = describeThrough(pg, d => ({
+ *       columns: d.resultFields.map(f => f.name),
+ *       params: d.queryParams.length,
+ *     }));
  *
  * Measured over the fixture corpus: 515 of 515 statements describe, DML with
  * RETURNING and `$n` parameters included, and nothing executes (a sequence
@@ -87,7 +89,36 @@ export type DescribedType = {
   | { kind: 'multirange'; range: number }
 )
 
-export type DescribeStatement = (sql: string) => Promise<DescribedShape>
+/**
+ * PostgreSQL's answer to describing a statement: its shape, or its refusal of
+ * the statement, such as one naming a column that does not exist.
+ */
+export type StatementDescription =
+  { kind: 'described'; shape: DescribedShape } | { kind: 'refused'; detail: string }
+
+/** Rejects only on a defect: PostgreSQL refusing the statement is an answer. */
+export type DescribeStatement = (sql: string) => Promise<StatementDescription>
+
+/**
+ * Describe through PGlite. The server's refusal of the statement, an error
+ * with its SQLSTATE, is the refused answer; `shape` reads the described one,
+ * and a failure there, even the server's, is a defect.
+ */
+export const describeThrough =
+  (
+    pg: { describeQuery(sql: string): Promise<DescribeQueryResult> },
+    shape: (described: DescribeQueryResult) => DescribedShape | Promise<DescribedShape>,
+  ): DescribeStatement =>
+  async (sql) => {
+    let described: DescribeQueryResult
+    try {
+      described = await pg.describeQuery(sql)
+    } catch (error) {
+      if (!(error instanceof DatabaseError)) throw error
+      return { kind: 'refused', detail: error.message }
+    }
+    return { kind: 'described', shape: await shape(described) }
+  }
 
 /**
  * Why the gate refused, or that it did not. Every arm carries both sides,
@@ -109,9 +140,8 @@ export type GateOutcome =
       database: readonly string[]
     }
   | { kind: 'param-arity'; engine: number; database: number }
-  /** `describe` threw: PostgreSQL could not plan the statement, or the
-   *  consumer's adapter failed. Either way there is nothing to compare
-   *  against and no claim may be trusted. */
+  /** PostgreSQL refused to describe the statement: there is nothing to
+   *  compare against and no claim may be trusted. */
   | { kind: 'undescribed'; detail: string }
 
 export interface GatedContract extends QueryContract {
@@ -155,11 +185,11 @@ export function compareShapes(
  * still has to emit something for.
  *
  * The names come from the DATABASE where there is one, because those are the
- * names the consumer's rows will actually arrive under; where `describe`
- * itself failed there is no database answer and the engine's own names are
- * all that is left. Nothing else survives: a presence group or a rejection
- * set is a claim about POSITIONS, and positions are exactly what the gate
- * just refused to vouch for.
+ * names the consumer's rows will actually arrive under; where PostgreSQL
+ * refused the statement there is no database answer and the engine's own
+ * names are all that is left. Nothing else survives: a presence group or a
+ * rejection set is a claim about POSITIONS, and positions are exactly what the
+ * gate just refused to vouch for.
  */
 function degraded(
   contract: QueryContract,
@@ -178,31 +208,26 @@ function degraded(
 /**
  * Gate a contract against PostgreSQL's own description of the same statement.
  *
- * `sql` must be the text the contract was inferred from. That is the one
- * invariant the gate cannot check for itself, and getting it wrong turns the
- * gate into a source of the exact failure it exists to catch — so a consumer
- * should thread one statement through both calls rather than re-deriving the
- * text.
+ * `description` must be of the text the contract was inferred from. That is
+ * the one invariant the gate cannot check for itself, and getting it wrong
+ * turns the gate into a source of the exact failure it exists to catch — so a
+ * consumer should thread one statement through both rather than re-deriving
+ * the text.
  */
-export async function gateContract(
-  sql: string,
+export function gateContract(
   contract: QueryContract,
-  describe: DescribeStatement,
-): Promise<GatedContract> {
-  let database: DescribedShape
-  try {
-    database = await describe(sql)
-  } catch (e) {
-    const detail = e instanceof Error ? e.message : String(e)
+  description: StatementDescription,
+): GatedContract {
+  if (description.kind === 'refused') {
     return {
       ...degraded(
         contract,
         contract.outputs.map((o) => o.name),
       ),
-      gate: { kind: 'undescribed', detail },
+      gate: { kind: 'undescribed', detail: description.detail },
     }
   }
-
+  const database = description.shape
   const outcome = compareShapes(
     { columns: contract.outputs.map((o) => o.name), params: contract.params.length },
     database,

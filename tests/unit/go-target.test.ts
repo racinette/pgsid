@@ -1,9 +1,23 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import type { QueryAnalysisItem } from '../../src/query-analysis.js'
+
+// A defect met reading a module's go.mod, injected while set.
+const injected = vi.hoisted(() => ({ goMod: null as Error | null }))
+vi.mock('node:fs', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...original,
+    readFileSync: ((...args: Parameters<typeof original.readFileSync>) => {
+      if (injected.goMod && String(args[0]).endsWith('go.mod')) throw injected.goMod
+      return original.readFileSync(...args)
+    }) as typeof original.readFileSync,
+  }
+})
 
 const roots: string[] = []
 afterEach(async () => {
@@ -261,6 +275,96 @@ describe('Go codegen target', () => {
     const second = createCodegenTargets(config, {}, { baseDirectory: root })[0]!
     expect(second.key).not.toBe(first.key)
     expect(second.key).toContain('example.com/second/internal/db')
+  })
+
+  it('reports a query output in no module it can find', async () => {
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql:
+        codegen:
+          go:
+            queries:
+              out:
+                queries: internal/queries
+    `)
+    const message =
+      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration'
+    const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
+    expect(target.renderSupport!()).toEqual({
+      artifacts: [],
+      diagnostics: [
+        { code: 'invalid-type-mapping', severity: 'error', queryId: '<helpers>', message },
+      ],
+    })
+    const query = {
+      query: {
+        id: 'queries/events.sql#ListEvents',
+        path: 'queries/events.sql',
+        name: 'ListEvents',
+      },
+    } as QueryAnalysisItem
+    expect(target.renderQueries([query], target.routeQuery('queries/events.sql')!)).toEqual({
+      artifacts: [],
+      diagnostics: [
+        {
+          code: 'invalid-type-mapping',
+          severity: 'error',
+          queryId: 'queries/events.sql#ListEvents',
+          message,
+        },
+      ],
+    })
+
+    // With a go.mod to read, a defect met reading it fails the target.
+    const root = await mkdtemp(join(tmpdir(), 'pgsid-go-module-'))
+    roots.push(root)
+    await writeFile(join(root, 'go.mod'), 'module example.com/app\n\ngo 1.25\n')
+    expect(
+      createCodegenTargets(config, {}, { baseDirectory: root })[0]!.renderSupport!().diagnostics,
+    ).toEqual([])
+    injected.goMod = new Error('injected defect reading go.mod')
+    try {
+      expect(() => createCodegenTargets(config, {}, { baseDirectory: root })).toThrow(
+        injected.goMod,
+      )
+    } finally {
+      injected.goMod = null
+    }
+  })
+
+  it('reports query outputs sharing a directory under conflicting import paths', () => {
+    const config = parseConfigString(`
+      schema: schema.sql
+      sql:
+        codegen:
+          go:
+            queries:
+              out:
+                first: {outDir: internal/queries, importPath: example.com/first}
+                second: {outDir: internal/queries, importPath: example.com/second}
+    `)
+    const message = 'Go query output /workspace/internal/queries has conflicting import paths'
+    const target = createCodegenTargets(config, {}, { baseDirectory: '/workspace' })[0]!
+    expect(target.renderSupport!()).toEqual({
+      artifacts: [],
+      diagnostics: [
+        { code: 'invalid-type-mapping', severity: 'error', queryId: '<helpers>', message },
+      ],
+    })
+    const query = {
+      query: { id: 'second/events.sql#ListEvents', path: 'second/events.sql', name: 'ListEvents' },
+    } as QueryAnalysisItem
+    expect(target.renderQueries([query], target.routeQuery('second/events.sql')!)).toEqual({
+      artifacts: [],
+      diagnostics: [
+        {
+          code: 'invalid-type-mapping',
+          severity: 'error',
+          queryId: 'second/events.sql#ListEvents',
+          message,
+        },
+      ],
+    })
   })
 
   it('reports missing Go module information for schema imports', () => {

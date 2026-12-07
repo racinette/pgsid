@@ -3,7 +3,12 @@ import { basename, dirname, isAbsolute, posix, resolve, sep, relative, join } fr
 import picomatch from 'picomatch'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, JsonSchemaDocument } from '../../config/schema.js'
-import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../target.js'
+import type {
+  CodegenDiagnostic,
+  CodegenOutput,
+  CodegenRenderResult,
+  CodegenTarget,
+} from '../target.js'
 import {
   goEvaluatorLocation,
   renderGoEvaluators,
@@ -82,16 +87,36 @@ export function createGoCodegenTarget(
     : undefined
 
   const helpers = new Map<string, { path: string; importPath: string }>()
+  // A query output root whose helpers have no import path to be named by, with the reason.
+  const unresolved = new Map<string, string>()
   for (const route of routes) {
     const root = resolve(baseDirectory, route.output)
-    const importPath = `${(route.importPath ?? discoverGoImportPath(root)).replace(/\/$/u, '')}/pgsid/pgx`
+    const found = route.importPath ?? findGoImportPath(root)
+    if (typeof found !== 'string') {
+      unresolved.set(root, found.missing)
+      continue
+    }
+    const importPath = `${found.replace(/\/$/u, '')}/pgsid/pgx`
     const previous = helpers.get(root)
     if (previous && previous.importPath !== importPath)
-      throw new Error(`Go query output ${root} has conflicting import paths`)
+      unresolved.set(root, `Go query output ${root} has conflicting import paths`)
     helpers.set(root, { path: join(root, 'pgsid', 'pgx', 'db.go'), importPath })
   }
+  for (const root of unresolved.keys()) helpers.delete(root)
+  const unresolvedDiagnostic = (queryId: string, message: string): CodegenDiagnostic => ({
+    code: 'invalid-type-mapping',
+    severity: 'error',
+    queryId,
+    message,
+  })
 
   for (const route of expressionRoutes) roots.push(resolve(baseDirectory, route.output))
+
+  const queryRoute = (path: string): OutputRoute =>
+    routes.find(
+      (route) =>
+        route.source === '' || path === route.source || path.startsWith(`${route.source}/`),
+    )!
 
   // Null where the module the output lies in is unknown.
   const importPathOf = (route: OutputRoute): string | null => {
@@ -139,6 +164,7 @@ export function createGoCodegenTarget(
       options.key,
       typeContext,
       [...helpers],
+      [...unresolved],
       valuePackages,
       expressionRoutes.map(importPathOf),
     ]),
@@ -231,9 +257,16 @@ export function createGoCodegenTarget(
         }
       }
     },
-    ...(helpers.size
+    ...(helpers.size || unresolved.size
       ? {
           renderSupport() {
+            if (unresolved.size)
+              return {
+                artifacts: [],
+                diagnostics: [...unresolved.values()].map((message) =>
+                  unresolvedDiagnostic('<helpers>', message),
+                ),
+              }
             try {
               const shared: GoEvaluatorUse[] = []
               return {
@@ -428,12 +461,25 @@ export function createGoCodegenTarget(
           ],
         }
       }
-      const helper = [...helpers.entries()]
-        .filter(([root]) => {
+      const helperRoot = [...helpers.keys(), ...unresolved.keys()]
+        .filter((root) => {
           const tail = relative(root, directory)
           return tail === '' || (tail !== '..' && !tail.startsWith(`..${sep}`) && !isAbsolute(tail))
         })
-        .sort(([left], [right]) => right.length - left.length)[0]?.[1]
+        .sort((left, right) => right.length - left.length)[0]
+      // The executor is named by the helpers of the root the queries are routed to.
+      const routeRoot = analyses.length
+        ? resolve(baseDirectory, queryRoute(analyses[0]!.query.path).output)
+        : undefined
+      const problem = [helperRoot, routeRoot]
+        .map((root) => root && unresolved.get(root))
+        .find((message) => message !== undefined)
+      if (problem !== undefined)
+        return {
+          artifacts: [],
+          diagnostics: [unresolvedDiagnostic(analyses[0]?.query.id ?? '<queries>', problem)],
+        }
+      const helper = helperRoot === undefined ? undefined : helpers.get(helperRoot)
       const helperContext = helper
         ? createGoTypeContext(`${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/schema`, config)
         : undefined
@@ -497,17 +543,7 @@ export function createGoCodegenTarget(
                   path: join(directory, 'queries.go'),
                   content: renderGoExecutorBundle(
                     target.package ?? goPackageName(basename(directory)),
-                    helpers.get(
-                      resolve(
-                        baseDirectory,
-                        routes.find(
-                          (route) =>
-                            route.source === '' ||
-                            analyses[0]!.query.path === route.source ||
-                            analyses[0]!.query.path.startsWith(`${route.source}/`),
-                        )!.output,
-                      ),
-                    )!.importPath,
+                    helpers.get(routeRoot!)!.importPath,
                     target.nulls === 'structs',
                   ),
                 },

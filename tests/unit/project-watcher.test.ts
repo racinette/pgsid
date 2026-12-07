@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { describeThrough } from '../../src/contract-gate.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -40,8 +41,7 @@ describe('ProjectBuildWatcher', () => {
         analysisKey: 'analysis-1',
         catalog,
         searchPath: ['public'],
-        describe: async (sql) => {
-          const described = await pg.describeQuery(sql)
+        describe: describeThrough(pg, async (described) => {
           const columnTypes = await Promise.all(
             described.resultFields.map(async (field) => {
               const result = await pg.query<{ name: string }>(
@@ -57,7 +57,7 @@ describe('ProjectBuildWatcher', () => {
             params: described.queryParams.length,
             parameterTypes: [],
           }
-        },
+        }),
       },
     }
   })

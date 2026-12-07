@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { parseSql } from '../../src/ast.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
-import { gateAgreed, gateContract, type DescribeStatement } from '../../src/contract-gate.js'
+import { describeThrough, gateAgreed, gateContract } from '../../src/contract-gate.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import { inferQueryContract, UnsupportedNodeError } from '../../src/query/nullability-walk.js'
 import { analyzeValueLineage } from '../../src/query/value-lineage.js'
@@ -40,11 +40,11 @@ describe('the query pipeline', () => {
       const contract = await inferQueryContract(stmt, catalog)
       const lineage = analyzeValueLineage(stmt, catalog)
 
-      const describe: DescribeStatement = async (text) => {
-        const d = await pg.describeQuery(text)
-        return { columns: d.resultFields.map((f) => f.name), params: d.queryParams.length }
-      }
-      const gated = await gateContract(sql, contract, describe)
+      const describe = describeThrough(pg, (d) => ({
+        columns: d.resultFields.map((f) => f.name),
+        params: d.queryParams.length,
+      }))
+      const gated = gateContract(contract, await describe(sql))
 
       expect(gateAgreed(gated.gate)).toBe(true)
       expect(gated.outputs.map((o) => ({ name: o.name, notNull: o.notNull }))).toEqual([

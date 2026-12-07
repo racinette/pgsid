@@ -5,9 +5,9 @@ import {
   type DescribeStatement,
   type DescribedShape,
   type GateOutcome,
+  type StatementDescription,
 } from './contract-gate.js'
 import type { EntityId } from './catalog/types.js'
-import { DatabaseError } from './errors.js'
 import type { QueryBatchItem, QueryBatchState } from './query-batch.js'
 import {
   inferQueryContract,
@@ -153,7 +153,8 @@ const analyzeQuery = async (
   options: ReconcileQueryAnalysisOptions,
 ): Promise<QueryAnalysisResult> => {
   const diagnostics: QueryAnalysisDiagnostic[] = []
-  const description = await describe(query, options.describe, diagnostics)
+  const described = await describe(query, options.describe, diagnostics)
+  const description = described.kind === 'described' ? described.shape : null
   const parameterTypes = validParameterTypes(description, diagnostics)
   const dependencies = extractDeps(query.definition.stmt, options.catalog, [...options.searchPath])
   const walkOptions: WalkOptions = {
@@ -165,7 +166,7 @@ const analyzeQuery = async (
   let contractGate: GateOutcome | null = null
   try {
     const inferred = await inferQueryContract(query.definition.stmt, options.catalog, walkOptions)
-    const gated = await gateContract(query.definition.sql, inferred, fixedDescription(description))
+    const gated = gateContract(inferred, described)
     contractGate = gated.gate
     contract = withoutGate(gated)
     if (gated.gate.kind !== 'agreed' && gated.gate.kind !== 'undescribed') {
@@ -245,15 +246,11 @@ const describe = async (
   query: QueryBatchItem,
   describeStatement: DescribeStatement,
   diagnostics: QueryAnalysisDiagnostic[],
-): Promise<DescribedShape | null> => {
-  try {
-    return await describeStatement(query.definition.sql)
-  } catch (error) {
-    // The server's refusal of the statement, an error with its SQLSTATE.
-    if (!(error instanceof DatabaseError)) throw error
-    diagnostics.push({ code: 'describe-error', severity: 'error', message: error.message })
-    return null
-  }
+): Promise<StatementDescription> => {
+  const described = await describeStatement(query.definition.sql)
+  if (described.kind === 'refused')
+    diagnostics.push({ code: 'describe-error', severity: 'error', message: described.detail })
+  return described
 }
 
 const validParameterTypes = (
@@ -270,13 +267,6 @@ const validParameterTypes = (
   })
   return undefined
 }
-
-const fixedDescription =
-  (description: DescribedShape | null): DescribeStatement =>
-  async () => {
-    if (!description) throw new Error('PostgreSQL did not describe the statement')
-    return description
-  }
 
 const degradedContract = (description: DescribedShape | null): QueryContract => ({
   outputs: (description?.columns ?? []).map((name) => ({ name, notNull: false })),

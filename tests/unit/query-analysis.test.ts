@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
+import { describeThrough } from '../../src/contract-gate.js'
 import { buildNullabilityCatalog } from '../../src/query/catalog-adapter.js'
 import {
   EMPTY_QUERY_ANALYSIS_STATE,
@@ -45,21 +46,22 @@ describe('reconcileQueryAnalysis', () => {
       searchPath: ['public'],
       describe: async (sql) => {
         describeCalls++
-        const described = await pg.describeQuery(sql)
-        const parameterTypes = await Promise.all(
-          described.queryParams.map(async ({ dataTypeID }) => {
-            const result = await pg.query<{ name: string }>(
-              'SELECT format_type($1::oid, NULL) AS name',
-              [dataTypeID],
-            )
-            return result.rows[0]!.name
-          }),
-        )
-        return {
-          columns: described.resultFields.map((field) => field.name),
-          params: described.queryParams.length,
-          parameterTypes,
-        }
+        return describeThrough(pg, async (described) => {
+          const parameterTypes = await Promise.all(
+            described.queryParams.map(async ({ dataTypeID }) => {
+              const result = await pg.query<{ name: string }>(
+                'SELECT format_type($1::oid, NULL) AS name',
+                [dataTypeID],
+              )
+              return result.rows[0]!.name
+            }),
+          )
+          return {
+            columns: described.resultFields.map((field) => field.name),
+            params: described.queryParams.length,
+            parameterTypes,
+          }
+        })(sql)
       },
     }
   })
@@ -258,7 +260,10 @@ describe('reconcileQueryAnalysis', () => {
     const update = await reconcileQueryAnalysis(batch.state, {
       ...options,
       analysisKey: 'bad-description',
-      describe: async () => ({ columns: ['payload', 'id'], params: 0 }),
+      describe: async () => ({
+        kind: 'described',
+        shape: { columns: ['payload', 'id'], params: 0 },
+      }),
     })
     const analysis = update.state.analyses['queries.sql#Read']!
 
@@ -348,7 +353,10 @@ describe('reconcileQueryAnalysis', () => {
     const failed = await reconcileQueryAnalysis(batch.state, {
       ...options,
       analysisKey: 'bad-description',
-      describe: async () => ({ columns: ['payload', 'id'], params: 0 }),
+      describe: async () => ({
+        kind: 'described',
+        shape: { columns: ['payload', 'id'], params: 0 },
+      }),
     })
     const recovered = await reconcileQueryAnalysis(
       batch.state,

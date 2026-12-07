@@ -44,10 +44,8 @@ describe('ProjectBuildCoordinator', () => {
         catalog,
         searchPath: ['public'],
         describe: async () => ({
-          columns: ['value'],
-          columnTypes: ['integer'],
-          params: 0,
-          parameterTypes: [],
+          kind: 'described',
+          shape: { columns: ['value'], columnTypes: ['integer'], params: 0, parameterTypes: [] },
         }),
       },
     }

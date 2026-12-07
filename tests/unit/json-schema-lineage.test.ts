@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   resolveJsonSchemaLineage,
   type JsonSchemaBindings,
@@ -233,6 +233,47 @@ describe('JSON Schema lineage', () => {
       alternatives: [],
       complete: false,
     })
+  })
+
+  it('leaves a path through a pattern JavaScript cannot compile unresolved', () => {
+    const patterned = (pattern: string): JsonSchemaBindings => ({
+      schemas: {
+        Patterned: {
+          type: 'object',
+          patternProperties: { [pattern]: { type: 'integer' } },
+          additionalProperties: false,
+        },
+      },
+      columns: {
+        'public.events.payload': { schemaName: 'Patterned', runtimeValidation: false },
+      },
+    })
+    expect(
+      resolveJsonSchemaLineage(access(column('payload'), ['value']), patterned('^v')),
+    ).toMatchObject({ complete: true, alternatives: [{ schema: { type: 'integer' } }] })
+    expect(resolveJsonSchemaLineage(access(column('payload'), ['value']), patterned('('))).toEqual({
+      alternatives: [],
+      complete: false,
+    })
+
+    const defect = new Error('injected defect compiling a pattern')
+    let thrown: unknown
+    vi.stubGlobal(
+      'RegExp',
+      class {
+        constructor() {
+          throw defect
+        }
+      },
+    )
+    try {
+      resolveJsonSchemaLineage(access(column('payload'), ['value']), patterned('^v'))
+    } catch (error) {
+      thrown = error
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(thrown).toBe(defect)
   })
 
   it('combines JSON Schema alternatives and sibling constraints', () => {

@@ -2,6 +2,7 @@ import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PGlite } from '@electric-sql/pglite'
 import {
   buildProject,
   ProjectRuntime,
@@ -266,6 +267,53 @@ describe('ProjectRuntime', () => {
       path: 'migrations/001.sql',
       diagnostic: { severity: 'error' },
     })
+  })
+
+  it('reports a statement the server refuses and fails on a server error after describing one', async () => {
+    const root = await project()
+    const queryPath = join(root, 'queries/events.sql')
+    await Promise.all([
+      writeFile(join(root, 'migrations/001.sql'), 'CREATE TABLE events (id integer PRIMARY KEY);'),
+      writeFile(queryPath, '-- name: ListEvents :many\nSELECT nope FROM events;'),
+    ])
+
+    const refused = await buildProject({ baseDirectory: root })
+    expect(refused.state.diagnostics).toEqual([
+      {
+        source: 'analysis',
+        queryId: 'queries/events.sql#ListEvents',
+        diagnostic: {
+          code: 'describe-error',
+          severity: 'error',
+          message: 'column "nope" does not exist',
+        },
+      },
+    ])
+
+    // Once a statement is described, every query the project sends meets a server error.
+    await writeFile(queryPath, '-- name: ListEvents :many\nSELECT id FROM events;')
+    const { describeQuery, query } = PGlite.prototype
+    let described = false
+    vi.spyOn(PGlite.prototype, 'describeQuery').mockImplementation(async function (
+      this: PGlite,
+      ...args: Parameters<PGlite['describeQuery']>
+    ) {
+      const result = await describeQuery.apply(this, args)
+      described = true
+      return result
+    })
+    vi.spyOn(PGlite.prototype, 'query').mockImplementation(function (
+      this: PGlite,
+      ...args: Parameters<PGlite['query']>
+    ) {
+      return described ? query.call(this, 'SELECT 1 / 0') : query.apply(this, args)
+    } as PGlite['query'])
+    try {
+      await expect(buildProject({ baseDirectory: root })).rejects.toThrow('division by zero')
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(described).toBe(true)
   })
 
   it('resolves project paths from an explicit config and enables PL/pgSQL checks by default', async () => {

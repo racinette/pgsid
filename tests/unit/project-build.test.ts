@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { describeThrough } from '../../src/contract-gate.js'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { createCodegenTargets } from '../../src/codegen/registry.js'
 import type { CodegenTarget } from '../../src/codegen/target.js'
@@ -37,8 +38,7 @@ describe('reconcileProjectBuild', () => {
         analysisKey: 'analysis-1',
         catalog,
         searchPath: ['public'],
-        describe: async (sql) => {
-          const described = await pg.describeQuery(sql)
+        describe: describeThrough(pg, async (described) => {
           const typeName = async (oid: number): Promise<string> => {
             const result = await pg.query<{ name: string }>(
               'SELECT format_type($1::oid, NULL) AS name',
@@ -56,7 +56,7 @@ describe('reconcileProjectBuild', () => {
               described.queryParams.map((parameter) => typeName(parameter.dataTypeID)),
             ),
           }
-        },
+        }),
       },
     }
   })

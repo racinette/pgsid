@@ -180,13 +180,15 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Catch-alls remain in the query analysis (its nullability, lineage, describe and dependency
       steps turn any error into a diagnostic) and in two test resolvers. (The query and expression
       generators and target routing are done.)
-- [ ] Catch-alls remain around a pattern in the JSON Schema lineage (catch only the pattern's syntax
+- [x] Catch-alls remain around a pattern in the JSON Schema lineage (catch only the pattern's syntax
       error) and in the contract gate (any error from describing becomes "undescribed"; catch only the
       expected one, or take the missing description as a value).
-- [ ] The project's describe runs its own catalog queries after describing the statement; a server
+- [x] The project's describe runs its own catalog queries after describing the statement; a server
       error there is reported as the statement's describe error instead of crashing.
-- [ ] Go target creation throws for conflicting query import paths and for a missing go.mod on a query
+- [x] Go target creation throws for conflicting query import paths and for a missing go.mod on a query
       route, where the other configuration errors are reported as diagnostics.
+- [ ] Go target creation still throws for a missing go.mod on the schema output (no import path
+      configured), where the query and expression outputs report it as a diagnostic.
 - [x] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
       result. Decided: a defect there crashes, like everywhere else; the tests expecting the warning
       change to expect the crash.

@@ -273,7 +273,9 @@ const schemaAtPath = (
         let matches: boolean
         try {
           matches = new RegExp(pattern, 'u').test(segment)
-        } catch {
+        } catch (error) {
+          // A pattern JavaScript cannot compile leaves the path unresolved.
+          if (!(error instanceof SyntaxError)) throw error
           return null
         }
         if (matches) selected.push(candidate)

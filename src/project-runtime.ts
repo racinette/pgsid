@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { functionIdentity } from './postgres/composite-types.js'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { PGlite } from '@electric-sql/pglite'
+import { PGlite, type DescribeQueryResult } from '@electric-sql/pglite'
 import { plpgsql_check } from '@electric-sql/pglite-plpgsql-check'
 import { snapshotCatalog } from './catalog/snapshot.js'
-import type { DescribedType } from './contract-gate.js'
+import { describeThrough, type DescribedShape, type DescribedType } from './contract-gate.js'
 import type { CatalogSnapshot } from './catalog/types.js'
 import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
@@ -242,7 +242,9 @@ export class ProjectRuntime {
           analysisKey: 'query-analysis-v7',
           catalog: generation.catalog!,
           searchPath: config.sql.searchPath,
-          describe: (sql) => describe(generation, sql),
+          describe: describeThrough(generation.pg, (described) =>
+            describedShape(generation, described),
+          ),
           walkOptions,
         },
       },
@@ -373,8 +375,10 @@ const buildGeneration = async (
   }
 }
 
-const describe = async (generation: SchemaGeneration, sql: string) => {
-  const described = await generation.pg.describeQuery(sql)
+const describedShape = async (
+  generation: SchemaGeneration,
+  described: DescribeQueryResult,
+): Promise<DescribedShape> => {
   const columnTypeOids = described.resultFields.map((field) => field.dataTypeID)
   const parameterTypeOids = described.queryParams.map((parameter) => parameter.dataTypeID)
   return {

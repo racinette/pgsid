@@ -8,9 +8,11 @@ import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferQueryContract } from '../../../src/query/nullability-walk.js'
 import {
   compareShapes,
+  describeThrough,
   gateContract,
   type DescribeStatement,
   type DescribedShape,
+  type GatedContract,
 } from '../../../src/contract-gate.js'
 import type { NullabilityCatalog, OutputNullability } from '../../../src/query/types.js'
 import type { QueryContract } from '../../../src/query/nullability-walk.js'
@@ -50,15 +52,25 @@ beforeAll(async () => {
   await pg.exec(SCHEMA)
   catalog = await buildNullabilityCatalog(await snapshotCatalog(pg), { searchPath: ['public'] })
   // The reference adapter, exactly as `DescribeStatement` documents it.
-  describe_ = async (sql) => {
-    const d = await pg.describeQuery(sql)
-    return { columns: d.resultFields.map((f) => f.name), params: d.queryParams.length }
-  }
+  describe_ = describeThrough(pg, (d) => ({
+    columns: d.resultFields.map((f) => f.name),
+    params: d.queryParams.length,
+  }))
 }, 120_000)
 
 afterAll(async () => {
   if (pg && !pg.closed) await pg.close()
 })
+
+async function gate(sql: string, contract: QueryContract): Promise<GatedContract> {
+  return gateContract(contract, await describe_(sql))
+}
+
+async function shapeOf(sql: string): Promise<DescribedShape> {
+  const description = await describe_(sql)
+  if (description.kind !== 'described') throw new Error(`${sql} was not described`)
+  return description.shape
+}
 
 async function contractOf(sql: string): Promise<QueryContract> {
   return inferQueryContract((await parseSql(sql)).stmts![0]!.stmt!, catalog)
@@ -83,7 +95,7 @@ describe('the gate, live over the corpus', () => {
       } catch {
         continue // a refused statement has no contract to gate
       }
-      const result = await gateContract(sql, contract, describe_)
+      const result = await gate(sql, contract)
       gated++
       if (result.gate.kind !== 'agreed') disagreed.push(`${file}: ${JSON.stringify(result.gate)}`)
     }
@@ -101,8 +113,8 @@ describe('the gate, live over the corpus', () => {
     // write rows for every DML query a consumer analysed. This is the reason
     // the callback is `describeQuery` and not `query`.
     await pg.exec(`CREATE TEMP SEQUENCE gate_probe_seq; CREATE TEMP TABLE gate_probe (v int);`)
-    await describe_("INSERT INTO gate_probe VALUES (nextval('gate_probe_seq')) RETURNING v")
-    await describe_("SELECT nextval('gate_probe_seq') AS n")
+    await shapeOf("INSERT INTO gate_probe VALUES (nextval('gate_probe_seq')) RETURNING v")
+    await shapeOf("SELECT nextval('gate_probe_seq') AS n")
     const seq = await pg.query<{ v: string }>('SELECT last_value::text AS v FROM gate_probe_seq')
     const rows = await pg.query<{ c: number }>('SELECT count(*)::int AS c FROM gate_probe')
     expect(seq.rows[0]!.v).toBe('1')
@@ -120,7 +132,7 @@ describe('the gate, against injected divergence', () => {
 
   it('the control: untouched, it agrees and every claim survives', async () => {
     const contract = await contractOf(SQL)
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate).toEqual({ kind: 'agreed' })
     expect(result.outputs).toEqual(contract.outputs)
     expect(result.outputs.some((o) => o.notNull)).toBe(true)
@@ -128,14 +140,14 @@ describe('the gate, against injected divergence', () => {
 
   it('a column too few', async () => {
     const contract = await withOutputs((await contractOf(SQL)).outputs.slice(0, 2))
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate.kind).toBe('column-arity')
   })
 
   it('a column too many', async () => {
     const outputs = (await contractOf(SQL)).outputs
     const contract = await withOutputs([...outputs, { name: 'ghost', notNull: true }])
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate.kind).toBe('column-arity')
   })
 
@@ -145,7 +157,7 @@ describe('the gate, against injected divergence', () => {
     // the wrong column.
     const outputs = (await contractOf(SQL)).outputs
     const contract = await withOutputs([outputs[1]!, outputs[0]!, outputs[2]!])
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate.kind).toBe('column-order')
     if (result.gate.kind === 'column-order') {
       expect(result.gate.at).toBe(0)
@@ -159,7 +171,7 @@ describe('the gate, against injected divergence', () => {
     // fact: a consumer has to be able to say WHERE they diverged.
     const outputs = (await contractOf(SQL)).outputs
     const contract = await withOutputs([outputs[0]!, { ...outputs[1]!, name: 'p' }, outputs[2]!])
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate.kind).toBe('column-order')
     if (result.gate.kind === 'column-order') expect(result.gate.at).toBe(1)
   })
@@ -167,11 +179,7 @@ describe('the gate, against injected divergence', () => {
   it('a parameter count that disagrees', async () => {
     const base = await contractOf('SELECT p.id AS pid FROM products p WHERE p.sku = $1')
     const contract: QueryContract = { ...base, params: [] }
-    const result = await gateContract(
-      'SELECT p.id AS pid FROM products p WHERE p.sku = $1',
-      contract,
-      describe_,
-    )
+    const result = await gate('SELECT p.id AS pid FROM products p WHERE p.sku = $1', contract)
     expect(result.gate).toEqual({ kind: 'param-arity', engine: 0, database: 1 })
     expect(result.params).toEqual([{ number: 1, notNull: false }])
   })
@@ -192,7 +200,7 @@ describe('what a refused gate leaves behind', () => {
       paramRejectionSets: [[1, 2]],
       alwaysRaises: true,
     }
-    const result = await gateContract(SQL, contract, describe_)
+    const result = await gate(SQL, contract)
     expect(result.gate.kind).toBe('column-arity')
     expect(result.outputs).toEqual([
       { name: 'pid', notNull: false },
@@ -204,19 +212,37 @@ describe('what a refused gate leaves behind', () => {
   })
 
   it("a statement PostgreSQL cannot describe keeps the engine's names and no claims", async () => {
-    // `describe` throwing is the diagnostics contract's ERROR case: broken
-    // SQL, or an adapter that failed. There is no database answer to name the
-    // columns with, so the engine's own names are all that is left — and not
-    // one of its claims may be trusted, because nothing checked them.
+    // PostgreSQL refusing the statement is the diagnostics contract's ERROR
+    // case. There is no database answer to name the columns with, so the
+    // engine's own names are all that is left — and not one of its claims may
+    // be trusted, because nothing checked them.
     const base = await contractOf(SQL)
-    const failing: DescribeStatement = () => Promise.reject(new Error('relation does not exist'))
-    const result = await gateContract(SQL, base, failing)
+    const result = await gate('SELECT p.id AS pid, p.sku AS sku FROM missing p', base)
     expect(result.gate.kind).toBe('undescribed')
     if (result.gate.kind === 'undescribed') {
-      expect(result.gate.detail).toContain('relation does not exist')
+      expect(result.gate.detail).toContain('relation "missing" does not exist')
     }
     expect(result.outputs.map((o) => o.name)).toEqual(['pid', 'sku'])
     expect(result.outputs.every((o) => !o.notNull)).toBe(true)
+  })
+})
+
+describe('describing through PGlite', () => {
+  it('fails on a defect met describing the statement', async () => {
+    const defect = new Error('injected describe defect')
+    const failing = describeThrough({ describeQuery: () => Promise.reject(defect) }, () => ({
+      columns: [],
+      params: 0,
+    }))
+    await expect(failing('SELECT 1 AS one')).rejects.toBe(defect)
+  })
+
+  it('fails on a server error met reading the description, which is no refusal of the statement', async () => {
+    const reading = describeThrough(pg, async (d) => {
+      await pg.query('SELECT 1 / 0')
+      return { columns: d.resultFields.map((f) => f.name), params: d.queryParams.length }
+    })
+    await expect(reading('SELECT 1 AS one')).rejects.toThrow('division by zero')
   })
 })
 
@@ -225,16 +251,16 @@ describe('unaliased expressions', () => {
     const sql =
       'SELECT 1 + 1, lower(p.name)::text, CASE WHEN true THEN 1 END, p.id AS pid FROM products p'
     const contract = await contractOf(sql)
-    const described: DescribedShape = await describe_(sql)
+    const described = await shapeOf(sql)
     expect(described.columns).toEqual(['?column?', 'lower', 'case', 'pid'])
     expect(contract.outputs.map((o) => o.name)).toEqual(described.columns)
-    expect((await gateContract(sql, contract, describe_)).gate).toEqual({ kind: 'agreed' })
+    expect((await gate(sql, contract)).gate).toEqual({ kind: 'agreed' })
     // A wrongly figured name is a disagreement at its own position.
     const misnamed: QueryContract = {
       ...contract,
       outputs: [{ ...contract.outputs[0]!, name: 'sum' }, ...contract.outputs.slice(1)],
     }
-    const result = await gateContract(sql, misnamed, describe_)
+    const result = await gate(sql, misnamed)
     expect(result.gate.kind).toBe('column-order')
     if (result.gate.kind === 'column-order') expect(result.gate.at).toBe(0)
   })
@@ -248,9 +274,9 @@ describe('the empty-name degradation', () => {
   it('an analysis-named expression compares by arity only', async () => {
     const contract = await contractOf(sql)
     expect(contract.outputs.map((o) => o.name)).toEqual(['', 'pid'])
-    const described: DescribedShape = await describe_(sql)
+    const described = await shapeOf(sql)
     expect(described.columns).toEqual(['one', 'pid'])
-    expect((await gateContract(sql, contract, describe_)).gate).toEqual({ kind: 'agreed' })
+    expect((await gate(sql, contract)).gate).toEqual({ kind: 'agreed' })
   })
 
   it('...and the position beside it is still compared', async () => {
@@ -261,7 +287,7 @@ describe('the empty-name degradation', () => {
       ...base,
       outputs: [base.outputs[0]!, { name: 'elsewhere', notNull: false }],
     }
-    const result = await gateContract(sql, contract, describe_)
+    const result = await gate(sql, contract)
     expect(result.gate.kind).toBe('column-order')
     if (result.gate.kind === 'column-order') expect(result.gate.at).toBe(1)
   })
