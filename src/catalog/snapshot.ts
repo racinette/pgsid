@@ -216,6 +216,7 @@ interface FunctionRow {
   prokind: string
   proretset: boolean
   prosecdef: boolean
+  owner: string
   proisstrict: boolean
   provolatile: string
   procost: number
@@ -1350,6 +1351,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       aggFinalFn: f.agg_final_fn ?? null,
       isWindow: f.prokind === 'w',
       securityDefiner: f.prosecdef,
+      owner: f.owner,
       strict: f.proisstrict,
       volatile: mapVolatility(f.provolatile),
       cost: f.procost,
@@ -1923,6 +1925,7 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
             p.prokind,
             p.proretset,
             p.prosecdef,
+            pg_get_userbyid(p.proowner) AS owner,
             p.proisstrict,
             p.provolatile,
             p.procost,

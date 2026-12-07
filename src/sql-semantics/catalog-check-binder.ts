@@ -367,17 +367,114 @@ type ParseFailure = { readonly state: string; readonly message: string }
 // The parse failures met while binding the current tree, each keyed by the type modifiers of the
 // cast whose target's modifier input raises it.
 let parseFailures = new Map<unknown, ParseFailure>()
-// The integers a cast's type modifiers spell, null where one is another constant or an expression.
+// The text typenameTypeMod hands a type's modifier input for a type modifier: an integer as
+// written in decimal, a decimal or string constant as written, or a bare identifier; null for
+// anything else, which it refuses.
+const modifierText = (modifier: unknown): string | null => {
+  const record = fields(modifier),
+    constant = fields(record?.['A_Const'])
+  if (constant) {
+    const integer = fields(constant['ival'])
+    if (integer) return String(integer['ival'] ?? 0)
+    const decimal = fields(constant['fval'])
+    if (decimal) return String(decimal['fval'] ?? '')
+    const text = fields(constant['sval'])
+    return text ? String(text['sval'] ?? '') : null
+  }
+  const reference = fields(record?.['ColumnRef'])?.['fields']
+  const name = Array.isArray(reference) && reference.length === 1 ? fields(reference[0]) : null
+  const identifier = fields(name?.['String'])
+  return identifier ? String(identifier['sval'] ?? '') : null
+}
+// pg_strtoint32 over a modifier's text, as ArrayGetIntegerTypmods reads each: the integer, or the
+// error it raises. Null for text with a byte beyond ASCII, which isspace classifies by the
+// server's locale.
+function modifierInteger(text: string): number | ParseFailure | null {
+  if ([...text].some((char) => char.charCodeAt(0) > 0x7f)) return null
+  const outOfRange: ParseFailure = {
+    state: '22003',
+    message: `value "${text}" is out of range for type integer`,
+  }
+  const invalid: ParseFailure = {
+    state: '22P02',
+    message: `invalid input syntax for type integer: "${text}"`,
+  }
+  const digit = (at: number, base: number): number => {
+    const char = text[at]
+    if (char === undefined) return -1
+    const value = '0123456789abcdef'.indexOf(char.toLowerCase())
+    return value >= 0 && value < base ? value : -1
+  }
+  const signed = (magnitude: number, negative: boolean): number | ParseFailure =>
+    negative
+      ? magnitude > 2147483648
+        ? outOfRange
+        : magnitude === 0
+          ? 0
+          : -magnitude
+      : magnitude > 2147483647
+        ? outOfRange
+        : magnitude
+  // The common form, decimal digits after an optional minus, is read first: it runs out of range
+  // before it looks at what follows the digits.
+  let at = 0,
+    negative = false,
+    magnitude = 0
+  if (text[at] === '-') {
+    at++
+    negative = true
+  }
+  if (digit(at, 10) >= 0) {
+    magnitude = digit(at++, 10)
+    for (; digit(at, 10) >= 0; at++) {
+      if (magnitude > 214748364) return outOfRange
+      magnitude = magnitude * 10 + digit(at, 10)
+    }
+    if (at === text.length) return signed(magnitude, negative)
+  }
+  const space = (char: string | undefined) =>
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\v' ||
+    char === '\f' ||
+    char === '\r'
+  at = 0
+  magnitude = 0
+  while (space(text[at])) at++
+  if (text[at] === '-') {
+    at++
+    negative = true
+  } else if (text[at] === '+') at++
+  const prefix = text[at] === '0' ? text[at + 1]?.toLowerCase() : undefined
+  const base = prefix === 'x' ? 16 : prefix === 'o' ? 8 : prefix === 'b' ? 2 : 10
+  if (base !== 10) at += 2
+  const first = at
+  for (;;) {
+    const value = digit(at, base)
+    if (value >= 0) {
+      if (magnitude > Math.floor(2147483648 / base)) return outOfRange
+      magnitude = magnitude * base + value
+      at++
+    } else if (text[at] === '_') {
+      // An underscore stands between digits.
+      if (base === 10 && at === first) return invalid
+      at++
+      if (digit(at, base) < 0) return invalid
+    } else break
+  }
+  if (at === first) return invalid
+  while (space(text[at])) at++
+  return at === text.length ? signed(magnitude, negative) : invalid
+}
+// The integers a cast's type modifiers spell as the modifier input reads them, null where one
+// fails to read or is no constant or identifier.
 const modifierIntegers = (modifiers: readonly unknown[]): number[] | null => {
   const values = modifiers.map((modifier) => {
-    const integer = fields(fields(fields(modifier)?.['A_Const'])?.['ival'])
-    return integer ? (integer['ival'] ?? 0) : undefined
+    const text = modifierText(modifier)
+    return text === null ? null : modifierInteger(text)
   })
-  return values.every(
-    (value): value is number => typeof value === 'number' && Number.isInteger(value),
-  )
-    ? values
-    : null
+  return values.every((value): value is number => typeof value === 'number') ? values : null
 }
 // What anybit_typmodin and anychar_typmodin raise for integer modifiers: one is taken, of at least
 // one and at most the limit.
@@ -416,6 +513,119 @@ const precisionModifierFailure = (values: readonly number[], type: string): Pars
     zone = ['pg_catalog.timetz', 'pg_catalog.timestamptz'].includes(type) ? ' WITH TIME ZONE' : ''
   return { state: '22023', message: `${name}(${values[0]})${zone} precision must not be negative` }
 }
+// The fields an interval type modifier may restrict the value to, as intervaltypmodin lists them:
+// each a mask of INTERVAL_MASK bits, YEAR 4, MONTH 2, DAY 8, HOUR 1024, MINUTE 2048 and SECOND
+// 4096, with INTERVAL_FULL_RANGE 32767 for all of them.
+const intervalFieldMasks: ReadonlySet<number> = new Set([
+  4, 2, 8, 1024, 2048, 4096, 6, 1032, 3080, 7176, 3072, 7168, 6144, 32767,
+])
+// What intervaltypmodin raises: the fields, and a precision or none, not negative; a greater one
+// than six is only warned of.
+const intervalModifierFailure = (values: readonly number[]): ParseFailure | null => {
+  if (!intervalFieldMasks.has(values[0]!) || values.length > 2)
+    return { state: '22023', message: 'invalid INTERVAL type modifier' }
+  if (values.length === 2 && values[1]! < 0)
+    return { state: '22023', message: `INTERVAL(${values[1]}) precision must not be negative` }
+  return null
+}
+// What a type's modifier input, as pg_type names it, raises for the integers it reads; undefined
+// for one not ported here.
+const modifierInputFailure = (
+  input: string,
+  values: readonly number[],
+): ParseFailure | null | undefined => {
+  const callable = builtinCallable(input)
+  if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog') return undefined
+  switch (callable.name) {
+    case 'bpchartypmodin':
+      return lengthModifierFailure(values, 'char', lengthModifierLimit)
+    case 'varchartypmodin':
+      return lengthModifierFailure(values, 'varchar', lengthModifierLimit)
+    case 'bittypmodin':
+      return lengthModifierFailure(values, 'bit', bitModifierLimit)
+    case 'varbittypmodin':
+      return lengthModifierFailure(values, 'varbit', bitModifierLimit)
+    case 'numerictypmodin':
+      return numericModifierFailure(values)
+    case 'timetypmodin':
+      return precisionModifierFailure(values, 'pg_catalog."time"')
+    case 'timetztypmodin':
+      return precisionModifierFailure(values, 'pg_catalog.timetz')
+    case 'timestamptypmodin':
+      return precisionModifierFailure(values, 'pg_catalog."timestamp"')
+    case 'timestamptztypmodin':
+      return precisionModifierFailure(values, 'pg_catalog.timestamptz')
+    case 'intervaltypmodin':
+      return intervalModifierFailure(values)
+  }
+  return undefined
+}
+// What typenameTypeMod raises for a type name's modifiers, given the modifier input of the type it
+// names (null for none): null where they are taken, undefined where this does not tell. The type
+// must take modifiers, each must be a constant or a bare identifier, and the modifier input reads
+// each as an integer, in order, before it checks them.
+function typeModifierFailure(
+  typeName: Fields,
+  input: string | null,
+): ParseFailure | null | undefined {
+  const modifiers = typeName['typmods']
+  if (!Array.isArray(modifiers) || modifiers.length === 0) return null
+  if (input === null) {
+    const names = strings(typeName['names'])
+    if (names === null) return undefined
+    const bounds = typeName['arrayBounds']
+    // TypeNameToString: the names as written, and brackets once for any array bounds.
+    const written = names.join('.') + (Array.isArray(bounds) && bounds.length ? '[]' : '')
+    return { state: '42601', message: `type modifier is not allowed for type "${written}"` }
+  }
+  const texts = modifiers.map(modifierText)
+  if (texts.includes(null))
+    return { state: '42601', message: 'type modifiers must be simple constants or identifiers' }
+  const values: number[] = []
+  for (const text of texts) {
+    const value = modifierInteger(text!)
+    if (value === null) return undefined
+    if (typeof value !== 'number') return value
+    values.push(value)
+  }
+  return modifierInputFailure(input, values)
+}
+
+// The builtins that read a name of the session, by the read each is: the functions
+// ExecEvalSQLValueFunction calls for CURRENT_USER, SESSION_USER, CURRENT_CATALOG and
+// CURRENT_SCHEMA, and system_user, the identity the session authenticated as.
+const sessionNameFunctions: ReadonlyMap<
+  string,
+  Extract<Wait, { kind: 'session-read' }>['operation']
+> = new Map(
+  (
+    [
+      ['current_user', 'current_user'],
+      ['session_user', 'session_user'],
+      ['current_database', 'current_catalog'],
+      ['current_schema', 'current_schema'],
+      ['system_user', 'system_user'],
+    ] as const
+  ).map(([name, operation]) => {
+    const identity = `function:${JSON.stringify(['pg_catalog', name])}()`
+    if (builtinCallable(identity) === null) throw new Error(`No builtin ${identity}.`)
+    return [identity, operation]
+  }),
+)
+
+// The current user's name where the role a body runs as is known: GetUserNameFromId of the
+// running role, computed where the node runs, never while planning.
+const runningUserName = (): Bound | null =>
+  runningUser === null
+    ? null
+    : {
+        type: 'pg_catalog.name',
+        value: {
+          kind: 'certain',
+          expression: { kind: 'name', type: 'pg_catalog.name', value: runningUser },
+          executed: true,
+        },
+      }
 
 const unbound = (): Bound => {
   if (!unboundChild) unboundObstacles.other = true
@@ -439,6 +649,9 @@ let collationAssumedBeyondStrictCalls = false
 let parseFacts = false
 // The deployment's routines a call may name, while parse facts are asked for.
 let parseRoutines: RoutineResolver | undefined
+// The role a SQL function body runs as where the catalog names it, as fmgr_security_definer runs a
+// SECURITY DEFINER function as its owner; null for the session's current user.
+let runningUser: string | null = null
 
 // The collation a type gives its values (typcollation), where that is known. An array type has its
 // element's; ranges, multiranges, enums and composites have none. A domain may declare its own.
@@ -2348,18 +2561,22 @@ export function bindCatalogValue(
     rangeTypes?: readonly RangeTypeInfo[]
     compositeGraph?: CompositeTypeGraph
   } = {},
-  // `routines` names the deployment's routines a call may resolve to, read only with parse facts.
-  options: { parseFacts?: boolean; routines?: RoutineResolver } = {},
+  // `routines` names the deployment's routines a call may resolve to, read only with parse facts;
+  // `user` the role the value is computed as, where the catalog names it.
+  options: { parseFacts?: boolean; routines?: RoutineResolver; user?: string | null } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
   const outerParseFacts = parseFacts
   const outerRoutines = parseRoutines
+  const outerUser = runningUser
   parseFacts = options.parseFacts === true
   parseRoutines = parseFacts ? options.routines : undefined
+  runningUser = options.user ?? null
   try {
     return bindCatalogValueTree(root, columns, catalog)
   } finally {
     parseFacts = outerParseFacts
     parseRoutines = outerRoutines
+    runningUser = outerUser
   }
 }
 
@@ -2447,8 +2664,12 @@ function firstParseFailure(
     if (failure) {
       found.add(modifiers)
       if (!within) outermost.push(failure)
-      // The target's modifiers are integer constants, which fail only as the failure says.
       visit(cast!['arg'], true)
+      return
+    }
+    // A cast's modifiers are text its target's modifier input reads, not values of a type.
+    if (cast) {
+      visit(cast['arg'], within)
       return
     }
     const constant = fields(record['A_Const'])
@@ -5006,6 +5227,42 @@ function bindCatalogCheckTree(
     }
     return result
   }
+  // The modifier input of the type a cast names, as the parser resolves the name: a type of
+  // pg_catalog, which the search path reaches first, or else one of the deployment's, none of
+  // which takes modifiers; an array type has its element type's. Undefined where the name
+  // resolves to none of them.
+  const castModifierInput = (typeName: Fields): string | null | undefined => {
+    const names = strings(typeName['names'])
+    const name = names?.at(-1)
+    if (!names || name === undefined || names.length > 2) return undefined
+    if (names.length === 1 || names[0] === 'pg_catalog') {
+      const builtin =
+        builtinTypeIO('pg_catalog.' + name) ??
+        builtinTypeIO('pg_catalog."' + name.replaceAll('"', '""') + '"')
+      const bounds = typeName['arrayBounds']
+      if (builtin)
+        return Array.isArray(bounds) &&
+          bounds.length > 0 &&
+          builtinTypeResolution(builtin.identity)?.category === 'A'
+          ? undefined
+          : builtin.modifierInput
+      if (names.length === 2) return undefined
+    }
+    // An unqualified name of the deployment's resolves through the search path, taken to be the
+    // default one, which reaches public.
+    const schema = names.length === 2 ? names[0] : 'public'
+    const named = (item: { schema: string; name: string }) =>
+      item.schema === schema && item.name === name
+    return domains.some(named) ||
+      enums.some(named) ||
+      rangeTypes.some(
+        (range) =>
+          named(range) || (range.multirangeSchema === schema && range.multirangeName === name),
+      ) ||
+      compositeGraph?.definitions.some(named)
+      ? null
+      : undefined
+  }
   const bindNode = (
     node: unknown,
     expectedType?: ScalarType,
@@ -5045,6 +5302,11 @@ function bindCatalogCheckTree(
             SVFOP_CURRENT_SCHEMA: 'current_schema',
           } as const
         )[String(sessionValue['op']) as 'SVFOP_USER']
+        // ExecEvalSQLValueFunction reads these three through current_user().
+        const running = ['current_role', 'current_user', 'user'].includes(operation ?? '')
+          ? runningUserName()
+          : null
+        if (running !== null) return running
         return unboundContext(
           operation === undefined ? undefined : { kind: 'session-read', operation },
         )
@@ -6838,6 +7100,21 @@ function bindCatalogCheckTree(
       }
     const cast = fields(wrapper['TypeCast'])
     if (cast) {
+      // transformTypeCast resolves the target type, running its modifier input, before it reads
+      // the operand: a modifier it refuses fails the whole expression while it parses. The rest
+      // binds as without the modifiers, to tell whether it binds at all.
+      {
+        const target = fields(cast['typeName']),
+          modifiers = target?.['typmods']
+        if (target && Array.isArray(modifiers) && modifiers.length) {
+          const input = castModifierInput(target)
+          const failure = input === undefined ? undefined : typeModifierFailure(target, input)
+          if (failure) {
+            parseFailures.set(modifiers, failure)
+            return bind({ TypeCast: { ...cast, typeName: { ...target, typmods: [] } } })
+          }
+        }
+      }
       // A cast whose target has a type modifier binds as the cast without it under a coercion to
       // the modifier, where the parser checks the modifier once, against the target's.
       const modifierStep = cast['__pgsid_modifier_step'] !== false
@@ -7351,40 +7628,33 @@ function bindCatalogCheckTree(
           )
         }
         const modifiers = castType?.['typmods']
-        const values = Array.isArray(modifiers)
-          ? modifiers.map((modifier) => {
-              const integer = fields(fields(fields(modifier)?.['A_Const'])?.['ival'])
-              return integer ? (integer['ival'] ?? 0) : undefined
-            })
-          : []
+        const values = Array.isArray(modifiers) ? modifierIntegers(modifiers) : []
         let modifier = -1
+        if (values === null) return unbound()
         if (values.length) {
-          if (!values.every((value) => typeof value === 'number' && Number.isInteger(value)))
-            return unbound()
-          const width = values[0] as number
+          const width = values[0]!
+          // A modifier the input refuses fails the parse, which the cast's target type tells
+          // before this; it is not bound here.
           if (element === 'pg_catalog."varchar"' || element === 'pg_catalog.bpchar') {
             const failure = lengthModifierFailure(
-              values as number[],
+              values,
               element === 'pg_catalog.bpchar' ? 'char' : 'varchar',
               lengthModifierLimit,
             )
-            // The rest binds as under a modifier the server takes.
-            if (failure) parseFailures.set(modifiers, failure)
-            modifier = (failure ? 1 : width) + 4
+            if (failure) return unbound()
+            modifier = width + 4
           } else if (element === 'pg_catalog."bit"' || element === 'pg_catalog.varbit') {
             const failure = lengthModifierFailure(
-              values as number[],
+              values,
               element === 'pg_catalog."bit"' ? 'bit' : 'varbit',
               bitModifierLimit,
             )
-            if (failure) parseFailures.set(modifiers, failure)
-            modifier = failure ? 1 : width
+            if (failure) return unbound()
+            modifier = width
           } else if (element === 'pg_catalog."numeric"') {
-            const failure = numericModifierFailure(values as number[])
-            if (failure) parseFailures.set(modifiers, failure)
-            const precision = failure ? 1 : width,
-              scale = failure ? 0 : ((values[1] ?? 0) as number)
-            modifier = precision * 65536 + (scale < 0 ? scale + 2048 : scale) + 4
+            if (numericModifierFailure(values)) return unbound()
+            const scale = values[1] ?? 0
+            modifier = width * 65536 + (scale < 0 ? scale + 2048 : scale) + 4
           } else if (
             [
               'pg_catalog."time"',
@@ -7393,20 +7663,12 @@ function bindCatalogCheckTree(
               'pg_catalog.timestamptz',
             ].includes(element)
           ) {
-            const failure = precisionModifierFailure(values as number[], element)
-            if (failure) parseFailures.set(modifiers, failure)
-            modifier = failure ? 6 : Math.min(width, 6)
+            if (precisionModifierFailure(values, element)) return unbound()
+            modifier = Math.min(width, 6)
           } else if (element === 'pg_catalog."interval"') {
-            const precision = (values[1] ?? 65535) as number
-            if (
-              values.length > 2 ||
-              ![4, 2, 6, 8, 1024, 1032, 2048, 3072, 3080, 32767, 4096, 6144, 7168, 7176].includes(
-                width,
-              ) ||
-              precision < 0
-            )
-              return unbound()
-            modifier = width * 65536 + (precision === 65535 ? 65535 : Math.min(precision, 6))
+            if (intervalModifierFailure(values)) return unbound()
+            // INTERVAL_FULL_PRECISION where no precision is given.
+            modifier = width * 65536 + (values.length === 2 ? Math.min(values[1]!, 6) : 65535)
           } else return unbound()
         }
         let bound: Bound
@@ -8165,11 +8427,11 @@ function bindCatalogCheckTree(
       if (type === 'pg_catalog."numeric"' && Array.isArray(modifiers) && modifiers.length) {
         const values = modifierIntegers(modifiers)
         if (values === null) return unbound()
-        const failure = numericModifierFailure(values)
-        // The rest binds as under a modifier the server takes.
-        if (failure) parseFailures.set(modifiers, failure)
-        const precision = failure ? 1 : values[0]!
-        const scale = failure ? 0 : (values[1] ?? 0)
+        // A modifier the input refuses fails the parse, which the cast's target type tells
+        // before this; it is not bound here.
+        if (numericModifierFailure(values)) return unbound()
+        const precision = values[0]!
+        const scale = values[1] ?? 0
         const operand = bind({
           TypeCast: { ...cast, typeName: { ...castType, typmods: [] }, ...innerModifierStep },
         })
@@ -8194,25 +8456,11 @@ function bindCatalogCheckTree(
         }
       }
       if (type === 'pg_catalog."interval"' && Array.isArray(modifiers) && modifiers.length) {
-        if (modifiers.length > 2) return unbound()
-        const values = modifiers.map((modifier) => {
-          const integer = fields(fields(fields(modifier)?.['A_Const'])?.['ival'])
-          return integer ? (integer['ival'] ?? 0) : undefined
-        })
-        const range = values[0]
-        const precision = values.length === 2 ? values[1] : 65535
-        if (
-          typeof range !== 'number' ||
-          !Number.isInteger(range) ||
-          ![4, 2, 6, 8, 1024, 1032, 2048, 3072, 3080, 32767, 4096, 6144, 7168, 7176].includes(
-            range,
-          ) ||
-          typeof precision !== 'number' ||
-          !Number.isInteger(precision) ||
-          precision < 0
-        )
-          return unbound()
-        const modifier = range * 65536 + (precision === 65535 ? 65535 : Math.min(precision, 6))
+        const values = modifierIntegers(modifiers)
+        if (values === null || intervalModifierFailure(values)) return unbound()
+        // INTERVAL_FULL_PRECISION where no precision is given.
+        const modifier =
+          values[0]! * 65536 + (values.length === 2 ? Math.min(values[1]!, 6) : 65535)
         const original = castOperand()
         if (original.literal?.kind === 'string' && original.literal.value !== null)
           return {
@@ -8251,10 +8499,8 @@ function bindCatalogCheckTree(
       ) {
         const values = modifierIntegers(modifiers)
         if (values === null) return unbound()
-        const failure = precisionModifierFailure(values, type)
-        // The rest binds as under a modifier the server takes.
-        if (failure) parseFailures.set(modifiers, failure)
-        const precision = failure ? 6 : values[0]!
+        if (precisionModifierFailure(values, type)) return unbound()
+        const precision = values[0]!
         const operand = bind({
           TypeCast: {
             ...cast,
@@ -8558,9 +8804,10 @@ function bindCatalogCheckTree(
             type === 'pg_catalog.bpchar' ? 'char' : 'varchar',
             lengthModifierLimit,
           )
-          // The rest binds as under a modifier the server takes.
-          if (failure) parseFailures.set(modifiers, failure)
-          width = failure ? 1 : values[0]!
+          // A modifier the input refuses fails the parse, which the cast's target type tells
+          // before this; it is not bound here.
+          if (failure) return unbound()
+          width = values[0]!
         }
         let value = materialize(operand, type)
         const source = operand.type
@@ -8669,9 +8916,10 @@ function bindCatalogCheckTree(
             type === 'pg_catalog."bit"' ? 'bit' : 'varbit',
             bitModifierLimit,
           )
-          // The rest binds as under a modifier the server takes.
-          if (failure) parseFailures.set(modifiers, failure)
-          width = failure ? 1 : values[0]!
+          // A modifier the input refuses fails the parse, which the cast's target type tells
+          // before this; it is not bound here.
+          if (failure) return unbound()
+          width = values[0]!
         }
         let value: EvalExpression | null = null
         const source = boundType(operand)
@@ -10290,6 +10538,26 @@ function bindCatalogCheckTree(
       const names = strings(call['funcname'])
       const args0 = call['args'],
         selected = rowFieldBindings?.get(call)
+      // A call of a function that reads a name of the session, which pg_catalog, searched first,
+      // holds: the session decides it, as it does the SQL syntax that calls the same function.
+      const sessionName =
+        names !== null &&
+        (names.length === 1 || (names.length === 2 && names[0] === 'pg_catalog')) &&
+        (!Array.isArray(args0) || args0.length === 0) &&
+        !call['func_variadic'] &&
+        !call['agg_order'] &&
+        !call['agg_filter'] &&
+        !call['agg_star'] &&
+        !call['agg_distinct'] &&
+        !call['over'] &&
+        !call['agg_within_group']
+          ? sessionNameFunctions.get(`function:${JSON.stringify(['pg_catalog', names.at(-1)])}()`)
+          : undefined
+      if (sessionName !== undefined)
+        return (
+          (sessionName === 'current_user' ? runningUserName() : null) ??
+          unboundContext({ kind: 'session-read', operation: sessionName })
+        )
       if (parseRoutines && !selected && names) {
         const user = bindUserCall(call, names, parseRoutines)
         if (user) return user

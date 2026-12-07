@@ -661,6 +661,8 @@ export interface FunctionInfo {
   aggFinalFn: string | null
   isWindow: boolean
   securityDefiner: boolean
+  /** pg_proc.proowner's role name, which a SECURITY DEFINER function runs as. */
+  owner: string
   strict: boolean
   volatile: Volatility
   cost: number

@@ -242,7 +242,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
       binder, where the server raises 22023 while it parses: the binder has no node for an error
       raised before anything is computed. (Also varchar, bpchar, numeric, time and timestamp.)
-- [ ] More errors the server raises while it parses are refused by the binder instead of decided:
+- [x] More errors the server raises while it parses are refused by the binder instead of decided:
       interval type modifiers (22023), a modifier on a type that takes none (42601), a modifier that is
       no integer constant (22P02, 42601).
 - [ ] An error the server raises while parsing is left undecided where a literal stands outside the
@@ -250,7 +250,7 @@ expression handled and another not; the suites mostly take one feature at a time
       separate branches; deciding these needs the parser's order of reading literals. Query folding
       does not take such an error yet. The targets give it with the evaluator's general message, not
       the server's text.
-- [ ] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
+- [x] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
       only for the units that are a calendar position; year, epoch and the others are still taken as
       able to fail.
 - [x] A call of the project's own SQL function that the planner keeps is Unknown, naming the plan
@@ -267,9 +267,17 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A SQL function that SETs a setting the project can declare (DateStyle, TimeZone, IntervalStyle and
       the like) is refused: the evaluator needs to run part of a CHECK under other settings. SET
       plan_cache_mode would also settle a kept call's plan.
-- [ ] Session names (current_user and the like) read inside a larger expression or a function body give
+- [x] Session names (current_user and the like) read inside a larger expression or a function body give
       an Unknown that names nothing; under SECURITY DEFINER they are the owner's, and so is a $user
       entry in the function's search path.
+- [ ] current_schemas(bool) is refused as unsupported; it reads the session's search path. Inside a
+      SECURITY DEFINER body with a known SET search_path, current_schema is still left to the session.
+- [ ] A body whose whole value the database decides is Unknown even for a STRICT call with a NULL
+      argument, which the server answers NULL when it keeps the call.
+- [ ] An unqualified type of the deployment in a cast is resolved through the default search path; a
+      type modifier spelled with a byte beyond ASCII is left undecided (isspace follows the server's
+      locale); a $user schema is taken to exist and be usable, and a missing one placed before
+      pg_catalog is refused instead of skipped.
 - [ ] A function body parsed from text resolves type names through the session's temporary schema
       first, even under the function's own search path, and through schemas the current user needs
       USAGE on: name both as session state (or let them be declared), instead of assuming neither.

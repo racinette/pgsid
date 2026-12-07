@@ -544,12 +544,56 @@ const safeFloatEncoding = (node: Extract<EvalExpression, { kind: 'call' }>): boo
 
 type Probe = { readonly kind: string }
 const load = createRequire(import.meta.url)
-const dateFields = new Map<string, string>()
-// What extract(text, date) gives an infinite date for a constant unit, as the packaged evaluator
-// computes it: the kind of its result, or null where the node is not such a call or a runtime
-// parameter is one this does not supply. extract_date accepts or refuses a unit alike for every
-// date, finite or not, so an infinite date tells whether the call can fail.
-function dateFieldAtInfinity(node: EvalExpression, context: ValidityContext): string | null {
+const runtime = () =>
+  load(fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js'))) as {
+    makeTextValue: (text: string) => unknown
+    makeDateValue: (value: number) => unknown
+    makeStoredDateValue: (value: number) => unknown
+  }
+const operations = () =>
+  load(fileURLToPath(checkRustAssetUrl('check-evaluation/pg_catalog/operations.js'))) as Record<
+    string,
+    (...values: unknown[]) => Probe
+  >
+// The packaged evaluator's function for a builtin with the runtime parameters the context
+// supplies, or null where it needs one the context does not supply.
+function packagedCallable(
+  metadata: { readonly rustName: string; readonly args: readonly string[] },
+  context: ValidityContext,
+): { readonly call: (...values: unknown[]) => Probe; readonly key: string } | null {
+  const parameters = checkRustRuntimeParameters(metadata.rustName)
+    .slice(metadata.args.length)
+    .map((parameter) =>
+      parameter === 'identifier_limit'
+        ? (context.maxIdentifierBytes ?? -1)
+        : parameter === 'identifier_utf8'
+          ? context.serverEncoding === 'UTF8'
+          : undefined,
+    )
+  if (parameters.includes(undefined)) return null
+  const run = operations()[typescriptRuntimeName(metadata.rustName)]
+  if (typeof run !== 'function')
+    throw new Error(`The evaluator has no function ${metadata.rustName}.`)
+  return {
+    call: (...values) => run(...values, ...parameters),
+    key: JSON.stringify([metadata.rustName, parameters]),
+  }
+}
+// The dates a value of type date holds, as the evaluator stores them: DATEVAL_NOBEGIN and
+// DATEVAL_NOEND, the infinities, and the finite days from a week before the first IS_VALID_DATE
+// takes, which covers the local day timestamptz_date gives for the least timestamp in any zone,
+// to the day before DATE_END_JULIAN.
+const dateInfinities = [-2147483648, 2147483647] as const
+const finiteDateEnds = [-2451552, 2145031948] as const
+const probes = new Map<string, Probe>()
+// What the packaged evaluator computes for extract(text, date) with a constant unit over each of
+// the given dates, or null where the node is not such a call or a runtime parameter is one this
+// does not supply.
+function dateFieldAt(
+  node: EvalExpression,
+  context: ValidityContext,
+  dates: readonly number[],
+): Probe[] | null {
   if (node.kind !== 'call' || node.call.signature === null || node.operands.length !== 2)
     return null
   const metadata = builtinCallable(node.call.signature),
@@ -567,51 +611,64 @@ function dateFieldAtInfinity(node: EvalExpression, context: ValidityContext): st
     typeof unit.expression.value !== 'string'
   )
     return null
-  const parameters = checkRustRuntimeParameters(metadata.rustName)
-    .slice(metadata.args.length)
-    .map((parameter) =>
-      parameter === 'identifier_limit'
-        ? (context.maxIdentifierBytes ?? -1)
-        : parameter === 'identifier_utf8'
-          ? context.serverEncoding === 'UTF8'
-          : undefined,
-    )
-  if (parameters.includes(undefined)) return null
-  const key = JSON.stringify([metadata.rustName, unit.expression.value, parameters])
-  if (!dateFields.has(key)) {
-    const runtime = load(
-      fileURLToPath(checkRustAssetUrl('check-evaluation/checkruntime/runtime.js')),
-    ) as { makeTextValue: (text: string) => unknown; makeDateValue: (value: number) => unknown }
-    const operations = load(
-      fileURLToPath(checkRustAssetUrl('check-evaluation/pg_catalog/operations.js')),
-    ) as Record<string, (...values: unknown[]) => Probe>
-    const extract = operations[typescriptRuntimeName(metadata.rustName)]
-    if (typeof extract !== 'function')
-      throw new Error(`The evaluator has no function ${metadata.rustName}.`)
-    // DATEVAL_NOEND, the date infinity.
-    const infinity = runtime.makeDateValue(2147483647)
-    dateFields.set(
-      key,
-      extract(runtime.makeTextValue(unit.expression.value), infinity, ...parameters).kind,
-    )
-  }
-  return dateFields.get(key)!
+  const extract = packagedCallable(metadata, context)
+  if (extract === null) return null
+  const text = unit.expression.value
+  return dates.map((date) => {
+    const key = JSON.stringify([extract.key, text, date])
+    let probe = probes.get(key)
+    if (probe === undefined) {
+      const values = runtime()
+      probe = extract.call(values.makeTextValue(text), values.makeStoredDateValue(date))
+      probes.set(key, probe)
+    }
+    return probe
+  })
 }
-// A cast of numeric to an integer type over an extract of a date whose unit gives NULL for an
-// infinite date cannot fail: extract_date gives NULL there only for its oscillating units (day,
-// month, quarter, week, dow, isodow, doy), and for a finite date each of them is a position in
-// the calendar no greater than 366.
-function calendarPositionCast(
+// What extract(text, date) gives an infinite date for a constant unit: the kind of its result.
+// extract_date accepts or refuses a unit alike for every date, finite or not, so an infinite date
+// tells whether the call can fail.
+function dateFieldAtInfinity(node: EvalExpression, context: ValidityContext): string | null {
+  return dateFieldAt(node, context, [dateInfinities[1]])?.[0]?.kind ?? null
+}
+// Whether a date is finite whatever the row and the session: CURRENT_DATE is the day
+// GetSQLCurrentDate builds from the transaction's start, which is a finite timestamp.
+const finiteDate = (node: EvalExpression): boolean =>
+  node.kind === 'session-value' && node.operation === 'current_date'
+// A cast of numeric to an integer type over an extract of a date by a unit it accepts cannot fail
+// where no date the operand may hold gives a value the cast refuses. extract_date gives NULL for
+// an infinite date only for its oscillating units (day, month, quarter, week, dow, isodow, doy),
+// each a position in the calendar no greater than 366 for a finite date. Its other units (year,
+// decade, century, millennium, julian, isoyear, epoch) give an infinity of the date's sign, and
+// for a finite date a value that never decreases as the date grows, so the values between those
+// at the least and the greatest finite date are all there are; the cast refuses an infinity and
+// every value outside its type's range, and takes every integer within it.
+function dateFieldCast(
   node: Extract<EvalExpression, { kind: 'call' }>,
   context: ValidityContext,
 ): boolean {
   const to = node.call.type
+  if (
+    node.call.signature === null ||
+    node.operands.length !== 1 ||
+    widths[to] === undefined ||
+    builtinCast('pg_catalog."numeric"', to)?.implementation !== node.call.signature
+  )
+    return false
+  const extract = node.operands[0]!
+  const atInfinity = dateFieldAtInfinity(extract, context)
+  if (atInfinity === 'Null') return true
+  if (atInfinity !== 'Value' || extract.kind !== 'call') return false
+  const metadata = builtinCallable(node.call.signature)
+  const cast = metadata?.kind === 'function' ? packagedCallable(metadata, context) : null
+  const dates = finiteDate(extract.operands[1]!)
+    ? finiteDateEnds
+    : [...finiteDateEnds, ...dateInfinities]
+  const fields = dateFieldAt(extract, context, dates)
   return (
-    node.call.signature !== null &&
-    node.operands.length === 1 &&
-    widths[to] !== undefined &&
-    builtinCast('pg_catalog."numeric"', to)?.implementation === node.call.signature &&
-    dateFieldAtInfinity(node.operands[0]!, context) === 'Null'
+    cast !== null &&
+    fields !== null &&
+    fields.every((field) => field.kind === 'Value' && cast.call(field).kind === 'Value')
   )
 }
 
@@ -694,7 +751,7 @@ export function rustScalarOwnCanFail(node: EvalExpression, context: ValidityCont
       )
     case 'call': {
       if (safePathTranslation(node) || safeFloatEncoding(node)) return false
-      if (calendarPositionCast(node, context)) return false
+      if (dateFieldCast(node, context)) return false
       // An extract of a date by a unit it accepts, which no date makes fail.
       const field = dateFieldAtInfinity(node, context)
       if (field === 'Null' || field === 'Value') return false

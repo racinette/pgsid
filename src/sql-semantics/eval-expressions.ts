@@ -185,6 +185,9 @@ type EvalNode =
       expression: SqlExpression
       // A literal the parser leaves of type unknown, passed to a parameter of type "any".
       untyped?: true
+      // A value the server computes where the node runs, never while planning, though it is known
+      // here: the current user's name where the role it runs as is.
+      executed?: true
     }
   | {
       kind: 'uncertain'

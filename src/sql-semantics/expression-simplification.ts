@@ -1,4 +1,4 @@
-import type { EvalBoolExpression } from './check-expressions.js'
+import type { EvalBoolExpression, Wait } from './check-expressions.js'
 import type { CollationFact, EvalExpression, InputForm, OmittedNode } from './eval-expressions.js'
 import {
   domainElementDefinition,
@@ -35,6 +35,7 @@ import {
   builtinRoutineFacts,
   executableByEveryone,
   routineSettings,
+  searchPathAs,
   snapshotRoutineResolver,
   textOutputs,
   typeIo,
@@ -335,6 +336,9 @@ type SimplifiedNode =
       // Where what is not told comes down to executions whose values are not computed for the
       // database's reason, and to nothing else: those executions.
       readonly waits?: readonly Simplified[]
+      // What the database decides that the node itself names, where the binding named it: the
+      // node's own value then comes down to those alone.
+      readonly named?: readonly Wait[]
       readonly origins: Origins
     }
 
@@ -417,6 +421,8 @@ export type SimplificationFacts = {
     target: unknown,
     columns: readonly CheckColumn[],
     searchPath?: readonly string[] | null,
+    // The role the body runs as, null for the session's current user.
+    user?: string | null,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
 }
 
@@ -440,7 +446,7 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(target, parameters, searchPath = null) {
+    bindBody(target, parameters, searchPath = null, user = null) {
       // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
       const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
       const columns = parameters.map((column) => {
@@ -470,7 +476,7 @@ export function catalogSimplificationFacts(
             rangeTypes: catalog.rangeTypes ?? [],
             ...(catalog.compositeGraph ? { compositeGraph: catalog.compositeGraph } : {}),
           },
-          { parseFacts: true, ...(resolve ? { routines: resolve } : {}) },
+          { parseFacts: true, user, ...(resolve ? { routines: resolve } : {}) },
         )
       let bound = bindTarget(target)
       // The binder leaves a typed literal alone unbound; cast to its own type, the parser builds
@@ -479,6 +485,25 @@ export function catalogSimplificationFacts(
       const name = literal === null ? null : pgCatalogTypeName(literal)
       if (bound.expression.kind === 'uncertain' && name !== null)
         bound = bindTarget({ TypeCast: { arg: target, typeName: name } })
+      // A body left to the database for what it names is that, whatever runs it.
+      if (
+        bound.expression.kind === 'uncertain' &&
+        bound.expression.reason === 'context' &&
+        bound.expression.waits !== undefined &&
+        bound.expression.waits.length > 0
+      )
+        return {
+          expression: {
+            ...bound.expression,
+            // The same read of the session, met twice, is one thing the body waits on.
+            waits: [
+              ...new Map(
+                bound.expression.waits.map((wait) => [JSON.stringify(wait), wait]),
+              ).values(),
+            ],
+          },
+          type: bound.type ?? null,
+        }
       if (bound.expression.kind === 'uncertain') return null
       const expression = withCatalogTextCasts(bound.expression, columns, catalog.compositeGraph)
       return expression === null ? null : { expression, type: bound.type }
@@ -992,7 +1017,13 @@ type Three = 'yes' | 'no' | 'maybe'
 type CallOutcome =
   | { readonly kind: 'replaced'; readonly node: Simplified }
   | { readonly kind: 'kept'; readonly nullOrKept?: true; readonly called?: CalledBody }
-  | { readonly kind: 'undecided'; readonly reason: UnknownReason; readonly detail: string }
+  | {
+      readonly kind: 'undecided'
+      readonly reason: UnknownReason
+      readonly detail: string
+      // What the database decides that the call's value comes down to, where it is named.
+      readonly named?: readonly Wait[]
+    }
 
 type Source =
   | { readonly kind: 'ir'; readonly node: IrNode }
@@ -1196,6 +1227,19 @@ export function irType(node: IrNode): string | null {
 }
 
 type Routine = { readonly identity: string; readonly metadata: RoutineFacts }
+
+// What a bound SQL body whose whole value the database decides names, or null for another body.
+function databaseBody(body: IrNode): readonly Wait[] | null {
+  const value = body.kind === 'eval-scalar' ? body.expression : body
+  return value.kind === 'uncertain' &&
+    'reason' in value &&
+    value.reason === 'context' &&
+    'waits' in value &&
+    value.waits !== undefined &&
+    value.waits.length > 0
+    ? value.waits
+    : null
+}
 
 // A Const the server holds whose value only the database has: no execution computes it.
 function heldConstant(node: Simplified): boolean {
@@ -1938,6 +1982,9 @@ class Simplifier {
     // Whether a computation that fails leaves a constant not computed, taken for one that is not
     // NULL, instead of failing the pass, so the pass gives the whole tree.
     private readonly throughFailures = false,
+    // The role the planned body runs as where the catalog names it, null for the session's
+    // current user.
+    private user: string | null = null,
   ) {
     this.active.push(...calling)
     if (throughFailures) this.reached = 'maybe'
@@ -1949,6 +1996,7 @@ class Simplifier {
     reason: UnknownReason,
     detail: string,
     origins: Origins,
+    named?: readonly Wait[],
   ): Simplified {
     this.reached = 'maybe'
     if (!inheritedReasons.has(reason)) this.untold.push({ reason, detail })
@@ -1971,12 +2019,13 @@ class Simplifier {
       detail,
       cause,
       ...(waits !== null ? { waits } : {}),
+      ...(named !== undefined && cause === 'database' ? { named } : {}),
       origins,
       facts: unknownFacts,
     }
     this.causes.push({
       reason: cause,
-      waits: sessionStateReasons.has(reason) ? [node] : waits,
+      waits: sessionStateReasons.has(reason) || 'named' in node ? [node] : waits,
       leavesMaybe: true,
     })
     return node
@@ -2487,7 +2536,15 @@ class Simplifier {
             facts: { typmod: -1, collation: typeCollation(node.type) },
           }
         if ('reason' in node && node.reason === 'context')
-          return this.unknown(irType(node), 'deployment', 'the database decides this node', [node])
+          return this.unknown(
+            irType(node),
+            'deployment',
+            'the database decides this node',
+            [node],
+            'waits' in node && node.waits !== undefined && node.waits.length > 0
+              ? node.waits
+              : undefined,
+          )
         return this.unknown(irType(node), 'unbound', 'the binder left this node unbound', [node])
       case 'input':
         return this.input(node)
@@ -2825,6 +2882,15 @@ class Simplifier {
 
   private certain(node: Extract<IrNode, { kind: 'certain' }>): Simplified {
     const expression = node.expression
+    // eval_const_expressions copies a SQLValueFunction as it is.
+    if ('executed' in node && node.executed)
+      return {
+        kind: 'var',
+        type: expression.type,
+        name: 'current_user',
+        origins: [node],
+        facts: { typmod: -1, collation: typeCollation(expression.type) },
+      }
     if (!literalKinds.has(expression.kind))
       return this.unknown(expression.type, 'binder-form', `a bound ${expression.kind}`, [node])
     const untyped = 'untyped' in node && node.untyped === true
@@ -3025,7 +3091,7 @@ class Simplifier {
     const outcome = this.simplifyFunction(routine, args, type, facts, true, build, origins)
     if (outcome.kind === 'replaced') return outcome.node
     if (outcome.kind === 'undecided')
-      return this.unknown(type, outcome.reason, outcome.detail, origins)
+      return this.unknown(type, outcome.reason, outcome.detail, origins, outcome.named)
     const kept = (node: Simplified): Simplified =>
       outcome.called === undefined || node.kind !== 'call'
         ? node
@@ -3130,6 +3196,7 @@ class Simplifier {
     if (settings.other !== null)
       return refused(`a call of a SQL function whose SET clause sets ${settings.other}`)
     const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
+    const user = this.runningUser(sql)
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
     if (!executableByEveryone(sql.acl))
       return {
@@ -3145,7 +3212,7 @@ class Simplifier {
         reason: 'catalog-fact',
         detail: 'the type of a SQL function call',
       }
-    const bound = this.boundBody(metadata, sql, args, type, facts, searchPath)
+    const bound = this.boundBody(metadata, sql, args, type, facts, searchPath, user)
     if (!('body' in bound))
       return bound.kind === 'kept'
         ? refused('a call of a SQL function whose body is not one SELECT of one expression')
@@ -3155,7 +3222,7 @@ class Simplifier {
     const calling = [...this.active, identity]
     // The body's query is planned with its parameters as they are, not folded, as the generic
     // plan plans it; a body kept as text is parsed first, and its literals read.
-    const planner = new Simplifier(this.engine, this.facts, calling, searchPath)
+    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, false, user)
     let plan: Simplification
     let custom: readonly PlanHazard[] | 'maybe'
     try {
@@ -3178,7 +3245,14 @@ class Simplifier {
     } catch (error) {
       if (!(error instanceof PlanningFailed)) throw error
       plan = { outcome: 'raises', error: error.failure, evaluations: planner.evaluations }
-      custom = this.failingHazards(body.expression, bound.text, parameters, calling, searchPath)
+      custom = this.failingHazards(
+        body.expression,
+        bound.text,
+        parameters,
+        calling,
+        searchPath,
+        user,
+      )
     }
     return this.run(body.expression, plan, columns, custom)
   }
@@ -3209,8 +3283,9 @@ class Simplifier {
     parameters: ReadonlySet<string>,
     calling: readonly string[],
     searchPath: readonly string[] | null,
+    user: string | null,
   ): readonly PlanHazard[] | 'maybe' {
-    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, true)
+    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, true, user)
     let tree: Simplified
     try {
       if (text) planner.parse(body)
@@ -3262,6 +3337,16 @@ class Simplifier {
     const bound = this.boundBody(metadata, sql, args, type, facts)
     if (!('body' in bound)) return bound
     const { body, columns } = bound
+    // A body whose value the database decides gives the call that value, expanded in place or
+    // run: what it names decides it.
+    const decided = databaseBody(body.expression)
+    if (decided !== null)
+      return {
+        kind: 'undecided',
+        reason: 'deployment',
+        detail: 'a SQL body whose value the database decides',
+        named: decided,
+      }
     // A body kept as text is parsed here, before any check on it, and its literals with it.
     if (bound.text) this.parse(body.expression)
     const names = new Set(columns.map((column) => column.name))
@@ -3411,6 +3496,8 @@ class Simplifier {
     facts: NodeFacts,
     // The search path a body kept as text is parsed under, null for the session's.
     searchPath: readonly string[] | null = this.searchPath,
+    // The role the body runs as, null for the session's current user.
+    user: string | null = this.user,
   ):
     | {
         readonly body: { readonly expression: IrNode; readonly type: string | null }
@@ -3419,7 +3506,7 @@ class Simplifier {
         readonly text: boolean
       }
     | CallOutcome {
-    const query = bodyQuery(sql, searchPath)
+    const query = bodyQuery(sql, searchPathAs(searchPath, user))
     if (query.kind === 'kept') return { kind: 'kept' }
     if (query.kind === 'undecided')
       return { kind: 'undecided', reason: query.reason, detail: query.detail }
@@ -3429,8 +3516,8 @@ class Simplifier {
     const columns = this.parameterColumns(metadata, args, type, facts, query.text)
     if (!Array.isArray(columns)) return columns as CallOutcome
     // A body kept as text resolves its names through the search path; a stored one holds them.
-    const path = query.text ? searchPath : null
-    let body = this.facts.bindBody(target, columns, path)
+    const path = query.text ? searchPathAs(searchPath, user) : null
+    let body = this.facts.bindBody(target, columns, path, user)
     // check_sql_fn_retval coerces the expression to the declared type where they differ, in
     // assignment context: an untyped literal becomes a constant of that type, and a type with an
     // implicit or assignment cast takes the cast an explicit one would pick.
@@ -3441,9 +3528,24 @@ class Simplifier {
         : builtinCast(body.type, type)?.context
     const typeName = pgCatalogTypeName(type)
     if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
-      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns, path)
+      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns, path, user)
     if (body === null)
       return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body the binder does not bind' }
+    // check_sql_fn_retval makes the value one of the declared type, which the database decides
+    // where the body's value is the database's.
+    if (body.expression.kind === 'uncertain' && body.expression.reason === 'context')
+      body = {
+        expression: {
+          kind: 'eval-scalar',
+          expression: {
+            kind: 'uncertain',
+            type,
+            reason: 'context',
+            ...(body.expression.waits ? { waits: body.expression.waits } : {}),
+          },
+        },
+        type,
+      }
     if (body.type !== type)
       return {
         kind: 'undecided',
@@ -3456,6 +3558,12 @@ class Simplifier {
   // The body of a SQL function simplified as the planner of the function's own query simplifies
   // it, each parameter standing for the given node, with nothing it records kept: the outcome is
   // its tree, or the error a computation in it fails with.
+  // The role a SQL function's body runs as: fmgr_security_definer runs a SECURITY DEFINER one as
+  // its owner, null where the catalog does not name the owner; any other runs as its caller.
+  private runningUser(sql: SqlRoutine): string | null {
+    return sql.securityDefiner ? sql.owner : this.user
+  }
+
   private bodyPlanned(
     identity: string,
     body: IrNode,
@@ -3463,6 +3571,8 @@ class Simplifier {
     stand: (index: number) => Simplified,
     // The search path the function's SET clause runs its query under, null for the session's.
     searchPath: readonly string[] | null,
+    // The role the query runs as, null for the session's current user.
+    user: string | null,
   ):
     | { readonly kind: 'tree'; readonly tree: Simplified; readonly clean: boolean }
     | { readonly kind: 'raises'; readonly error: PlanningError; readonly node: Evaluation } {
@@ -3470,8 +3580,10 @@ class Simplifier {
     const causes = this.causes.length
     const reached = this.reached
     const outerPath = this.searchPath
+    const outerUser = this.user
     this.reached = 'certain'
     this.searchPath = searchPath ?? outerPath
+    this.user = user
     this.active.push(identity)
     this.substitutions.push(new Map(columns.map((column, index) => [column.name, stand(index)])))
     try {
@@ -3493,6 +3605,7 @@ class Simplifier {
       this.causes.length = causes
       this.reached = reached
       this.searchPath = outerPath
+      this.user = outerUser
     }
   }
 
@@ -3560,8 +3673,9 @@ class Simplifier {
     const settings = routineSettings(sql.config)
     if (settings.other !== null) return notComputed('unsupported')
     const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
+    const user = this.runningUser(sql)
     if (operands.some((operand) => operand.kind !== 'constant')) return notComputed('unsupported')
-    const bound = this.boundBody(metadata, sql, operands, type, facts, searchPath)
+    const bound = this.boundBody(metadata, sql, operands, type, facts, searchPath, user)
     if (!('body' in bound))
       return notComputed(
         bound.kind === 'undecided' && sessionReasons.has(bound.reason) ? 'database' : 'unsupported',
@@ -3575,6 +3689,7 @@ class Simplifier {
       columns,
       (index) => operands[index]!,
       searchPath,
+      user,
     )
     const generic = this.bodyPlanned(
       identity,
@@ -3588,6 +3703,7 @@ class Simplifier {
         facts: operands[index]!.facts,
       }),
       searchPath,
+      user,
     )
     if (generic.kind === 'tree' && !generic.clean) return notComputed('unsupported')
     if (custom.kind === 'raises') {
@@ -5080,7 +5196,7 @@ class Simplifier {
       })
     const outcome = this.evaluateFunction(metadata, args, node.type, facts, build, [node])
     if (outcome.kind === 'undecided')
-      return this.unknown(node.type, outcome.reason, outcome.detail, [node])
+      return this.unknown(node.type, outcome.reason, outcome.detail, [node], outcome.named)
     return outcome.kind === 'replaced' ? outcome.node : keptCall(outcome, build(args))
   }
 
@@ -5162,7 +5278,7 @@ class Simplifier {
     })
     const outcome = this.simplifyFunction(routine, args, type, facts(args), true, build, [origin])
     if (outcome.kind === 'undecided')
-      return this.unknown(type, outcome.reason, outcome.detail, [origin])
+      return this.unknown(type, outcome.reason, outcome.detail, [origin], outcome.named)
     return outcome.kind === 'replaced' ? outcome.node : keptCall(outcome, build(args))
   }
 
@@ -5339,7 +5455,7 @@ class Simplifier {
             [node],
           )
           if (outcome.kind === 'undecided')
-            return this.unknown(node.type, outcome.reason, outcome.detail, [node])
+            return this.unknown(node.type, outcome.reason, outcome.detail, [node], outcome.named)
           converted = outcome.kind === 'replaced' ? outcome.node : keptCall(outcome, build(args))
         }
         return applied
@@ -5629,7 +5745,8 @@ class Simplifier {
       outputCall,
       origins,
     )
-    if (first.kind === 'undecided') return this.unknown(type, first.reason, first.detail, origins)
+    if (first.kind === 'undecided')
+      return this.unknown(type, first.reason, first.detail, origins, first.named)
     if (first.kind === 'kept' && first.nullOrKept)
       return this.unknown(
         type,
@@ -5663,7 +5780,7 @@ class Simplifier {
       origins,
     )
     if (second.kind === 'undecided')
-      return this.unknown(type, second.reason, second.detail, origins)
+      return this.unknown(type, second.reason, second.detail, origins, second.named)
     if (second.kind === 'replaced') return second.node
     if (second.nullOrKept)
       return this.unknown(

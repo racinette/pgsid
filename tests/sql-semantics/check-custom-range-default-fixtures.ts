@@ -34,6 +34,8 @@ CREATE FUNCTION "Default.Range".session_bound(lo int4 DEFAULT extract(day from c
  RETURNS "Default.Range".span LANGUAGE internal IMMUTABLE AS 'range_constructor2';
 CREATE FUNCTION "Default.Range".session_day_of_year(lo int4 DEFAULT extract(doy from current_date)::int4,hi int4 DEFAULT 400)
  RETURNS "Default.Range".span LANGUAGE internal IMMUTABLE AS 'range_constructor2';
+CREATE FUNCTION "Default.Range".session_year(lo int4 DEFAULT extract(year from current_date)::int4,hi int4 DEFAULT 400000)
+ RETURNS "Default.Range".span LANGUAGE internal IMMUTABLE AS 'range_constructor2';
 CREATE FUNCTION "Default.Range".division(lo int4 DEFAULT (1/0),hi int4 DEFAULT 3)
  RETURNS "Default.Range".span LANGUAGE internal IMMUTABLE AS 'range_constructor2';
 `

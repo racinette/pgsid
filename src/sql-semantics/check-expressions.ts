@@ -51,6 +51,7 @@ export type Wait =
         | 'current_user'
         | 'user'
         | 'session_user'
+        | 'system_user'
         | 'current_catalog'
         | 'current_schema'
     }

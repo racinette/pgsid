@@ -113,15 +113,16 @@ describe('PostgreSQL builtin inventory', () => {
     expect(Object.fromEntries(catalog.types.map((type) => [type.identity, type]))).toEqual(
       PG18_TYPE_RESOLUTION,
     )
-    for (const [identity, category, preferred, length, alignment] of [
-      ['pg_catalog.text', 'S', true, -1, 'i'],
-      ['pg_catalog.bpchar', 'S', false, -1, 'i'],
-      ['pg_catalog.name', 'S', false, 64, 'c'],
-      ['pg_catalog.float8', 'N', true, 8, 'd'],
-      ['pg_catalog."numeric"', 'N', false, -1, 'i'],
+    for (const [identity, oid, category, preferred, length, alignment] of [
+      ['pg_catalog.text', 25, 'S', true, -1, 'i'],
+      ['pg_catalog.bpchar', 1042, 'S', false, -1, 'i'],
+      ['pg_catalog.name', 19, 'S', false, 64, 'c'],
+      ['pg_catalog.float8', 701, 'N', true, 8, 'd'],
+      ['pg_catalog."numeric"', 1700, 'N', false, -1, 'i'],
     ] as const)
       expect(catalog.types.find((type) => type.identity === identity)).toEqual({
         identity,
+        oid,
         category,
         preferred,
         length,
@@ -209,6 +210,20 @@ describe('PostgreSQL builtin inventory', () => {
       )
     }
     expect(builtinTypeIO('public.missing')).toBeNull()
+  })
+
+  // The binder takes an array type's modifier input as its element type's.
+  it('gives every builtin array type its element type modifier input', async () => {
+    const pairs = await pg.query<{ element: string; array: string }>(
+      `SELECT quote_ident(n.nspname) || '.' || quote_ident(e.typname) AS element,
+        quote_ident(n.nspname) || '.' || quote_ident(a.typname) AS array
+      FROM pg_type e JOIN pg_type a ON a.oid = e.typarray
+      JOIN pg_namespace n ON n.oid = e.typnamespace AND n.oid = a.typnamespace
+      WHERE n.nspname = 'pg_catalog'`,
+    )
+    expect(pairs.rows.length).toBeGreaterThan(0)
+    for (const { element, array } of pairs.rows)
+      expect(builtinTypeIO(array)?.modifierInput, array).toBe(builtinTypeIO(element)?.modifierInput)
   })
 
   it('uses the pinned catalog conversion functions for numeric casts', async () => {

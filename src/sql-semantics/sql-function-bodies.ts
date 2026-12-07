@@ -42,6 +42,9 @@ export type SqlRoutine = {
   // The definition as pg_get_functiondef renders it under an empty search path.
   readonly definition: string
   readonly securityDefiner: boolean
+  // The role that owns the routine, which a SECURITY DEFINER one runs as; null where it is not
+  // known.
+  readonly owner: string | null
   readonly config: readonly string[] | null
   readonly acl: readonly string[] | null
 }
@@ -70,6 +73,8 @@ export function builtinRoutineFacts(identity: string): RoutineFacts | null {
             source: body.source,
             definition: body.definition,
             securityDefiner: body.securityDefiner,
+            // The bootstrap superuser, whose name initdb takes from the installation.
+            owner: null,
             config: body.config,
             acl: body.acl,
           },
@@ -117,6 +122,7 @@ export function userRoutineFacts(routine: FunctionInfo): RoutineFacts | null {
             source: routine.body,
             definition: routine.definition,
             securityDefiner: routine.securityDefiner,
+            owner: routine.owner,
             config: routine.config,
             acl: routine.acl,
           },
@@ -273,8 +279,8 @@ const present = (value: unknown): boolean =>
 
 // The settings a SQL function's SET clauses give it (pg_proc.proconfig, each "name=value"),
 // which fmgr_security_definer applies around each call: the search path, null where none is set,
-// its schemas null where they turn on the session, naming the current user's schema or a bare
-// name whose case the server's encoding folds; and the first other setting, null where there is
+// its schemas null where a bare name's case turns on the server's encoding, and $user standing
+// for the schema named as the current user; and the first other setting, null where there is
 // none.
 export function routineSettings(config: readonly string[] | null): {
   readonly searchPath: { readonly schemas: readonly string[] | null } | null
@@ -291,7 +297,7 @@ export function routineSettings(config: readonly string[] | null): {
       continue
     }
     const schemas = identifierList(item.slice(at + 1))
-    searchPath = { schemas: schemas === null || schemas.includes('$user') ? null : schemas }
+    searchPath = { schemas }
   }
   return { searchPath, other }
 }
@@ -342,6 +348,17 @@ function identifierList(text: string): string[] | null {
     at++
     while (space(text[at])) at++
   }
+}
+
+// The search path as recomputeNamespacePath reads it for the role a body runs as: $user names the
+// schema of that role's name; null where the role is the session's current user, which the session
+// decides, or where the path is.
+export function searchPathAs(
+  schemas: readonly string[] | null,
+  user: string | null,
+): readonly string[] | null {
+  if (schemas === null || !schemas.includes('$user')) return schemas
+  return user === null ? null : schemas.map((schema) => (schema === '$user' ? user : schema))
 }
 
 export function bodyQuery(sql: SqlRoutine, searchPath: readonly string[] | null = null): BodyQuery {

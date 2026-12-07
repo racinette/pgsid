@@ -68,6 +68,9 @@ export interface BuiltinTypeIO {
   output: string | null
   send: string | null
   receive: string | null
+  // pg_type.typmodin: the function typenameTypeMod calls on a type modifier, null for a type that
+  // takes none.
+  modifierInput: string | null
 }
 
 export interface BuiltinBtreeComparison {
@@ -301,6 +304,9 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         receive_schema: string | null
         receive_name: string | null
         receive_args: string[] | null
+        modifier_input_schema: string | null
+        modifier_input_name: string | null
+        modifier_input_args: string[] | null
       }>(`SELECT quote_ident(n.nspname) || '.' || quote_ident(t.typname) AS identity,
       ins.nspname AS input_schema, ip.proname AS input_name,
       (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.ord)
@@ -313,7 +319,10 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         FROM unnest(sp.proargtypes) WITH ORDINALITY u(t, ord)) AS send_args,
       receives.nspname AS receive_schema, rp.proname AS receive_name,
       (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.ord)
-        FROM unnest(rp.proargtypes) WITH ORDINALITY u(t, ord)) AS receive_args
+        FROM unnest(rp.proargtypes) WITH ORDINALITY u(t, ord)) AS receive_args,
+      modifiers.nspname AS modifier_input_schema, mp.proname AS modifier_input_name,
+      (SELECT array_agg((${typeIdentity} u.t) ORDER BY u.ord)
+        FROM unnest(mp.proargtypes) WITH ORDINALITY u(t, ord)) AS modifier_input_args
       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       LEFT JOIN pg_proc ip ON ip.oid = t.typinput
       LEFT JOIN pg_namespace ins ON ins.oid = ip.pronamespace
@@ -323,6 +332,8 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
       LEFT JOIN pg_namespace sends ON sends.oid = sp.pronamespace
       LEFT JOIN pg_proc rp ON rp.oid = t.typreceive
       LEFT JOIN pg_namespace receives ON receives.oid = rp.pronamespace
+      LEFT JOIN pg_proc mp ON mp.oid = t.typmodin
+      LEFT JOIN pg_namespace modifiers ON modifiers.oid = mp.pronamespace
       WHERE n.nspname = 'pg_catalog' ORDER BY 1`),
       readRangeTypes(pg, 'pg_catalog'),
     ])
@@ -373,6 +384,10 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
         row.receive_name === null
           ? null
           : `function:${JSON.stringify([row.receive_schema, row.receive_name])}(${(row.receive_args ?? []).join(',')})`,
+      modifierInput:
+        row.modifier_input_name === null
+          ? null
+          : `function:${JSON.stringify([row.modifier_input_schema, row.modifier_input_name])}(${(row.modifier_input_args ?? []).join(',')})`,
     })),
     btreeComparisons: btree.rows.map(btreeComparison),
     hashComparisons: hash.rows.map(hashComparison),

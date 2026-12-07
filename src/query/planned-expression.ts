@@ -460,6 +460,7 @@ export class Lowering {
         // A whole row the table's Var stands for is bound as a row of its columns.
         if (own?.kind === 'composite-constructor' && own.wholeRow) return this.plain(own)
         if (own?.kind === 'session-value') return this.plain(own)
+        if (own?.kind === 'certain' && 'executed' in own && own.executed) return this.plain(own)
         if (own?.kind !== 'input') throw new Unlowerable('a column without its bound node')
         return this.plain(own)
       case 'sublink':
@@ -1536,7 +1537,7 @@ export function plannedExpression(
     const first = simplification.untold[0] ?? untold[0]
     // Every node not told leaves the result so, the first or not.
     // A node not told for a state of the session waits on that state, which it names itself.
-    const waits = untold.every((node) => node.waits !== undefined || sessionState(node) !== null)
+    const waits = untold.every((node) => node.waits !== undefined || ownWaits(node) !== null)
       ? untold.flatMap((node) => node.waits ?? [node])
       : undefined
     return undecided(untold[0].cause, `${first.reason}: ${first.detail}`, waits, engineLowering)
@@ -1588,10 +1589,13 @@ export function plannedExpression(
   }
 }
 
-// The state of the session a node not told for its own reason waits on, where it names one.
-function sessionState(node: Simplified): Wait | null {
-  if (node.kind !== 'unknown' || !sessionStateReasons.has(node.reason)) return null
-  return { kind: 'session-state', state: node.reason as 'search-path' }
+// What a node not told for its own reason waits on, where it names it: a state of the session,
+// or what the binding named.
+function ownWaits(node: Simplified): readonly Wait[] | null {
+  if (node.kind !== 'unknown') return null
+  if (sessionStateReasons.has(node.reason))
+    return [{ kind: 'session-state', state: node.reason as 'search-path' }]
+  return node.named ?? null
 }
 
 // A result undecided for the reason given, with the closed expressions of the executions that leave
@@ -1618,8 +1622,12 @@ function undecided(
   const waits: Wait[] = []
   for (const execution of new Set(executions)) {
     if (inner.has(execution)) continue
-    const state = sessionState(execution)
-    const closed = state ?? closedBound(execution, engineLowering)
+    const named = ownWaits(execution)
+    if (named !== null) {
+      waits.push(...named)
+      continue
+    }
+    const closed = closedBound(execution, engineLowering)
     if (closed === null) return { kind: 'undecided', reason, detail }
     waits.push(closed)
   }
@@ -1681,7 +1689,9 @@ export function evaluatedExpression(
     planned.kind === 'undecided' && planned.reason === 'database' ? planned.waits : undefined
   // What the result waits on is kept with it, so that what decides it can be named.
   const kept = waits !== undefined && waits.length > 0 ? { waits } : {}
-  const closed = waits?.filter((wait): wait is IrNode => wait.kind !== 'session-state')
+  const closed = waits?.filter(
+    (wait): wait is IrNode => wait.kind !== 'session-state' && wait.kind !== 'session-read',
+  )
   const code =
     context && closed !== undefined && requirement !== undefined ? requirement(closed) : -1
   // A code naming no requirement explains no unknown, so it is not kept.

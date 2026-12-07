@@ -149,6 +149,7 @@ const sessionNames: ReadonlySet<unknown> = new Set([
   'current_user',
   'user',
   'session_user',
+  'system_user',
   'current_catalog',
   'current_schema',
 ])

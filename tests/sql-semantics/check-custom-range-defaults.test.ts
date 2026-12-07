@@ -51,6 +51,7 @@ it('executes captured constructor defaults, named omissions and variadic array d
       session_eager: '"Default.Range".session_bound(hi=>start_position/0)',
       session_overridden: '"Default.Range".session_bound(start_position)',
       day_of_year_eager: '"Default.Range".session_day_of_year(hi=>start_position/0)',
+      year_eager: '"Default.Range".session_year(hi=>start_position/0)',
       division: '"Default.Range".division()',
       division_overridden: '"Default.Range".division(start_position)',
     }).map(([name, output]) => ({
@@ -159,10 +160,13 @@ it('executes captured constructor defaults, named omissions and variadic array d
             // A default calling a database routine is computed while the server plans, whatever
             // the row. A default reading the current date is left for execution, so a bypassed
             // row never reads it. The day it extracts cannot fail, so where the eager form's later
-            // argument fails, the server fails whatever the date is.
+            // argument fails, the server fails whatever the date is; so does the year it extracts,
+            // a finite day's.
             const deferred =
               ['callback', 'callback_eager'].includes(form.name) ||
-              (['session', 'session_eager', 'day_of_year_eager'].includes(form.name) &&
+              (['session', 'session_eager', 'day_of_year_eager', 'year_eager'].includes(
+                form.name,
+              ) &&
                 !bypass &&
                 native.kind !== 'Error')
             const outcome: Outcome = deferred ? { kind: 'Unknown' } : native
