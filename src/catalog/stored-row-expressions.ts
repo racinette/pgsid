@@ -1,7 +1,7 @@
 import { storedAclitemKnowledge } from './aclitem-constant-storage.js'
 import { isOidAliasType, storedOidAliasZero } from './oid-alias-constant-storage.js'
 import { builtinCast } from '../postgres/builtins/inventory.js'
-import { parseSync } from 'libpg-query'
+import { parseSync } from '../sql-parser.js'
 import { tree, scalar, oidList, type Tree, type Value } from './expression-tree.js'
 import { storedOrderingKey, type StoredRowOrdering } from './stored-row-orderings.js'
 import { storedTextConstant } from './text-constant-storage.js'

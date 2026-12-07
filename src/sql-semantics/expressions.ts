@@ -33,9 +33,12 @@ export type { RangeType, MultirangeType } from './range-profiles.js'
 import { equalityOperation } from './collation.js'
 
 export const catalogScalarType = (name: string): ScalarType | null => {
-  if (name.startsWith('anonymous-record:'))
+  // A profile's spelling ends in its closing brace, so one ending in brackets is an array's.
+  const array = name.endsWith('[]')
+  if (name.startsWith('anonymous-record:') && !array)
     return anonymousRecordProfile(name) ? (name as AnonymousRecordType) : null
-  if (name.startsWith('composite:')) return compositeProfile(name) ? (name as CompositeType) : null
+  if (name.startsWith('composite:') && !array)
+    return compositeProfile(name) ? (name as CompositeType) : null
   if (isCapturedRangeType(name) || isCapturedMultirangeType(name)) return name
   const range = builtinRangeType(name.startsWith('pg_catalog.') ? name : 'pg_catalog.' + name)
   if (range) return range.identity as RangeType

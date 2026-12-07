@@ -45,7 +45,8 @@
 // pass runs before the scope that enforces it exists.
 // ---------------------------------------------------------------------------
 
-import { parseSync, type Node, type ParseResult, type TypeName } from 'libpg-query'
+import type { Node, ParseResult, TypeName } from 'libpg-query'
+import { parseSync } from '../sql-parser.js'
 import {
   evaluateClosedSubtrees,
   type EvalResult,

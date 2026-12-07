@@ -21,6 +21,7 @@ import {
   trigonometryContext,
 } from './check-trigonometry-context.js'
 import {
+  builtinCallable,
   builtinCallables,
   builtinMetadata,
   builtinTypeComparisons,
@@ -214,12 +215,7 @@ function containsRuntimeCall(
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(([key, item]) => {
     if (key === 'signature' && typeof item === 'string') {
-      let metadata
-      try {
-        metadata = builtinMetadata(item)
-      } catch {
-        metadata = null
-      }
+      const metadata = builtinCallable(item)
       if (metadata !== null && selects(metadata)) return true
     }
     return containsRuntimeCall(item, selects)
@@ -233,16 +229,13 @@ function textCollationWaits(
 ): Set<TextCollationWait> {
   if (!value || typeof value !== 'object') return found
   const call = value as { kind?: unknown; signature?: unknown }
+  // A routine of the deployment's is no text call of the server's.
   if (
     (call.kind === 'function' || call.kind === 'operator' || call.kind === 'cast') &&
-    typeof call.signature === 'string'
+    typeof call.signature === 'string' &&
+    builtinCallable(call.signature) !== null
   ) {
-    let wait: TextCollationWait | null = null
-    try {
-      wait = textCollationWait(call as Parameters<typeof textCollationWait>[0], context)
-    } catch {
-      wait = null
-    }
+    const wait = textCollationWait(call as Parameters<typeof textCollationWait>[0], context)
     if (wait !== null) found.add(wait)
   }
   for (const item of Object.values(value)) textCollationWaits(item, context, found)

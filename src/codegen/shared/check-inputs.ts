@@ -43,6 +43,7 @@ import {
   catalogTemporalType,
   catalogArrayType,
   catalogVectorType,
+  catalogTypeNames,
 } from '../../sql-semantics/catalog-types.js'
 import { catalogScalarType } from '../../sql-semantics/expressions.js'
 
@@ -57,14 +58,21 @@ export type CheckColumnSource =
 export interface CheckWritePlan {
   table: TableInfo
   operation: 'insert' | 'update'
+  // The columns the table's CHECKs read.
   columns: readonly { name: string; source: CheckColumnSource }[]
+  // The columns whose domain has CHECKs, in column order, which the server checks as it reads
+  // each value, whether or not a table CHECK reads the column.
+  domainColumns: readonly { name: string; source: CheckColumnSource }[]
   canPrevalidate: boolean
 }
 
 export interface CheckInputPlan {
   table: TableInfo
   operation: 'insert' | 'update'
+  // The parameters the table's CHECKs read, by the column each is written to.
   columns: readonly { name: string; parameter: number }[]
+  // The parameters written to a column whose domain has CHECKs, in column order.
+  domainColumns: readonly { name: string; parameter: number }[]
 }
 
 // Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
@@ -170,24 +178,33 @@ const updateRow = (
   },
 })
 
-// The server names a user-defined type without its schema where the search path finds it. Such a
-// name is qualified when it is no built-in type's and exactly one user-defined type has it.
-const qualifiedParameterType = (name: string, catalog: CatalogSnapshot): string => {
+// A user-defined type by the schema and name the catalog holds, read from its spelling with any
+// array brackets after it, so that a name quoted or not compares as the same type. The server
+// names such a type without its schema where the search path finds it; such a name is the type of
+// the one user-defined type that has it. Any other spelling is kept as it is.
+const userTypeIdentity = (name: string, catalog: CatalogSnapshot): string => {
   const base = name.replace(/(?:\[\])+$/u, '')
-  if (base.includes('.') || catalogScalarType(base) !== null) return name
-  const matches = [
-    ...[
-      ...catalog.enums,
-      ...catalog.domains,
-      ...catalog.compositeTypes,
-      ...catalog.rangeTypes,
-      ...catalog.tables,
-      ...catalog.views,
-      ...catalog.materializedViews,
-    ].map((item) => `${item.schema}.${item.name}`),
-    ...catalog.rangeTypes.map((item) => item.multirange),
-  ].filter((qualified) => qualified.slice(qualified.indexOf('.') + 1) === base)
-  return new Set(matches).size === 1 ? matches[0]! + name.slice(base.length) : name
+  const parts = catalogScalarType(base) === null ? catalogTypeNames(base) : null
+  if (parts === null || parts.length < 1 || parts.length > 2) return name
+  const identities = new Set(
+    [
+      ...[
+        ...catalog.enums,
+        ...catalog.domains,
+        ...catalog.compositeTypes,
+        ...catalog.rangeTypes,
+        ...catalog.tables,
+        ...catalog.views,
+        ...catalog.materializedViews,
+      ].map((item) => [item.schema, item.name] as const),
+      ...catalog.rangeTypes.map((item) => [item.multirangeSchema, item.multirangeName] as const),
+    ]
+      .filter(([schema, type]) =>
+        parts.length === 2 ? schema === parts[0] && type === parts[1] : type === parts[0],
+      )
+      .map((identity) => JSON.stringify(identity)),
+  )
+  return identities.size === 1 ? [...identities][0]! + name.slice(base.length) : name
 }
 
 const parameterSource = (
@@ -196,7 +213,7 @@ const parameterSource = (
   parameterTypes: readonly string[] | undefined,
   catalog: CatalogSnapshot,
 ): CheckColumnSource => {
-  const parameterType = qualifiedParameterType(parameterTypes?.[number - 1] ?? '', catalog)
+  const parameterType = parameterTypes?.[number - 1] ?? ''
   const type = catalogScalarType(column.typeName)
   // Composites are the same type when their definitions are.
   const composite = (name: string) =>
@@ -205,7 +222,7 @@ const parameterSource = (
   const same =
     type !== null
       ? type === catalogScalarType(parameterType)
-      : column.typeName === parameterType ||
+      : userTypeIdentity(column.typeName, catalog) === userTypeIdentity(parameterType, catalog) ||
         (composite(column.typeName) !== null &&
           composite(column.typeName) === composite(parameterType))
   return same ? { kind: 'parameter', number } : { kind: 'unknown' }
@@ -341,7 +358,11 @@ export function planCheckWrites(
     catalog.functions,
   )
   const used = new Set(groups.flatMap((group) => group.checks.flatMap(({ plan }) => plan.inputs)))
-  if (!used.size) return []
+  const domainColumns = table.columns.filter((column) => {
+    const domain = catalog.domains.find((item) => item.oid === column.typeOid)
+    return domain !== undefined && domainChecked(domain, catalog.domains)
+  })
+  if (!used.size && !domainColumns.length) return []
 
   const rewrites = table.writeRewritesTree
   const rewritten = (operation: 'insert' | 'update') =>
@@ -440,6 +461,10 @@ export function planCheckWrites(
         parameterTypes,
       ),
     })),
+    domainColumns: domainColumns.map((column) => ({
+      name: column.name,
+      source: columnSource(table, column, row, catalog, parameterTypes),
+    })),
     canPrevalidate: !row.rewritten,
   }))
 }
@@ -454,22 +479,25 @@ export function planCheckInputs(
   const plans = new Map<string, CheckInputPlan>()
   for (const plan of planCheckWrites(statement, writes, catalog, parameterTypes)) {
     if (!plan.canPrevalidate) continue
-    const columns = parameterColumns(plan, catalog, inputMode)
-    if (!columns.length) continue
-    const key = JSON.stringify([plan.operation, columns])
-    if (!plans.has(key)) plans.set(key, { table: plan.table, operation: plan.operation, columns })
+    const columns = parameterColumns(plan.table, plan.columns, catalog, inputMode)
+    const domainColumns = parameterColumns(plan.table, plan.domainColumns, catalog, inputMode)
+    if (!columns.length && !domainColumns.length) continue
+    const key = JSON.stringify([plan.operation, columns, domainColumns])
+    if (!plans.has(key))
+      plans.set(key, { table: plan.table, operation: plan.operation, columns, domainColumns })
   }
   return [...plans.values()]
 }
 
 const parameterColumns = (
-  plan: CheckWritePlan,
+  table: TableInfo,
+  written: CheckWritePlan['columns'],
   catalog: CatalogSnapshot | undefined,
   inputMode: (column: ColumnInfo) => 'public' | 'skip' | undefined,
 ): CheckInputPlan['columns'] =>
-  plan.columns.flatMap(({ name, source }) => {
+  written.flatMap(({ name, source }) => {
     if (source.kind !== 'parameter') return []
-    const column = plan.table.columns.find((column) => column.name === name)!
+    const column = table.columns.find((column) => column.name === name)!
     // A target whose parameters take a public value converts it for the evaluator itself, and
     // leaves to the database a column whose public value its CHECK adapter does not read yet.
     const mode = inputMode(column)

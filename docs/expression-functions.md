@@ -124,8 +124,8 @@ NULL where the expression can be; the nullability analysis of the expression
 types it, as it types a query's column. A SQL error carries the SQLSTATE and
 message the server would raise. An undecided result says whether the database
 or an unimplemented behaviour stopped the evaluator, and why; one the database
-decides also names the declarable settings it waits on, which no expression
-function names yet. A fourth failure is a value the target type cannot hold,
+decides also names the declarable settings it waits on, where declaring them
+would decide it, as an undecided CHECK does. A fourth failure is a value the target type cannot hold,
 failing as reading the server's value into that type would: a NULL where the
 value cannot be NULL, or a text its reader refuses, with the reader's own
 error as the cause. In TypeScript a value where the analysis proves it always

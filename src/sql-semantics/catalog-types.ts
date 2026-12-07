@@ -7,7 +7,7 @@ import {
 } from './range-profiles.js'
 import { catalogCompositeType, catalogCompositeArrayType } from './composite-profiles.js'
 import { rangeCallTypeKey } from './range-callables.js'
-import { parseSync } from 'libpg-query'
+import { parseIfSql } from '../sql-parser.js'
 import type { CompositeTypeGraph, DomainInfo, EnumInfo, RangeTypeInfo } from '../catalog/types.js'
 import {
   enumType,
@@ -53,24 +53,21 @@ export function catalogEnumDefinition(
     oid = domain.baseTypeOid
   }
   if (oid !== undefined) return null
-  try {
-    const parsed = parseSync(`SELECT NULL::${name}`)
-    const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
-    const targets = select?.['targetList']
-    const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
-    const cast = fields(fields(target?.['val'])?.['TypeCast'])
-    const type = fields(cast?.['typeName'])
-    if (Array.isArray(type?.['arrayBounds']) && type['arrayBounds'].length) return null
-    const names = strings(type?.['names'])
-    const matches = enums.filter((item) =>
-      names?.length === 2
-        ? item.schema === names[0] && item.name === names[1]
-        : names?.length === 1 && item.name === names[0],
-    )
-    return matches.length === 1 ? matches[0]! : null
-  } catch {
-    return null
-  }
+  const parsed = parseIfSql(`SELECT NULL::${name}`)
+  if (parsed === null) return null
+  const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
+  const targets = select?.['targetList']
+  const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
+  const cast = fields(fields(target?.['val'])?.['TypeCast'])
+  const type = fields(cast?.['typeName'])
+  if (Array.isArray(type?.['arrayBounds']) && type['arrayBounds'].length) return null
+  const names = strings(type?.['names'])
+  const matches = enums.filter((item) =>
+    names?.length === 2
+      ? item.schema === names[0] && item.name === names[1]
+      : names?.length === 1 && item.name === names[0],
+  )
+  return matches.length === 1 ? matches[0]! : null
 }
 
 export const compositeDomainBaseType = (
@@ -152,42 +149,39 @@ export function catalogArrayType(
   if (isRangeType(scalar) || isMultirangeType(scalar)) return arrayType(scalar)
   const definition = catalogEnumDefinition(name.replace(/(?:\[\])+$/u, ''), enums)
   if (definition) return arrayType(enumType(definition))
-  try {
-    const parsed = parseSync(`SELECT NULL::${name}`)
-    const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
-    const targets = select?.['targetList']
-    const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
-    const cast = fields(fields(target?.['val'])?.['TypeCast'])
-    const typeName = fields(cast?.['typeName'])
-    const names = strings(typeName?.['names'])
-    const matches = domains.filter((item) =>
-      names?.length === 2
-        ? item.schema === names[0] && item.name === names[1]
-        : names?.length === 1 && item.name === names[0],
-    )
-    if (matches.length !== 1) return null
-    const domain = matches[0]!
-    if (elementDomains.has(domain.oid)) return null
-    const base =
-      catalogArrayType(
-        domain.baseTypeName,
-        domain.baseTypeOid,
-        domains,
-        enums,
-        rangeTypes,
-        new Set([...elementDomains, domain.oid]),
-        compositeGraph,
-      ) ?? catalogBaseScalarType(domain.baseTypeName, domain.baseTypeOid, domains, rangeTypes)
-    const enumBase = catalogEnumDefinition(domain.baseTypeName, enums, domain.baseTypeOid, domains)
-    const carrier = enumBase
-      ? enumType(enumBase)
-      : (base ?? compositeDomainBaseType(domain, domains, compositeGraph, rangeTypes))
-    return carrier && !carrier.startsWith('domain:')
-      ? arrayType(domainElementType(domain, carrier as Exclude<ScalarType, `domain:${string}`>))
-      : null
-  } catch {
-    return null
-  }
+  const parsed = parseIfSql(`SELECT NULL::${name}`)
+  if (parsed === null) return null
+  const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
+  const targets = select?.['targetList']
+  const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
+  const cast = fields(fields(target?.['val'])?.['TypeCast'])
+  const typeName = fields(cast?.['typeName'])
+  const names = strings(typeName?.['names'])
+  const matches = domains.filter((item) =>
+    names?.length === 2
+      ? item.schema === names[0] && item.name === names[1]
+      : names?.length === 1 && item.name === names[0],
+  )
+  if (matches.length !== 1) return null
+  const domain = matches[0]!
+  if (elementDomains.has(domain.oid)) return null
+  const base =
+    catalogArrayType(
+      domain.baseTypeName,
+      domain.baseTypeOid,
+      domains,
+      enums,
+      rangeTypes,
+      new Set([...elementDomains, domain.oid]),
+      compositeGraph,
+    ) ?? catalogBaseScalarType(domain.baseTypeName, domain.baseTypeOid, domains, rangeTypes)
+  const enumBase = catalogEnumDefinition(domain.baseTypeName, enums, domain.baseTypeOid, domains)
+  const carrier = enumBase
+    ? enumType(enumBase)
+    : (base ?? compositeDomainBaseType(domain, domains, compositeGraph, rangeTypes))
+  return carrier && !carrier.startsWith('domain:')
+    ? arrayType(domainElementType(domain, carrier as Exclude<ScalarType, `domain:${string}`>))
+    : null
 }
 
 export function catalogDateType(
@@ -247,20 +241,17 @@ function capturedCatalogRange(
 }
 
 export function catalogTypeNames(name: string): string[] | null {
-  try {
-    const parsed = parseSync(`SELECT NULL::${name}`)
-    if (parsed.stmts?.length !== 1) return null
-    const select = fields(fields(parsed.stmts[0]?.stmt)?.['SelectStmt'])
-    const targets = select?.['targetList']
-    const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
-    const cast = fields(fields(target?.['val'])?.['TypeCast'])
-    const type = fields(cast?.['typeName'])
-    if (Array.isArray(type?.['arrayBounds']) && type['arrayBounds'].length) return null
-    if (Array.isArray(type?.['typmods']) && type['typmods'].length) return null
-    return strings(type?.['names'])
-  } catch {
-    return null
-  }
+  const parsed = parseIfSql(`SELECT NULL::${name}`)
+  if (parsed === null) return null
+  if (parsed.stmts?.length !== 1) return null
+  const select = fields(fields(parsed.stmts[0]?.stmt)?.['SelectStmt'])
+  const targets = select?.['targetList']
+  const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : null
+  const cast = fields(fields(target?.['val'])?.['TypeCast'])
+  const type = fields(cast?.['typeName'])
+  if (Array.isArray(type?.['arrayBounds']) && type['arrayBounds'].length) return null
+  if (Array.isArray(type?.['typmods']) && type['typmods'].length) return null
+  return strings(type?.['names'])
 }
 
 export function catalogBaseScalarType(

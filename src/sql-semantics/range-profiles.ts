@@ -1,7 +1,7 @@
 import { catalogCompositeType, compositeProfile, type CompositeType } from './composite-profiles.js'
 import type { RangeTypeInfo, RangeTypeMetadata, RangeSubtypeDefinition } from '../catalog/types.js'
 import type { PG18_RANGE_TYPES } from '../postgres/builtins/type-ranges.generated.js'
-import { parseSync } from 'libpg-query'
+import { parseIfSql } from '../sql-parser.js'
 import {
   arrayType,
   domainElementType,
@@ -165,22 +165,18 @@ export function rangeSubtypeIsDomain(profile: RangeProfile): boolean {
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : undefined
-  try {
-    const select = fields(
-      fields(parseSync(`SELECT NULL::${profile.subtype}`).stmts?.[0]?.stmt)?.['SelectStmt'],
-    )
-    const targets = select?.['targetList']
-    const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : undefined
-    const names = fields(fields(fields(target?.['val'])?.['TypeCast'])?.['typeName'])?.['names']
-    return (
-      !Array.isArray(names) ||
-      names.length !== 2 ||
-      fields(fields(names[0])?.['String'])?.['sval'] !== profile.subtypeEnum.schema ||
-      fields(fields(names[1])?.['String'])?.['sval'] !== profile.subtypeEnum.name
-    )
-  } catch {
-    return true
-  }
+  const parsed = parseIfSql(`SELECT NULL::${profile.subtype}`)
+  if (parsed === null) return true
+  const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
+  const targets = select?.['targetList']
+  const target = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget']) : undefined
+  const names = fields(fields(fields(target?.['val'])?.['TypeCast'])?.['typeName'])?.['names']
+  return (
+    !Array.isArray(names) ||
+    names.length !== 2 ||
+    fields(fields(names[0])?.['String'])?.['sval'] !== profile.subtypeEnum.schema ||
+    fields(fields(names[1])?.['String'])?.['sval'] !== profile.subtypeEnum.name
+  )
 }
 
 export function rangeSubtypeOutput(profile: RangeProfile): string | undefined {
@@ -328,36 +324,34 @@ export function rangeContainerSubtype(
     } else if (node.enumValues !== null) return null
     if (node.kind === 'd' ? node.base === null || node.element !== null : node.base !== null)
       return null
-    try {
-      const select = parseSync(`SELECT NULL::${node.identity}`).stmts![0]!.stmt as {
-        SelectStmt?: {
-          targetList?: {
-            ResTarget?: {
-              val?: {
-                TypeCast?: {
-                  typeName?: {
-                    names?: { String?: { sval?: string } }[]
-                    arrayBounds?: unknown[]
-                    typmods?: unknown[]
-                  }
+    const parsed = parseIfSql(`SELECT NULL::${node.identity}`)
+    if (parsed === null) return null
+    const select = parsed.stmts![0]!.stmt as {
+      SelectStmt?: {
+        targetList?: {
+          ResTarget?: {
+            val?: {
+              TypeCast?: {
+                typeName?: {
+                  names?: { String?: { sval?: string } }[]
+                  arrayBounds?: unknown[]
+                  typmods?: unknown[]
                 }
               }
             }
-          }[]
-        }
+          }
+        }[]
       }
-      const type = select.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName
-      if (
-        type?.arrayBounds?.length ||
-        type?.typmods?.length ||
-        type?.names?.length !== 2 ||
-        type.names[0]?.String?.sval !== node.schema ||
-        type.names[1]?.String?.sval !== node.name
-      )
-        return null
-    } catch {
-      return null
     }
+    const type = select.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName
+    if (
+      type?.arrayBounds?.length ||
+      type?.typmods?.length ||
+      type?.names?.length !== 2 ||
+      type.names[0]?.String?.sval !== node.schema ||
+      type.names[1]?.String?.sval !== node.name
+    )
+      return null
     nodes.set(node.identity, node)
   }
   const visiting = new Set<string>()

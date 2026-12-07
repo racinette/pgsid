@@ -175,6 +175,7 @@ import {
   builtinCastLengthCoercion,
   builtinMetadata,
   builtinTypeIO,
+  builtinTypeIOs,
   builtinTypeComparison,
   builtinTypeResolution,
   builtinRangeType,
@@ -251,6 +252,11 @@ const ownedRustTypes = new Set([
   'NumericValue',
 ])
 const ownedRustType = (kind: string): boolean => ownedRustTypes.has(kind)
+
+// The functions that write a built-in type's binary form.
+const sendFunctions: ReadonlySet<string> = new Set(
+  builtinTypeIOs().flatMap((io) => (io.send === null ? [] : [io.send])),
+)
 
 // The nullness test of a hoisted binding, whose type is a Rust type: a guard outcome reads as a
 // bool, a value through its type's null test.
@@ -926,6 +932,8 @@ export function emitCheckRustEvaluator(
   sharedDeclarations: readonly { name: string; items: readonly RustItem[] }[]
   entryName: string
   diagnosticEntryName?: string
+  // The entry computing the requirement code an unknown value waits on, where the value names one.
+  requirementEntryName?: string
   inputs: readonly Input[]
   callables: readonly string[]
   requiresRegex: boolean
@@ -1121,8 +1129,12 @@ export function emitCheckRustEvaluator(
     typeof value === 'object' &&
     (('kind' in value && value.kind === 'uncertain' && 'requirement' in value) ||
       Object.values(value).some(namesRequirement))
+  // A boolean value keeps its CHECK lowering without diagnostics; any other value diagnoses why it
+  // is unknown as a CHECK does.
   const diagnostics = new CheckRustDiagnostics(
-    !preparationOnly && !value && (hasPreparedXml || namesRequirement(expression)),
+    !preparationOnly &&
+      (!value || valueEntry !== undefined) &&
+      (hasPreparedXml || namesRequirement(expression)),
     fresh,
     rustType,
     ownedOperand,
@@ -1143,6 +1155,9 @@ export function emitCheckRustEvaluator(
       implementation.result === 'pg_catalog.text'
     )
       return true
+    // A type's send function writes the bytes of the value it is given, so they are unknown
+    // exactly where the value is.
+    if (sendFunctions.has(callableIdentity(implementation))) return true
     if (
       [
         'cardinality',
@@ -3487,10 +3502,13 @@ export function emitCheckRustEvaluator(
           }
           const selected = block()
           const value = emitCallInner(scope, call, operands, selected)
+          // The value's validity keeps the requirement its operands give it, as a call that is
+          // not strict keeps it.
+          if (diagnostics.enabled && diagnosticCall(call))
+            diagnostics.flow(value, operands, selected)
           appendArrayValidity(scope, value, unknownValid, selected)
           const name = fresh('strict_call')
           if (diagnostics.enabled) {
-            if (diagnosticCall(call)) diagnostics.flow(value, operands, selected)
             const target = diagnostics.declared(name, destination, codeReason(0))
             const reason = diagnostics.reason(value, selected)
             selected.assign(requirementBinding(target), requirementValue(reason))
@@ -7879,10 +7897,10 @@ export function emitCheckRustEvaluator(
       }
       if (node.literal !== true) prepareOpaque(scope, flavor)
       const kind = rustType(node.type)
-      return {
-        name: bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor))),
-        type: node.type,
-      }
+      const name = bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor)))
+      if (node.reason === 'context' && node.requirement !== undefined)
+        diagnostics.set(name, codeReason(node.requirement))
+      return { name, type: node.type }
     }
     if (node.kind === 'bit-to-text') {
       const operand = emitScalar(scope, node.operand, bindings, used)
@@ -12399,6 +12417,9 @@ export function emitCheckRustEvaluator(
       throw new UnsupportedCheckRustExpression(
         `A Rust value entry of ${valueEntry.type} computed ${result.type}`,
       )
+    // The requirement the value's evaluation tracks, kept beside the value as a CHECK keeps its own.
+    const requirement = diagnostics.enabled ? fresh('entry_requirement') : null
+    const valueReason = diagnostics.reason(result, bindings)
     const valueType = rustType(result.type)
     const fromGuard = `${rustValuePrefix(valueType)}_from_case_guard`
     const resultName = fresh('entry_result')
@@ -12411,6 +12432,7 @@ export function emitCheckRustEvaluator(
     const evaluation = block()
     evaluation.let(validityStart, invoke('make_bool_value', bool(true)))
     evaluation.declare(validity, 'CheckOutcome', invoke('check_from_bool', validityStart))
+    evaluation.append(validityDiagnosticLines)
     evaluation.append(bindings)
     evaluation.let(
       valueNull,
@@ -12421,15 +12443,27 @@ export function emitCheckRustEvaluator(
     )
     evaluation.let(valueState, invoke('check_from_bool', valueNull))
     evaluation.let(merged, invoke('array_validity_result', validity, valueState))
+    if (requirement !== null) {
+      evaluation.assign(requirement, reasonOperand(valueReason))
+      evaluation.when(invoke('case_guard_stops', validity), (stopped) =>
+        stopped.assign(
+          requirement,
+          invoke('check_requirement_merge', reasonOperand(validityRequirement), requirement),
+        ),
+      )
+    }
     const settle = (settled: Block): void =>
       settled.when(invoke('case_guard_stops', merged), (stopped) =>
         stopped.assign(resultName, invoke(fromGuard, merged)),
       )
     const start = fresh('preparation_start')
     const body = block()
+    if (requirement !== null)
+      body.declare(requirement, 'i32', invoke('check_requirement_code', int(-1)))
     // A stopped preparation is the result; otherwise the evaluation replaces it.
     if (!constantLines.isEmpty() || !literalLines.isEmpty()) {
       body.append(constantDeclarations)
+      body.append(preparationDiagnosticDeclarations)
       body.let(start, invoke('make_bool_value', bool(true)))
       body.declare(preparationState, 'CheckOutcome', invoke('check_from_bool', start))
       if (domainPreparationState) body.assign(domainPreparationState, preparationState)
@@ -12441,6 +12475,7 @@ export function emitCheckRustEvaluator(
           invoke('array_validity_finish', domainPreparationState, preparationState),
         )
       body.declare(resultName, valueType, invoke(fromGuard, preparationState))
+      if (requirement !== null) body.assign(requirement, reasonOperand(preparationRequirement))
       body.when(isFalse(invoke('case_guard_stops', preparationState)), (prepared) => {
         prepared.append(evaluation)
         prepared.assign(resultName, result.name)
@@ -12458,10 +12493,33 @@ export function emitCheckRustEvaluator(
       body.statements(),
       resultName,
     )
+    // The same evaluation again, answering with the requirement code of an unknown value, as a
+    // CHECK's diagnostic entry answers for an unknown outcome.
+    const requirementItems: RustFunction[] = []
+    if (requirement !== null) {
+      const detail = block()
+      detail.append(body)
+      // Only a value left unknown keeps the requirement, as a CHECK's unknown outcome does.
+      const finished = diagnostics.filtered(
+        { name: resultName, type: result.type },
+        bindingReason(requirement),
+        detail,
+      )
+      requirementItems.push(
+        entryFunction(
+          valueEntry.requirementEntryName,
+          entryParameters(used),
+          'i32',
+          detail.statements(),
+          reasonOperand(finished),
+        ),
+      )
+    }
     return {
-      items: [entry, ...domainHelpers],
+      items: [entry, ...requirementItems, ...domainHelpers],
       sharedDeclarations: [...sharedDeclarations.values()],
       entryName,
+      ...(requirementItems.length ? { requirementEntryName: valueEntry.requirementEntryName } : {}),
       inputs: ordered(used),
       callables: [...callables],
       requiresRegex,

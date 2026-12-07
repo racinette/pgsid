@@ -12,11 +12,10 @@ import {
 import { bindCatalogValue, typeCollation, type CheckColumn } from './catalog-check-binder.js'
 import {
   builtinBtreeComparisonRows,
+  builtinCallable,
   builtinCast,
-  builtinMetadata,
   builtinRangeType,
   builtinTypeIO,
-  functionMetadata,
 } from '../postgres/builtins/inventory.js'
 import type {
   CompositeTypeGraph,
@@ -427,11 +426,10 @@ export function catalogSimplificationFacts(
     support(identity) {
       const routine = routines.get(identity)
       if (routine) return routine.support
-      try {
-        return functionMetadata(identity).plannerSupport ?? null
-      } catch {
-        return undefined
-      }
+      const builtin = builtinCallable(identity)
+      return builtin !== null && builtin.kind !== 'operator'
+        ? (builtin.plannerSupport ?? null)
+        : undefined
     },
     routine(identity) {
       const routine = routines.get(identity)
@@ -1203,24 +1201,17 @@ function keptCall(outcome: CallOutcome, call: Simplified): Simplified {
 // or a routine of the catalog the facts hold.
 function routineOf(signature: string, facts: SimplificationFacts): Routine | null {
   let identity = signature
-  try {
-    const metadata = builtinMetadata(signature)
-    if (metadata.kind === 'operator') identity = metadata.implementation
-    else if (metadata.kind !== 'function') return null
-  } catch {
-    // Not a builtin: a routine of the catalog.
-  }
+  // A signature no builtin has is a routine of the catalog.
+  const builtin = builtinCallable(signature)
+  if (builtin?.kind === 'operator') identity = builtin.implementation
+  else if (builtin !== null && builtin.kind !== 'function') return null
   const metadata = facts.routine(identity)
   return metadata === undefined ? null : { identity, metadata }
 }
 
 function negatorOf(signature: string): string | null | undefined {
-  try {
-    const metadata = builtinMetadata(signature)
-    return metadata.kind === 'operator' ? metadata.negator : undefined
-  } catch {
-    return undefined
-  }
+  const metadata = builtinCallable(signature)
+  return metadata?.kind === 'operator' ? metadata.negator : undefined
 }
 
 // Whether two collations are the same catalog row. A collation is known by one name, so two
@@ -1890,12 +1881,7 @@ class Simplifier {
   // The type of a comparison's parameter, as the bound tree names types.
   private parameterType(comparison: SqlCallableExpression, index: number): string | null {
     if (comparison.signature === null) return null
-    let parameter: string | undefined
-    try {
-      parameter = builtinMetadata(comparison.signature).args[index]
-    } catch {
-      parameter = undefined
-    }
+    const parameter = builtinCallable(comparison.signature)?.args[index]
     return parameter === undefined ? null : catalogScalarType(parameter)
   }
 
@@ -2509,12 +2495,8 @@ class Simplifier {
         node,
       ])
     const signature = call.signature
-    let parameters: readonly string[] = []
-    try {
-      parameters = builtinMetadata(signature).args
-    } catch {
-      parameters = this.facts.routine(signature)?.args ?? []
-    }
+    const parameters: readonly string[] =
+      builtinCallable(signature)?.args ?? this.facts.routine(signature)?.args ?? []
     // The arguments the parser passes, where the bound operands are their conversions to text.
     if (node.parsedOperands !== undefined)
       return this.routineCall(
@@ -2593,10 +2575,8 @@ class Simplifier {
     // The parser built the call as written, as a function or an operator, not from a cast.
     written = false,
   ): boolean {
-    let metadata
-    try {
-      metadata = builtinMetadata(signature)
-    } catch {
+    const metadata = builtinCallable(signature)
+    if (metadata === null) {
       // A routine of the catalog is never the cast between two types the binder binds.
       const parameter = this.facts.routine(signature)?.args[index]
       const type = irType(operand)
@@ -3795,15 +3775,11 @@ class Simplifier {
       node.branches.some((branch) => {
         const signature = branch.equality!.signature
         if (signature === null) return false
-        try {
-          const parameter = builtinMetadata(signature).args[0]!
-          // A polymorphic parameter takes the test value as it is.
-          return (
-            parameter !== compared && !(asWrittenPolymorphic.has(parameter) && compared !== null)
-          )
-        } catch {
-          return true
-        }
+        const metadata = builtinCallable(signature)
+        if (metadata === null) return true
+        const parameter = metadata.args[0]!
+        // A polymorphic parameter takes the test value as it is.
+        return parameter !== compared && !(asWrittenPolymorphic.has(parameter) && compared !== null)
       })
     )
       return this.unknown(

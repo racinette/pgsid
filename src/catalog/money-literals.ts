@@ -1,4 +1,4 @@
-import { parseSync } from 'libpg-query'
+import { parseIfSql, parseSync } from '../sql-parser.js'
 import type { PGlite } from '@electric-sql/pglite'
 import type {
   ConstraintInfo,
@@ -19,17 +19,14 @@ const names = (type: TypeName | undefined): string[] =>
 const matches = (type: readonly string[], schema: string, name: string) =>
   type.length === 1 ? type[0] === name : type.length === 2 && type[0] === schema && type[1] === name
 const parseType = (type: string): TypeName | null => {
-  try {
-    const parsed = parseSync(`SELECT NULL::${type}`)
-    const select = parsed.stmts?.[0]?.stmt as {
-      SelectStmt?: {
-        targetList?: { ResTarget?: { val?: { TypeCast?: { typeName?: TypeName } } } }[]
-      }
+  const parsed = parseIfSql(`SELECT NULL::${type}`)
+  if (parsed === null) return null
+  const select = parsed.stmts?.[0]?.stmt as {
+    SelectStmt?: {
+      targetList?: { ResTarget?: { val?: { TypeCast?: { typeName?: TypeName } } } }[]
     }
-    return select?.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName ?? null
-  } catch {
-    return null
   }
+  return select?.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName ?? null
 }
 
 function moneyTypes(domains: readonly DomainInfo[], ranges: readonly RangeTypeInfo[]) {
@@ -116,12 +113,9 @@ function renderedMoneyConstants(
   types: ReturnType<typeof moneyTypes>,
 ): string[] {
   if (!types.possible.some((name) => definition.includes(name))) return []
-  let parsed: ReturnType<typeof parseSync>
-  try {
-    parsed = parseSync(`ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`)
-  } catch {
-    return []
-  }
+  const parsed = parseSync(
+    `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`,
+  )
   const values = new Set<string>()
   const fields = (text: string, shape: MoneyShape): void => {
     if (shape.kind === 'money') {

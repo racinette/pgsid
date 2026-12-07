@@ -313,8 +313,13 @@ export function plannedExpressionFunction(
     planning.domains,
   )[0]!.planned
   const body =
-    renderedExpression(planned, planning.value, planning.rendered, planning.renderedType) ??
-    undecided('the value is not found inside its rendering')
+    renderedExpression(
+      planned,
+      planning.value,
+      planning.rendered,
+      planning.renderedType,
+      engine.requirement,
+    ) ?? undecided('the value is not found inside its rendering')
   const reads = new Map(planning.parameters.map((item) => [item.name, item.read]))
   const value = readParameters(body, reads) as EvalBoolExpression
   if (planning.parameters.length === 0) return { bind: null, value }

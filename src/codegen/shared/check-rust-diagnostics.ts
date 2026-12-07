@@ -2,6 +2,14 @@ import { bool, invoke, int, type Block, type OperandLike, type Value } from './c
 
 type Binding = { name: string; type: string }
 
+// The runtime function that keeps a requirement for a value of the kind, where the kind holds a
+// value known only to be present, whose content is unknown.
+const presentRequirements: Readonly<Record<string, string>> = {
+  XmlValue: 'check_xml_requirement',
+  TextValue: 'check_text_requirement',
+  ByteaValue: 'check_bytea_requirement',
+}
+
 // Why a value may be unknown, as the evaluator tracks it: a fixed requirement code, or the i32
 // binding that holds the code computed so far.
 export type Reason = { kind: 'code'; code: number } | { kind: 'binding'; name: string }
@@ -64,19 +72,13 @@ export class CheckRustDiagnostics {
         'Float4Value',
         'Float8Value',
         'XmlValue',
+        'ByteaValue',
       ].includes(kind)
     )
       return codeReason(-1)
     const name = this.fresh('untracked_requirement')
-    if (kind === 'XmlValue' || kind === 'TextValue')
-      block.let(
-        name,
-        invoke(
-          `check_${kind === 'XmlValue' ? 'xml' : 'text'}_requirement`,
-          this.owned(value),
-          int(-1),
-        ),
-      )
+    const present = presentRequirements[kind]
+    if (present !== undefined) block.let(name, invoke(present, this.owned(value), int(-1)))
     else {
       const nullness = this.knownness(value, block)
       block.let(name, invoke('check_requirement_filter', nullness, int(-1), bool(false)))
@@ -116,15 +118,9 @@ export class CheckRustDiagnostics {
     if (!this.enabled) return codeReason(0)
     const kind = this.rustType(value.type),
       name = this.fresh('filtered_requirement')
-    if (kind === 'XmlValue' || kind === 'TextValue')
-      block.let(
-        name,
-        invoke(
-          `check_${kind === 'XmlValue' ? 'xml' : 'text'}_requirement`,
-          this.owned(value),
-          reasonOperand(reason),
-        ),
-      )
+    const present = presentRequirements[kind]
+    if (present !== undefined)
+      block.let(name, invoke(present, this.owned(value), reasonOperand(reason)))
     else {
       const nullness = this.knownness(value, block)
       const partial = kind === 'ArrayValue'

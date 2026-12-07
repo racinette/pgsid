@@ -58,14 +58,19 @@ function expressionInput(text: string | null | { readonly refused: string }): pg
   if (typeof text !== 'string') return { ok: false, error: new pgsid.ConversionError(text.refused) }
   return { ok: true, value: _checkRust.makeTextValue(text) }
 }
-function expressionText(value: _checkRust.TextValue): pgsid.Result<string | null, pgsid.ExpressionError> {
+// A value only the database decides says why and names the declarable settings it waits on, as a
+// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
+function expressionText(value: _checkRust.TextValue, requirement?: () => number): pgsid.Result<string | null, pgsid.ExpressionError> {
   switch (value.kind) {
     case 'Value': return { ok: true, value: value.value }
     case 'Null': return { ok: true, value: null }
     case 'Error': return { ok: false, error: new pgsid.SqlError(value.value.state.toString(36).toUpperCase().padStart(5, '0'), _checkRust.sqlErrorMessage(value.value).message) }
     case 'Unimplemented': return { ok: false, error: new pgsid.UnsupportedError('The evaluator does not implement the behaviour the value needs.') }
-    default: return { ok: false, error: new pgsid.UndecidedDatabaseError('The value depends on the database or the session.') }
   }
+  const reason = requirement === undefined ? -1 : requirement()
+  const description = _checkRust.checkRequirementMessage(reason)
+  const waits = _checkRust.checkRequirementWaits(reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
+  return { ok: false, error: new pgsid.UndecidedDatabaseError(description.kind === 'Value' ? description.value.trimEnd() : 'The value depends on the database or the session.', waits) }
 }
 // The value read from the text the server would send, by the value's codec, as a query reads a
 // column: a text the codec cannot read, or a NULL the value's type cannot hold, fails as reading the
@@ -253,17 +258,35 @@ export function renderTypescriptExpressionArtifacts(
   const bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
   const text = factory.createIdentifier('text')
   const read = factory.createIdentifier('read')
-  // The call of an entry, its text read as the server would send it.
-  const textOf = (entryName: string, inputs: ts.Expression[]): ts.Expression =>
-    factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
-      factory.createCallExpression(
-        factory.createPropertyAccessExpression(
-          factory.createIdentifier('_checkRust'),
-          typescriptRuntimeName(entryName),
-        ),
-        undefined,
-        inputs,
+  const entryCall = (entryName: string, inputs: ts.Expression[]): ts.Expression =>
+    factory.createCallExpression(
+      factory.createPropertyAccessExpression(
+        factory.createIdentifier('_checkRust'),
+        typescriptRuntimeName(entryName),
       ),
+      undefined,
+      inputs,
+    )
+  // The call of an entry, its text read as the server would send it, and where the entry's value
+  // may name settings it waits on, the call giving the requirement code that names them.
+  const textOf = (
+    called: { entryName: string; requirementEntryName?: string },
+    inputs: ts.Expression[],
+  ): ts.Expression =>
+    factory.createCallExpression(factory.createIdentifier('expressionText'), undefined, [
+      entryCall(called.entryName, inputs),
+      ...(called.requirementEntryName
+        ? [
+            factory.createArrowFunction(
+              undefined,
+              undefined,
+              [],
+              undefined,
+              factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+              entryCall(called.requirementEntryName, inputs),
+            ),
+          ]
+        : []),
     ])
   const constant = (identifier: ts.Identifier, value: ts.Expression): ts.Statement =>
     factory.createVariableStatement(
@@ -330,8 +353,8 @@ export function renderTypescriptExpressionArtifacts(
           constant(inputs.get(input)!, encodings[position]!),
           failedWith(inputs.get(input)!),
         ]),
-        ...(reading ? [constant(read, textOf(reading.entryName, bindArgs)), failedWith(read)] : []),
-        constant(text, textOf(entry.entryName, args)),
+        ...(reading ? [constant(read, textOf(reading, bindArgs)), failedWith(read)] : []),
+        constant(text, textOf(entry, args)),
         failedWith(text),
         factory.createReturnStatement(decoded),
       ],

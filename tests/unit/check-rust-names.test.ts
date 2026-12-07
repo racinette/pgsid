@@ -151,6 +151,7 @@ describe('CHECK evaluator identity names', () => {
   it('names a boolean value entry’s CHECK twin from the value’s parts, sharing its hash', () => {
     expect(checkRustValueEntryNames('expression', 'GetUser')).toEqual({
       entryName: 'evaluate_value_expression_getuser_h1yft',
+      requirementEntryName: 'evaluate_value_expression_getuser_diagnostic_h1yft',
       checkEntryNames: {
         entry: 'evaluate_check_value_expression_getuser_h1yft',
         diagnostic: 'evaluate_check_value_expression_getuser_diagnostic_h1yft',
@@ -158,6 +159,7 @@ describe('CHECK evaluator identity names', () => {
     })
     expect(checkRustValueEntryNames('fold', '0')).toEqual({
       entryName: 'evaluate_value_fold_0_h5ora',
+      requirementEntryName: 'evaluate_value_fold_0_diagnostic_h5ora',
       checkEntryNames: {
         entry: 'evaluate_check_value_fold_0_h5ora',
         diagnostic: 'evaluate_check_value_fold_0_diagnostic_h5ora',

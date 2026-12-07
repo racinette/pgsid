@@ -1581,7 +1581,7 @@ export function computedFirst(
 // The bound expression a generated function evaluates for a planned one of the given type: what
 // the server runs; an expression failing as planning fails; or a value undecided for the reason
 // given, the database's or one not supported. `requirement` names the execution settings whose
-// declaration tells the closed expressions an undecided CHECK waits on, as the evaluator's
+// declaration tells the closed expressions an undecided value waits on, as the evaluator's
 // diagnostics code them, or -1.
 export function evaluatedExpression(
   planned: PlannedExpression,
@@ -1597,21 +1597,21 @@ export function evaluatedExpression(
     planned.kind === 'undecided' && planned.reason === 'database' ? planned.waits : undefined
   // What the result waits on is kept with it, so that what decides it can be named.
   const kept = waits !== undefined && waits.length > 0 ? { waits } : {}
-  if (type === bool) {
-    if (!context) return { kind: 'uncertain' }
-    const closed = waits?.filter((wait): wait is IrNode => wait.kind !== 'session-state')
-    const code = closed !== undefined && requirement !== undefined ? requirement(closed) : -1
-    // A code naming no requirement explains no unknown, so it is not kept.
-    return code > 0
-      ? { kind: 'uncertain', reason: 'context', requirement: code, ...kept }
-      : { kind: 'uncertain', reason: 'context', ...kept }
-  }
+  const closed = waits?.filter((wait): wait is IrNode => wait.kind !== 'session-state')
+  const code =
+    context && closed !== undefined && requirement !== undefined ? requirement(closed) : -1
+  // A code naming no requirement explains no unknown, so it is not kept.
+  const named = code > 0 ? { requirement: code } : {}
+  if (type === bool)
+    return context
+      ? { kind: 'uncertain', reason: 'context', ...named, ...kept }
+      : { kind: 'uncertain' }
   return {
     kind: 'eval-scalar',
     expression: {
       kind: 'uncertain',
       type,
-      ...(context ? { reason: 'context' as const, ...kept } : {}),
+      ...(context ? { reason: 'context' as const, ...named, ...kept } : {}),
     },
   }
 }
@@ -1624,8 +1624,9 @@ export function renderedExpression(
   value: EvalBoolExpression,
   rendered: EvalBoolExpression,
   type: string,
+  requirement?: (waits: readonly IrNode[]) => number,
 ): EvalBoolExpression | null {
-  if (planned.kind !== 'run') return evaluatedExpression(planned, type)
+  if (planned.kind !== 'run') return evaluatedExpression(planned, type, requirement)
   if (planned.expression === value) return rendered
   const keyOf = (node: unknown) =>
     JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))

@@ -5,7 +5,8 @@ import {
 } from './row-comparison-sites.js'
 import { restoreStoredTsqueryConstants } from './tsquery-constant-sites.js'
 import { restoreStoredArrayConstants } from './array-constant-sites.js'
-import { parseSync, type Node } from 'libpg-query'
+import type { Node } from 'libpg-query'
+import { parseIfSql, parseSync } from '../sql-parser.js'
 import type {
   ConstraintInfo,
   DomainInfo,
@@ -400,10 +401,10 @@ function alignRowFieldBindings(
   return result
 }
 
-function parseCheck(definition: string): Fields | null {
-  const parsed = parseSync(
-    `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`,
-  )
+const checkStatement = (definition: string): string =>
+  `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`
+
+function parseCheck(parsed: ReturnType<typeof parseSync>): Fields | null {
   const alter = fields(fields(parsed.stmts?.[0]?.stmt)?.['AlterTableStmt'])
   const commands = alter?.['cmds']
   const command = Array.isArray(commands) ? fields(commands[0]) : null
@@ -495,132 +496,136 @@ function boundTableCheck(
   const storedScalarBindings = new Map<unknown, RowFieldBinding>()
   let storedXmlConstants: ReadonlyMap<unknown, string | null> | undefined
   const nativeComparisons = new Map<unknown, { nodes: unknown[]; operation?: 'and' | 'or' }>()
-  try {
-    check = parseCheck(sourceDefinition ?? constraint.definition)
-    if (
-      literalOrigin === 'stored' &&
-      (sourceDefinition === undefined || sourceDefinition === constraint.definition)
-    ) {
-      restoreStoredArrayConstants(
-        check?.['raw_expr'],
-        constraint.definition,
-        constraint.arrayConstants,
-      )
-      restoreStoredXmlNames(check?.['raw_expr'], constraint.definition, constraint.xmlConstants)
-      restoreStoredTsvectorConstants(
-        check?.['raw_expr'],
-        constraint.definition,
-        constraint.tsvectorConstants,
-      )
-      restoreStoredTsqueryConstants(
-        check?.['raw_expr'],
-        constraint.definition,
-        constraint.tsqueryConstants,
-      )
-    }
-    const stored = sourceDefinition === undefined ? check : parseCheck(constraint.definition),
-      context = constraint.rowCoercionContext
-    storedCheck = stored
-    if (stored && stored !== check) {
-      restoreStoredArrayConstants(
-        stored['raw_expr'],
-        constraint.definition,
-        constraint.arrayConstants,
-      )
-      restoreStoredXmlNames(stored['raw_expr'], constraint.definition, constraint.xmlConstants)
-      restoreStoredTsvectorConstants(
-        stored['raw_expr'],
-        constraint.definition,
-        constraint.tsvectorConstants,
-      )
-      restoreStoredTsqueryConstants(
-        stored['raw_expr'],
-        constraint.definition,
-        constraint.tsqueryConstants,
-      )
-    }
-    const capturedXml = alignStoredXmlConstants(
-      stored?.['raw_expr'],
-      constraint.definition,
-      constraint.xmlConstants,
-    )
-    storedXmlConstants = capturedXml
-    if (sourceDefinition === undefined || literalOrigin === 'stored')
-      for (const [node, text] of capturedXml) xmlConstantBindings.set(node, text)
-    const sites =
-      context?.definition === constraint.definition
-        ? alignStoredRowCoercions(stored?.['raw_expr'], context, compositeGraph)
-        : undefined
-    const constructors =
-      context?.definition === constraint.definition
-        ? alignStoredRowConstructors(stored?.['raw_expr'], context)
-        : undefined
-    if (context?.definition === constraint.definition)
-      for (const [node, expression] of alignStoredRowScalars(stored?.['raw_expr'], context))
-        storedScalarBindings.set(node, { kind: 'scalar', expression })
-    if (context?.definition === constraint.definition)
-      for (const [node, call] of alignStoredRowCalls(stored?.['raw_expr'], context))
-        if (!storedScalarBindings.has(node))
-          storedScalarBindings.set(node, { kind: 'call', ...call })
-    storedSites = sites
-    storedConstructors = constructors
-    if (
-      literalOrigin === 'source' &&
-      (sourceDefinition !== undefined || context?.definition === constraint.definition)
-    ) {
-      const sourceScalarBindings = new Map<unknown, RowFieldBinding>()
-      const sourceConstructors = new Map<unknown, RowConstructorBinding>()
-      const aligned = new Map<unknown, readonly NonNullable<typeof context>['casts'][number][]>()
-      rowFieldBindings = alignRowFieldBindings(
-        check?.['raw_expr'],
-        stored?.['raw_expr'],
-        (source, stored, selection) => {
-          const scalar = storedScalarBindings.get(stored)
-          if (scalar) {
-            const sourceCall = fields(fields(source)?.['FuncCall']),
-              sourceArgs = sourceCall?.['args'] ?? []
-            sourceScalarBindings.set(
-              source,
-              scalar.kind === 'call' && sourceCall && Array.isArray(sourceArgs)
-                ? { ...scalar, args: sourceArgs }
-                : scalar,
-            )
-            return scalar.kind !== 'call'
-          }
-          if (isExpandedRowComparison(source, stored)) {
-            nativeComparisons.set(source, selection ?? { nodes: [stored] })
-            return true
-          }
-          if (capturedXml.has(stored)) xmlConstantBindings.set(source, capturedXml.get(stored)!)
-          const storedRow = fields(fields(stored)?.['RowExpr']),
-            sourceRow = fields(fields(source)?.['RowExpr']),
-            constructor = constructors?.get(storedRow)
-          if (sourceRow && constructor)
-            sourceConstructors.set(sourceRow, {
-              ...constructor,
-              ...(sourceDefinition !== undefined && sourceDefinition !== constraint.definition
-                ? { source: true as const }
-                : {}),
-            })
-          const casts = sites?.get(stored)
-          if (casts) aligned.set(source, [...new Set([...(aligned.get(source) ?? []), ...casts])])
-        },
-        context?.definition === constraint.definition &&
-          context.complete &&
-          (context.scalars !== undefined || context.calls !== undefined),
-      )
-      for (const [node, scalar] of sourceScalarBindings) rowFieldBindings.set(node, scalar)
-      rowCoercionSites = aligned
-      rowConstructorBindings = sourceConstructors
-    } else {
-      // A bindings map tells the binder that source alignment ran, so an empty one would make
-      // unaligned source calls uncertain; only captured stored scalars are passed on.
-      rowFieldBindings = storedScalarBindings.size > 0 ? storedScalarBindings : undefined
-      rowCoercionSites = sites
-      rowConstructorBindings = constructors
-    }
-  } catch {
+  // The definition the source writes is the user's text, which the parser may reject; the stored
+  // one is the server's own.
+  const written =
+    sourceDefinition === undefined ? undefined : parseIfSql(checkStatement(sourceDefinition))
+  if (written === null)
     return { name: constraint.name, expression: { kind: 'uncertain' }, inputs: [] }
+  check = parseCheck(written ?? parseSync(checkStatement(constraint.definition)))
+  if (
+    literalOrigin === 'stored' &&
+    (sourceDefinition === undefined || sourceDefinition === constraint.definition)
+  ) {
+    restoreStoredArrayConstants(
+      check?.['raw_expr'],
+      constraint.definition,
+      constraint.arrayConstants,
+    )
+    restoreStoredXmlNames(check?.['raw_expr'], constraint.definition, constraint.xmlConstants)
+    restoreStoredTsvectorConstants(
+      check?.['raw_expr'],
+      constraint.definition,
+      constraint.tsvectorConstants,
+    )
+    restoreStoredTsqueryConstants(
+      check?.['raw_expr'],
+      constraint.definition,
+      constraint.tsqueryConstants,
+    )
+  }
+  const stored =
+      sourceDefinition === undefined
+        ? check
+        : parseCheck(parseSync(checkStatement(constraint.definition))),
+    context = constraint.rowCoercionContext
+  storedCheck = stored
+  if (stored && stored !== check) {
+    restoreStoredArrayConstants(
+      stored['raw_expr'],
+      constraint.definition,
+      constraint.arrayConstants,
+    )
+    restoreStoredXmlNames(stored['raw_expr'], constraint.definition, constraint.xmlConstants)
+    restoreStoredTsvectorConstants(
+      stored['raw_expr'],
+      constraint.definition,
+      constraint.tsvectorConstants,
+    )
+    restoreStoredTsqueryConstants(
+      stored['raw_expr'],
+      constraint.definition,
+      constraint.tsqueryConstants,
+    )
+  }
+  const capturedXml = alignStoredXmlConstants(
+    stored?.['raw_expr'],
+    constraint.definition,
+    constraint.xmlConstants,
+  )
+  storedXmlConstants = capturedXml
+  if (sourceDefinition === undefined || literalOrigin === 'stored')
+    for (const [node, text] of capturedXml) xmlConstantBindings.set(node, text)
+  const sites =
+    context?.definition === constraint.definition
+      ? alignStoredRowCoercions(stored?.['raw_expr'], context, compositeGraph)
+      : undefined
+  const constructors =
+    context?.definition === constraint.definition
+      ? alignStoredRowConstructors(stored?.['raw_expr'], context)
+      : undefined
+  if (context?.definition === constraint.definition)
+    for (const [node, expression] of alignStoredRowScalars(stored?.['raw_expr'], context))
+      storedScalarBindings.set(node, { kind: 'scalar', expression })
+  if (context?.definition === constraint.definition)
+    for (const [node, call] of alignStoredRowCalls(stored?.['raw_expr'], context))
+      if (!storedScalarBindings.has(node)) storedScalarBindings.set(node, { kind: 'call', ...call })
+  storedSites = sites
+  storedConstructors = constructors
+  if (
+    literalOrigin === 'source' &&
+    (sourceDefinition !== undefined || context?.definition === constraint.definition)
+  ) {
+    const sourceScalarBindings = new Map<unknown, RowFieldBinding>()
+    const sourceConstructors = new Map<unknown, RowConstructorBinding>()
+    const aligned = new Map<unknown, readonly NonNullable<typeof context>['casts'][number][]>()
+    rowFieldBindings = alignRowFieldBindings(
+      check?.['raw_expr'],
+      stored?.['raw_expr'],
+      (source, stored, selection) => {
+        const scalar = storedScalarBindings.get(stored)
+        if (scalar) {
+          const sourceCall = fields(fields(source)?.['FuncCall']),
+            sourceArgs = sourceCall?.['args'] ?? []
+          sourceScalarBindings.set(
+            source,
+            scalar.kind === 'call' && sourceCall && Array.isArray(sourceArgs)
+              ? { ...scalar, args: sourceArgs }
+              : scalar,
+          )
+          return scalar.kind !== 'call'
+        }
+        if (isExpandedRowComparison(source, stored)) {
+          nativeComparisons.set(source, selection ?? { nodes: [stored] })
+          return true
+        }
+        if (capturedXml.has(stored)) xmlConstantBindings.set(source, capturedXml.get(stored)!)
+        const storedRow = fields(fields(stored)?.['RowExpr']),
+          sourceRow = fields(fields(source)?.['RowExpr']),
+          constructor = constructors?.get(storedRow)
+        if (sourceRow && constructor)
+          sourceConstructors.set(sourceRow, {
+            ...constructor,
+            ...(sourceDefinition !== undefined && sourceDefinition !== constraint.definition
+              ? { source: true as const }
+              : {}),
+          })
+        const casts = sites?.get(stored)
+        if (casts) aligned.set(source, [...new Set([...(aligned.get(source) ?? []), ...casts])])
+      },
+      context?.definition === constraint.definition &&
+        context.complete &&
+        (context.scalars !== undefined || context.calls !== undefined),
+    )
+    for (const [node, scalar] of sourceScalarBindings) rowFieldBindings.set(node, scalar)
+    rowCoercionSites = aligned
+    rowConstructorBindings = sourceConstructors
+  } else {
+    // A bindings map tells the binder that source alignment ran, so an empty one would make
+    // unaligned source calls uncertain; only captured stored scalars are passed on.
+    rowFieldBindings = storedScalarBindings.size > 0 ? storedScalarBindings : undefined
+    rowCoercionSites = sites
+    rowConstructorBindings = constructors
   }
   if (check?.['contype'] !== 'CONSTR_CHECK') return null
   const bindPlan = (
@@ -735,29 +740,21 @@ function boundTableCheck(
     rowCoercionSites,
     rowConstructorBindings,
   )
-  let withFacts: EvalBoolExpression | undefined
-  let withFactsInputs: readonly string[] | undefined
-  try {
-    const rich = bindPlan(
-      check['raw_expr'],
-      literalOrigin,
-      nativeBindings(true),
-      rowCoercionSites,
-      rowConstructorBindings,
-      undefined,
-      true,
-    )
-    withFacts = rich.expression
-    withFactsInputs = rich.inputs
-  } catch {
-    withFacts = undefined
-  }
+  const withFacts = bindPlan(
+    check['raw_expr'],
+    literalOrigin,
+    nativeBindings(true),
+    rowCoercionSites,
+    rowConstructorBindings,
+    undefined,
+    true,
+  )
   return {
     name: constraint.name,
     expression: bound.expression,
     inputs: bound.inputs,
-    ...(withFacts === undefined ? {} : { withFacts }),
-    ...(withFactsInputs === undefined ? {} : { withFactsInputs }),
+    withFacts: withFacts.expression,
+    withFactsInputs: withFacts.inputs,
     parsed: literalOrigin === 'source',
   }
 }

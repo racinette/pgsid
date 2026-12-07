@@ -76,4 +76,24 @@ export default tseslint.config(
     ignores: ['src/logger.ts'],
     rules: { 'no-console': 'error' },
   },
+  {
+    // The parser's synchronous entry point fails until the parser's module is loaded, so a
+    // library takes it only from the module that loads the parser first.
+    files: ['src/**/*.ts'],
+    ignores: ['src/sql-parser.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'libpg-query',
+              importNames: ['parseSync'],
+              message: 'Import parseSync from src/sql-parser.ts, which loads the parser first.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 )

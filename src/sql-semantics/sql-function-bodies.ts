@@ -1,13 +1,12 @@
-import { parseSync } from 'libpg-query'
+import { parseIfSql, parseSync } from '../sql-parser.js'
 import type { FunctionInfo } from '../catalog/types.js'
 import {
   builtinCallables,
   builtinCast,
+  builtinCallable,
   builtinCastLengthCoercion,
-  builtinMetadata,
   builtinSqlFunction,
   builtinTypeIO,
-  functionMetadata,
 } from '../postgres/builtins/inventory.js'
 import type { EvalBoolExpression } from './check-expressions.js'
 import type { EvalExpression } from './eval-expressions.js'
@@ -50,12 +49,8 @@ export type SqlRoutine = {
 // A routine of pg_catalog as the inventory holds it; null for one it does not hold. Its ACL is
 // the inventory's, as every other fact of pg_catalog the pass reads is.
 export function builtinRoutineFacts(identity: string): RoutineFacts | null {
-  let metadata
-  try {
-    metadata = functionMetadata(identity)
-  } catch {
-    return null
-  }
+  const metadata = builtinCallable(identity)
+  if (metadata === null || metadata.kind === 'operator') return null
   const body = metadata.sqlBody ? builtinSqlFunction(identity) : null
   return {
     kind: metadata.kind,
@@ -279,31 +274,27 @@ const present = (value: unknown): boolean =>
 export function bodyQuery(sql: SqlRoutine): BodyQuery {
   const text = sql.source !== ''
   let statements: unknown[]
-  try {
-    if (text) {
-      statements = (parseSync(sql.source).stmts ?? []).map(
-        (statement: { stmt?: unknown }) => statement.stmt,
-      )
-    } else {
-      const created = fieldsOf(
-        fieldsOf(parseSync(sql.definition).stmts?.[0]?.stmt)?.['CreateFunctionStmt'],
-      )
-      const body = fieldsOf(created?.['sql_body'])
-      // RETURN is stored as the Query of a SELECT of its expression; BEGIN ATOMIC as a list of
-      // the statements' Queries.
-      const returned = fieldsOf(body?.['ReturnStmt'])
-      const outer = fieldsOf(body?.['List'])?.['items']
-      const inner =
-        Array.isArray(outer) && outer.length === 1 ? fieldsOf(fieldsOf(outer[0])?.['List']) : null
-      if (returned)
-        statements = [
-          { SelectStmt: { targetList: [{ ResTarget: { val: returned['returnval'] } }] } },
-        ]
-      else if (inner) statements = Array.isArray(inner['items']) ? inner['items'] : []
-      else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
-    }
-  } catch {
-    return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body that does not parse' }
+  if (text) {
+    // The server keeps a body it never parsed where function bodies go unchecked.
+    const parsed = parseIfSql(sql.source)
+    if (parsed === null)
+      return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body that does not parse' }
+    statements = (parsed.stmts ?? []).map((statement: { stmt?: unknown }) => statement.stmt)
+  } else {
+    const created = fieldsOf(
+      fieldsOf(parseSync(sql.definition).stmts?.[0]?.stmt)?.['CreateFunctionStmt'],
+    )
+    const body = fieldsOf(created?.['sql_body'])
+    // RETURN is stored as the Query of a SELECT of its expression; BEGIN ATOMIC as a list of
+    // the statements' Queries.
+    const returned = fieldsOf(body?.['ReturnStmt'])
+    const outer = fieldsOf(body?.['List'])?.['items']
+    const inner =
+      Array.isArray(outer) && outer.length === 1 ? fieldsOf(fieldsOf(outer[0])?.['List']) : null
+    if (returned)
+      statements = [{ SelectStmt: { targetList: [{ ResTarget: { val: returned['returnval'] } }] } }]
+    else if (inner) statements = Array.isArray(inner['items']) ? inner['items'] : []
+    else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
   }
   // A body parsed at each use resolves its names through the session's search path then.
   if (text && statements.some((statement) => searchedName(statement)))
@@ -473,12 +464,8 @@ export function bodyParseFacts(root: IrNode, parameters: ReadonlySet<string>): B
   }
   const callee = (signature: string | null): void => {
     if (signature === null) return fail('a call without a function')
-    try {
-      const item = builtinMetadata(signature)
-      routines.push(item.kind === 'operator' ? item.implementation : signature)
-    } catch {
-      routines.push(signature)
-    }
+    const item = builtinCallable(signature)
+    routines.push(item?.kind === 'operator' ? item.implementation : signature)
   }
   const io = (
     operand: IrNode,

@@ -380,6 +380,8 @@ export function prepareCheckRustValueGroup(
     | {
         kind: 'supported'
         entryName: string
+        // The entry giving the requirement code an unknown value waits on, where it names one.
+        requirementEntryName?: string
         type: string
         inputs: ReturnType<typeof emitCheckRustEvaluator>['inputs']
       }
@@ -389,14 +391,13 @@ export function prepareCheckRustValueGroup(
   // What the source is assembled from, for combining with other groups' entries.
   parts: CheckRustParts | null
 } {
-  const prepared = values.map(({ expression, type, entryName, checkEntryNames }) => {
+  const prepared = values.map(({ expression, type, ...names }) => {
     try {
       return {
         kind: 'supported' as const,
         type,
         evaluator: emitCheckRustEvaluator(expression, undefined, executionContext, false, {
-          entryName,
-          checkEntryNames,
+          ...names,
           type,
         }),
       }
@@ -424,6 +425,9 @@ export function prepareCheckRustValueGroup(
         ? {
             kind: 'supported',
             entryName: item.evaluator.entryName,
+            ...(item.evaluator.requirementEntryName
+              ? { requirementEntryName: item.evaluator.requirementEntryName }
+              : {}),
             type: item.type,
             inputs: item.evaluator.inputs,
           }

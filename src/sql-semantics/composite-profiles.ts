@@ -1,4 +1,4 @@
-import { parseSync } from 'libpg-query'
+import { parseIfSql } from '../sql-parser.js'
 import type {
   CompositeTypeGraph,
   CompositeTypeDefinition,
@@ -72,30 +72,27 @@ export function catalogCompositeArrayType(
 }
 
 function names(name: string): string[] | null {
-  try {
-    const parsed = parseSync(`SELECT NULL::${name}`) as {
-      stmts?: {
-        stmt?: {
-          SelectStmt?: {
-            targetList?: {
-              ResTarget?: {
-                val?: {
-                  TypeCast?: {
-                    typeName?: { names?: { String?: { sval?: string } }[]; arrayBounds?: unknown[] }
-                  }
+  const statement: unknown = parseIfSql(`SELECT NULL::${name}`)
+  if (statement === null) return null
+  const parsed = statement as {
+    stmts?: {
+      stmt?: {
+        SelectStmt?: {
+          targetList?: {
+            ResTarget?: {
+              val?: {
+                TypeCast?: {
+                  typeName?: { names?: { String?: { sval?: string } }[]; arrayBounds?: unknown[] }
                 }
               }
-            }[]
-          }
+            }
+          }[]
         }
-      }[]
-    }
-    const t =
-      parsed.stmts?.[0]?.stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName
-    return t?.arrayBounds?.length ? null : (t?.names?.map((n) => n.String?.sval ?? '') ?? null)
-  } catch {
-    return null
+      }
+    }[]
   }
+  const t = parsed.stmts?.[0]?.stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val?.TypeCast?.typeName
+  return t?.arrayBounds?.length ? null : (t?.names?.map((n) => n.String?.sval ?? '') ?? null)
 }
 
 function closure(identity: string, graph: CompositeTypeGraph): CompositeTypeGraph | null {
@@ -134,24 +131,26 @@ function closure(identity: string, graph: CompositeTypeGraph): CompositeTypeGrap
 
 export function compositeProfile(type: string): CompositeProfile | null {
   if (!type.startsWith('composite:')) return null
+  let p: CompositeProfile
   try {
-    const p = JSON.parse(type.slice(10)) as CompositeProfile
-    if (
-      !p ||
-      typeof p.identity !== 'string' ||
-      !p.graph ||
-      !Array.isArray(p.graph.definitions) ||
-      !p.ranges ||
-      typeof p.ranges !== 'object'
-    )
-      return null
-    const graph = closure(p.identity, p.graph)
-    if (!graph || graph.definitions.find((n) => n.identity === p.identity)?.kind !== 'c')
-      return null
-    return { ...p, graph }
-  } catch {
-    return null
+    p = JSON.parse(type.slice(10)) as CompositeProfile
+  } catch (error) {
+    // A spelling that only begins as a profile's.
+    if (error instanceof SyntaxError) return null
+    throw error
   }
+  if (
+    !p ||
+    typeof p.identity !== 'string' ||
+    !p.graph ||
+    !Array.isArray(p.graph.definitions) ||
+    !p.ranges ||
+    typeof p.ranges !== 'object'
+  )
+    return null
+  const graph = closure(p.identity, p.graph)
+  if (!graph || graph.definitions.find((n) => n.identity === p.identity)?.kind !== 'c') return null
+  return { ...p, graph }
 }
 
 export function compositeRowCoercion(

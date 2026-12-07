@@ -1,6 +1,19 @@
 export type Value = string | Value[] | Tree
 export type Tree = { kind: string; fields: Record<string, Value[]> }
 
+// A catalog text that is no node tree.
+export class CatalogTreeError extends Error {}
+
+// The tree of a catalog text, or null for a text that is no node tree.
+export function treeOrNull(source: string): Value | null {
+  try {
+    return parseTree(source)
+  } catch (error) {
+    if (error instanceof CatalogTreeError) return null
+    throw error
+  }
+}
+
 export function parseTree(source: string): Value {
   const tokens: string[] = []
   let index = 0
@@ -28,24 +41,25 @@ export function parseTree(source: string): Value {
       index++
     }
     if (quoted) {
-      if (source[index] !== '"') throw new Error('Unclosed catalog string')
+      if (source[index] !== '"') throw new CatalogTreeError('Unclosed catalog string')
       index++
     }
-    if (index === start) throw new Error('Invalid catalog token')
+    if (index === start) throw new CatalogTreeError('Invalid catalog token')
     tokens.push(source.slice(start, index))
   }
   let position = 0
   const value = (): Value => {
     const token = tokens[position++]
-    if (token === undefined) throw new Error('Incomplete catalog expression')
+    if (token === undefined) throw new CatalogTreeError('Incomplete catalog expression')
     if (token === '{') {
       const kind = tokens[position++]
-      if (!kind || !/^[A-Za-z][A-Za-z0-9_]*$/u.test(kind)) throw new Error('Invalid catalog node')
+      if (!kind || !/^[A-Za-z][A-Za-z0-9_]*$/u.test(kind))
+        throw new CatalogTreeError('Invalid catalog node')
       const fields: Record<string, Value[]> = {}
       while (tokens[position] !== '}') {
         const key = tokens[position++]
         if (!key || !/^:[A-Za-z][A-Za-z0-9_]*$/u.test(key) || Object.hasOwn(fields, key.slice(1)))
-          throw new Error('Invalid catalog field')
+          throw new CatalogTreeError('Invalid catalog field')
         const values: Value[] = []
         while (tokens[position] !== '}' && !tokens[position]?.startsWith(':')) values.push(value())
         fields[key.slice(1)] = values
@@ -60,11 +74,11 @@ export function parseTree(source: string): Value {
       position++
       return list
     }
-    if ('})]'.includes(token)) throw new Error('Unexpected catalog delimiter')
+    if ('})]'.includes(token)) throw new CatalogTreeError('Unexpected catalog delimiter')
     return token
   }
   const result = value()
-  if (position !== tokens.length) throw new Error('Trailing catalog expression')
+  if (position !== tokens.length) throw new CatalogTreeError('Trailing catalog expression')
   return result
 }
 

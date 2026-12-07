@@ -114,11 +114,18 @@ export function builtinCallables(): readonly BuiltinCallable[] {
   return callables
 }
 
-export function builtinMetadata(signature: string): BuiltinCallable {
+// The builtin a signature names; null for one no builtin has, such as a routine of the deployment.
+export function builtinCallable(signature: string): BuiltinCallable | null {
   for (const { inventory } of PG18_BUILTIN_GROUPS) {
     if (Object.hasOwn(inventory, signature)) return inventory[signature]!
   }
-  throw new Error(`Unknown builtin signature: ${signature}`)
+  return null
+}
+
+export function builtinMetadata(signature: string): BuiltinCallable {
+  const metadata = builtinCallable(signature)
+  if (metadata === null) throw new Error(`Unknown builtin signature: ${signature}`)
+  return metadata
 }
 
 export function operatorMetadata(signature: string): OperatorMetadata {

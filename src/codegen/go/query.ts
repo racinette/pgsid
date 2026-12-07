@@ -1,7 +1,7 @@
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { goValidationContract, goValidationSchema } from './json-schema-validation.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import { domainChecked, planCheckInputs } from '../shared/check-inputs.js'
+import { planCheckInputs } from '../shared/check-inputs.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
@@ -352,11 +352,11 @@ const renderQuery = (
     })
     // Each parameter of a column whose domain has CHECKs, in column order, as the domain's checks
     // take it: the parameter's own type, or that made nullable where only the column is NOT NULL.
-    const domains = plan.table.columns.flatMap((column) => {
-      const parameter = plan.columns.find((item) => item.name === column.name)?.parameter
-      const domain = checkCatalog.domains.find((item) => item.oid === column.typeOid)
-      const target = parameter === undefined ? undefined : parameterField(parameter)
-      if (!target || !domain || !domainChecked(domain, checkCatalog.domains)) return []
+    const domains = plan.domainColumns.flatMap(({ name, parameter }) => {
+      const column = plan.table.columns.find((item) => item.name === name)
+      const domain = checkCatalog.domains.find((item) => item.oid === column?.typeOid)
+      const target = parameterField(parameter)
+      if (!target || !domain) return []
       const domainType = nullableGoType(
         goCheckDomainType(domain, checkCatalog, config, checkContext).type,
         storedGoDomainNotNull(domain, checkCatalog),

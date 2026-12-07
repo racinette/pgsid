@@ -196,6 +196,9 @@ type EvalNode =
       literal?: true
       // What leaves the value to the database, where it is known.
       waits?: readonly Wait[]
+      // Where it is left to the database, the requirement code of the execution settings whose
+      // declaration would tell it, where one is named.
+      requirement?: number
     }
   | {
       kind: 'domain-cast'

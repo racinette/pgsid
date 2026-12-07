@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite'
 import { callableIdentity, type BuiltinCatalog } from '../postgres/builtins/catalog.js'
-import { parseTree, type Value } from './expression-tree.js'
+import { treeOrNull, type Value } from './expression-tree.js'
 import type { StoredRowFunction, StoredRowOperator } from './stored-row-expressions.js'
 import { readStoredRowOrderings, type StoredRowOrdering } from './stored-row-orderings.js'
 
@@ -109,17 +109,13 @@ export async function readStoredRowFunctions(
         defaults.push(row.defaults)
         orderingSources.push(row.defaults)
         collect(row.defaults)
-        try {
-          const parsed = parseTree(row.defaults)
-          if (
-            Array.isArray(parsed) &&
-            parsed.length === row.default_count &&
-            parsed.length <= args.length
-          )
-            expressions = parsed
-        } catch {
-          expressions = undefined
-        }
+        const parsed = treeOrNull(row.defaults)
+        if (
+          Array.isArray(parsed) &&
+          parsed.length === row.default_count &&
+          parsed.length <= args.length
+        )
+          expressions = parsed
       }
       functions.set(row.oid, {
         signature: callableIdentity(match.metadata),

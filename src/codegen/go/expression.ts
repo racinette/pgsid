@@ -62,6 +62,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	pgsid "${valueImportPath}"
@@ -105,7 +106,9 @@ func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
 	}
 	return value, nil
 }
-func expressionText(value checkruntime.TextValue) (*string, pgsid.ExpressionFailure) {
+// A value only the database decides says why and names the declarable settings it waits on, as a
+// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
+func expressionText(value checkruntime.TextValue, requirement func() int) (*string, pgsid.ExpressionFailure) {
 	switch value.Kind {
 	case checkruntime.TextValueValue:
 		return &value.Value, nil
@@ -120,7 +123,21 @@ func expressionText(value checkruntime.TextValue) (*string, pgsid.ExpressionFail
 	case checkruntime.TextValueUnimplemented:
 		return nil, pgsid.NewUnsupported("The evaluator does not implement the behaviour the value needs.")
 	}
-	return nil, pgsid.NewUndecidedDatabase("The value depends on the database or the session.", nil)
+	reason := -1
+	if requirement != nil {
+		reason = requirement()
+	}
+	var waits []string
+	for _, wait := range checkruntime.CheckRequirementWaits(reason) {
+		if wait.Kind == checkruntime.TextValueValue {
+			waits = append(waits, wait.Value)
+		}
+	}
+	description := checkruntime.CheckRequirementMessage(reason)
+	if description.Kind == checkruntime.TextValueValue {
+		return nil, pgsid.NewUndecidedDatabase(strings.TrimRightFunc(description.Value, unicode.IsSpace), waits)
+	}
+	return nil, pgsid.NewUndecidedDatabase("The value depends on the database or the session.", waits)
 }
 // A NULL where the analysis proves the value present is no value of the value's type.
 func expressionNull() pgsid.ExpressionFailure {
@@ -373,16 +390,34 @@ export function renderGoExpressionPackage(
       return { field, variable: `input${position + 1}` }
     })
     const variables = new Map(inputNames.map((input, position) => [input, `input${position + 1}`]))
-    const entryCall = (called: { entryName: string; inputs: readonly { name: string }[] }) =>
+    const entryCall = (entryName: string, called: { inputs: readonly { name: string }[] }) =>
       go.call(
         go.selector(
           id('checkrust'),
-          called.entryName.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
+          entryName.replace(/(^|_)([a-z0-9])/gu, (_, _separator, part: string) =>
             part.toUpperCase(),
           ),
         ),
         called.inputs.map((input) => id(variables.get(input.name)!)),
       )
+    // An entry's text, and where its value can name settings it waits on, the function giving the
+    // requirement code that names them.
+    const textOf = (called: {
+      entryName: string
+      requirementEntryName?: string
+      inputs: readonly { name: string }[]
+    }): GoExpression =>
+      go.call(id('expressionText'), [
+        entryCall(called.entryName, called),
+        called.requirementEntryName === undefined
+          ? id('nil')
+          : {
+              kind: 'function-literal',
+              parameters: [],
+              results: [{ type: id('int') }],
+              body: [go.return(entryCall(called.requirementEntryName, called))],
+            },
+      ])
     const text = id('text')
     const reader = `read${name}`
     const scan = (target: GoExpression): GoStatement =>
@@ -434,15 +469,11 @@ export function renderGoExpressionPackage(
       // The server reads every parameter before it plans the statement.
       ...(reading
         ? [
-            go.assign(
-              [id('_'), id('err')],
-              [go.call(id('expressionText'), [entryCall(reading)])],
-              '=',
-            ),
+            go.assign([id('_'), id('err')], [textOf(reading)], '='),
             go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
           ]
         : []),
-      go.assign([text, id('err')], [go.call(id('expressionText'), [entryCall(entry)])]),
+      go.assign([text, id('err')], [textOf(entry)]),
       go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
       go.return(go.call(id(reader), [text])),
     ]

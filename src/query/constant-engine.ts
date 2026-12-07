@@ -15,7 +15,7 @@ import {
   type Simplified,
 } from '../sql-semantics/expression-simplification.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
-import { builtinMetadata } from '../postgres/builtins/inventory.js'
+import { builtinCallable } from '../postgres/builtins/inventory.js'
 import { rustExpressionCanFail } from '../codegen/shared/check-rust-validity.js'
 import { functionNullability, operatorNullability } from '../sql-semantics/nullability.js'
 import {
@@ -235,12 +235,7 @@ function engineAnswer(
 }
 
 function builtinCall(signature: string): boolean {
-  try {
-    builtinMetadata(signature)
-    return true
-  } catch {
-    return false
-  }
+  return builtinCallable(signature) !== null
 }
 
 function callsOtherThanBuiltins(value: unknown): boolean {

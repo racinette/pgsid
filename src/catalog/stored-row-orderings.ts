@@ -1,5 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite'
-import { parseTree, tree, scalar, oidList, type Value } from './expression-tree.js'
+import { treeOrNull, tree, scalar, oidList, type Value } from './expression-tree.js'
 
 export interface StoredRowOrdering {
   operator: string
@@ -45,11 +45,8 @@ export async function readStoredRowOrderings(
     }
   for (const source of sources)
     if (source.includes('{ROWCOMPAREEXPR')) {
-      try {
-        visit(parseTree(source))
-      } catch {
-        continue
-      }
+      const parsed = treeOrNull(source)
+      if (parsed !== null) visit(parsed)
     }
   const result = new Map<string, Omit<StoredRowOrdering, 'comparator'> & { functionId: number }>()
   if (!requests.size) return result

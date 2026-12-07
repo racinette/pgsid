@@ -129,7 +129,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 4. Follow-ups from the batch (API shape, so before release)
 
-- [ ] Reading a table's CHECK constraints turns any thrown error into "undecided": when the SQL parser
+- [x] Reading a table's CHECK constraints turns any thrown error into "undecided": when the SQL parser
       has not been loaded yet, every check comes out undecided, depending on what ran before. Load the
       parser before use, and let defects crash instead of being swallowed.
 - [x] One column whose type is a table's row type fails the whole Rust schema output, with "no mapping for
@@ -141,7 +141,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
       while being planned comes first).
 - [x] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
-- [ ] Expression functions report the settings their database-dependent results wait on.
+- [x] Expression functions report the settings their database-dependent results wait on.
 - [x] TypeScript checks the elements inside a returned value, not only the top level. (No gap: every
       nested position PostgreSQL can make NULL is typed nullable, as in Rust; a test pins it.)
 - [ ] Go and Rust report a domain violation inside an array or record with a general text, where
@@ -150,9 +150,16 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
       another type, and when no schema output is generated (believed skipped there today; untested).
       Check whether TypeScript has the same gaps (it has none).
-- [ ] A domain column that no table CHECK reads, or any domain column of a table without CHECKs, gets
+- [x] A domain column that no table CHECK reads, or any domain column of a table without CHECKs, gets
       no check of its parameter before sending, in TypeScript and Go: the plan holds only the columns
-      the table's checks read.
+      the table's checks read. (Also a domain whose name needs quoting.)
+- [ ] TypeScript and Go check domain parameters before sending in the table's column order; the server
+      reads parameters in their own order, so with two failing the first error may differ. Compare with
+      the server and follow its order.
+- [ ] Catch-alls that turn any error into "undecided" remain outside reading CHECKs: query folding's
+      binding and type lookups, the constant engine's nullability of non-built-in functions, the
+      written-value guards, and the targets' CHECK generators (a value type that throws becomes no
+      type). Keep a catch only for a named, expected error.
 - [ ] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
       Decide whether a hand-made value of that form stays a defect or becomes an error value.
 - [x] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.

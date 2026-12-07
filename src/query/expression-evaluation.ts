@@ -14,13 +14,12 @@ import {
   translateCheckRustTypescriptChecks,
   typescriptRuntimeName,
 } from '../codegen/shared/check-rust-transpile.js'
-import { builtinMetadata } from '../postgres/builtins/inventory.js'
+import { builtinCallable, builtinMetadata } from '../postgres/builtins/inventory.js'
 import { bindCatalogValue, type CheckColumn } from '../sql-semantics/catalog-check-binder.js'
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { DomainInfo } from '../catalog/types.js'
 import {
   catalogSimplificationFacts,
-  simplifyExpression,
   type PlanningCatalog,
   type RootContext,
   type Simplification,
@@ -89,14 +88,15 @@ export function callsAreImmutable(expression: EvalBoolExpression): boolean {
     if (Array.isArray(value)) return value.forEach(visit)
     const signature = (value as { signature?: unknown }).signature
     if (typeof signature === 'string') {
-      try {
-        const item = builtinMetadata(signature)
-        const called = item.kind === 'operator' ? builtinMetadata(item.implementation) : item
-        if (called.kind !== 'function' || called.volatility !== 'i' || called.returnsSet)
-          immutable = false
-      } catch {
+      const item = builtinCallable(signature)
+      const called = item?.kind === 'operator' ? builtinMetadata(item.implementation) : item
+      if (
+        called === null ||
+        called.kind !== 'function' ||
+        called.volatility !== 'i' ||
+        called.returnsSet
+      )
         immutable = false
-      }
     }
     Object.values(value).forEach(visit)
   }
@@ -397,23 +397,14 @@ export function evaluateBound(
     context,
   )
   if (!group.source) return results
-  let module: Record<string, unknown>
-  try {
-    module = evaluatorModule(
-      translateCheckRustTypescriptChecks(group.source, checkEvaluatorRuntime()),
-    )
-  } catch {
-    return null
-  }
+  const module = evaluatorModule(
+    translateCheckRustTypescriptChecks(group.source, checkEvaluatorRuntime()),
+  )
   group.values.forEach((value, index) => {
     if (value.kind !== 'supported') return
     const entry = module[typescriptRuntimeName(value.entryName)]
     if (typeof entry !== 'function') return
-    try {
-      results[index] = (entry as () => EvaluatedResult)()
-    } catch {
-      return
-    }
+    results[index] = (entry as () => EvaluatedResult)()
   })
   return results
 }
@@ -462,39 +453,30 @@ export function evaluateRequirements(
     context,
   )
   if (!group.source) return results
-  let module: Record<string, unknown>
-  try {
-    module = evaluatorModule(
-      translateCheckRustTypescriptChecks(group.source, checkEvaluatorRuntime()),
-    )
-  } catch {
-    return null
-  }
+  const module = evaluatorModule(
+    translateCheckRustTypescriptChecks(group.source, checkEvaluatorRuntime()),
+  )
   const runtime = requirementRuntime()
   group.checks.forEach((check, index) => {
     if (check.kind !== 'supported' || check.inputs.length > 0) return
     const entry = module[typescriptRuntimeName(check.diagnosticEntryName ?? check.entryName)]
     if (typeof entry !== 'function') return
-    try {
-      const refused = engineLengthRefused()
-      const result: unknown = (entry as () => unknown)()
-      // An unknown the evaluation met at the engine's length is named so, which it is not by any
-      // setting.
-      const length = engineLengthRefused() === refused ? -1 : runtime.checkEngineLengthRequirement()
-      if (check.diagnosticEntryName === undefined)
-        results[index] = runtime.checkRequirementForOutcome(result, length)
-      else {
-        const { reason, outcome } = result as { reason?: unknown; outcome?: { kind?: unknown } }
-        if (typeof reason === 'number')
-          results[index] =
-            length < 0 || outcome?.kind !== 'Unknown'
-              ? reason
-              : reason > 0
-                ? runtime.checkRequirementMerge(reason, length)
-                : length
-      }
-    } catch {
-      return
+    const refused = engineLengthRefused()
+    const result: unknown = (entry as () => unknown)()
+    // An unknown the evaluation met at the engine's length is named so, which it is not by any
+    // setting.
+    const length = engineLengthRefused() === refused ? -1 : runtime.checkEngineLengthRequirement()
+    if (check.diagnosticEntryName === undefined)
+      results[index] = runtime.checkRequirementForOutcome(result, length)
+    else {
+      const { reason, outcome } = result as { reason?: unknown; outcome?: { kind?: unknown } }
+      if (typeof reason === 'number')
+        results[index] =
+          length < 0 || outcome?.kind !== 'Unknown'
+            ? reason
+            : reason > 0
+              ? runtime.checkRequirementMerge(reason, length)
+              : length
     }
   })
   return results
@@ -586,19 +568,12 @@ export function planBound(
     },
   )
   const roots = items.map((item) => item.withFacts)
-  let simplifications: (Simplification | null)[]
-  try {
-    simplifications = engine.simplifyAll(roots, facts, context, parsed)
-  } catch {
-    // One expression the simplification cannot take leaves the others to be simplified alone.
-    simplifications = roots.map((root) => {
-      try {
-        return simplifyExpression(root, facts, engine.engine, context, parsed)
-      } catch {
-        return null
-      }
-    })
-  }
+  const simplifications: (Simplification | null)[] = engine.simplifyAll(
+    roots,
+    facts,
+    context,
+    parsed,
+  )
   return items.map((item, index) => {
     const simplification = simplifications[index]!
     return {

@@ -555,6 +555,14 @@ pub fn check_xml_requirement(input: XmlValue, reason: i32) -> i32 {
     check_requirement_filter(nullness,reason,false)
 }
 
+// Bytes known to be present whose content is not keep the requirement of what left it unknown, as
+// a text known only to be present does.
+pub fn check_bytea_requirement(input: ByteaValue, reason: i32) -> i32 {
+    if let ByteaValue::Unspecified(_width) = input { if reason > 0 { return reason; }; return -1; };
+    let nullness = bytea_is_null(input);
+    check_requirement_filter(nullness,reason,false)
+}
+
 pub fn check_requirement_for_outcome(input: CheckOutcome, reason: i32) -> i32 {
     if input == CheckOutcome::Unknown || input == CheckOutcome::Unimplemented { return reason; };
     0

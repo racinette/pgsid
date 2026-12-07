@@ -1,4 +1,4 @@
-import { parseSync } from 'libpg-query'
+import { parseIfSql } from '../sql-parser.js'
 import { catalogScalarType, isCatalogVectorType, arrayLikeElementType } from './expressions.js'
 import { builtinTypeResolution } from '../postgres/builtins/inventory.js'
 import type { RangeCallInfo, RangeTypeInfo, RangeCallResolution } from '../catalog/types.js'
@@ -79,21 +79,18 @@ export function rangeCallTypeKey(type: string): string {
   if (normalized.startsWith('array:')) return 'array:' + rangeCallTypeKey(normalized.slice(6))
   const fields = (v: unknown): Record<string, unknown> | null =>
     v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-  try {
-    const p = parseSync(`SELECT NULL::${normalized}`)
-    const s = fields(fields(p.stmts?.[0]?.stmt)?.['SelectStmt']),
-      targets = s?.['targetList']
-    const val = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget'])?.['val'] : null
-    const names = fields(fields(val)?.['TypeCast'])?.['typeName']
-    const parts = fields(names)?.['names']
-    const result = Array.isArray(parts)
-      ? JSON.stringify(parts.map((x) => fields(fields(x)?.['String'])?.['sval']))
-      : normalized
-    typeKeys.set(type, result)
-    return result
-  } catch {
-    return normalized
-  }
+  const p = parseIfSql(`SELECT NULL::${normalized}`)
+  if (p === null) return normalized
+  const s = fields(fields(p.stmts?.[0]?.stmt)?.['SelectStmt']),
+    targets = s?.['targetList']
+  const val = Array.isArray(targets) ? fields(fields(targets[0])?.['ResTarget'])?.['val'] : null
+  const names = fields(fields(val)?.['TypeCast'])?.['typeName']
+  const parts = fields(names)?.['names']
+  const result = Array.isArray(parts)
+    ? JSON.stringify(parts.map((x) => fields(fields(x)?.['String'])?.['sval']))
+    : normalized
+  typeKeys.set(type, result)
+  return result
 }
 
 export function resolveRangeCall(

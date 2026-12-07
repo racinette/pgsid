@@ -16,6 +16,9 @@ import { evaluating } from './check-evaluations.js'
 // given. A domain of another schema has its type in that schema's module. A NOT NULL column of a
 // nullable domain gives its value to the domain's checks made nullable, and an empty polygon is a
 // value Go holds but no server input reads. A ratio of zero raises evaluating its domain's check.
+// No table CHECK reads the ledger's tiny column, and the tallies table has no CHECK: the server
+// still checks a value of either domain as it reads the parameter. A domain whose name needs
+// quoting is the parameter's type all the same.
 const schema = `CREATE SCHEMA other;
 CREATE DOMAIN other.tiny AS integer CONSTRAINT tiny_bound CHECK (VALUE < 10);
 CREATE DOMAIN nonzero AS integer CONSTRAINT z_nonzero CHECK (VALUE <> 0);
@@ -39,6 +42,9 @@ CREATE TABLE debts (amount negative NOT NULL, CONSTRAINT bounded CHECK (amount >
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE DOMAIN ratio AS integer CONSTRAINT r_divides CHECK (10 / VALUE > 0);
 CREATE TABLE ratios (r ratio, CONSTRAINT r_small CHECK (r < 100));
+CREATE TABLE tallies (count negative, note text);
+CREATE DOMAIN "Odd Dom" AS integer CONSTRAINT odd_positive CHECK (VALUE > 0);
+CREATE TABLE odds (o "Odd Dom", CONSTRAINT o_small CHECK (o < 100));
 `
 const queries = `-- name: InsertLedger :exec
 INSERT INTO ledger (id, amount, label, divisor) VALUES (@id, @amount, @label, @divisor);
@@ -48,6 +54,15 @@ INSERT INTO debts (amount) VALUES (@amount);
 
 -- name: InsertRatio :exec
 INSERT INTO ratios (r) VALUES (@r);
+
+-- name: InsertTiny :exec
+INSERT INTO ledger (id, tiny) VALUES (@id, @tiny);
+
+-- name: InsertTally :exec
+INSERT INTO tallies (count, note) VALUES (@count, @note);
+
+-- name: InsertOdd :exec
+INSERT INTO odds (o) VALUES (@o);
 `
 
 type Failure =
@@ -342,6 +357,64 @@ describe('generated CHECK validators', () => {
     })
     expect(calls).toBe(0)
   })
+
+  it('reject a failing domain parameter no table CHECK reads, one of a table without CHECKs, and one of a quoted name', async () => {
+    type Run = (
+      db: unknown,
+      params: Record<string, unknown>,
+    ) => Promise<{ ok: boolean; error?: { code?: string; constraint?: string; message?: string } }>
+    const { insertTiny } = (await import(join(root, 'generated/runtime/ledger/InsertTiny.ts'))) as {
+      insertTiny: Run
+    }
+    const { insertTally } = (await import(
+      join(root, 'generated/runtime/ledger/InsertTally.ts')
+    )) as { insertTally: Run }
+    const { insertOdd } = (await import(join(root, 'generated/runtime/ledger/InsertOdd.ts'))) as {
+      insertOdd: Run
+    }
+    let calls = 0
+    const queryable = {
+      queryText: () => {
+        calls++
+        return Promise.resolve({ rows: [], fields: [] })
+      },
+    }
+    const rejected = async (run: Run, params: Record<string, unknown>) => {
+      const result = await run(queryable, params)
+      return result.ok ? null : result.error
+    }
+    expect(await rejected(insertTiny, { id: 1, tiny: 10 })).toMatchObject({
+      code: '23514',
+      constraint: 'tiny_bound',
+      message: 'value for domain other.tiny violates check constraint "tiny_bound"',
+    })
+    expect(await server({ id: 1, tiny: 10 })).toEqual({ code: '23514', constraint: 'tiny_bound' })
+    expect(await rejected(insertTally, { count: 0, note: 'x' })).toMatchObject({
+      code: '23514',
+      constraint: 'z_nonzero',
+      message: 'value for domain public.negative violates check constraint "z_nonzero"',
+    })
+    expect(await server({ count: 0, note: 'x' }, 'tallies')).toEqual({
+      code: '23514',
+      constraint: 'z_nonzero',
+    })
+    expect(await rejected(insertOdd, { o: 0 })).toMatchObject({
+      code: '23514',
+      constraint: 'odd_positive',
+      message: 'value for domain public."Odd Dom" violates check constraint "odd_positive"',
+    })
+    expect(await server({ o: 0 }, 'odds')).toEqual({ code: '23514', constraint: 'odd_positive' })
+    expect(await rejected(insertOdd, { o: 200 })).toMatchObject({
+      code: '23514',
+      constraint: 'o_small',
+    })
+    expect(await server({ o: 200 }, 'odds')).toEqual({ code: '23514', constraint: 'o_small' })
+    expect(calls).toBe(0)
+    expect(await rejected(insertTiny, { id: 1, tiny: 9 })).toBeNull()
+    expect(await rejected(insertTally, { count: -3, note: 'x' })).toBeNull()
+    expect(await rejected(insertOdd, { o: 5 })).toBeNull()
+    expect(calls).toBe(3)
+  })
 })
 
 // A ledger row as a Go literal of the type given, each column a value or NULL: a check input's
@@ -539,6 +612,7 @@ import (
 
 	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
 	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
+	other "example.com/pgsid-check-validators/generated/go/schema/other"
 	public "example.com/pgsid-check-validators/generated/go/schema/public"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -585,6 +659,10 @@ func TestPrevalidation(t *testing.T) {
 		"debtDomain": plain(queries.InsertDebt(ctx, InsertDebtParams{Amount: 0})),
 		"debtTable":  plain(queries.InsertDebt(ctx, InsertDebtParams{Amount: -200})),
 		"ratio":      plain(queries.InsertRatio(ctx, InsertRatioParams{R: ptr(public.Ratio(0))})),
+		"tiny":       plain(queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: ptr(other.Tiny(10))})),
+		"tally":      plain(queries.InsertTally(ctx, InsertTallyParams{Count: ptr(public.Negative(0)), Note: ptr("x")})),
+		"odd":        plain(queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(0))})),
+		"oddTable":   plain(queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(200))})),
 	}
 	if db.calls != 0 {
 		t.Fatalf("a rejected write was sent: %d", db.calls)
@@ -595,7 +673,16 @@ func TestPrevalidation(t *testing.T) {
 	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: -3}); err != nil {
 		t.Fatal(err)
 	}
-	if db.calls != 2 {
+	if err := queries.InsertTiny(ctx, InsertTinyParams{Id: 1, Tiny: ptr(other.Tiny(9))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queries.InsertTally(ctx, InsertTallyParams{Count: ptr(public.Negative(-3)), Note: ptr("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queries.InsertOdd(ctx, InsertOddParams{O: ptr(public.OddDom(5))}); err != nil {
+		t.Fatal(err)
+	}
+	if db.calls != 5 {
 		t.Fatalf("calls: %d", db.calls)
 	}
 	document, err := json.Marshal(rejections)
@@ -761,6 +848,35 @@ describe('generated Go CHECK validators', () => {
       raised: 'division by zero',
     })
     expect(await server({ r: 0 }, 'ratios')).toEqual({ code: '22012' })
+    // A domain parameter no table CHECK reads, and one of a table without CHECKs.
+    expect(prevalidation.tiny).toEqual({
+      type: 'violation',
+      code: '23514',
+      owner: 'other.tiny',
+      constraint: 'tiny_bound',
+      message: 'value for domain other.tiny violates check constraint "tiny_bound"',
+    })
+    expect(await server({ id: 1, tiny: 10 })).toEqual({ code: '23514', constraint: 'tiny_bound' })
+    expect(prevalidation.tally).toEqual(prevalidation.domain)
+    // A domain parameter whose name needs quoting.
+    expect(prevalidation.odd).toEqual({
+      type: 'violation',
+      code: '23514',
+      owner: 'public.Odd Dom',
+      constraint: 'odd_positive',
+      message: 'value for domain public."Odd Dom" violates check constraint "odd_positive"',
+    })
+    expect(prevalidation.oddTable).toEqual({
+      type: 'violation',
+      code: '23514',
+      owner: 'public.odds',
+      constraint: 'o_small',
+      message: 'new row violates check constraint o_small',
+    })
+    expect(await server({ count: 0, note: 'x' }, 'tallies')).toEqual({
+      code: '23514',
+      constraint: 'z_nonzero',
+    })
   })
 
   it('report a violation in the text the server gives the value it reads', async () => {

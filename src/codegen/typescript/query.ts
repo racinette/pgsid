@@ -13,12 +13,7 @@ import {
   entryDimensionsSetting,
 } from '../shared/array-dimensions.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import {
-  checkInputCases,
-  domainChecked,
-  planCheckInputs,
-  type CheckInputPlan,
-} from '../shared/check-inputs.js'
+import { checkInputCases, planCheckInputs, type CheckInputPlan } from '../shared/check-inputs.js'
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
@@ -520,7 +515,9 @@ const renderQuery = (
   }))
   if (options.emitRuntime !== false)
     for (const message of new Set(
-      checkInputs.map((plan) => checkTriggerWarning(plan.table, plan.operation)),
+      checkInputs.flatMap((plan) =>
+        plan.columns.length ? [checkTriggerWarning(plan.table, plan.operation)] : [],
+      ),
     )) {
       if (message)
         diagnostics.push({
@@ -1313,13 +1310,10 @@ const renderWrapper = (
     // A parameter of a domain column meets the domain's checks first, as the server reads it
     // through the domain's input, whose message names the column's domain however deep the
     // domain declaring the check lies. The table's validation then finds those passed.
-    const tableColumns = new Map(plan.table.columns.map((column, index) => [column.name, index]))
-    for (const { name, parameter } of [...plan.columns].sort(
-      (left, right) => (tableColumns.get(left.name) ?? 0) - (tableColumns.get(right.name) ?? 0),
-    )) {
+    for (const { name, parameter } of plan.domainColumns) {
       const typeOid = plan.table.columns.find((column) => column.name === name)?.typeOid
       const domain = domains.find((item) => item.oid === typeOid)
-      if (!domain || !domainChecked(domain, domains)) continue
+      if (!domain) continue
       inputStatements.push(
         rejection(
           factory.createCallExpression(
@@ -1338,18 +1332,20 @@ const renderWrapper = (
         ),
       )
     }
-    inputStatements.push(
-      rejection(
-        factory.createCallExpression(
-          factory.createIdentifier(
-            `validate${typeName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
+    // A table's checks given none of its columns decide nothing.
+    if (plan.columns.length)
+      inputStatements.push(
+        rejection(
+          factory.createCallExpression(
+            factory.createIdentifier(
+              `validate${typeName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
+            ),
+            undefined,
+            [row],
           ),
-          undefined,
-          [row],
+          'new row violates check constraint "',
         ),
-        'new row violates check constraint "',
-      ),
-    )
+      )
   }
   // Each parameter is encoded in order, once its checks and JSON Schema pass, and one whose encoder
   // may refuse its value is bound so a refusal fails the query.

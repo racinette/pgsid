@@ -54,13 +54,20 @@ export function checkRustEntryName(identity: CheckConstraintIdentity): string {
   return checkRustEntryNames(identity).entry
 }
 
-// The entry computing one expression's value, and the CHECK entries a boolean value keeps its
-// lowering under and reads its outcome back from. The name parts say which expression it is.
-export type CheckRustValueEntryNames = { entryName: string; checkEntryNames: CheckRustEntryNames }
+// The entry computing one expression's value, the entry computing the requirement code of the
+// settings an unknown value waits on, and the CHECK entries a boolean value keeps its lowering
+// under and reads its outcome back from. The name parts say which expression it is.
+export type CheckRustValueEntryNames = {
+  entryName: string
+  requirementEntryName: string
+  checkEntryNames: CheckRustEntryNames
+}
 
 export function checkRustValueEntryNames(...parts: readonly string[]): CheckRustValueEntryNames {
+  const value = hashedEntryNames('value', parts)
   return {
-    entryName: hashedEntryNames('value', parts).entry,
+    entryName: value.entry,
+    requirementEntryName: value.diagnostic,
     checkEntryNames: hashedEntryNames('value', parts, 'check_value'),
   }
 }

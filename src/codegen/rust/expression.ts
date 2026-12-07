@@ -90,7 +90,9 @@ fn expression_text(value: &(dyn postgres_types::ToSql + Sync), ty: &postgres_typ
     }
 }
 
-fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, value: evaluator::checkruntime::ByteaValue) -> Result<V, ExpressionError> {
+// A value only the database decides says why and names the declarable settings it waits on, as a
+// CHECK's evaluation does, where the evaluation tells them through the requirement code given.
+fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, value: evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<V, ExpressionError> {
     let raw: Option<Vec<u8>> = match value {
         evaluator::checkruntime::ByteaValue::Value(hex) => Some(
             (0..hex.len() / 2)
@@ -112,17 +114,27 @@ fn expression_value<V: postgres_types::FromSqlOwned>(ty: &postgres_types::Type, 
             return Err(ExpressionError::Unsupported { reason: "The evaluator does not implement the behaviour the value needs.".to_owned() })
         }
         _ => {
+            let reason = requirement();
             return Err(ExpressionError::Database {
-                waits: Vec::new(),
-                reason: "The value depends on the database or the session.".to_owned(),
+                waits: evaluator::checkruntime::check_requirement_waits(reason)
+                    .into_iter()
+                    .filter_map(|wait| match wait {
+                        evaluator::checkruntime::TextValue::Value(name) => Some(name),
+                        _ => None,
+                    })
+                    .collect(),
+                reason: match evaluator::checkruntime::check_requirement_message(reason) {
+                    evaluator::checkruntime::TextValue::Value(message) => message.trim_end().to_owned(),
+                    _ => "The value depends on the database or the session.".to_owned(),
+                },
             })
         }
     };
     V::from_sql_nullable(ty, raw.as_deref()).map_err(ExpressionError::Conversion)
 }
 
-fn expression_read(value: evaluator::checkruntime::ByteaValue) -> Result<(), ExpressionError> {
-    expression_value::<Option<Vec<u8>>>(&postgres_types::Type::BYTEA, value).map(|_| ())
+fn expression_read(value: evaluator::checkruntime::ByteaValue, requirement: impl FnOnce() -> i32) -> Result<(), ExpressionError> {
+    expression_value::<Option<Vec<u8>>>(&postgres_types::Type::BYTEA, value, requirement).map(|_| ())
 }
 `
 
@@ -131,6 +143,8 @@ const supportRoots = [
   'checkruntime::ByteaValue',
   'checkruntime::TextValue',
   'checkruntime::sql_error_message',
+  'checkruntime::check_requirement_message',
+  'checkruntime::check_requirement_waits',
 ]
 
 /**
@@ -422,29 +436,54 @@ export function renderRustExpressionModule(
     }
     // An entry takes its inputs by value, so the reads take copies the value's entry still has.
     const called = (
-      item: { entryName: string; inputs: readonly { name: string }[] },
+      entryName: string,
+      item: { inputs: readonly { name: string }[] },
       copied = false,
     ) => {
-      roots.add(`checks::${item.entryName}`)
+      roots.add(`checks::${entryName}`)
       return rust.call(
-        rust.expressionPath('evaluator', 'checks', item.entryName),
+        rust.expressionPath('evaluator', 'checks', entryName),
         ...item.inputs.map((input) => {
           const value = inputs.get(input.name)!
           return copied ? rust.method(value, 'clone') : value
         }),
       )
     }
+    // An entry's value and, called only for a value the database decides, the requirement code
+    // naming the settings it waits on, where the entry's value can name any; the value takes
+    // copies of the inputs the requirement's entry is then given.
+    const answer = (
+      item: {
+        entryName: string
+        requirementEntryName?: string
+        inputs: readonly { name: string }[]
+      },
+      copied: boolean,
+    ): RustExpression[] => [
+      called(item.entryName, item, copied || item.requirementEntryName !== undefined),
+      {
+        kind: 'closure',
+        parameters: [],
+        move: item.requirementEntryName !== undefined && !copied,
+        body:
+          item.requirementEntryName === undefined
+            ? rust.number(-1)
+            : called(item.requirementEntryName, item, copied),
+      },
+    ]
     // The server reads every parameter before it plans the statement.
     if (reading)
       statements.push(
-        rust.expression(rust.try(rust.call(rust.ident('expression_read'), called(reading, true)))),
+        rust.expression(
+          rust.try(rust.call(rust.ident('expression_read'), ...answer(reading, true))),
+        ),
       )
     statements.push(
       rust.return(
         rust.call(
           { kind: 'path', path: ['expression_value'], generics: [value] },
           rust.ref_(rust.call(rust.ident(typeFunction(valueOid)))),
-          called(entry),
+          ...answer(entry, false),
         ),
       ),
     )

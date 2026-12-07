@@ -85,7 +85,7 @@ import {
   rangeCallTypeKey,
   resolveRangeCall,
 } from './range-callables.js'
-import { parseSync } from 'libpg-query'
+import { parseIfSql, parseSync } from '../sql-parser.js'
 import type {
   ColumnInfo,
   DomainInfo,
@@ -97,6 +97,7 @@ import type {
 } from '../catalog/types.js'
 import { PG18_BUILTIN_GROUPS } from '../postgres/builtins/groups.generated.js'
 import {
+  builtinCallable,
   builtinCast,
   builtinMetadata,
   builtinTypeResolution,
@@ -437,18 +438,21 @@ const identityFact = (identity: string | number): CollationFact | null => {
   if (identity === 'C' || identity === 'default')
     return { form: 'named', names: ['pg_catalog', identity] }
   if (identity.startsWith('column:')) return { form: 'column', column: identity.slice(7) }
+  let names: unknown
   try {
-    const names: unknown = JSON.parse(
+    names = JSON.parse(
       identity.startsWith('explicit:') ? identity.slice('explicit:'.length) : identity,
     )
-    return Array.isArray(names) &&
-      names.length > 0 &&
-      names.every((name): name is string => typeof name === 'string')
-      ? { form: 'named', names }
-      : null
-  } catch {
-    return null
+  } catch (error) {
+    // A collation the catalog names in a form other than its name parts.
+    if (error instanceof SyntaxError) return null
+    throw error
   }
+  return Array.isArray(names) &&
+    names.length > 0 &&
+    names.every((name): name is string => typeof name === 'string')
+    ? { form: 'named', names }
+    : null
 }
 
 // Whether the parser computes a cast through text itself, as it does for an untyped literal, or
@@ -7560,86 +7564,78 @@ function bindCatalogCheckTree(
           for (const item of [...chain].reverse())
             for (const check of item.checks) {
               let expression: EvalBoolExpression = { kind: 'uncertain' }
-              try {
-                const parsed = parseSync(
-                  `ALTER TABLE _pgsid_domain ADD CONSTRAINT _pgsid_domain_check ${check.definition}`,
+              const parsed = parseSync(
+                `ALTER TABLE _pgsid_domain ADD CONSTRAINT _pgsid_domain_check ${check.definition}`,
+              )
+              const alter = fields(fields(parsed.stmts?.[0]?.stmt)?.['AlterTableStmt'])
+              const commands = alter?.['cmds']
+              const command = Array.isArray(commands) ? fields(commands[0]) : null
+              const body = fields(command?.['AlterTableCmd'])?.['def']
+              const constraint = fields(fields(body)?.['Constraint'])
+              if (constraint?.['contype'] === 'CONSTR_CHECK') {
+                restoreStoredArrayConstants(
+                  constraint['raw_expr'],
+                  check.definition,
+                  check.arrayConstants,
                 )
-                const alter = fields(fields(parsed.stmts?.[0]?.stmt)?.['AlterTableStmt'])
-                const commands = alter?.['cmds']
-                const command = Array.isArray(commands) ? fields(commands[0]) : null
-                const body = fields(command?.['AlterTableCmd'])?.['def']
-                const constraint = fields(fields(body)?.['Constraint'])
-                if (constraint?.['contype'] === 'CONSTR_CHECK') {
-                  restoreStoredArrayConstants(
-                    constraint['raw_expr'],
-                    check.definition,
-                    check.arrayConstants,
-                  )
-                  restoreStoredTsvectorConstants(
-                    constraint['raw_expr'],
-                    check.definition,
-                    check.tsvectorConstants,
-                  )
-                  restoreStoredTsqueryConstants(
-                    constraint['raw_expr'],
-                    check.definition,
-                    check.tsqueryConstants,
-                  )
-                  restoreStoredXmlNames(
+                restoreStoredTsvectorConstants(
+                  constraint['raw_expr'],
+                  check.definition,
+                  check.tsvectorConstants,
+                )
+                restoreStoredTsqueryConstants(
+                  constraint['raw_expr'],
+                  check.definition,
+                  check.tsqueryConstants,
+                )
+                restoreStoredXmlNames(constraint['raw_expr'], check.definition, check.xmlConstants)
+                expression = bindCatalogCheck(
+                  [
+                    {
+                      name: 'value',
+                      typeName: item.baseTypeName,
+                      typeOid: item.baseTypeOid,
+                      isRowType: item.isRowType,
+                      collationIsC: item.collationIsC,
+                      collationDeterministic: item.collationDeterministic,
+                      collationIsDefault: item.collationIsDefault,
+                      collationOid: item.collationOid,
+                    },
+                  ],
+                  constraint['raw_expr'],
+                  [],
+                  enums,
+                  domains,
+                  check.moneyLiterals,
+                  'stored',
+                  new Set([...domainStack, identity]),
+                  undefined,
+                  check.coercionContext?.definition === check.definition
+                    ? check.coercionContext
+                    : undefined,
+                  undefined,
+                  rangeTypes,
+                  compositeGraph,
+                  undefined,
+                  undefined,
+                  check.rowCoercionContext?.definition === check.definition
+                    ? check.rowCoercionContext
+                    : undefined,
+                  undefined,
+                  check.arrayConstructorContext?.definition === check.definition
+                    ? alignStoredArrayConstructors(
+                        constraint['raw_expr'],
+                        check.arrayConstructorContext,
+                        compositeGraph,
+                        rangeTypes,
+                      )
+                    : undefined,
+                  alignStoredXmlConstants(
                     constraint['raw_expr'],
                     check.definition,
                     check.xmlConstants,
-                  )
-                  expression = bindCatalogCheck(
-                    [
-                      {
-                        name: 'value',
-                        typeName: item.baseTypeName,
-                        typeOid: item.baseTypeOid,
-                        isRowType: item.isRowType,
-                        collationIsC: item.collationIsC,
-                        collationDeterministic: item.collationDeterministic,
-                        collationIsDefault: item.collationIsDefault,
-                        collationOid: item.collationOid,
-                      },
-                    ],
-                    constraint['raw_expr'],
-                    [],
-                    enums,
-                    domains,
-                    check.moneyLiterals,
-                    'stored',
-                    new Set([...domainStack, identity]),
-                    undefined,
-                    check.coercionContext?.definition === check.definition
-                      ? check.coercionContext
-                      : undefined,
-                    undefined,
-                    rangeTypes,
-                    compositeGraph,
-                    undefined,
-                    undefined,
-                    check.rowCoercionContext?.definition === check.definition
-                      ? check.rowCoercionContext
-                      : undefined,
-                    undefined,
-                    check.arrayConstructorContext?.definition === check.definition
-                      ? alignStoredArrayConstructors(
-                          constraint['raw_expr'],
-                          check.arrayConstructorContext,
-                          compositeGraph,
-                          rangeTypes,
-                        )
-                      : undefined,
-                    alignStoredXmlConstants(
-                      constraint['raw_expr'],
-                      check.definition,
-                      check.xmlConstants,
-                    ),
-                  ).expression
-                }
-              } catch {
-                expression = { kind: 'uncertain' }
+                  ),
+                ).expression
               }
               checks.push({ name: check.name, expression })
             }
@@ -10511,87 +10507,84 @@ function bindCatalogCheckTree(
       ])
       if (typeof expression !== 'string' || !expression || domainStack.has(identity))
         return unavailableDefault
-      try {
-        const parsed = parseSync(`SELECT (${expression})`)
-        const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
-        const targets = select?.['targetList']
-        const node =
-          Array.isArray(targets) && targets.length === 1
-            ? fields(fields(targets[0])?.['ResTarget'])?.['val']
-            : undefined
-        // PostgreSQL refuses a subquery in a default, so one there is no default it holds.
-        if (parsed.stmts?.length !== 1 || !node || containsColumn(node) || containsSubLink(node))
-          return unavailableDefault
-        restoreStoredArrayConstants(
-          node,
-          expression,
-          callable.defaultArrayConstants?.[position] ?? undefined,
-        )
-        restoreStoredTsvectorConstants(
-          node,
-          expression,
-          callable.defaultTsvectorConstants?.[position] ?? undefined,
-        )
-        restoreStoredTsqueryConstants(
-          node,
-          expression,
-          callable.defaultTsqueryConstants?.[position] ?? undefined,
-        )
-        const rowContext = callable.defaultRowCoercionContexts?.[position] ?? undefined
-        if (rowContext && (!rowContext.complete || rowContext.definition !== expression))
-          return unavailableDefault
-        const scalarBindings = rowContext
-          ? new Map(
-              [...alignStoredRowScalars(node, rowContext)].map(([node, expression]) => [
-                node,
-                { kind: 'scalar' as const, expression },
-              ]),
-            )
+      // A default the deployment's catalog gives that the parser rejects is no default it holds.
+      const parsed = parseIfSql(`SELECT (${expression})`)
+      if (parsed === null) return unavailableDefault
+      const select = fields(fields(parsed.stmts?.[0]?.stmt)?.['SelectStmt'])
+      const targets = select?.['targetList']
+      const node =
+        Array.isArray(targets) && targets.length === 1
+          ? fields(fields(targets[0])?.['ResTarget'])?.['val']
           : undefined
-        const converted = bindCatalogCheck(
-          [],
-          {
-            NullTest: {
-              nulltesttype: 'IS_NOT_NULL',
-              arg: {
-                TypeCast: { arg: node, typeName: elementTypeName(scalar as ArrayElementType) },
-              },
+      // PostgreSQL refuses a subquery in a default, so one there is no default it holds.
+      if (parsed.stmts?.length !== 1 || !node || containsColumn(node) || containsSubLink(node))
+        return unavailableDefault
+      restoreStoredArrayConstants(
+        node,
+        expression,
+        callable.defaultArrayConstants?.[position] ?? undefined,
+      )
+      restoreStoredTsvectorConstants(
+        node,
+        expression,
+        callable.defaultTsvectorConstants?.[position] ?? undefined,
+      )
+      restoreStoredTsqueryConstants(
+        node,
+        expression,
+        callable.defaultTsqueryConstants?.[position] ?? undefined,
+      )
+      const rowContext = callable.defaultRowCoercionContexts?.[position] ?? undefined
+      if (rowContext && (!rowContext.complete || rowContext.definition !== expression))
+        return unavailableDefault
+      const scalarBindings = rowContext
+        ? new Map(
+            [...alignStoredRowScalars(node, rowContext)].map(([node, expression]) => [
+              node,
+              { kind: 'scalar' as const, expression },
+            ]),
+          )
+        : undefined
+      const converted = bindCatalogCheck(
+        [],
+        {
+          NullTest: {
+            nulltesttype: 'IS_NOT_NULL',
+            arg: {
+              TypeCast: { arg: node, typeName: elementTypeName(scalar as ArrayElementType) },
             },
           },
-          [],
-          enums,
-          domains,
-          [],
-          'stored',
-          new Set([...domainStack, identity]),
-          undefined,
-          undefined,
-          undefined,
-          rangeTypes,
-          compositeGraph,
-          undefined,
-          scalarBindings,
-          rowContext,
-          rowContext ? alignStoredRowCoercions(node, rowContext, compositeGraph) : undefined,
-          undefined,
-          undefined,
-          rowContext ? alignStoredRowConstructors(node, rowContext) : undefined,
-        )
-        if (
-          converted.inputs.length === 0 &&
-          converted.expression.kind === 'eval-scalar' &&
-          converted.expression.expression.kind === 'null-test'
-        )
-          return converted.expression.expression.operand
-        // A default that needs database context, such as a session or deployment function,
-        // keeps that reason.
-        return converted.expression.kind === 'uncertain' &&
-          converted.expression.reason === 'context'
-          ? { ...unavailableDefault, reason: 'context' }
-          : unavailableDefault
-      } catch {
-        return unavailableDefault
-      }
+        },
+        [],
+        enums,
+        domains,
+        [],
+        'stored',
+        new Set([...domainStack, identity]),
+        undefined,
+        undefined,
+        undefined,
+        rangeTypes,
+        compositeGraph,
+        undefined,
+        scalarBindings,
+        rowContext,
+        rowContext ? alignStoredRowCoercions(node, rowContext, compositeGraph) : undefined,
+        undefined,
+        undefined,
+        rowContext ? alignStoredRowConstructors(node, rowContext) : undefined,
+      )
+      if (
+        converted.inputs.length === 0 &&
+        converted.expression.kind === 'eval-scalar' &&
+        converted.expression.expression.kind === 'null-test'
+      )
+        return converted.expression.expression.operand
+      // A default that needs database context, such as a session or deployment function,
+      // keeps that reason.
+      return converted.expression.kind === 'uncertain' && converted.expression.reason === 'context'
+        ? { ...unavailableDefault, reason: 'context' }
+        : unavailableDefault
     })
     if (!operands.every((operand): operand is EvalExpression => operand !== null))
       return unavailable()
@@ -11629,14 +11622,9 @@ function bindCatalogCheckTree(
     if (result['kind'] === 'call' && !result['inputConversion']) {
       const call = fields(result['call'])
       const operands = result['operands']
-      let metadata: ReturnType<typeof builtinMetadata> | null = null
-      if (typeof call?.['signature'] === 'string')
-        try {
-          metadata = builtinMetadata(call['signature'])
-        } catch {
-          // A routine of the deployment's, which no container input reads.
-          metadata = null
-        }
+      // Null for a routine of the deployment's, which no container input reads.
+      const metadata =
+        typeof call?.['signature'] === 'string' ? builtinCallable(call['signature']) : null
       if (metadata !== null && isJsonPopulateCallable(metadata) && Array.isArray(operands)) {
         const operand = fields(operands[0])
         const expression =
