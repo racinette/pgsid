@@ -373,7 +373,11 @@ export async function buildNullabilityCatalog(
     }
     if (exprs.length > 0) checkExprAsts.set(`${t.schema}.${t.name}`, exprs)
     if (treeExprs.length > 0) checkExprTreeAsts.set(`${t.schema}.${t.name}`, treeExprs)
-    if (enforcedExprs.length > 0) enforcedCheckAsts.set(`${t.schema}.${t.name}`, enforcedExprs)
+    // The server applies no constraint to a row a foreign-data wrapper writes, so a write naming a
+    // foreign table, or a partitioned table that may route the row to one, is grounded by none.
+    const enforces = t.relkind !== 'f' && !(t.relkind === 'p' && t.foreignInTree)
+    if (enforces && enforcedExprs.length > 0)
+      enforcedCheckAsts.set(`${t.schema}.${t.name}`, enforcedExprs)
   }
   // Domain CHECK facts for case derivation: a domain's values meet the
   // validated CHECKs of its whole chain. A NOT VALID constraint (rendered

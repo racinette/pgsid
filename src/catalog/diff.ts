@@ -96,6 +96,7 @@ function tableState(t: TableInfo): {
   writeRewrites: TableInfo['writeRewrites']
   writeRewritesTree: TableInfo['writeRewritesTree']
   hasDescendants: boolean
+  foreignInTree: boolean
   relkind: TableInfo['relkind']
   partitionBound: TableInfo['partitionBound']
   partitionKey: TableInfo['partitionKey']
@@ -115,6 +116,8 @@ function tableState(t: TableInfo): {
     // CHECKs may be read through a tree scan, even when every column flag
     // survives the addition unchanged.
     hasDescendants: t.hasDescendants,
+    // A foreign relation joining the tree changes the constraints a write through the parent meets.
+    foreignInTree: t.foreignInTree,
     // Creating or dropping a BEFORE ROW / INSTEAD OF trigger or a DO
     // INSTEAD rule changes what RETURNING reports, hence what may be
     // inferred — a comparable property like `validated`. The tree union is

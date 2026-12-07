@@ -64,14 +64,14 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
   })
 }
 // A row an UPDATE through a table with inheritance children changes is checked in the relation that
-// stores it, which only the stored rows decide: a NO INHERIT check of the table binds no child's
-// row, and a violation names no relation.
-function pgsidInherited(evaluated: PgsidCheckEvaluations, noInherit: readonly string[]): PgsidCheckEvaluations {
+// stores it, which only the stored rows decide: a check of the table some relation of the tree does
+// not apply binds no row, and a violation names no relation.
+function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly string[]): PgsidCheckEvaluations {
   if (!evaluated.ok) return evaluated
   const shared: (typeof evaluated.value)[number][] = []
   for (const check of evaluated.value)
     if ('domain' in check) shared.push(check)
-    else if (!noInherit.includes(check.constraint)) shared.push({ ...check, relation: null })
+    else if (!unshared.includes(check.constraint)) shared.push({ ...check, relation: null })
   return { ok: true, value: shared }
 }`
 
@@ -301,9 +301,17 @@ export function renderTypescriptZodSchemas(input: {
       )
     }
     for (const operation of ['select', 'insert', 'update'] as const) {
-      // A row an UPDATE writes anywhere in the tree meets the CHECKs every row stored there meets.
+      // A row an UPDATE writes anywhere in the tree meets the CHECKs every row stored there meets,
+      // and none where a foreign table of the tree may store it.
       const tree = operation === 'update' && inherited
-      const cases = operation === 'select' || tree ? analysis?.outputCases : analysis?.writeCases
+      const cases =
+        operation === 'select'
+          ? analysis?.outputCases
+          : tree
+            ? table.foreignInTree
+              ? undefined
+              : analysis?.outputCases
+            : analysis?.writeCases
       const properties = columns.flatMap((item, index) => {
         if (
           operation !== 'select' &&
@@ -311,7 +319,9 @@ export function renderTypescriptZodSchemas(input: {
         )
           return []
         let schema = field(item, index, cases, operation)
-        if (!(tree ? item.notNullTree : item.notNull)) schema = method(schema, 'nullable')
+        // A read of the table reads every row of its inheritance tree.
+        if (!(operation === 'select' || tree ? item.notNullTree : item.notNull))
+          schema = method(schema, 'nullable')
         if (operation === 'update' || (operation === 'insert' && (item.defaulted || !item.notNull)))
           schema = method(schema, 'optional')
         return [
@@ -413,13 +423,15 @@ export function renderTypescriptZodSchemas(input: {
                         undefined,
                         factory.createCallExpression(identifier('pgsidInherited'), undefined, [
                           factory.createCallExpression(identifier(evaluator), undefined, [row]),
+                          // A foreign relation of the tree checks no row it stores, so then
+                          // none of the table's checks binds the row.
                           factory.createArrayLiteralExpression(
                             table.constraints
                               .filter(
                                 (constraint) =>
                                   constraint.type === 'check' &&
                                   constraint.enforced &&
-                                  constraint.noInherit,
+                                  (constraint.noInherit || table.foreignInTree),
                               )
                               .map((constraint) => factory.createStringLiteral(constraint.name)),
                           ),

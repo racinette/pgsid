@@ -510,7 +510,9 @@ function tableItems(
       column,
       field: rustFieldName(column.name),
       set: type,
-      type: nullableRustType(type, column.notNull),
+      // A read of the table reads every row of its inheritance tree, which holds the column NOT
+      // NULL only where every relation of the tree does.
+      type: nullableRustType(type, column.notNullTree),
     }
   })
   assertUniqueRustNames(
@@ -556,7 +558,10 @@ function tableItems(
           table,
           row: name,
           fields: new Map(
-            columns.map(({ column, field }) => [column.name, { field, nullable: !column.notNull }]),
+            columns.map(({ column, field }) => [
+              column.name,
+              { field, nullable: !column.notNullTree },
+            ]),
           ),
           domains: columns.flatMap(({ column, set }) => {
             const domain = catalog.domains.find((item) => item.oid === column.typeOid)

@@ -46,6 +46,12 @@ const expressions: Record<string, string> = {
   Same: '@id::uuid = @other::uuid',
   Field: "@doc::jsonb -> 'a'",
   Merged: '@doc::jsonb || @more::jsonb',
+  // Texts the server converts from the client's encoding before the type's input reads them.
+  Path: '@path::jsonpath',
+  Markup: '@doc::xml',
+  Vector: '@v::tsvector',
+  Searched: '@q::tsquery',
+  Granted: '@a::aclitem = @a::aclitem',
   Bytes: 'length(@data::bytea)',
   Coalesced: 'coalesce(@a::integer, @b::integer, 0)',
   Picked: "CASE WHEN @n::integer > 0 THEN 'positive' ELSE 'other' END",
@@ -145,6 +151,8 @@ sql:
       moneyLocale: C
       moneyFractionDigits: 2
       arrayNulls: true
+      clientEncoding: UTF8
+      serverEncoding: UTF8
     typescript:
       queries:
         out:
@@ -320,6 +328,20 @@ describe('expression functions in TypeScript', () => {
     ['Doubled', [{ span: { months: 1, days: 2, microseconds: 3000000n } }]],
     ['Bytes', [{ data: new Uint8Array([1, 2, 3]) }]],
     ['Built', [{ n: 1, name: 'one' }]],
+    // A NUL in any parameter's text is refused before the type's input reads it.
+    ['Greeting', [{ name: 'a\u0000b' }]],
+    ['Length', [{ name: 'h\u00e9\u0000' }]],
+    ['Parsed', [{ text: '4\u00002' }]],
+    ['Path', [{ path: '$.a[*] ? (@ > 1)' }]],
+    ['Path', [{ path: '$.a\u0000' }]],
+    ['Markup', [{ doc: '<a>h\u00e9llo</a>' }]],
+    ['Markup', [{ doc: '<a>\u0000</a>' }]],
+    ['Vector', [{ v: 'a h\u00e9llo' }]],
+    ['Vector', [{ v: 'a\u0000b' }]],
+    ['Searched', [{ q: 'a & h\u00e9llo' }]],
+    ['Searched', [{ q: 'a\u0000' }]],
+    ['Granted', [{ a: '=r/\u0000postgres' }]],
+    ['Label', [{ mood: 'calm\u0000' }]],
     ['Located', [{ x: 1.5, y: -2 }]],
     ['Logged', [{ lsn: '16/B374D848' }]],
     ['Member', [{ n: 2, m: 5 }]],
@@ -393,7 +415,7 @@ describe('expression functions in TypeScript', () => {
       })
     }
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(outcomes).toEqual({ values: 76, errors: 20 })
+    expect(outcomes).toEqual({ values: 80, errors: 29 })
   })
   it('types parameters and values with the public types queries use', async () => {
     await writeFile(
@@ -635,6 +657,20 @@ const goCases: [string, (string | null)[]][] = [
   ['Picked', ['1']],
   ['Picked', [null]],
   ['Built', ['1', 'one']],
+  // A NUL in any parameter's text is refused before the type's input reads it.
+  ['Greeting', ['a\u0000b']],
+  ['Length', ['h\u00e9\u0000']],
+  ['Parsed', ['4\u00002']],
+  ['Built', ['1', 'o\u0000ne']],
+  ['Path', ['$.a[*] ? (@ > 1)']],
+  ['Path', ['$.a\u0000']],
+  ['Markup', ['<a>h\u00e9llo</a>']],
+  ['Markup', ['<a>\u0000</a>']],
+  ['Vector', ['a h\u00e9llo']],
+  ['Vector', ['a\u0000b']],
+  ['Searched', ['a & h\u00e9llo']],
+  ['Searched', ['a\u0000']],
+  ['Granted', ['=r/\u0000postgres']],
   ['Located', ['1.5', '-2']],
   ['Positional', ['5', '7']],
   // Types pgx registers no codec for, which pass through the Go types' text reading and writing.
@@ -739,7 +775,7 @@ describe('expression functions in Go', () => {
         valueOid: oids[name]!.value,
         undecided: true,
       })
-    expect(outcomes).toEqual({ values: 72, errors: 18 })
+    expect(outcomes).toEqual({ values: 76, errors: 27 })
     for (const [name, params] of goUnsupported)
       cases.push({
         name,

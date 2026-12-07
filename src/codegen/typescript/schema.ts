@@ -304,15 +304,29 @@ const renderRelations = (
       imports,
       references,
     )
+    // A read of the table reads every row of its inheritance tree, which holds a column NOT NULL
+    // only where every relation of the tree does.
+    const tree = columns.map((item) => ({
+      ...item,
+      notNull: storedColumnSemantics({ ...item.column, notNull: item.column.notNullTree }, catalog)
+        .notNull,
+    }))
+    const analysis = analyses[`${schema}.${relation.name}`]
+    // An UPDATE through a table with inheritance children may change a row a child stores, which
+    // meets only what every relation of the tree holds, and no CHECK where a foreign table of the
+    // tree may store it.
+    const inherited = relation.relkind !== 'p' && relation.hasDescendants
     declarations.push(
       factory.createTypeAliasDeclaration(
         [exportModifier],
         typeName(relation.name),
         undefined,
         factory.createTypeReferenceNode('TableTypes', [
-          rowType(columns, 'select', analyses[`${schema}.${relation.name}`]?.outputCases),
-          rowType(columns, 'insert', analyses[`${schema}.${relation.name}`]?.writeCases),
-          rowType(columns, 'update', analyses[`${schema}.${relation.name}`]?.writeCases),
+          rowType(tree, 'select', analysis?.outputCases),
+          rowType(columns, 'insert', analysis?.writeCases),
+          inherited
+            ? rowType(tree, 'update', relation.foreignInTree ? undefined : analysis?.outputCases)
+            : rowType(columns, 'update', analysis?.writeCases),
         ]),
       ),
     )

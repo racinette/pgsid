@@ -464,8 +464,10 @@ export const nullableGoValue = (
       ? value
       : go.address(value)
 
+// A read of a table reads every row of its inheritance tree, which holds a column NOT NULL only
+// where every relation of the tree does.
 export const storedGoColumnNotNull = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {
-  if (column.notNull) return true
+  if (column.notNullTree) return true
   let oid = column.typeOid
   const seen = new Set<number>()
   while (!seen.has(oid)) {

@@ -73,14 +73,20 @@ again on every run.
 - [x] Check: a Rust expression function's parameter sent as text (xml, jsonpath, tsvector, tsquery,
       aclitem) reaches the evaluator's text input without the server's check of the text, so a NUL in
       it may not raise 22021 as the server does. (It did not: a value, 22P02, undecided or unsupported.)
-- [ ] TypeScript and Go expression functions pass a parameter's text to the evaluator without the
+- [x] TypeScript and Go expression functions pass a parameter's text to the evaluator without the
       server's conversion, so a NUL gives a value or another error where the server raises 22021 (text,
       jsonpath, aclitem, xml, tsvector, tsquery shown).
-- [ ] The table types and the zod select schema of an inheritance parent take the parent's own NOT
+- [x] The table types and the zod select schema of an inheritance parent take the parent's own NOT
       NULL, so a SELECT from the parent can return a child's NULL the type rules out; the table types'
       update shape of such a parent also still takes its NO INHERIT literal sets and NOT NULL.
-- [ ] Check: the server does not apply a foreign table's CHECKs on writes, yet the validators and
+- [x] Check: the server does not apply a foreign table's CHECKs on writes, yet the validators and
       queries check them, directly and for a foreign child reached through an inheritance parent.
+      (Confirmed; a foreign table's checks are now left to its wrapper.)
+- [ ] The server does not apply a foreign table's NOT NULL on writes either, yet the TypeScript and zod
+      insert and update shapes of a foreign table (and the update shape of a parent with a foreign
+      relation in its tree) treat such a column as non-nullable.
+- [ ] Check: a direct write to a foreign partition is not checked against its partition bound by the
+      server; review the bound check the CHECK routing makes for that case.
 
 ## 3a. Combinations, compared with the server
 

@@ -1213,6 +1213,15 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     })
     partitionKeyByRel.set(k.oid, key)
   }
+  // A foreign relation in a subtree, where a descendant the capture did not see may be one.
+  const kindOf = new Map(tableRows.map((t) => [t.oid, t.relkind]))
+  const foreignInTree = (relid: number, seen: Set<number> = new Set()): boolean => {
+    if (seen.has(relid)) return false
+    seen.add(relid)
+    const kind = kindOf.get(relid)
+    if (kind === undefined || kind === 'f') return true
+    return (childrenOf.get(relid) ?? []).some((kid) => foreignInTree(kid, seen))
+  }
   const tables: TableInfo[] = tableRows
     .map((t) => ({
       schema: t.schema,
@@ -1224,6 +1233,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       writeRewrites: writeRewritesFor(t.oid),
       writeRewritesTree: writeRewritesTreeFor(t.oid),
       hasDescendants: childrenOf.has(t.oid),
+      foreignInTree: foreignInTree(t.oid),
       partitionBound: partitionBoundByRel.get(t.oid) ?? null,
       partitionKey: partitionKeyByRel.get(t.oid) ?? null,
     }))

@@ -884,8 +884,11 @@ export function catalogCheckGroups(
   const checksOf = (table: TableInfo): Entry[] => {
     let checks = tableChecks.get(table)
     if (checks) return checks
+    // The server checks no row a foreign-data wrapper writes: a foreign table's CHECKs bind no
+    // write, and a partitioned table's own bind none where a row may be routed to one.
+    const unchecked = table.relkind === 'f' || (table.relkind === 'p' && table.foreignInTree)
     checks = table.constraints
-      .filter((constraint) => constraint.type === 'check' && constraint.enforced)
+      .filter((constraint) => !unchecked && constraint.type === 'check' && constraint.enforced)
       .flatMap((constraint) => {
         const plan = boundTableCheck(
           table,

@@ -57,6 +57,7 @@ function table(
     writeRewrites: { beforeRow: [], insteadOf: [], insteadRules: [] },
     writeRewritesTree: { beforeRow: [], insteadOf: [], insteadRules: [] },
     hasDescendants: false,
+    foreignInTree: false,
     relkind: 'r',
     partitionBound: extra.partitionBound ?? null,
     partitionKey: null,

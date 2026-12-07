@@ -16,9 +16,11 @@ import { normalizeQueryName } from '../../query-file.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import { parameterTextConversion } from '../shared/parameter-text.js'
 import { go, goValueNames, printGoFile, type GoExpression, type GoStatement } from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { normalizeGoImports } from './imports.js'
+import { goCallable } from './sql/check-public-inputs.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 import {
@@ -57,6 +59,7 @@ const supportSource = (
 ) => `package ${packageName}
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
@@ -88,16 +91,17 @@ func expressionPlainSlice(kind reflect.Type) reflect.Type {
 	return reflect.SliceOf(expressionPlainSlice(kind.Elem()))
 }
 
-// A parameter its Go value cannot be sent as fails as a query sending it would, with pgx's error.
-func expressionInput(oid uint32, value any) (checkruntime.TextValue, pgsid.ExpressionFailure) {
+// A parameter as the bytes of the text pgx would send for it. A parameter its Go value cannot be
+// sent as fails as a query sending it would, with pgx's error.
+func expressionInput(oid uint32, value any) (checkruntime.ByteaValue, pgsid.ExpressionFailure) {
 	text, err := expressionTypes.Encode(oid, pgtype.TextFormatCode, value, []byte{})
 	if err != nil {
-		return checkruntime.TextValue{}, pgsid.NewConversionError(err)
+		return checkruntime.ByteaValue{}, pgsid.NewConversionError(err)
 	}
 	if text == nil {
-		return checkruntime.TextNull(), nil
+		return checkruntime.ByteaNull(), nil
 	}
-	return checkruntime.MakeTextValue(string(text)), nil
+	return checkruntime.MakeByteaValue(hex.EncodeToString(text)), nil
 }
 // An array parameter its declared dimensions refuse fails as a query sending it would.
 func expressionArrayInput(value any, err error) (any, pgsid.ExpressionFailure) {
@@ -269,6 +273,13 @@ export function renderGoExpressionPackage(
     ...config.sql.codegen?.checks,
     rowOrder: 'sorted',
   }
+  const conversion = parameterTextConversion(executionContext)
+  if (typeof conversion === 'string')
+    return failure(
+      'expression-unsupported',
+      `Expression ${JSON.stringify(ordered[0]!.query.name)} cannot be evaluated outside the database: ${conversion}`,
+      ordered[0]!.query.id,
+    )
   const planned = bound.map((item) => plannedExpressionFunction(item.planning, executionContext))
   // Each entry's value, then the parameter reads of those that have parameters, each recording
   // which entry it reads for.
@@ -388,9 +399,13 @@ export function renderGoExpressionPackage(
     const inputs = inputNames.map((input, position) => {
       const field = fields[Number(input.slice(1)) - 1]
       if (!field) throw new Error(`Expression input ${input} names no parameter`)
-      return { field, variable: `input${position + 1}` }
+      return { field, variable: `input${position + 1}`, received: `received${position + 1}` }
     })
-    const variables = new Map(inputNames.map((input, position) => [input, `input${position + 1}`]))
+    // Each parameter's text as the server converts it from the client's encoding before the
+    // type's input reads it; a failure there stays in the value, raised where the server reads it.
+    const variables = new Map(
+      inputNames.map((input, position) => [input, inputs[position]!.received]),
+    )
     const entryCall = (entryName: string, called: { inputs: readonly { name: string }[] }) =>
       go.call(
         go.selector(
@@ -430,7 +445,7 @@ export function renderGoExpressionPackage(
     const declared = (dimensions: readonly number[]) =>
       go.composite(go.slice(id('int')), dimensions.map(go.number))
     const body: GoStatement[] = [
-      ...inputs.flatMap(({ field, variable }) => {
+      ...inputs.flatMap(({ field, variable, received }) => {
         const selected = go.selector(id('params'), field.field)
         const value = field.nullStruct ? go.call(go.selector(selected, 'SQLValue')) : selected
         const checked = id(`${variable}Array`)
@@ -465,6 +480,15 @@ export function renderGoExpressionPackage(
             ],
           ),
           go.if(go.notEqual(id('err'), id('nil')), [go.return()]),
+          go.assign(
+            [id(received)],
+            [
+              go.call(go.selector(id('pg_catalog'), goCallable(conversion.rustName)), [
+                id(variable),
+                ...conversion.settings.map((setting) => id(setting ? 'true' : 'false')),
+              ]),
+            ],
+          ),
         ]
       }),
       // The server reads every parameter before it plans the statement.
@@ -569,6 +593,9 @@ export function renderGoExpressionPackage(
           ...imports,
           { path: options.valueImportPath, as: 'pgsid' },
           { path: `${options.importPath}/checkrust`, as: 'checkrust' },
+          ...(inputs.length
+            ? [{ path: `${options.evaluator.importPath}/pg_catalog`, as: 'pg_catalog' }]
+            : []),
         ]),
         declarations,
       }),
@@ -653,7 +680,8 @@ export function renderGoExpressionPackage(
     evaluatorUse: {
       location: options.evaluator,
       checks: { path: 'checkrust/checks.go', parts: group.parts },
-      sources: [support],
+      // The expressions' files convert their parameters' texts through the evaluator too.
+      sources: files.map((file) => file.content),
     },
     values,
     diagnostics: [],

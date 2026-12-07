@@ -46,7 +46,15 @@ update), checked against every CHECK of the table and named by it; `'update'`
 change, checked only against what every relation of the tree shares, without
 the table's NO INHERIT checks, and naming no relation. Its update schema
 likewise takes what any relation of the tree takes: a NO INHERIT CHECK's
-literals and a NO INHERIT NOT NULL do not narrow it.
+literals and a NO INHERIT NOT NULL do not narrow it. A read of the table reads
+every relation of the tree, so its select schema is nullable wherever any of
+them may hold a NULL.
+
+The server checks no constraint of a row it hands a foreign table's wrapper to
+write. A foreign table has no CHECK refinement, a row a partitioned table may
+route to a foreign partition meets none there, and where a foreign table is in
+an inheritance tree the `'update'` refinement keeps only the domains' checks
+and the update schema takes no CHECK literals.
 
 The inferred types are the flat field types; the case unions CHECKs derive
 (see `check-unions.md`) are checked by the refinement, not carried by zod's

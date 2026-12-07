@@ -15,6 +15,7 @@ import {
   checkRustTextInput,
 } from '../shared/check-rust-value-types.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
+import { evaluatorParameters } from '../shared/parameter-text.js'
 import {
   printItem,
   printRustFile,
@@ -24,7 +25,7 @@ import {
   type RustStatement,
   type RustType,
 } from './ast.js'
-import { rustEvaluatorArtifacts, rustEvaluatorModules, splitRustItems } from './evaluator.js'
+import { rustEvaluatorArtifacts, splitRustItems } from './evaluator.js'
 import {
   assertUniqueRustNames,
   GeneratedRustNameCollisionError,
@@ -889,29 +890,6 @@ function recordReceiving(
       ]
     },
   }
-}
-
-// The parameter names of a pg_catalog function the evaluator implements, or null.
-function evaluatorParameters(name: string): string[] | null {
-  const module = rustEvaluatorModules().find((item) => item.name === 'pg_catalog')
-  const item = module?.items.find((candidate) => candidate.name === name)
-  if (!item) return null
-  const open = item.text.indexOf('(', item.text.indexOf(`fn ${name}`))
-  const names: string[] = []
-  let depth = 0
-  let start = open + 1
-  for (let index = open + 1; index < item.text.length; index++) {
-    const char = item.text[index]
-    if (char === '(' || char === '<') depth++
-    else if ((char === ')' || char === '>') && depth > 0) depth--
-    else if ((char === ',' || char === ')') && depth === 0) {
-      const parameter = item.text.slice(start, index).trim()
-      if (parameter) names.push(parameter.slice(0, parameter.indexOf(':')).trim())
-      if (char === ')') break
-      start = index + 1
-    }
-  }
-  return names
 }
 
 const rustValueName = (type: RustType): string | null => {

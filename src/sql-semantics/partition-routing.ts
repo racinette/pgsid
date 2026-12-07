@@ -13,7 +13,8 @@ export type Relation = { readonly schema: string; readonly name: string }
 export type RouteNode<Predicate, Checks> =
   // A partitioned table: the first partition whose test is true takes the row, else `otherwise`.
   // Where a test is undecided the partition is too, and the row then meets only `undecided`: the
-  // checks every partition below shares, or null where a partition failure is also possible.
+  // checks every partition below shares, or null where a partition failure is also possible or a
+  // foreign partition below checks nothing.
   | {
       readonly kind: 'level'
       readonly relation: Relation
@@ -336,7 +337,8 @@ export function partitionRoute<Predicate, Checks>(
           route,
         })),
         otherwise,
-        undecided: rejects ? null : own,
+        // A foreign partition below shares no check: the server checks no row it routes there.
+        undecided: rejects || table.foreignInTree ? null : own,
       },
       rejects,
     }

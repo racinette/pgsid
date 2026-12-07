@@ -380,6 +380,17 @@ export interface TableInfo {
    */
   hasDescendants: boolean
   /**
+   * Whether the relation's inheritance subtree, the relation included,
+   * holds a foreign table, or a descendant the capture did not see, which
+   * may be one. The server applies no CHECK, NOT NULL or partition bound
+   * to a row it hands a foreign-data wrapper to write (ExecInsert and
+   * ExecUpdate check only rows they store themselves), so a write that may
+   * land in such a relation meets none of its constraints there.
+   * Diff-comparable like `hasDescendants`: attaching a foreign child
+   * changes what a write through the relation meets.
+   */
+  foreignInTree: boolean
+  /**
    * Set when `relispartition` — routing, direct-insert rejection and
    * ATTACH validation enforce the bound on every stored row of the
    * relation's subtree, so a scan naming the relation may read it like a

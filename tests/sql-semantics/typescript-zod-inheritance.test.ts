@@ -225,6 +225,26 @@ describe('zod shapes of a table with inheritance children', () => {
     ])
   }, 300_000)
 
+  it("reads a child's NULL and value through the table's select shape", async () => {
+    // A child stores the NULL and the value the table's own NO INHERIT constraints rule out, and a
+    // read of the table reads every row of its tree.
+    await db.exec('BEGIN')
+    try {
+      await db.exec(`${stored.c}; INSERT INTO g VALUES (2, 'z', 50, 1)`)
+      const read = await db.query<Record<string, unknown>>('SELECT * FROM p ORDER BY id')
+      expect(read.rows).toEqual([
+        { id: 1, k: null, v: 5, d: 1 },
+        { id: 2, k: 'z', v: 50, d: 1 },
+      ])
+      for (const row of read.rows)
+        expect(reported(zod['pSelectSchema']!.safeParse(row)), JSON.stringify(row)).toBe('accepted')
+    } finally {
+      await db.exec('ROLLBACK')
+    }
+    // The table's own rows still hold its NOT NULL where an INSERT stores them.
+    expect(zod['pInsertSchema']!.safeParse({ id: 1, k: null }).success).toBe(false)
+  })
+
   it('keeps one refinement for a table without inheritance children', () => {
     const checked = zod.withPlainChecks(zod['plainInsertSchema']!)
     expect(reported(checked.safeParse({ v: 0 }))).toEqual([
@@ -232,7 +252,7 @@ describe('zod shapes of a table with inheritance children', () => {
     ])
   })
 
-  it('makes the caller say which write a row of a table with children is', async () => {
+  it('makes the caller say which write a row of a table with children is, and types its rows', async () => {
     await writeFile(
       join(root, 'usage.ts'),
       `import { pInsertSchema, pUpdateSchema, plainUpdateSchema, withPChecks, withPlainChecks } from './generated/schema/public/zod.js'
@@ -241,6 +261,21 @@ withPChecks(pUpdateSchema.partial(), 'update')
 withPlainChecks(plainUpdateSchema)
 // @ts-expect-error An UPDATE may change a child's row, which an INSERT never stores.
 withPChecks(pUpdateSchema)
+`,
+    )
+    // The table types read and update a child's NULL and value; an INSERT stores the row in the
+    // table itself, which its own NOT NULL and NO INHERIT check bind.
+    await writeFile(
+      join(root, 'tables-usage.ts'),
+      `import type { P } from './generated/schema/public/tables.js'
+export const read: P['select'] = { id: 1, k: null, v: 5, d: null }
+export const kept: P['select'] = { id: 2, k: 'z', v: 50, d: null }
+export const cleared: P['update'] = { k: null }
+export const changed: P['update'] = { k: 'z' }
+// @ts-expect-error The table's own NOT NULL binds the row an INSERT stores.
+export const unset: P['insert'] = { id: 1, k: null }
+// @ts-expect-error The table's own NO INHERIT check binds the row an INSERT stores.
+export const outside: P['insert'] = { id: 1, k: 'z' }
 `,
     )
     await promisify(execFile)(
@@ -257,6 +292,7 @@ withPChecks(pUpdateSchema)
         '--moduleResolution',
         'nodenext',
         join(root, 'usage.ts'),
+        join(root, 'tables-usage.ts'),
       ],
       { cwd: process.cwd() },
     ).catch((error: { stdout: string; stderr: string }) => {

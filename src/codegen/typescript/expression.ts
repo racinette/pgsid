@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import ts from 'typescript'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, TypeImport } from '../../config/schema.js'
@@ -12,6 +13,7 @@ import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueEntryNames } from '../shared/check-rust-names.js'
 import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { typescriptRuntimeName } from '../shared/check-rust-transpile.js'
+import { parameterTextConversion } from '../shared/parameter-text.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   typescriptArrayDimensions,
@@ -51,12 +53,26 @@ export interface TypescriptExpressionArtifacts {
 
 // The evaluator reads each parameter as the text a query would send for it and answers with the
 // text the server would send back, so an expression converts through the codecs its queries use.
-const evaluatorTextSource = `// A parameter as the text a query sends for it, or why no driver sends its value, which fails as a
-// query sending it would.
-function expressionInput(text: string | null | { readonly refused: string }): pgsid.Result<_checkRust.TextValue, pgsid.ExpressionError> {
-  if (text === null) return { ok: true, value: _checkRust.textNull() }
+const evaluatorTextSource = `// A parameter as the bytes of the text a query sends for it, which a driver writes as UTF-8, or why
+// no driver sends its value, which fails as a query sending it would.
+function expressionInput(text: string | null | { readonly refused: string }): pgsid.Result<_checkRust.ByteaValue, pgsid.ExpressionError> {
+  if (text === null) return { ok: true, value: _checkRust.byteaNull() }
   if (typeof text !== 'string') return { ok: false, error: new pgsid.ConversionError(text.refused) }
-  return { ok: true, value: _checkRust.makeTextValue(text) }
+  const bytes = new TextEncoder().encode(text)
+  const blocks: string[] = []
+  for (let start = 0; start < bytes.length; start += 65536) {
+    let block = ''
+    for (const byte of bytes.subarray(start, start + 65536)) block += byte.toString(16).padStart(2, '0')
+    blocks.push(block)
+  }
+  let hex: string
+  try {
+    hex = blocks.join('')
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return { ok: false, error: new pgsid.UnsupportedError("A parameter's text is longer as hex digits than the longest string the JavaScript engine holds.") }
+  }
+  return { ok: true, value: _checkRust.makeByteaValue(hex) }
 }
 // A value only the database decides says why and names the declarable settings it waits on, as a
 // CHECK's evaluation does, where the evaluation tells them through the requirement code given.
@@ -144,6 +160,11 @@ export function renderTypescriptExpressionArtifacts(
       `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${refused?.kind === 'unsupported' ? refused.reason : 'the evaluator does not support it'}`,
     )
   const reading = bindEntry?.kind === 'supported' ? bindEntry : null
+  const conversion = parameterTextConversion(executionContext)
+  if (typeof conversion === 'string')
+    return failed(
+      `Expression ${JSON.stringify(analysis.query.name)} cannot be evaluated outside the database: ${conversion}`,
+    )
 
   const context: TypescriptTypeContext = {
     inlineNative: !options.nativeModuleSpecifier,
@@ -232,6 +253,28 @@ export function renderTypescriptExpressionArtifacts(
   const inputs = new Map(
     inputNames.map((input, position) => [input, factory.createIdentifier(`input${position + 1}`)]),
   )
+  // Each parameter's text as the server converts it from the client's encoding before the type's
+  // input reads it; a failure there stays in the value, raised where the server reads it.
+  const received = new Map(
+    inputNames.map((input, position) => [
+      input,
+      factory.createIdentifier(`received${position + 1}`),
+    ]),
+  )
+  const receive = (input: string): ts.Expression =>
+    factory.createCallExpression(
+      factory.createPropertyAccessExpression(
+        factory.createIdentifier('_checkRustOperations'),
+        typescriptRuntimeName(conversion.rustName),
+      ),
+      undefined,
+      [
+        factory.createPropertyAccessExpression(inputs.get(input)!, 'value'),
+        ...conversion.settings.map((setting) =>
+          setting ? factory.createTrue() : factory.createFalse(),
+        ),
+      ],
+    )
   const encoded = (input: string): ts.Expression => {
     const number = Number(input.slice(1))
     const parameter = parameters[number - 1]
@@ -246,8 +289,7 @@ export function renderTypescriptExpressionArtifacts(
       encodeExpression(parameter.codec, read, factory.createStringLiteral(parameter.key ?? input)),
     ])
   }
-  const argument = (input: string): ts.Expression =>
-    factory.createPropertyAccessExpression(inputs.get(input)!, 'value')
+  const argument = (input: string): ts.Expression => received.get(input)!
   const encodings = inputNames.map(encoded)
   const args = entry.inputs.map((input) => argument(input.name))
   const bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
@@ -347,6 +389,7 @@ export function renderTypescriptExpressionArtifacts(
         ...inputNames.flatMap((input, position) => [
           constant(inputs.get(input)!, encodings[position]!),
           failedWith(inputs.get(input)!),
+          constant(received.get(input)!, receive(input)),
         ]),
         ...(reading ? [constant(read, textOf(reading, bindArgs)), failedWith(read)] : []),
         constant(text, textOf(entry, args)),
@@ -392,6 +435,14 @@ export function renderTypescriptExpressionArtifacts(
       ),
       namespaceImport('pgsid', options.queryableModuleSpecifier),
       namespaceImport('_checkRust', options.checkRustModuleSpecifier),
+      ...(inputNames.length
+        ? [
+            namespaceImport(
+              '_checkRustOperations',
+              `${posix.dirname(options.checkRustModuleSpecifier)}/pg_catalog/operations.js`,
+            ),
+          ]
+        : []),
       ...(readsNumeric ? [namespaceImport('_numeric', options.numericModuleSpecifier)] : []),
       ...synthesizedStatements(evaluatorTextSource),
       ...codecs,
