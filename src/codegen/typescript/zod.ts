@@ -36,19 +36,27 @@ function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unk
   }
 }
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
-type PgsidCheckEvaluations = { readonly ok: true; readonly value: readonly { constraint: string; result: PgsidCheckResult; domain?: string }[] } | { readonly ok: false; readonly error: { readonly input: string; readonly message: string } }
-function pgsidChecked<S extends z.ZodType>(schema: S, relation: string, evaluate: (row: never) => PgsidCheckEvaluations): S {
+type PgsidCheckEvaluations =
+  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult } & ({ domain: string } | { relation: string | null }))[] }
+  | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } }
+// A violation's message names the relation the row is checked in, which for a row written through
+// a partitioned table is the partition it lands in; where that is undecided the issue names none,
+// and its relation parameter is null.
+function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => PgsidCheckEvaluations): S {
   return schema.superRefine((row, context) => {
     const evaluated = evaluate(row as never)
     if (!evaluated.ok) {
-      context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
+      if (evaluated.error.kind === 'partition') context.addIssue({ code: 'custom', message: evaluated.error.message, params: { code: '23514' } })
+      else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
       return
     }
     for (const check of evaluated.value) {
       if (!check.result.ok && check.result.error.kind === 'sql')
         context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
-      else if (check.result.ok && check.result.value === false)
-        context.addIssue({ code: 'custom', message: (check.domain === undefined ? 'new row for relation "' + relation + '"' : 'value for domain ' + check.domain) + ' violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint } })
+      else if (check.result.ok && check.result.value === false) {
+        const subject = 'domain' in check ? 'value for domain ' + check.domain : check.relation === null ? 'new row' : 'new row for relation "' + check.relation + '"'
+        context.addIssue({ code: 'custom', message: subject + ' violates check constraint "' + check.constraint + '"', params: { code: '23514', constraint: check.constraint, ...('domain' in check ? {} : { relation: check.relation }) } })
+      }
     }
   })
 }`
@@ -343,7 +351,6 @@ export function renderTypescriptZodSchemas(input: {
             factory.createReturnStatement(
               factory.createCallExpression(identifier('pgsidChecked'), undefined, [
                 identifier('schema'),
-                factory.createStringLiteral(table.name),
                 identifier(evaluator),
               ]),
             ),

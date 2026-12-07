@@ -14,7 +14,11 @@ import {
 } from '../../shared/check-array-types.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../../config/schema.js'
-import { catalogCheckGroups } from '../../../sql-semantics/catalog-checks.js'
+import {
+  catalogCheckGroups,
+  catalogRoutedEntries,
+  type CatalogRoute,
+} from '../../../sql-semantics/catalog-checks.js'
 import {
   catalogTemporalType,
   catalogArrayType,
@@ -372,8 +376,19 @@ export function renderGoSchemaCheckArtifacts(
     catalog.compositeTypeGraph,
     config.sql.codegen?.checks,
     catalog.functions,
+    catalog.tables,
   )
   if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
+  // A group's checks, then what its route runs beyond them.
+  const groupEntries = new Map(
+    groups.map((group) => [
+      group.name,
+      [
+        ...group.checks.map((check) => ({ kind: group.kind, ...check })),
+        ...catalogRoutedEntries(group),
+      ],
+    ]),
+  )
   // A checked table's columns of a domain with CHECKs, in column order, each with its domain's
   // group. The server checks such a value against its domain as it reads or computes it, before
   // the row reaches the table's CHECKs. A domain without a group here gets one on a second pass.
@@ -436,11 +451,11 @@ export function renderGoSchemaCheckArtifacts(
     )
   const { group: rustGroup, parts } = prepareCheckRustGroupParts(
     groups.flatMap((group) =>
-      group.checks.map(({ plan, source }) => ({
+      groupEntries.get(group.name)!.map(({ kind, plan, source }) => ({
         expression: portableCheckAtoms(plan.expression),
         identity: {
           schema: group.source.schema,
-          kind: group.kind,
+          kind: kind === 'partition' ? kind : group.kind,
           owner: group.source.name,
           constraint: plan.name,
           declaredOn: { schema: source.schema, owner: source.name },
@@ -589,7 +604,7 @@ export function renderGoSchemaCheckArtifacts(
     let index = 0
     for (const group of groups) {
       const types = new Map<string, string>()
-      for (let check = 0; check < group.checks.length; check++) {
+      for (let check = 0; check < groupEntries.get(group.name)!.length; check++) {
         const prepared = rustGroup.checks[index++]
         if (prepared?.kind === 'supported')
           for (const item of prepared.inputs)
@@ -781,7 +796,8 @@ export function renderGoSchemaCheckArtifacts(
   })
   const emitted = groupInputs.map((group) => ({
     ...group,
-    results: group.checks.map(({ plan }) => {
+    entries: groupEntries.get(group.name)!,
+    results: groupEntries.get(group.name)!.map(({ plan }) => {
       const prepared = rustGroup.checks[rustIndex++]
       const unknownMessage = checkUnknownMessage(
         plan.expression,
@@ -1344,17 +1360,17 @@ export function renderGoSchemaCheckArtifacts(
   // is read as, qualified, or the relation whose row it checks.
   const evaluation = (
     call: GoExpression,
-    owner: { domain: { schema: string; name: string } } | { relation: string },
+    owner: { domain: { schema: string; name: string } } | 'table',
   ): GoExpression => {
-    let named: GoExpression
-    if ('domain' in owner) {
+    const named: GoExpression[] = []
+    if (owner !== 'table') {
       const { schema, name } = owner.domain
       const domain = domains.find((item) => item.schema === schema && item.name === name)
       if (!domain) throw new Error(`No domain ${schema}.${name}`)
-      named = go.keyValue('domain', go.string(domain.quotedName))
-    } else named = go.keyValue('relation', go.string(owner.relation))
+      named.push(go.keyValue('domain', go.string(domain.quotedName)))
+    }
     return go.composite(go.ident('checkStage'), [
-      named,
+      ...named,
       go.keyValue('evaluate', {
         kind: 'function-literal',
         parameters: [],
@@ -1414,9 +1430,7 @@ export function renderGoSchemaCheckArtifacts(
               ...domainEvaluations,
               evaluation(
                 go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
-                group.kind === 'domain'
-                  ? { domain: group.source }
-                  : { relation: group.source.name },
+                group.kind === 'domain' ? { domain: group.source } : 'table',
               ),
             ]),
           ),
@@ -1605,24 +1619,32 @@ export function renderGoSchemaCheckArtifacts(
         ),
       ]
     }),
-    ...emitted.map(({ name, kind, checks, results, inputType }) => {
-      // Each check in turn; a malformed input ends the evaluation with its conversion error.
-      const statements: GoStatement[] = []
-      const evaluations = results.map((result, index) => {
+    ...emitted.map(({ name, kind, source, routing, checks, entries, results, inputType }) => {
+      // One check's or partition test's evaluation, as its group compiled it, with the statements
+      // computing it.
+      const evaluated = (
+        plan: object,
+        statements: GoStatement[],
+        // What the function computing it returns beside the error a malformed input ends it with.
+        failed: GoExpression = go.ident('nil'),
+      ): GoExpression => {
+        const index = entries.findIndex((item) => item.plan === plan)
+        const { owner, plan: check } = entries[index]!
+        const result = results[index]!
         if (result.kind !== 'supported')
           return go.call(go.ident('checkUnsupported'), [
-            go.string(checks[index]!.owner),
-            go.string(checks[index]!.plan.name),
+            go.string(owner),
+            go.string(check.name),
             go.string(result.reason),
           ])
-        const check = go.ident(`check${index}`)
+        const value = go.ident(`check${statements.length / 2}`)
         statements.push(
           go.assign(
-            [check, go.ident('err')],
+            [value, go.ident('err')],
             [
               go.call(go.ident(result.adapter), [
-                go.string(checks[index]!.owner),
-                go.string(checks[index]!.plan.name),
+                go.string(owner),
+                go.string(check.name),
                 go.composite(
                   go.slice(go.ident('checkInput')),
                   result.inputs.map((name) =>
@@ -1638,19 +1660,127 @@ export function renderGoSchemaCheckArtifacts(
             ],
           ),
           go.if(go.notEqual(go.ident('err'), go.ident('nil')), [
-            go.return(go.ident('nil'), go.ident('err')),
+            go.return(failed, go.ident('err')),
           ]),
         )
-        return check
+        return value
+      }
+      // Each check in turn, naming the relation it is checked in where it is a table's; a
+      // malformed input ends the evaluation with its conversion error.
+      const checked = (
+        plans: readonly object[],
+        relation: { name: string; named: boolean } | null,
+      ): GoStatement[] => {
+        const statements: GoStatement[] = []
+        const evaluations = go.composite(
+          go.slice(resultType),
+          plans.map((plan) => evaluated(plan, statements)),
+        )
+        return [
+          ...statements,
+          go.return(
+            relation
+              ? go.call(go.ident('checkRelation'), [
+                  go.string(relation.name),
+                  go.ident(relation.named ? 'true' : 'false'),
+                  evaluations,
+                ])
+              : evaluations,
+            go.ident('nil'),
+          ),
+        ]
+      }
+      const evaluationsType = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
+      const literal = (results: GoField[], body: GoStatement[]): GoExpression => ({
+        kind: 'function-literal',
+        parameters: [],
+        results,
+        body,
       })
+      const routed = (route: CatalogRoute): GoExpression => {
+        const node = (fields: GoExpression[]) =>
+          go.address(go.composite(go.ident('checkRoute'), fields))
+        if (route.kind === 'leaf')
+          return node([
+            go.keyValue(
+              'checks',
+              literal(
+                evaluationsType,
+                checked(
+                  route.checks.checks.map((check) => check.plan),
+                  { name: route.relation.name, named: true },
+                ),
+              ),
+            ),
+          ])
+        if (route.kind === 'rejected')
+          return node([
+            go.keyValue(
+              'rejected',
+              go.call(go.selector(go.ident('pgsid'), 'NewCheckPartitionFailure'), [
+                go.string(`${route.relation.schema}.${route.relation.name}`),
+                go.string(route.message),
+              ]),
+            ),
+          ])
+        if (route.kind === 'unknown') return node([go.keyValue('unknown', go.ident('true'))])
+        return node([
+          go.keyValue(
+            'partitions',
+            go.composite(
+              go.slice(go.ident('checkPartition')),
+              route.partitions.map(({ accepts, route: next }) => {
+                const statements: GoStatement[] = []
+                const test = accepts.plan
+                  ? evaluated(accepts.plan, statements, go.composite(resultType))
+                  : go.call(go.ident('checkUnsupported'), [
+                      go.string(`${accepts.partition.schema}.${accepts.partition.name}`),
+                      go.string(accepts.partition.name),
+                      go.string(
+                        'The evaluator does not read the partition key of ' +
+                          `${route.relation.schema}.${route.relation.name}.`,
+                      ),
+                    ])
+                return go.composite(go.ident('checkPartition'), [
+                  go.keyValue(
+                    'accepts',
+                    literal(
+                      [{ type: resultType }, { type: go.ident('error') }],
+                      [...statements, go.return(test, go.ident('nil'))],
+                    ),
+                  ),
+                  go.keyValue('route', routed(next)),
+                ])
+              }),
+            ),
+          ),
+          go.keyValue('otherwise', routed(route.otherwise)),
+          ...(route.undecided
+            ? [
+                go.keyValue(
+                  'undecided',
+                  literal(
+                    evaluationsType,
+                    checked(
+                      route.undecided.checks.map((check) => check.plan),
+                      { name: '', named: false },
+                    ),
+                  ),
+                ),
+              ]
+            : []),
+        ])
+      }
       return go.function(
         internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
         [{ names: ['row'], type: go.ident(internalName(inputType)) }],
         [{ type: go.slice(resultType) }, { type: go.ident('error') }],
-        [
-          ...statements,
-          go.return(go.composite(go.slice(resultType), evaluations), go.ident('nil')),
-        ],
+        routing
+          ? [go.return(go.call(go.ident('checkRouted'), [routed(routing)]))]
+          : checked(
+              checks.map((check) => check.plan),
+              kind === 'table' ? { name: source.name, named: true } : null,
+            ),
       )
     }),
     ...validatorDeclarations,
@@ -1715,7 +1845,8 @@ ${
 }
 
 ${rustGroup.source ? goCheckInputErrorSource : ''}
-${goCheckValidationSource}`,
+${goCheckValidationSource}
+${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
       declarations: checkDeclarations,
     }),
     ...(evaluatorImportPath === undefined ? {} : { parts }),
@@ -1782,6 +1913,8 @@ const checkResultDeclarations = (): GoDeclaration[] => {
         { names: ['owner', 'constraint'], type: go.ident('string') },
         { names: ['value'], type: value },
         { names: ['failure'], type: failure },
+        { names: ['relation'], type: go.ident('string') },
+        { names: ['named'], type: go.ident('bool') },
       ]),
     ),
     go.function(
@@ -1805,6 +1938,16 @@ const checkResultDeclarations = (): GoDeclaration[] => {
       [go.return(go.selector(evaluation, 'value'), go.selector(evaluation, 'failure'))],
       receiver,
     ),
+    // The relation a table's check is evaluated in, as the server's message names it, unqualified;
+    // false for a domain's check, and where the relation is undecided, as for a row written
+    // through a partitioned table whose key is not given.
+    go.function(
+      'Relation',
+      [],
+      [{ type: go.ident('string') }, { type: go.ident('bool') }],
+      [go.return(go.selector(evaluation, 'relation'), go.selector(evaluation, 'named'))],
+      receiver,
+    ),
   ]
 }
 
@@ -1822,32 +1965,82 @@ func checkMalformed(input string) error { return pgsid.NewConversionError(&Check
 // The server stops at the first check that rejects, in the order it checks them: one that is false,
 // or one whose evaluation raises an error. A NULL or undecided check does not reject here: the
 // server decides it. An evaluation refusing a supplied input no server input reads ends the
-// validation with that conversion error. A value read as a domain is reported naming that domain,
-// however deep the domain declaring the check lies; a row's own checks naming its relation, as the
-// server prints both, the relation unqualified.
+// validation with that conversion error, and a row no partition takes with that failure. A value
+// read as a domain is reported naming that domain, however deep the domain declaring the check
+// lies; a row's own checks naming the relation the row is checked in, as the server prints both,
+// the relation unqualified, or naming none where that relation is undecided.
 const goCheckValidationSource = `type checkStage struct {
-  domain, relation string
+  domain string
   evaluate func() ([]CheckEvaluation, error)
 }
 func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
   for _, stage := range stages {
     checks, err := stage.evaluate()
-    if err != nil { return err.(*pgsid.ConversionError) }
+    if err != nil { return err.(pgsid.CheckValidationFailure) }
     for _, check := range checks {
       value, failure := check.Result()
       if sql, ok := failure.(*pgsid.SQLError); ok { return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
       if failure == nil && value.Valid && !value.V {
-        message := "new row for relation \\"" + stage.relation + "\\" violates check constraint \\"" + check.constraint + "\\""
-        if stage.domain != "" { message = "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"" }
-        return pgsid.NewCheckViolation(check.owner, check.constraint, message)
+        if stage.domain != "" { return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"") }
+        if !check.named { return pgsid.NewUnnamedCheckViolation(check.owner, check.constraint) }
+        return pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \\"" + check.relation + "\\" violates check constraint \\"" + check.constraint + "\\"")
       }
     }
   }
   return nil
 }
+// A table's checks, each naming the relation the row is checked in, or none.
+func checkRelation(relation string, named bool, checks []CheckEvaluation) []CheckEvaluation {
+  for index := range checks { checks[index].relation, checks[index].named = relation, named }
+  return checks
+}
 // A check the evaluator does not support, saying why.
 func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
   return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
+}
+`
+
+// Tuple routing through a partitioned table: at each level the first partition whose test of its
+// bound is true takes the row, else the level's otherwise; a test only the database or nothing
+// decides leaves the partition undecided, and the row then meets the checks every partition below
+// shares, where no partition failure is possible there.
+const goCheckRouteSource = `type checkRoute struct {
+  partitions []checkPartition
+  otherwise *checkRoute
+  undecided func() ([]CheckEvaluation, error)
+  checks func() ([]CheckEvaluation, error)
+  rejected *pgsid.CheckPartitionFailure
+  unknown bool
+}
+type checkPartition struct {
+  accepts func() (CheckEvaluation, error)
+  route *checkRoute
+}
+func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
+  if route.checks != nil { return route.checks() }
+  if route.rejected != nil { return nil, route.rejected }
+  if route.unknown { return nil, nil }
+  undecided := false
+  for _, partition := range route.partitions {
+    accepted, err := partition.accepts()
+    if err != nil { return nil, err }
+    value, failure := accepted.Result()
+    if failure != nil {
+      undecided = true
+    } else if value.Valid && value.V {
+      return checkRouted(partition.route)
+    }
+  }
+  if !undecided { return checkRouted(route.otherwise) }
+  if route.undecided == nil { return nil, nil }
+  return route.undecided()
+}
+// CheckRejection is the error a statement writing a row through a partitioned table fails with
+// before it is sent: the validation's failure, or nil where that is a violation in a relation the
+// validation leaves undecided, which the server then reports naming it.
+func CheckRejection(failure pgsid.CheckValidationFailure) error {
+  if violation, ok := failure.(*pgsid.CheckViolation); failure == nil || ok && !violation.Named() { return nil }
+  return failure
 }
 `
 

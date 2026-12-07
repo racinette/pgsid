@@ -191,6 +191,7 @@ export function renderTypescriptSchemaArtifacts(
         rangeTypes: catalog.rangeTypes,
         compositeTypeGraph: catalog.compositeTypeGraph,
         functions: catalog.functions,
+        catalogTables: catalog.tables,
         columnMappings: config.sql.codegen?.typescript?.mappings.column,
         moduleSchema: schema,
         domainTypesModules: new Map(

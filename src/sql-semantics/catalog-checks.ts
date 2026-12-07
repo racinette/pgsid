@@ -36,6 +36,7 @@ import type { PlanningCatalog } from './expression-simplification.js'
 import { snapshotRoutineResolver } from './sql-function-bodies.js'
 import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
+import { partitionRoute, type RouteNode } from './partition-routing.js'
 
 export interface CatalogCheckPlan {
   name: string
@@ -145,7 +146,22 @@ export interface CatalogCheckGroup {
     source: { schema: string; name: string }
     plan: CatalogCheckPlan
   }[]
+  // A partitioned table's: the partition a row written through it lands in, whose checks it meets
+  // in place of the table's own.
+  routing?: CatalogRoute
 }
+
+// A partition's test of its bound at its level, null where the evaluator does not read the key.
+export type CatalogPartitionTest = {
+  partition: { schema: string; name: string }
+  plan: CatalogCheckPlan | null
+}
+// The checks a relation in a partition tree runs, in the order the server runs them.
+export type CatalogRoutedChecks = {
+  relation: { schema: string; name: string }
+  checks: CatalogCheckGroup['checks']
+}
+export type CatalogRoute = RouteNode<CatalogPartitionTest, CatalogRoutedChecks>
 
 type Fields = Record<string, unknown>
 
@@ -860,10 +876,15 @@ export function catalogCheckGroups(
   compositeGraph?: CompositeTypeGraph,
   executionContext: CheckExecutionContext = {},
   functions: readonly FunctionInfo[] = [],
+  // Every table of the catalog, where a partitioned table's partitions are found.
+  catalogTables: readonly TableInfo[] = tables,
 ): CatalogCheckGroup[] {
-  const groups: CatalogCheckGroup[] = []
-  for (const table of tables) {
-    const checks = table.constraints
+  type Entry = CatalogCheckGroup['checks'][number]
+  const tableChecks = new Map<TableInfo, Entry[]>()
+  const checksOf = (table: TableInfo): Entry[] => {
+    let checks = tableChecks.get(table)
+    if (checks) return checks
+    checks = table.constraints
       .filter((constraint) => constraint.type === 'check' && constraint.enforced)
       .flatMap((constraint) => {
         const plan = boundTableCheck(
@@ -887,12 +908,78 @@ export function catalogCheckGroups(
             ]
           : []
       })
-    if (checks.length)
+    tableChecks.set(table, checks)
+    return checks
+  }
+  const routines = functions.length > 0 ? snapshotRoutineResolver(functions, ['public']) : undefined
+  // A partition's test of its bound, bound as the server would parse it.
+  const predicates: BoundCheck[] = []
+  const routes = new Map<TableInfo, CatalogRoute>()
+  for (const table of tables) {
+    const route = partitionRoute<CatalogPartitionTest, CatalogRoutedChecks>(
+      table,
+      catalogTables,
+      (level, partition, expression) => {
+        const relation = { schema: partition.schema, name: partition.name }
+        if (expression === null) return { partition: relation, plan: null }
+        const bind = (parseFacts: boolean) =>
+          bindCatalogCheck(
+            level.columns,
+            expression,
+            [],
+            enums,
+            domains,
+            [],
+            'source',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            rangeTypes,
+            compositeGraph,
+            { schema: level.schema, name: level.name },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'check',
+            { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
+          )
+        const bound = bind(false)
+        const withFacts = bind(true)
+        const plan: BoundCheck = {
+          name: partition.name,
+          expression: bound.expression,
+          inputs: bound.inputs,
+          withFacts: withFacts.expression,
+          withFactsInputs: withFacts.inputs,
+          parsed: true,
+        }
+        predicates.push(plan)
+        return { partition: relation, plan }
+      },
+      (relation) => ({
+        relation: { schema: relation.schema, name: relation.name },
+        checks: checksOf(relation),
+      }),
+      (routed) => routed.checks.length > 0,
+    )
+    if (route) routes.set(table, route)
+  }
+  const groups: CatalogCheckGroup[] = []
+  for (const table of tables) {
+    const checks = checksOf(table)
+    const routing = routes.get(table)
+    if (checks.length || routing)
       groups.push({
         name: `${table.schema}_${table.name}`,
         kind: 'table',
         source: { schema: table.schema, name: table.name },
         checks,
+        ...(routing ? { routing } : {}),
       })
   }
   const byOid = new Map(domains.map((domain) => [domain.oid, domain]))
@@ -943,20 +1030,31 @@ export function catalogCheckGroups(
         checks,
       })
   }
-  // Every CHECK is planned in one batch, whose rounds compute the constants of all of them.
-  const planned = plannedChecks(
-    groups.flatMap((group) => group.checks.map((check) => check.plan)),
-    domains,
-    executionContext,
-    { enums, rangeTypes, functions, ...(compositeGraph ? { compositeGraph } : {}) },
-  )
-  let next = 0
-  return groups.map((group) => {
-    const checks = group.checks.map((check) => ({ ...check, plan: planned[next++]! }))
-    // The server prepares every CHECK before it evaluates any: a table's in the order of their
-    // names, a domain's the domain's own first, then each base domain's. A CHECK that fails
-    // there is the result before any verdict. The verdicts then come a table's in the order of
-    // their names, a domain's base domains first, each domain's in the order of their names.
+  // Every CHECK and every partition's test is planned in one batch, whose rounds compute the
+  // constants of all of them.
+  const bound = [
+    ...new Set([
+      ...groups.flatMap((group) => group.checks.map((check) => check.plan)),
+      ...[...tableChecks.values()].flatMap((checks) => checks.map((check) => check.plan)),
+      ...predicates,
+    ]),
+  ]
+  const plannedList = plannedChecks(bound, domains, executionContext, {
+    enums,
+    rangeTypes,
+    functions,
+    ...(compositeGraph ? { compositeGraph } : {}),
+  })
+  const planned = new Map(bound.map((plan, index) => [plan, plannedList[index]!] as const))
+  // The server prepares every CHECK before it evaluates any: a table's in the order of their
+  // names, a domain's the domain's own first, then each base domain's. A CHECK that fails there is
+  // the result before any verdict. The verdicts then come a table's in the order of their names, a
+  // domain's base domains first, each domain's in the order of their names.
+  const ordered = new Map<readonly Entry[], Entry[]>()
+  const order = (group: { kind: 'table' | 'domain'; checks: readonly Entry[] }): Entry[] => {
+    const cached = ordered.get(group.checks)
+    if (cached) return cached
+    const checks = group.checks.map((check) => ({ ...check, plan: planned.get(check.plan)! }))
     const layer = (check: (typeof checks)[number]): number =>
       checks.findIndex((item) => item.owner === check.owner)
     const failing = checks.filter((check) => check.plan.failsPlanning)
@@ -966,6 +1064,80 @@ export function catalogCheckGroups(
       verdicts.sort((left, right) => byName(left.plan, right.plan))
     } else
       verdicts.sort((left, right) => layer(right) - layer(left) || byName(left.plan, right.plan))
-    return { ...group, checks: [...failing, ...verdicts] }
-  })
+    const result = [...failing, ...verdicts]
+    ordered.set(group.checks, result)
+    return result
+  }
+  const plannedRoute = (route: CatalogRoute): CatalogRoute => {
+    if (route.kind === 'leaf')
+      return {
+        ...route,
+        checks: { ...route.checks, checks: order({ kind: 'table', checks: route.checks.checks }) },
+      }
+    if (route.kind !== 'level') return route
+    return {
+      ...route,
+      partitions: route.partitions.map((partition) => ({
+        accepts: {
+          partition: partition.accepts.partition,
+          plan: partition.accepts.plan && planned.get(partition.accepts.plan)!,
+        },
+        route: plannedRoute(partition.route),
+      })),
+      otherwise: plannedRoute(route.otherwise),
+      undecided: route.undecided && {
+        ...route.undecided,
+        checks: order({ kind: 'table', checks: route.undecided.checks }),
+      },
+    }
+  }
+  return groups.map((group) => ({
+    ...group,
+    checks: order(group),
+    ...(group.routing ? { routing: plannedRoute(group.routing) } : {}),
+  }))
+}
+
+// What a group runs beyond its own checks, each once in the order its route meets it: the tests
+// of the partitions' bounds and the checks of the relations a row may land in.
+export type CatalogRoutedEntry =
+  | ({ kind: 'table' } & CatalogCheckGroup['checks'][number])
+  | {
+      kind: 'partition'
+      owner: string
+      source: { schema: string; name: string }
+      plan: CatalogCheckPlan
+    }
+
+export function catalogRoutedEntries(group: CatalogCheckGroup): CatalogRoutedEntry[] {
+  const own = new Set<unknown>(group.checks)
+  const seen = new Set<unknown>()
+  const entries: CatalogRoutedEntry[] = []
+  const checks = (routed: CatalogRoutedChecks) => {
+    for (const check of routed.checks)
+      if (!own.has(check) && !seen.has(check)) {
+        seen.add(check)
+        entries.push({ kind: 'table', ...check })
+      }
+  }
+  const visit = (route: CatalogRoute): void => {
+    if (route.kind === 'leaf') checks(route.checks)
+    if (route.kind !== 'level') return
+    for (const { accepts, route: next } of route.partitions) {
+      if (accepts.plan && !seen.has(accepts.plan)) {
+        seen.add(accepts.plan)
+        entries.push({
+          kind: 'partition',
+          owner: `${accepts.partition.schema}.${accepts.partition.name}`,
+          source: accepts.partition,
+          plan: accepts.plan,
+        })
+      }
+      visit(next)
+    }
+    visit(route.otherwise)
+    if (route.undecided) checks(route.undecided)
+  }
+  if (group.routing) visit(group.routing)
+  return entries
 }

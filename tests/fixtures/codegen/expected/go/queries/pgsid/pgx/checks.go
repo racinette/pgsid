@@ -247,15 +247,15 @@ func checkMalformed(input string) error {
 }
 
 type checkStage struct {
-	domain, relation string
-	evaluate         func() ([]CheckEvaluation, error)
+	domain   string
+	evaluate func() ([]CheckEvaluation, error)
 }
 
 func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
 	for _, stage := range stages {
 		checks, err := stage.evaluate()
 		if err != nil {
-			return err.(*pgsid.ConversionError)
+			return err.(pgsid.CheckValidationFailure)
 		}
 		for _, check := range checks {
 			value, failure := check.Result()
@@ -263,15 +263,23 @@ func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
 				return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
 			}
 			if failure == nil && value.Valid && !value.V {
-				message := "new row for relation \"" + stage.relation + "\" violates check constraint \"" + check.constraint + "\""
 				if stage.domain != "" {
-					message = "value for domain " + stage.domain + " violates check constraint \"" + check.constraint + "\""
+					return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain "+stage.domain+" violates check constraint \""+check.constraint+"\"")
 				}
-				return pgsid.NewCheckViolation(check.owner, check.constraint, message)
+				if !check.named {
+					return pgsid.NewUnnamedCheckViolation(check.owner, check.constraint)
+				}
+				return pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \""+check.relation+"\" violates check constraint \""+check.constraint+"\"")
 			}
 		}
 	}
 	return nil
+}
+func checkRelation(relation string, named bool, checks []CheckEvaluation) []CheckEvaluation {
+	for index := range checks {
+		checks[index].relation, checks[index].named = relation, named
+	}
+	return checks
 }
 func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
 	return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
@@ -320,6 +328,8 @@ type CheckEvaluation struct {
 	owner, constraint string
 	value             pgsid.Null[bool]
 	failure           pgsid.CheckFailure
+	relation          string
+	named             bool
 }
 
 func (e CheckEvaluation) Owner() string {
@@ -330,6 +340,9 @@ func (e CheckEvaluation) Constraint() string {
 }
 func (e CheckEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
 	return e.value, e.failure
+}
+func (e CheckEvaluation) Relation() (string, bool) {
+	return e.relation, e.named
 }
 func EvaluatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) ([]CheckEvaluation, error) {
 	return evaluatePublicDefaultEventIdDomainChecks(publicDefaultEventIdCheckInput{Value: input.Value, eager: true})

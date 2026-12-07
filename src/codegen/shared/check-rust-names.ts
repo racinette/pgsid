@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 export interface CheckConstraintIdentity {
   schema: string
-  kind: 'table' | 'domain'
+  // A partition's test of its bound is named apart from the CHECKs a relation declares.
+  kind: 'table' | 'domain' | 'partition'
   owner: string
   constraint: string
   declaredOn?: { schema: string; owner: string }

@@ -169,7 +169,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
             ok: false,
             error: expect.objectContaining({ kind: 'database' }),
           })
-          expect(Object.keys(check).sort()).toEqual(['constraint', 'owner', 'result'])
+          expect(Object.keys(check).sort()).toEqual(['constraint', 'owner', 'relation', 'result'])
           const message = check.result.ok ? undefined : check.result.error.message
           expect(message).toBeTruthy()
           const specific = sample.unknown[check.constraint]!

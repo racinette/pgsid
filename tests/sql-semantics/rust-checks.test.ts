@@ -151,7 +151,7 @@ async fn main() {
             failures += 1;
         }
         // A violation of the table's own check reads as the server's message.
-        if let (Some(error @ CheckError::Violation { relation, owner, .. }), Err(stored)) = (&expected, &stored) {
+        if let (Some(error @ CheckError::Violation { relation: Some(relation), owner, .. }), Err(stored)) = (&expected, &stored) {
             if *owner == format!("public.{relation}") && Some(error.to_string().as_str()) != stored.as_db_error().map(|error| error.message()) {
                 eprintln!("{name}: {error} where the server answered {stored:?}");
                 failures += 1;

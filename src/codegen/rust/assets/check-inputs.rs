@@ -196,6 +196,45 @@ pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
     decided.into_iter().map(report).collect()
 }
 
+/// Where a row written through a partitioned table is checked: in the relation tuple routing
+/// sends it to, by the checks of that relation, or in one left undecided here, by the checks every
+/// relation it may land in shares; or rejected before any check with the server's message.
+pub enum Routed {
+    Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
+    Rejected { owner: &'static str, message: &'static str },
+}
+
+/// The partition a level of tuple routing picks from its partitions' tests of their bounds: the
+/// first whose test is true; none where every test is false or NULL, so the level's DEFAULT
+/// partition, if any, takes the row; undecided where a test is.
+pub fn route_level(tests: Vec<super::super::CheckEvaluation>) -> Option<Option<usize>> {
+    let mut undecided = false;
+    for (index, test) in tests.iter().enumerate() {
+        match test.result {
+            Ok(Some(true)) => return Some(Some(index)),
+            Ok(_) => {}
+            Err(_) => undecided = true,
+        }
+    }
+    if undecided { None } else { Some(None) }
+}
+
+/// The checks a routed row meets, none where it is rejected first.
+pub fn routed_evaluations(routed: Routed) -> Vec<super::super::CheckEvaluation> {
+    match routed {
+        Routed::Checks(_, evaluations) => evaluations,
+        Routed::Rejected { .. } => Vec::new(),
+    }
+}
+
+/// The error the server would raise for a routed row.
+pub fn validate_routed(routed: Routed) -> Result<(), super::super::CheckError> {
+    match routed {
+        Routed::Checks(relation, evaluations) => super::super::validate_routed_checks(relation, evaluations),
+        Routed::Rejected { owner, message } => Err(super::super::CheckError::Partition { owner, message }),
+    }
+}
+
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
 
 /// The server validates text in the session's UTF8 client encoding before any input function

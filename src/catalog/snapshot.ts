@@ -52,6 +52,7 @@ import type {
   ArgMode,
   IndexInfo,
   PartitionBoundInfo,
+  PartitionKeyInfo,
   SchemaInfo,
   SequenceInfo,
   TableInfo,
@@ -668,6 +669,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     triggerRows,
     rewriteRuleRows,
     partitionBoundRows,
+    partitionKeyRows,
     userTypeResolution,
   ] = await Promise.all([
     readConstantStorageTypes(pg),
@@ -739,6 +741,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     queryTriggers(pg),
     queryRewriteRules(pg),
     queryPartitionBounds(pg),
+    queryPartitionKeys(pg),
     queryUserTypeResolution(pg),
   ])
 
@@ -1184,7 +1187,31 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       strategy,
       isDefault: b.is_default,
       definition: b.definition,
+      parent: { schema: b.parent_schema, name: b.parent_name },
+      spec: b.spec,
     })
+  }
+  const partitionKeyByRel = new Map<number, PartitionKeyInfo>()
+  for (const k of partitionKeyRows) {
+    const strategy = PART_STRATEGIES[k.strategy]
+    if (!strategy) continue
+    const key = partitionKeyByRel.get(k.oid) ?? {
+      strategy,
+      keys: [],
+      partitionCount: childrenOf.get(k.oid)?.length ?? 0,
+    }
+    key.keys.push({
+      column: k.column_name,
+      collation:
+        k.collation_schema === null || k.collation_name === null
+          ? null
+          : { schema: k.collation_schema, name: k.collation_name },
+      support:
+        k.support_schema === null || k.support_name === null
+          ? null
+          : { schema: k.support_schema, name: k.support_name },
+    })
+    partitionKeyByRel.set(k.oid, key)
   }
   const tables: TableInfo[] = tableRows
     .map((t) => ({
@@ -1198,6 +1225,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       writeRewritesTree: writeRewritesTreeFor(t.oid),
       hasDescendants: childrenOf.has(t.oid),
       partitionBound: partitionBoundByRel.get(t.oid) ?? null,
+      partitionKey: partitionKeyByRel.get(t.oid) ?? null,
     }))
     .sort(bySchemaName)
 
@@ -1623,6 +1651,9 @@ interface PartitionBoundRow {
   strategy: string
   is_default: boolean
   definition: string | null
+  parent_schema: string
+  parent_name: string
+  spec: string
 }
 
 /**
@@ -1638,12 +1669,61 @@ async function queryPartitionBounds(pg: PGlite): Promise<PartitionBoundRow[]> {
   const res = await pg.query<PartitionBoundRow>(
     `SELECT c.oid, pt.partstrat AS strategy,
             c.oid = pt.partdefid AS is_default,
-            pg_get_partition_constraintdef(c.oid) AS definition
+            pg_get_partition_constraintdef(c.oid) AS definition,
+            pn.nspname AS parent_schema, p.relname AS parent_name,
+            pg_get_expr(c.relpartbound, c.oid) AS spec
      FROM pg_class c
      JOIN pg_namespace n ON n.oid = c.relnamespace
      JOIN pg_inherits i ON i.inhrelid = c.oid
      JOIN pg_partitioned_table pt ON pt.partrelid = i.inhparent
+     JOIN pg_class p ON p.oid = i.inhparent
+     JOIN pg_namespace pn ON pn.oid = p.relnamespace
      WHERE c.relispartition AND c.relkind IN ('r', 'p', 'f') AND ${USER_NS};`,
+  )
+  return res.rows
+}
+
+interface PartitionKeyRow {
+  oid: number
+  strategy: string
+  column_name: string | null
+  collation_schema: string | null
+  collation_name: string | null
+  support_schema: string | null
+  support_name: string | null
+}
+
+/**
+ * One row per partition key column of a partitioned table, in key order,
+ * with the support function tuple routing calls as RelationBuildPartitionKey
+ * finds it: the operator class's procedure number 1 (the btree comparison)
+ * for list and range, number 2 (the seeded hash) for hash, between the
+ * class's input type and itself.
+ */
+async function queryPartitionKeys(pg: PGlite): Promise<PartitionKeyRow[]> {
+  const res = await pg.query<PartitionKeyRow>(
+    `SELECT pt.partrelid AS oid, pt.partstrat AS strategy,
+            a.attname AS column_name,
+            cn.nspname AS collation_schema, co.collname AS collation_name,
+            fn.nspname AS support_schema, f.proname AS support_name
+     FROM pg_partitioned_table pt
+     JOIN pg_class c ON c.oid = pt.partrelid
+     JOIN pg_namespace n ON n.oid = c.relnamespace
+     CROSS JOIN LATERAL generate_series(0, pt.partnatts - 1) AS k(position)
+     JOIN pg_opclass oc ON oc.oid = pt.partclass[k.position]
+     LEFT JOIN pg_attribute a
+       ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[k.position]
+     LEFT JOIN pg_collation co ON co.oid = pt.partcollation[k.position]
+     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+     LEFT JOIN pg_amproc ap
+       ON ap.amprocfamily = oc.opcfamily
+      AND ap.amproclefttype = oc.opcintype
+      AND ap.amprocrighttype = oc.opcintype
+      AND ap.amprocnum = CASE pt.partstrat WHEN 'h' THEN 2 ELSE 1 END
+     LEFT JOIN pg_proc f ON f.oid = ap.amproc
+     LEFT JOIN pg_namespace fn ON fn.oid = f.pronamespace
+     WHERE ${USER_NS}
+     ORDER BY pt.partrelid, k.position;`,
   )
   return res.rows
 }

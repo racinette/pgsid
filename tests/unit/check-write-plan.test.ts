@@ -262,6 +262,7 @@ describe('CHECK write boundary', () => {
       {
         table: catalog.tables.find((item) => item.name === 'check_boundary'),
         operation: 'update',
+        relation: 'written',
         columns: [{ name: 'j', parameter: 1 }],
         domainColumns: [],
       },

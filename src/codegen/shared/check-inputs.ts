@@ -9,7 +9,7 @@ import type { CheckCaseCatalog } from '../../query/types.js'
 import type { Node } from 'libpg-query'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { WriteValueLineage } from '../../query/value-lineage.js'
-import { catalogCheckGroups } from '../../sql-semantics/catalog-checks.js'
+import { catalogCheckGroups, catalogRoutedEntries } from '../../sql-semantics/catalog-checks.js'
 import {
   catalogCompositeArrayType,
   catalogCompositeType,
@@ -55,9 +55,16 @@ export type CheckColumnSource =
   | { kind: 'generated' }
   | { kind: 'unknown' }
 
+// Where the server checks a written row: in the relation the statement writes to, or, for a row
+// written through a partitioned table, the partition its key routes it to, which the table's
+// validation decides; or in whichever relation of an inheritance tree stores the row an UPDATE
+// changes, which only the stored data decides.
+export type CheckRelation = 'written' | 'stored'
+
 export interface CheckWritePlan {
   table: TableInfo
   operation: 'insert' | 'update'
+  relation: CheckRelation
   // The columns the table's CHECKs read.
   columns: readonly { name: string; source: CheckColumnSource }[]
   // The columns whose domain has CHECKs, in column order, which the server checks as it reads
@@ -69,6 +76,7 @@ export interface CheckWritePlan {
 export interface CheckInputPlan {
   table: TableInfo
   operation: 'insert' | 'update'
+  relation: CheckRelation
   // The parameters the table's CHECKs read, by the column each is written to.
   columns: readonly { name: string; parameter: number }[]
   // The parameters written to a column whose domain has CHECKs, in column order.
@@ -111,6 +119,7 @@ type Assignment =
 
 interface CandidateRow {
   operation: 'insert' | 'update'
+  relation: CheckRelation
   rewritten: boolean
   identityDefaults: boolean
   assignment(name: string): Assignment
@@ -137,6 +146,7 @@ const insertRow = (
   identityDefaults: boolean,
 ): CandidateRow => ({
   operation: 'insert',
+  relation: 'written',
   rewritten,
   identityDefaults,
   assignment(name) {
@@ -151,10 +161,12 @@ const insertRow = (
 
 const updateRow = (
   targets: readonly Node[],
+  relation: CheckRelation,
   rewritten: boolean,
   excluded?: CandidateRow,
 ): CandidateRow => ({
   operation: 'update',
+  relation,
   rewritten,
   identityDefaults: false,
   ...(excluded ? { excluded } : {}),
@@ -321,13 +333,16 @@ export function planCheckWrites(
   ).InsertStmt
   const update = (
     statement as {
-      UpdateStmt?: { relation?: { relname?: string; schemaname?: string }; targetList?: Node[] }
+      UpdateStmt?: {
+        relation?: { relname?: string; schemaname?: string; inh?: boolean }
+        targetList?: Node[]
+      }
     }
   ).UpdateStmt
   const merge = (
     statement as {
       MergeStmt?: {
-        relation?: { relname?: string; schemaname?: string }
+        relation?: { relname?: string; schemaname?: string; inh?: boolean }
         mergeWhenClauses?: Node[]
       }
     }
@@ -356,8 +371,19 @@ export function planCheckWrites(
     catalog.compositeTypeGraph,
     {},
     catalog.functions,
+    catalog.tables,
   )
-  const used = new Set(groups.flatMap((group) => group.checks.flatMap(({ plan }) => plan.inputs)))
+  // The columns the checks read, and the partition key where a written row is routed.
+  const used = new Set(
+    groups.flatMap((group) =>
+      [...group.checks, ...catalogRoutedEntries(group)].flatMap(({ plan }) => plan.inputs),
+    ),
+  )
+  // An UPDATE through an inheritance parent changes rows of its children too, each checked in the
+  // child that stores it; a partitioned table's rows are routed by their new key, and ONLY keeps
+  // to the parent's own rows.
+  const updated = (relation: { inh?: boolean } | undefined): CheckRelation =>
+    relation?.inh === true && table.relkind !== 'p' && table.hasDescendants ? 'stored' : 'written'
   const domainColumns = table.columns.filter((column) => {
     const domain = catalog.domains.find((item) => item.oid === column.typeOid)
     return domain !== undefined && domainChecked(domain, catalog.domains)
@@ -413,16 +439,21 @@ export function planCheckWrites(
           ? [row(select.targetList.map((node) => resTarget(node)?.val))]
           : [row('unknown')]
     rows.push(...proposed)
+    // The row a conflict updates is the one the proposed row conflicts with, stored where the
+    // proposed row would be; through a partitioned table, the update fails unless the new row
+    // stays in that partition.
     if (insert.onConflictClause?.action === 'ONCONFLICT_UPDATE')
       for (const excluded of proposed)
         rows.push(
           updateRow(
             insert.onConflictClause.targetList ?? [],
+            table.relkind === 'p' ? 'stored' : 'written',
             rewritten('insert') || rewritten('update'),
             excluded,
           ),
         )
-  } else if (update) rows.push(updateRow(update.targetList ?? [], rewritten('update')))
+  } else if (update)
+    rows.push(updateRow(update.targetList ?? [], updated(update.relation), rewritten('update')))
   else if (merge)
     for (const node of merge.mergeWhenClauses ?? []) {
       const arm = (
@@ -436,7 +467,7 @@ export function planCheckWrites(
         }
       ).MergeWhenClause
       if (arm?.commandType === 'CMD_UPDATE')
-        rows.push(updateRow(arm.targetList ?? [], rewritten('update')))
+        rows.push(updateRow(arm.targetList ?? [], updated(merge.relation), rewritten('update')))
       else if (arm?.commandType === 'CMD_INSERT')
         rows.push(
           insertRow(
@@ -451,6 +482,7 @@ export function planCheckWrites(
   return rows.map((row) => ({
     table,
     operation: row.operation,
+    relation: row.relation,
     columns: [...used].map((name) => ({
       name,
       source: columnSource(
@@ -482,9 +514,15 @@ export function planCheckInputs(
     const columns = parameterColumns(plan.table, plan.columns, catalog, inputMode)
     const domainColumns = parameterColumns(plan.table, plan.domainColumns, catalog, inputMode)
     if (!columns.length && !domainColumns.length) continue
-    const key = JSON.stringify([plan.operation, columns, domainColumns])
+    const key = JSON.stringify([plan.operation, plan.relation, columns, domainColumns])
     if (!plans.has(key))
-      plans.set(key, { table: plan.table, operation: plan.operation, columns, domainColumns })
+      plans.set(key, {
+        table: plan.table,
+        operation: plan.operation,
+        relation: plan.relation,
+        columns,
+        domainColumns,
+      })
   }
   return [...plans.values()]
 }

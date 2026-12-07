@@ -59,6 +59,7 @@ function table(
     hasDescendants: false,
     relkind: 'r',
     partitionBound: extra.partitionBound ?? null,
+    partitionKey: null,
   }
 }
 
@@ -166,10 +167,13 @@ describe('diffCatalogs: tables', () => {
       strategy: 'range',
       isDefault: false,
       definition: '((id IS NOT NULL) AND (id >= 0) AND (id < 100))',
+      parent: { schema: 'public', name: 'p' },
+      spec: 'FOR VALUES FROM (0) TO (100)',
     }
     const b2: TableInfo['partitionBound'] = {
       ...b1,
       definition: '((id IS NOT NULL) AND (id >= 0) AND (id < 200))',
+      spec: 'FOR VALUES FROM (0) TO (200)',
     }
     const at = (bound: TableInfo['partitionBound']) =>
       snapshot({ tables: [table('public', 't', [col({ name: 'id' })], { partitionBound: bound })] })

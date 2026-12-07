@@ -17,6 +17,7 @@ import { inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js
 // domain's checks take it. The table's inputs may be none where only its domains' checks take a
 // parameter.
 export interface GoCheckInputPlan extends CheckInputPlan {
+  columns: readonly { name: string; parameter: number; value: GoExpression }[]
   domains: readonly { domain: DomainInfo; parameter: number; value: GoExpression }[]
 }
 
@@ -381,27 +382,28 @@ export function goExecutorDeclaration(
       )
     },
   )
-  // A table's checks given none of its columns decide nothing.
+  // A table's checks given none of its columns decide nothing, nor those of a row whose relation
+  // only the stored data decides, as the server names that relation in a violation and runs its
+  // checks.
   const tableStatements: GoStatement[] = checkInputs.flatMap((plan) => {
-    if (!plan.columns.length) return []
+    if (!plan.columns.length || plan.relation === 'stored') return []
     const values = go.composite(
       member('pgsidpgx', `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`),
-      plan.columns.map(({ name: column, parameter }) => {
-        const target = parameterFields[parameter - 1]
-        if (!target?.names?.[0])
-          throw new Error(`Missing Go parameter $${parameter} for CHECK validation`)
-        return go.keyValue(
-          goName(column),
-          go.call(member('pgsidpgx', 'KnownCheckValue'), [member('params', target.names[0])]),
-        )
-      }),
+      plan.columns.map(({ name: column, value }) =>
+        go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
+      ),
     )
+    const validation = go.call(
+      member('pgsidpgx', `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
+      [values],
+    )
+    // A row routed to a partition its parameters do not decide may violate a check every
+    // partition shares, which the server reports naming the partition.
     return [
       rejected(
-        go.call(
-          member('pgsidpgx', `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-          [values],
-        ),
+        plan.table.relkind === 'p'
+          ? go.call(member('pgsidpgx', 'CheckRejection'), [validation])
+          : validation,
       ),
     ]
   })

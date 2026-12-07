@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
-import { catalogCheckGroups, type CatalogCheckGroup } from '../../sql-semantics/catalog-checks.js'
+import {
+  catalogCheckGroups,
+  catalogRoutedEntries,
+  type CatalogCheckGroup,
+  type CatalogRoute,
+} from '../../sql-semantics/catalog-checks.js'
 import { portableCheckAtoms } from '../shared/check-atom-support.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import {
@@ -35,10 +40,14 @@ type Prepared = ReturnType<typeof prepareCheckRustGroup>
 type PreparedCheck = Prepared['checks'][number]
 type Input = Extract<PreparedCheck, { kind: 'supported' }>['inputs'][number]
 
+type RustPlannedCheck = { owner: string; constraint: string; prepared: PreparedCheck; hint: string }
+
 export interface RustCheckPlan {
   groups: readonly {
     group: CatalogCheckGroup
-    checks: readonly { owner: string; constraint: string; prepared: PreparedCheck; hint: string }[]
+    checks: readonly RustPlannedCheck[]
+    // What the group's route runs beyond its own checks, by plan.
+    routed: ReadonlyMap<object, RustPlannedCheck>
   }[]
   context: CheckExecutionContext
   containers: RustCheckContainers
@@ -107,12 +116,22 @@ export function planRustChecks(
     catalog.functions,
   )
   if (!groups.length) return { groups: [], context, containers, module: () => null }
+  // A group's checks, then what its route runs beyond them.
+  const entries = new Map(
+    groups.map((group) => [
+      group,
+      [
+        ...group.checks.map((check) => ({ kind: group.kind, ...check })),
+        ...catalogRoutedEntries(group),
+      ],
+    ]),
+  )
   const flat = groups.flatMap((group) =>
-    group.checks.map(({ plan, source }) => ({
+    entries.get(group)!.map(({ kind, plan, source }) => ({
       expression: portableCheckAtoms(plan.expression),
       identity: {
         schema: group.source.schema,
-        kind: group.kind,
+        kind: kind === 'partition' ? kind : group.kind,
         owner: group.source.name,
         constraint: plan.name,
         declaredOn: { schema: source.schema, owner: source.name },
@@ -121,17 +140,24 @@ export function planRustChecks(
   )
   const prepared = prepareCheckRustGroup(flat, context)
   let index = 0
-  groups_ = groups.map((group) => ({
-    group,
-    checks: group.checks.map(({ plan, source }) => ({
-      owner: `${source.schema}.${source.name}`,
-      constraint: plan.name,
-      prepared: prepared.checks[index++]!,
-      // What the expression reaches that the database may decide, which says why it is undecided
-      // where the evaluation does not.
-      hint: checkDatabaseHints(plan.expression, context),
-    })),
-  }))
+  groups_ = groups.map((group) => {
+    const planned = entries.get(group)!.map(({ owner, plan }) => ({
+      plan,
+      check: {
+        owner,
+        constraint: plan.name,
+        prepared: prepared.checks[index++]!,
+        // What the expression reaches that the database may decide, which says why it is
+        // undecided where the evaluation does not.
+        hint: checkDatabaseHints(plan.expression, context),
+      },
+    }))
+    return {
+      group,
+      checks: planned.slice(0, group.checks.length).map(({ check }) => check),
+      routed: new Map(planned.map(({ plan, check }) => [plan, check] as const)),
+    }
+  })
   return {
     context,
     groups: groups_,
@@ -382,12 +408,13 @@ export function rustCheckItems(
     | { kind: 'domain'; domain: DomainInfo; type: string },
 ): RustItem[] {
   const checks = plan?.checks ?? []
+  const routing = plan?.group.routing
   const values = (...segments: string[]): RustType => rust.path(...subject.values, ...segments)
   const valueExpression = (...segments: string[]) => path(...subject.values, ...segments)
   const runtime = (name: string) => [...subject.values, 'evaluator', 'checkruntime', name]
   const inputs = [
     ...new Map(
-      checks
+      [...(plan?.routed.values() ?? [])]
         .flatMap((check) => (check.prepared.kind === 'supported' ? check.prepared.inputs : []))
         .map((input) => [input.name, input]),
     ).values(),
@@ -654,7 +681,88 @@ export function rustCheckItems(
     ]
   }
   const { table } = owner
-  if (!checks.length && !owner.domains.length) return []
+  if (!checks.length && !routing && !owner.domains.length) return []
+  // A row written through a partitioned table: where tuple routing sends it, and the checks it
+  // meets there.
+  const checksModule = (...segments: string[]) =>
+    valueExpression('evaluator', 'checks', ...segments)
+  const routedChecks = (plans: readonly object[], relation: string | null): RustExpression =>
+    rust.call(
+      checksModule('Routed', 'Checks'),
+      relation === null ? rust.ident('None') : rust.call(rust.ident('Some'), rust.string(relation)),
+      reported(rust.macro('vec', ...plans.map((item) => evaluation(plan!.routed.get(item)!)))),
+    )
+  const route = (node: CatalogRoute): RustExpression => {
+    if (node.kind === 'leaf')
+      return routedChecks(
+        node.checks.checks.map((check) => check.plan),
+        node.relation.name,
+      )
+    if (node.kind === 'rejected')
+      return {
+        kind: 'struct',
+        path: [...subject.values, 'evaluator', 'checks', 'Routed', 'Rejected'],
+        fields: [
+          { name: 'owner', value: rust.string(`${node.relation.schema}.${node.relation.name}`) },
+          { name: 'message', value: rust.string(node.message) },
+        ],
+      }
+    if (node.kind === 'unknown') return routedChecks([], null)
+    const chosen = (index: RustPattern): RustPattern => ({
+      kind: 'tuple-struct',
+      path: ['Some'],
+      items: [index],
+    })
+    return {
+      kind: 'match',
+      value: rust.call(
+        checksModule('route_level'),
+        reported(
+          rust.macro(
+            'vec',
+            ...node.partitions.map(({ accepts }) =>
+              accepts.plan
+                ? evaluation(plan!.routed.get(accepts.plan)!)
+                : rust.call(
+                    checksModule('evaluation'),
+                    rust.string(`${accepts.partition.schema}.${accepts.partition.name}`),
+                    rust.string(accepts.partition.name),
+                    rust.call(
+                      checksModule('Decision', 'Unsupported'),
+                      rust.method(
+                        rust.string(
+                          'The evaluator does not read the partition key of ' +
+                            `${node.relation.schema}.${node.relation.name}.`,
+                        ),
+                        'to_owned',
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+        ),
+      ),
+      arms: [
+        ...node.partitions.map(({ route: next }, index) => ({
+          pattern: chosen(chosen({ kind: 'literal', value: rust.number(index) })),
+          body: route(next),
+        })),
+        { pattern: chosen({ kind: 'wild' }), body: route(node.otherwise) },
+        {
+          pattern: { kind: 'path', path: ['None'] } as RustPattern,
+          body: node.undecided
+            ? routedChecks(
+                node.undecided.checks.map((check) => check.plan),
+                null,
+              )
+            : routedChecks([], null),
+        },
+      ],
+    }
+  }
+  const routedEvaluations = routing
+    ? rust.call(checksModule('routed_evaluations'), rust.method(rust.ident('self'), 'route'))
+    : evaluations
   const name = `${owner.row}CheckInput`
   const names = [
     ...new Set([...owner.domains.map((item) => item.column), ...inputs.map((input) => input.name)]),
@@ -673,8 +781,9 @@ export function rustCheckItems(
       rust.method(rust.field(rust.ident('self'), owner.fields.get(item.column)!.field), 'as_ref'),
     )
   // The table's own checks, apart from its domain columns' where it has both.
-  const apart = owner.domains.length > 0 && checks.length > 0
-  const rowEvaluations = apart ? rust.method(rust.ident('self'), 'evaluate_row') : evaluations
+  const rowChecks = checks.length > 0 || routing !== undefined
+  const apart = owner.domains.length > 0 && rowChecks
+  const rowEvaluations = apart ? rust.method(rust.ident('self'), 'evaluate_row') : routedEvaluations
   return [
     {
       kind: 'struct',
@@ -708,7 +817,7 @@ export function rustCheckItems(
                         rust.macro(
                           'vec',
                           ...owner.domains.map(domainEvaluation),
-                          ...(checks.length ? [rowEvaluations] : []),
+                          ...(rowChecks ? [rowEvaluations] : []),
                         ),
                         'into_iter',
                       ),
@@ -716,7 +825,7 @@ export function rustCheckItems(
                     ),
                     'collect',
                   )
-                : evaluations,
+                : routedEvaluations,
             ),
           ],
         },
@@ -728,7 +837,19 @@ export function rustCheckItems(
                 receiver: '&self' as const,
                 parameters: [],
                 result: rust.vec(evaluationType),
-                body: [rust.return(evaluations)],
+                body: [rust.return(routedEvaluations)],
+              },
+            ]
+          : []),
+        ...(routing
+          ? [
+              {
+                kind: 'fn' as const,
+                name: 'route',
+                receiver: '&self' as const,
+                parameters: [],
+                result: rust.path(...subject.values, 'evaluator', 'checks', 'Routed'),
+                body: [rust.return(route(routing))],
               },
             ]
           : []),
@@ -748,13 +869,18 @@ export function rustCheckItems(
               ),
             ),
             rust.return(
-              !checks.length
-                ? rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })
-                : rust.call(
-                    valueExpression('validate_checks'),
-                    rust.string(table.name),
-                    apart ? rowEvaluations : rust.method(rust.ident('self'), 'evaluate'),
-                  ),
+              routing
+                ? rust.call(
+                    checksModule('validate_routed'),
+                    rust.method(rust.ident('self'), 'route'),
+                  )
+                : !checks.length
+                  ? rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })
+                  : rust.call(
+                      valueExpression('validate_checks'),
+                      rust.string(table.name),
+                      apart ? rowEvaluations : rust.method(rust.ident('self'), 'evaluate'),
+                    ),
             ),
           ],
         ),

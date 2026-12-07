@@ -36,13 +36,17 @@ type CheckResult = {
     readonly ok: false;
     readonly error: CheckFailure;
 };
-export type CheckEvaluation = {
+type CheckEvaluated = {
     readonly owner: string;
     readonly constraint: string;
     readonly result: CheckResult;
-    readonly domain?: string;
 };
-function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
+export type CheckEvaluation = CheckEvaluated & ({
+    readonly domain: string;
+} | {
+    readonly relation: string | null;
+});
+function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluated {
     return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
 }
 export type CheckInputError = {
@@ -50,14 +54,23 @@ export type CheckInputError = {
     readonly input: string;
     readonly message: string;
 };
+export type CheckPartitionFailure = {
+    readonly kind: "partition";
+    readonly owner: string;
+    readonly message: string;
+};
 export type CheckEvaluations = {
     readonly ok: true;
     readonly value: readonly CheckEvaluation[];
 } | {
     readonly ok: false;
-    readonly error: CheckInputError;
+    readonly error: CheckInputError | CheckPartitionFailure;
 };
-function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[], domain?: string): CheckEvaluations {
+function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | CheckEvaluations)[], label: {
+    readonly domain: string;
+} | {
+    readonly relation: string | null;
+}): CheckEvaluations {
     const evaluations: CheckEvaluation[] = [];
     for (const item of items) {
         if ("ok" in item) {
@@ -68,7 +81,7 @@ function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | C
         else if ("kind" in item)
             return { ok: false, error: item };
         else
-            evaluations.push(domain === undefined ? item : { ...item, domain });
+            evaluations.push({ ...item, ...label });
     }
     return { ok: true, value: evaluations };
 }
@@ -76,7 +89,12 @@ export type CheckValidationFailure = {
     readonly kind: "violation";
     readonly owner: string;
     readonly constraint: string;
-    readonly domain?: string;
+    readonly domain: string;
+} | {
+    readonly kind: "violation";
+    readonly owner: string;
+    readonly constraint: string;
+    readonly relation: string | null;
 } | {
     readonly kind: "evaluation";
     readonly owner: string;
@@ -84,7 +102,7 @@ export type CheckValidationFailure = {
     readonly error: Extract<CheckFailure, {
         readonly kind: "sql";
     }>;
-} | CheckInputError;
+} | CheckPartitionFailure | CheckInputError;
 export type CheckValidationResult = {
     readonly ok: true;
     readonly value: void;
@@ -95,10 +113,11 @@ export type CheckValidationResult = {
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
-    for (const { owner, constraint, result, domain } of evaluated.value) {
+    for (const evaluation of evaluated.value) {
+        const { owner, constraint, result } = evaluation;
         if (result.ok) {
             if (result.value === false)
-                return { ok: false, error: { kind: "violation", owner, constraint, ...(domain === undefined ? {} : { domain }) } };
+                return { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } };
         }
         else if (result.error.kind === "sql")
             return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error } };
@@ -176,7 +195,7 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
     const description = _checkRust.checkRequirementMessage(_checkRust.checkEngineLengthRequirement());
     return description.kind === "Value" ? description.value.trimEnd() : undefined;
 }
-function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluation | CheckInputError {
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluated | CheckInputError {
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
@@ -196,7 +215,7 @@ export function evaluatePublicEventsChecks(row: PublicEventsCheckInput): CheckEv
     return checkEvaluations([
         checkColumnDomain(row, "id", evaluatePublicEventIdDomainChecks),
         checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainChecks)
-    ]);
+    ], { relation: "events" });
 }
 export function validatePublicEventsChecks(row: PublicEventsCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventsChecks(row));
@@ -215,7 +234,7 @@ export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEvent
                 return read0;
             return _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read0);
         })
-    ], "public.default_event_id");
+    ], { domain: "public.default_event_id" });
 }
 export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicDefaultEventIdDomainChecks(row));
@@ -228,7 +247,7 @@ export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput):
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], "public.event_id");
+    ], { domain: "public.event_id" });
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));

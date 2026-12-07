@@ -301,6 +301,38 @@ export interface PartitionBoundInfo {
   /** DEFAULT partition: its bound is the negated union of its siblings'. */
   isDefault: boolean
   definition: string
+  /** The partitioned table this partition is attached to. */
+  parent: { schema: string; name: string }
+  /**
+   * The bound as declared, from `pg_get_expr(relpartbound)`: `FOR VALUES
+   * IN (…)`, `FOR VALUES FROM (…) TO (…)`, `FOR VALUES WITH (modulus …,
+   * remainder …)` or `DEFAULT`. Tuple routing compares the row with these
+   * values, where `definition` is what a direct write must satisfy.
+   */
+  spec: string
+}
+
+/**
+ * One column of a partitioned table's partition key, as tuple routing
+ * reads it: the column (null for an expression key), the collation the
+ * comparisons run under (null for a type without one), and the support
+ * function of the key's operator class that routing calls — the btree
+ * comparison for list and range, the seeded hash for hash.
+ */
+export interface PartitionKeyColumn {
+  column: string | null
+  collation: { schema: string; name: string } | null
+  support: { schema: string; name: string } | null
+}
+
+export interface PartitionKeyInfo {
+  strategy: 'range' | 'list' | 'hash'
+  keys: PartitionKeyColumn[]
+  /**
+   * How many partitions pg_inherits lists, captured or not: a partition
+   * outside the captured namespaces leaves routing to the database.
+   */
+  partitionCount: number
 }
 
 export interface TableInfo {
@@ -357,6 +389,12 @@ export interface TableInfo {
    * different bound changes what a scan may conclude, DETACH clears it.
    */
   partitionBound: PartitionBoundInfo | null
+  /**
+   * Set for a partitioned table (relkind 'p'): how tuple routing picks the
+   * partition a written row lands in. Diff-comparable: the key cannot
+   * change in place, but the count of partitions does.
+   */
+  partitionKey: PartitionKeyInfo | null
 }
 
 // ---------------------------------------------------------------------------

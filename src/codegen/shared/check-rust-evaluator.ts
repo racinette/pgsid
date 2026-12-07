@@ -895,6 +895,29 @@ const computesPerRow = (set: RowSet): boolean =>
         set.targets.some((target) => target.kind !== 'input') ||
         (set.source.kind === 'rows' ? set.source.rows.length > 1 : !!set.expand))
 
+// The call whose integer result an integer comparison with zero reads, which depends on that
+// result's sign alone.
+function signComparison(node: Extract<EvalExpression, { kind: 'call' }>): object | null {
+  if (node.call.kind !== 'operator' || node.call.signature === null || node.operands.length !== 2)
+    return null
+  const metadata = builtinMetadata(node.call.signature)
+  if (
+    metadata.kind !== 'operator' ||
+    metadata.schema !== 'pg_catalog' ||
+    !['=', '<>', '<', '<=', '>', '>='].includes(metadata.name) ||
+    metadata.args.some((type) => type !== 'pg_catalog.int4')
+  )
+    return null
+  const zero = (operand: EvalExpression): boolean =>
+    operand.kind === 'certain' &&
+    operand.expression.kind === 'integer' &&
+    operand.expression.value === '0'
+  const [left, right] = node.operands as [EvalExpression, EvalExpression]
+  if (left.kind === 'call' && zero(right)) return left.call
+  if (right.kind === 'call' && zero(left)) return right.call
+  return null
+}
+
 // The one-argument age() whose body a call of the two-argument form is: the first argument the
 // transaction's current date converted to the second's type.
 function currentDateAge(node: Extract<EvalExpression, { kind: 'call' }>): string | null {
@@ -10627,6 +10650,10 @@ export function emitCheckRustEvaluator(
       }
     }
     if (node.kind === 'call') {
+      // A comparator's result compared with zero is read for its sign alone, as tuple routing
+      // reads a partition key's support function.
+      const signTest = signComparison(node)
+      if (signTest) signCalls.add(signTest)
       // age() of an instant against the transaction's current date, as the one-argument form's
       // body reads it: that date is finite, which the one-argument form's runtime answers from.
       const currentAge = currentDateAge(node)

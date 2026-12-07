@@ -102,8 +102,8 @@ func (e *ConversionError) isExpressionFailure()      {}
 func (e *ConversionError) isCheckValidationFailure() {}
 
 // CheckValidationFailure is why the server rejects a value or a row before storing it:
-// *CheckViolation, *CheckEvaluationFailure, or *ConversionError for a value its Go type holds but
-// PostgreSQL cannot.
+// *CheckViolation, *CheckEvaluationFailure, *CheckPartitionFailure for a row no partition takes,
+// or *ConversionError for a value its Go type holds but PostgreSQL cannot.
 //
 //sumtype:decl
 type CheckValidationFailure interface {
@@ -112,8 +112,12 @@ type CheckValidationFailure interface {
 }
 
 // CheckViolation is a CHECK that is false: the table or domain that owns it, its name, and the
-// message reporting it, which for a value read as a domain names that domain.
-type CheckViolation struct{ owner, constraint, message string }
+// message reporting it, which for a value read as a domain names that domain and for a row the
+// relation it is checked in.
+type CheckViolation struct {
+	owner, constraint, message string
+	unnamed                    bool
+}
 
 // NewCheckViolation panics on an empty owner, constraint or message, since every CHECK has the
 // first two and the server reports each violation with a message.
@@ -124,11 +128,48 @@ func NewCheckViolation(owner, constraint, message string) *CheckViolation {
 	return &CheckViolation{owner: owner, constraint: constraint, message: message}
 }
 
-func (e *CheckViolation) Error() string             { return e.message }
-func (e *CheckViolation) SQLState() string          { return "23514" }
-func (e *CheckViolation) Owner() string             { return e.owner }
-func (e *CheckViolation) Constraint() string        { return e.constraint }
+// NewUnnamedCheckViolation is a CHECK false for a row whose relation, which the server's message
+// names, is not decided here, as for a row written through a partitioned table whose key is not
+// given. It panics on an empty owner or constraint.
+func NewUnnamedCheckViolation(owner, constraint string) *CheckViolation {
+	if owner == "" || constraint == "" {
+		panic("pgsid: a check violation without its owner or constraint")
+	}
+	return &CheckViolation{
+		owner:      owner,
+		constraint: constraint,
+		message:    "new row violates check constraint \"" + constraint + "\"",
+		unnamed:    true,
+	}
+}
+
+func (e *CheckViolation) Error() string      { return e.message }
+func (e *CheckViolation) SQLState() string   { return "23514" }
+func (e *CheckViolation) Owner() string      { return e.owner }
+func (e *CheckViolation) Constraint() string { return e.constraint }
+
+// Named reports whether the message is the server's, naming the domain or the relation; it is
+// not where the relation is undecided.
+func (e *CheckViolation) Named() bool               { return !e.unnamed }
 func (e *CheckViolation) isCheckValidationFailure() {}
+
+// CheckPartitionFailure is a row written through a partitioned table that no partition takes, or
+// that the bound of a partition written to refuses, which the server rejects before any CHECK: the
+// table its message names, qualified, and the message.
+type CheckPartitionFailure struct{ owner, message string }
+
+// NewCheckPartitionFailure panics on an empty owner or message.
+func NewCheckPartitionFailure(owner, message string) *CheckPartitionFailure {
+	if owner == "" || message == "" {
+		panic("pgsid: a partition failure without its owner or message")
+	}
+	return &CheckPartitionFailure{owner: owner, message: message}
+}
+
+func (e *CheckPartitionFailure) Error() string             { return e.message }
+func (e *CheckPartitionFailure) SQLState() string          { return "23514" }
+func (e *CheckPartitionFailure) Owner() string             { return e.owner }
+func (e *CheckPartitionFailure) isCheckValidationFailure() {}
 
 // CheckEvaluationFailure is a CHECK whose evaluation raises an error: the table or domain that
 // owns it, its name, and the error.

@@ -296,6 +296,7 @@ export function renderTypescriptQueryArtifacts(
       rangeTypes: options.catalog?.rangeTypes,
       compositeTypeGraph: options.catalog?.compositeTypeGraph,
       functions: options.catalog?.functions,
+      ...(options.catalog ? { catalogTables: options.catalog.tables } : {}),
       columnMappings: config.sql.codegen?.typescript?.mappings.column,
       ...(options.deferCheckRust ? { deferRust: true } : {}),
     },
@@ -1250,60 +1251,99 @@ const renderWrapper = (
         : factory.createNumericLiteral(parameter - 1),
     )
   }
-  // A rejection as the server reports it: a false check as a violation in the message given, a
-  // check whose evaluation raises as that error; or an input no driver sends, naming it.
-  const rejection = (call: ts.Expression, message: string): ts.Statement => {
+  // A rejection as the server reports it: a false check as a violation naming the domain the
+  // value is read as, qualified, or the relation the row is checked in, unqualified, and the check;
+  // a check whose evaluation raises as that error; a row no partition takes with the server's
+  // message; or an input no driver sends, naming it. A violation in a relation the validation
+  // leaves undecided, as where a row's partition depends on a column the statement does not set,
+  // is the server's to report. The failure is bound to a name of its own, which each test narrows.
+  const rejection = (call: ts.Expression): ts.Statement => {
     const validation = factory.createIdentifier('validation')
-    const failed = factory.createPropertyAccessExpression(validation, 'error')
-    const owner = factory.createPropertyAccessExpression(failed, 'owner')
-    const constraint = factory.createPropertyAccessExpression(failed, 'constraint')
-    const raised = factory.createPropertyAccessExpression(failed, 'error')
+    const failed = factory.createIdentifier('failed')
+    const field = (name: string) => factory.createPropertyAccessExpression(failed, name)
+    const kind = (value: string) =>
+      factory.createStrictEquality(field('kind'), factory.createStringLiteral(value))
+    const concatenated = (...parts: ts.Expression[]): ts.Expression =>
+      parts.reduce((left, right) =>
+        factory.createBinaryExpression(left, ts.SyntaxKind.PlusToken, right),
+      )
+    // The message after its subject, which a quote that closes the subject begins.
+    const violated = (subject: ts.Expression, closing = ''): ts.Statement =>
+      failure(
+        factory.createNewExpression(runtime('SqlError'), undefined, [
+          factory.createStringLiteral('23514'),
+          concatenated(
+            subject,
+            factory.createStringLiteral(`${closing} violates check constraint "`),
+            field('constraint'),
+            factory.createStringLiteral('"'),
+          ),
+          field('owner'),
+          field('constraint'),
+        ]),
+      )
+    const has = (name: string) =>
+      factory.createBinaryExpression(
+        factory.createStringLiteral(name),
+        ts.SyntaxKind.InKeyword,
+        failed,
+      )
     return factory.createBlock(
       [
         constant(validation, call),
         factory.createIfStatement(
           factory.createLogicalNot(factory.createPropertyAccessExpression(validation, 'ok')),
-          failure(
-            factory.createConditionalExpression(
-              factory.createStrictEquality(
-                factory.createPropertyAccessExpression(failed, 'kind'),
-                factory.createStringLiteral('conversion'),
-              ),
-              factory.createToken(ts.SyntaxKind.QuestionToken),
-              factory.createNewExpression(runtime('ConversionError'), undefined, [
-                factory.createPropertyAccessExpression(failed, 'message'),
-                failed,
-              ]),
-              factory.createToken(ts.SyntaxKind.ColonToken),
-              factory.createConditionalExpression(
-                factory.createStrictEquality(
-                  factory.createPropertyAccessExpression(failed, 'kind'),
-                  factory.createStringLiteral('evaluation'),
+          factory.createBlock(
+            [
+              constant(failed, factory.createPropertyAccessExpression(validation, 'error')),
+              factory.createIfStatement(
+                kind('conversion'),
+                failure(
+                  factory.createNewExpression(runtime('ConversionError'), undefined, [
+                    field('message'),
+                    failed,
+                  ]),
                 ),
-                factory.createToken(ts.SyntaxKind.QuestionToken),
-                factory.createNewExpression(runtime('SqlError'), undefined, [
-                  factory.createPropertyAccessExpression(raised, 'code'),
-                  factory.createPropertyAccessExpression(raised, 'message'),
-                  owner,
-                  constraint,
-                ]),
-                factory.createToken(ts.SyntaxKind.ColonToken),
-                factory.createNewExpression(runtime('SqlError'), undefined, [
-                  factory.createStringLiteral('23514'),
-                  factory.createBinaryExpression(
-                    factory.createStringLiteral(message),
-                    ts.SyntaxKind.PlusToken,
-                    factory.createBinaryExpression(
-                      constraint,
-                      ts.SyntaxKind.PlusToken,
-                      factory.createStringLiteral('"'),
-                    ),
-                  ),
-                  owner,
-                  constraint,
-                ]),
               ),
-            ),
+              factory.createIfStatement(
+                kind('evaluation'),
+                failure(
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createPropertyAccessExpression(field('error'), 'code'),
+                    factory.createPropertyAccessExpression(field('error'), 'message'),
+                    field('owner'),
+                    field('constraint'),
+                  ]),
+                ),
+              ),
+              factory.createIfStatement(
+                kind('partition'),
+                failure(
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createStringLiteral('23514'),
+                    field('message'),
+                    field('owner'),
+                  ]),
+                ),
+              ),
+              factory.createIfStatement(
+                has('domain'),
+                violated(
+                  concatenated(factory.createStringLiteral('value for domain '), field('domain')),
+                ),
+              ),
+              factory.createIfStatement(
+                factory.createStrictInequality(field('relation'), factory.createNull()),
+                violated(
+                  concatenated(
+                    factory.createStringLiteral('new row for relation "'),
+                    field('relation'),
+                  ),
+                  '"',
+                ),
+              ),
+            ],
+            true,
           ),
         ),
       ],
@@ -1334,14 +1374,14 @@ const renderWrapper = (
             ]),
           ],
         ),
-        // Qualified, since the name the server prints depends on the session's search_path.
-        `value for domain ${domain.quotedName} violates check constraint "`,
       ),
     )
   }
-  // A table's checks given none of its columns decide nothing.
+  // A table's checks given none of its columns decide nothing, nor those of a row whose relation
+  // only the stored data decides, as the server names that relation in a violation and runs its
+  // checks.
   for (const plan of checkInputs) {
-    if (!plan.columns.length) continue
+    if (!plan.columns.length || plan.relation === 'stored') continue
     const row = factory.createObjectLiteralExpression(
       plan.columns.map(({ name, parameter }) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
@@ -1356,8 +1396,6 @@ const renderWrapper = (
           undefined,
           [row],
         ),
-        // Unqualified, as the server names the relation.
-        `new row for relation "${plan.table.name}" violates check constraint "`,
       ),
     )
   }

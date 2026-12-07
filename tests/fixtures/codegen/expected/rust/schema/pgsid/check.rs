@@ -106,23 +106,29 @@ pub struct CheckEvaluation {
 }
 
 /// The error the server would raise for a row: a check that is false, for the row or for a value
-/// read as a domain, or one whose evaluation fails.
+/// read as a domain, or one whose evaluation fails; or a row written through a partitioned table
+/// that no partition takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
-    /// A check false for a row of `relation`, named as the server's message names it, unqualified;
-    /// `owner` is the table qualified.
-    Violation { relation: &'static str, owner: &'static str, constraint: &'static str },
+    /// A check false for a row of `relation`, named as the server's message names it, unqualified,
+    /// or none where the relation is not decided here, as for a row written through a partitioned
+    /// table whose key is not given; `owner` is the table the check is declared on, qualified.
+    Violation { relation: Option<&'static str>, owner: &'static str, constraint: &'static str },
     /// A check false for a value read as `domain`, named as the server's message names it,
     /// qualified and quoted where a part needs it. The check is `owner`'s: that domain's, or a
     /// domain it is based on.
     DomainViolation { domain: &'static str, owner: &'static str, constraint: &'static str },
     Evaluation { owner: &'static str, constraint: &'static str, error: SqlError },
+    /// A row written through a partitioned table that no partition takes, or that the bound of a
+    /// partition written to refuses, which the server rejects before any check with `message`;
+    /// `owner` is the table it names, qualified.
+    Partition { owner: &'static str, message: &'static str },
 }
 
 impl CheckError {
     pub fn sqlstate(&self) -> &str {
         match self {
-            Self::Violation { .. } | Self::DomainViolation { .. } => "23514",
+            Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => "23514",
             Self::Evaluation { error, .. } => error.code(),
         }
     }
@@ -131,9 +137,13 @@ impl CheckError {
 impl fmt::Display for CheckError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Violation { relation, constraint, .. } => {
+            Self::Violation { relation: Some(relation), constraint, .. } => {
                 write!(formatter, "new row for relation \"{relation}\" violates check constraint \"{constraint}\"")
             }
+            Self::Violation { relation: None, constraint, .. } => {
+                write!(formatter, "new row violates check constraint \"{constraint}\"")
+            }
+            Self::Partition { message, .. } => formatter.write_str(message),
             Self::DomainViolation { domain, constraint, .. } => {
                 write!(formatter, "value for domain {domain} violates check constraint \"{constraint}\"")
             }
@@ -147,7 +157,7 @@ impl Error for CheckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Evaluation { error, .. } => Some(error),
-            Self::Violation { .. } | Self::DomainViolation { .. } => None,
+            Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => None,
         }
     }
 }
@@ -175,6 +185,15 @@ fn first_failure(
 /// decides it.
 pub fn validate_checks(
     relation: &'static str,
+    evaluations: impl IntoIterator<Item = CheckEvaluation>,
+) -> Result<(), CheckError> {
+    validate_routed_checks(Some(relation), evaluations)
+}
+
+/// The first check a row fails in `relation`, where tuple routing decides it, as the server would
+/// reject the row; none where routing leaves it undecided.
+pub fn validate_routed_checks(
+    relation: Option<&'static str>,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
 ) -> Result<(), CheckError> {
     first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint })

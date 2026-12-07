@@ -66,7 +66,7 @@ INSERT INTO odds (o) VALUES (@o);
 `
 
 type Failure =
-  | { kind: 'violation'; owner: string; constraint: string; domain?: string }
+  | { kind: 'violation'; owner: string; constraint: string; domain?: string; relation?: string }
   | {
       kind: 'evaluation'
       owner: string
@@ -184,7 +184,12 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
     row: { ...complete, amount: -3, label: '' },
     expected: {
       ok: false,
-      error: { kind: 'violation', owner: 'public.ledger', constraint: 'b_amount' },
+      error: {
+        kind: 'violation',
+        owner: 'public.ledger',
+        constraint: 'b_amount',
+        relation: 'ledger',
+      },
     },
   },
   // A domain check and table checks: the column's domain first, and of it the base domain's
@@ -285,7 +290,12 @@ describe('generated CHECK validators', () => {
     expect(checks.validatePublicLedgerChecks({})).toEqual({ ok: true, value: undefined })
     expect(checks.validatePublicLedgerChecks({ label: '' })).toEqual({
       ok: false,
-      error: { kind: 'violation', owner: 'public.ledger', constraint: 'c_label' },
+      error: {
+        kind: 'violation',
+        owner: 'public.ledger',
+        constraint: 'c_label',
+        relation: 'ledger',
+      },
     })
   })
 
@@ -746,11 +756,11 @@ describe('generated Go CHECK validators', () => {
     string,
     { type: string; code?: string; constraint?: string; message: string; raised?: string }
   >
-  // Validation success as Go gives it, which has no value, and a violation without the domain its
-  // message names.
+  // Validation success as Go gives it, which has no value, and a violation without the domain or
+  // the relation its message names.
   const goExpected = (validation: Validation): GoValidation =>
     JSON.parse(JSON.stringify(validation), (key, value: unknown) =>
-      key === 'domain' ? undefined : value,
+      key === 'domain' || key === 'relation' ? undefined : value,
     ) as GoValidation
 
   beforeAll(async () => {

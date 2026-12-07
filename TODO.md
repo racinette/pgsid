@@ -66,6 +66,10 @@ again on every run.
 - [x] One CHECK's generated code differs depending on which other checks the same process handled before
       it: harmless there (equal trees), but a process kept running wrote validators from an old routine
       body or old CHECK settings. Both fixed.
+- [ ] TypeScript's zod refinement cannot tell an insert from an update, so applied to an UPDATE through
+      an inheritance parent with children it rejects a row the server accepts (a NO INHERIT check of the
+      parent, which the child storing the row does not have) and otherwise names the parent where the
+      server names the child. The validators and queries leave that case to the server.
 
 ## 3a. Combinations, compared with the server
 
@@ -167,7 +171,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Go's message for a table CHECK violation leaves out the relation and the quotes, and Rust's names
       the table unquoted, where the server prints both quoted. Give the server's message. (TypeScript's
       differed too; all three now give it.)
-- [ ] A table CHECK violation written through a partitioned table names that table, where the server
+- [x] A table CHECK violation written through a partitioned table names that table, where the server
       names the partition the row is routed to; an UPDATE through an inheritance parent names the
       parent, where the server names the child holding the row (which depends on the data).
 - [x] TypeScript's zod refinement and table evaluation give a false domain check the table's message,
@@ -236,6 +240,8 @@ expression handled and another not; the suites mostly take one feature at a time
       cache, where its custom and generic plans may compute differently; the test of that is coarse
       (any part that does not fold before a later part that does), so some calls the two plans agree
       on are left. A generated function could declare the generic plan instead.
+- [ ] A partition key that is an expression is not routed yet, so a violation through its table names
+      no partition.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [ ] A SQL function with SET clauses is refused, though one that sets only search_path names the

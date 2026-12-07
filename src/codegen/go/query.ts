@@ -348,16 +348,24 @@ const renderQuery = (
       const field = parameterFields[parameter - 1]
       return field?.names?.[0] ? { name: field.names[0], type: field.type } : undefined
     }
-    const columns = plan.columns.filter(({ name, parameter }) => {
+    // Each parameter of a column the checks read, as the table's checks take it: the parameter's
+    // own type, or that made nullable where only the parameter is known not to be NULL.
+    const columns = plan.columns.flatMap(({ name, parameter }) => {
       const column = plan.table.columns.find((item) => item.name === name)
       const target = parameterField(parameter)
-      if (!column || !target) return false
+      if (!column || !target) return []
       const inputType = nullableGoType(
         goCheckColumnType(plan.table, column, checkCatalog, config, checkContext).type,
         storedGoColumnNotNull(column, checkCatalog),
         config,
       )
-      return JSON.stringify(inputType) === JSON.stringify(target.type)
+      const parameterValue = go.selector(go.ident('params'), target.name)
+      if (JSON.stringify(inputType) === JSON.stringify(target.type))
+        return [{ name, parameter, value: parameterValue }]
+      if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(inputType))
+        return []
+      addGoNullImport(imports, config, context, inputType)
+      return [{ name, parameter, value: nullableGoValue(parameterValue, target.type, config) }]
     })
     // Each parameter of a column whose domain has CHECKs, as the domain's checks take it: the
     // parameter's own type, or that made nullable where only the column is NOT NULL.
@@ -394,7 +402,12 @@ const renderQuery = (
         message,
       })
   }
-  if (checkPlans.length) {
+  // The checks of a row whose relation only the stored data decides are the server's.
+  if (
+    checkPlans.some(
+      (plan) => plan.domains.length || (plan.columns.length && plan.relation !== 'stored'),
+    )
+  ) {
     if (!helperImportPath)
       throw new Error('Go CHECK input validation requires a helper import path')
     imports.push({ path: helperImportPath, as: 'pgsidpgx' })

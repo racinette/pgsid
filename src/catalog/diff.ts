@@ -98,6 +98,7 @@ function tableState(t: TableInfo): {
   hasDescendants: boolean
   relkind: TableInfo['relkind']
   partitionBound: TableInfo['partitionBound']
+  partitionKey: TableInfo['partitionKey']
 } {
   return {
     schema: t.schema,
@@ -125,6 +126,9 @@ function tableState(t: TableInfo): {
     // ATTACH at a different bound changes what a direct scan may conclude,
     // and DETACH clears the fact — both must surface as a modification.
     partitionBound: t.partitionBound,
+    // Attaching or detaching a partition changes where a write through the
+    // parent lands.
+    partitionKey: t.partitionKey,
   }
 }
 

@@ -103,13 +103,22 @@ type CheckValidationFailure interface {
 	error
 	isCheckValidationFailure()
 }
-type CheckViolation struct{ owner, constraint, message string }
+type CheckViolation struct {
+	owner, constraint, message string
+	unnamed                    bool
+}
 
 func NewCheckViolation(owner, constraint, message string) *CheckViolation {
 	if owner == "" || constraint == "" || message == "" {
 		panic("pgsid: a check violation without its owner, constraint or message")
 	}
 	return &CheckViolation{owner: owner, constraint: constraint, message: message}
+}
+func NewUnnamedCheckViolation(owner, constraint string) *CheckViolation {
+	if owner == "" || constraint == "" {
+		panic("pgsid: a check violation without its owner or constraint")
+	}
+	return &CheckViolation{owner: owner, constraint: constraint, message: "new row violates check constraint \"" + constraint + "\"", unnamed: true}
 }
 func (e *CheckViolation) Error() string {
 	return e.message
@@ -123,7 +132,30 @@ func (e *CheckViolation) Owner() string {
 func (e *CheckViolation) Constraint() string {
 	return e.constraint
 }
+func (e *CheckViolation) Named() bool {
+	return !e.unnamed
+}
 func (e *CheckViolation) isCheckValidationFailure() {
+}
+
+type CheckPartitionFailure struct{ owner, message string }
+
+func NewCheckPartitionFailure(owner, message string) *CheckPartitionFailure {
+	if owner == "" || message == "" {
+		panic("pgsid: a partition failure without its owner or message")
+	}
+	return &CheckPartitionFailure{owner: owner, message: message}
+}
+func (e *CheckPartitionFailure) Error() string {
+	return e.message
+}
+func (e *CheckPartitionFailure) SQLState() string {
+	return "23514"
+}
+func (e *CheckPartitionFailure) Owner() string {
+	return e.owner
+}
+func (e *CheckPartitionFailure) isCheckValidationFailure() {
 }
 
 type CheckEvaluationFailure struct {
