@@ -228,7 +228,8 @@ describe('generated queries', () => {
     const { noteItem } = (await import(join(root, 'generated/runtime/items/NoteItem.ts'))) as {
       noteItem: Query
     }
-    // A CHECK reads the label, so its input refuses it, naming the column.
+    // A CHECK reads the label, but a value no driver sends fails as the parameter before any check
+    // reads it, as the server reads each parameter before any check.
     const label = counted()
     expect(
       await insertItem(label.db, {
@@ -242,10 +243,10 @@ describe('generated queries', () => {
       ok: false,
       error: expect.objectContaining({
         kind: 'conversion',
-        message: 'CHECK input label holds a malformed value',
-        cause: malformedInput('label').error,
+        message: 'Parameter label holds a malformed text value',
       }),
     })
+    expect(label.sent.count).toBe(0)
     // No CHECK reads these, so the encoder refuses each value.
     for (const [params, message] of [
       [{ id: 1, note: 'a\ud800' }, 'Parameter note holds a malformed text value'],
