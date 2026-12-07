@@ -65,10 +65,11 @@ export interface CheckWritePlan {
   table: TableInfo
   operation: 'insert' | 'update'
   relation: CheckRelation
-  // The columns the table's CHECKs read.
+  // The columns the table's CHECKs read; none for a row the statement can never write.
   columns: readonly { name: string; source: CheckColumnSource }[]
   // The columns whose domain has CHECKs, in column order, which the server checks as it reads
-  // each value, whether or not a table CHECK reads the column.
+  // each value, whether or not a table CHECK reads the column; for a row the statement can never
+  // write, only those given a parameter, which the server converts as it binds it.
   domainColumns: readonly { name: string; source: CheckColumnSource }[]
   canPrevalidate: boolean
 }
@@ -120,6 +121,8 @@ type Assignment =
 interface CandidateRow {
   operation: 'insert' | 'update'
   relation: CheckRelation
+  // Whether the statement can reach a row here at all.
+  reached: boolean
   rewritten: boolean
   identityDefaults: boolean
   assignment(name: string): Assignment
@@ -147,6 +150,7 @@ const insertRow = (
 ): CandidateRow => ({
   operation: 'insert',
   relation: 'written',
+  reached: true,
   rewritten,
   identityDefaults,
   assignment(name) {
@@ -162,11 +166,13 @@ const insertRow = (
 const updateRow = (
   targets: readonly Node[],
   relation: CheckRelation,
+  reached: boolean,
   rewritten: boolean,
   excluded?: CandidateRow,
 ): CandidateRow => ({
   operation: 'update',
   relation,
+  reached,
   rewritten,
   identityDefaults: false,
   ...(excluded ? { excluded } : {}),
@@ -312,7 +318,9 @@ export function planCheckWrite(
 }
 
 // Every row a statement can write is checked, even one it may never reach: a value that violates
-// a CHECK is rejected before the server decides whether a row matched or an action fired.
+// a CHECK is rejected before the server decides whether a row matched or an action fired. A row
+// the statement can never reach meets no CHECK: an UPDATE of a partitioned table's ONLY scans
+// none of its partitions, so neither it nor a MERGE's UPDATE action there changes any row.
 export function planCheckWrites(
   statement: Node,
   writes: readonly WriteValueLineage[],
@@ -382,7 +390,9 @@ export function planCheckWrites(
   // An UPDATE through an inheritance parent changes rows of its children too, each checked in the
   // child that stores it; a partitioned table's rows are routed by their new key, except a row a
   // foreign partition stores, which its wrapper changes in place unchecked; ONLY keeps to the
-  // parent's own rows.
+  // parent's own rows, of which a partitioned table has none.
+  const reached = (relation: { inh?: boolean } | undefined): boolean =>
+    relation?.inh === true || table.relkind !== 'p'
   const updated = (relation: { inh?: boolean } | undefined): CheckRelation =>
     (relation?.inh === true && table.relkind !== 'p' && table.hasDescendants) ||
     (table.relkind === 'p' && table.foreignInTree)
@@ -452,12 +462,20 @@ export function planCheckWrites(
           updateRow(
             insert.onConflictClause.targetList ?? [],
             table.relkind === 'p' ? 'stored' : 'written',
+            true,
             rewritten('insert') || rewritten('update'),
             excluded,
           ),
         )
   } else if (update)
-    rows.push(updateRow(update.targetList ?? [], updated(update.relation), rewritten('update')))
+    rows.push(
+      updateRow(
+        update.targetList ?? [],
+        updated(update.relation),
+        reached(update.relation),
+        rewritten('update'),
+      ),
+    )
   else if (merge)
     for (const node of merge.mergeWhenClauses ?? []) {
       const arm = (
@@ -471,7 +489,14 @@ export function planCheckWrites(
         }
       ).MergeWhenClause
       if (arm?.commandType === 'CMD_UPDATE')
-        rows.push(updateRow(arm.targetList ?? [], updated(merge.relation), rewritten('update')))
+        rows.push(
+          updateRow(
+            arm.targetList ?? [],
+            updated(merge.relation),
+            reached(merge.relation),
+            rewritten('update'),
+          ),
+        )
       else if (arm?.commandType === 'CMD_INSERT')
         rows.push(
           insertRow(
@@ -487,7 +512,7 @@ export function planCheckWrites(
     table,
     operation: row.operation,
     relation: row.relation,
-    columns: [...used].map((name) => ({
+    columns: (row.reached ? [...used] : []).map((name) => ({
       name,
       source: columnSource(
         table,
@@ -497,10 +522,12 @@ export function planCheckWrites(
         parameterTypes,
       ),
     })),
-    domainColumns: domainColumns.map((column) => ({
-      name: column.name,
-      source: columnSource(table, column, row, catalog, parameterTypes),
-    })),
+    domainColumns: domainColumns
+      .map((column) => ({
+        name: column.name,
+        source: columnSource(table, column, row, catalog, parameterTypes),
+      }))
+      .filter(({ source }) => row.reached || source.kind === 'parameter'),
     canPrevalidate: !row.rewritten,
   }))
 }

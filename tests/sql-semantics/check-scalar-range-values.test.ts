@@ -21,6 +21,7 @@ import {
   scalarRangeText,
 } from './check-scalar-range-fixtures.js'
 import { calendarType, tableDecides } from './check-declared-temporal-input.js'
+import { identifierBytesEveryServerKeeps } from './check-name-input-forms.js'
 
 it('reuses represented scalar range backends for exact bounds, constructors, relations, sets and multirange normalization across targets', async () => {
   const pg = await PGlite.create(),
@@ -106,8 +107,8 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
         },
       })
     }
+    const kept = await identifierBytesEveryServerKeeps(pg)
     for (const [index, profile] of scalarRangeBackends.entries()) {
-      if (profile.type === 'pg_catalog.name') continue
       const [a, b, c] = profile.values,
         span = `scalar_span_${index}`,
         multi = `scalar_set_${index}`,
@@ -162,6 +163,12 @@ it('reuses represented scalar range backends for exact bounds, constructors, rel
               false,
             )),
         )
+      }
+      // A name bound longer than every server keeps is clipped by the server's own limit.
+      if (profile.type === 'pg_catalog.name') {
+        const long = scalarRangeText(b, 'z'.repeat(kept + 1))
+        await wire(index, `$1::${span}`, [long], input(long, index), false, true)
+        await output(index, long, true)
       }
       if (profile.kind === 21 || profile.kind === 22) {
         const invalid = scalarRangeText('25:00:00+00', b)
@@ -412,7 +419,6 @@ ${Array.from({ length: Math.ceil(cases.length / 256) }, (_, part) => `if selecte
       JSON.stringify(
         {
           profiles: scalarRangeBackends,
-          deferredTextInputTypes: ['pg_catalog.name'],
           fixtures: fixtures.length,
           cases,
         },

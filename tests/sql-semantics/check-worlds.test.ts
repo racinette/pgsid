@@ -56,12 +56,7 @@ import {
 } from '../../tools/check-rust/array-input.js'
 import { multirangeTypescriptInput } from '../../tools/check-rust/multirange-input.js'
 import { compositeTypescriptInput } from '../../tools/check-rust/composite-input.js'
-import {
-  checkEntryInputs,
-  entryNullness,
-  substitutableChecks,
-  undecidedPublicColumns,
-} from './check-world-entries.js'
+import { checkEntryInputs, entryNullness, substitutableChecks } from './check-world-entries.js'
 import {
   catalogDateType,
   catalogArrayType,
@@ -98,6 +93,7 @@ import type { GoEvaluatorUse } from '../../src/codegen/go/evaluator.js'
 import { goSchemaDirectory } from '../../src/codegen/go/names.js'
 import { renderTypescriptEvaluator } from '../../src/codegen/typescript/evaluator.js'
 import { typescriptSchemaDirectory } from '../../src/codegen/typescript/paths.js'
+import { renderTypescriptSchemaChecks } from '../../src/codegen/typescript/schema.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { typeName } from '../../src/codegen/typescript/type-mapping.js'
 import { parseConfigString } from '../../src/config/loader.js'
@@ -1119,8 +1115,14 @@ describe('world CHECK INSERT parity', () => {
     for (const { schema, path } of checkSources)
       substitutable.set(schema, evaluating(await load(substitutablePath(path))))
     const entryInputs = new Map(checkSources.flatMap(({ source }) => [...checkEntryInputs(source)]))
+    // The columns whose public value the generated converter reads as undecided, as the generator
+    // records them.
     const undecidedColumns = new Set(
-      checkSources.flatMap(({ source }) => [...undecidedPublicColumns(source)]),
+      checkSources.flatMap(({ schema }) =>
+        renderTypescriptSchemaChecks(schema, catalog, config).undecidedColumns.map(
+          ({ owner, column }) => `${owner}\0${column}`,
+        ),
+      ),
     )
     const runtime = await load<
       EvaluatorFunctions<'checkruntime/runtime.js'> & EvaluatorFunctions<'pg_catalog/operations.js'>

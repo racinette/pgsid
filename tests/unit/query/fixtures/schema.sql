@@ -1047,6 +1047,14 @@ CREATE TABLE courier_jobs (region text, ref integer) PARTITION BY LIST (region);
 CREATE TABLE courier_north PARTITION OF courier_jobs FOR VALUES IN ('north', 'east');
 CREATE TABLE courier_south PARTITION OF courier_jobs FOR VALUES IN (NULL, 'south');
 
+-- A foreign table: the server applies none of its constraints to a row its
+-- wrapper writes, so its NOT NULL grounds no written value. The wrapper has
+-- no handler, so the server plans no scan of the table or write to it, and
+-- the table holds no rows.
+CREATE FOREIGN DATA WRAPPER fixture_fdw;
+CREATE SERVER fixture_remote FOREIGN DATA WRAPPER fixture_fdw;
+CREATE FOREIGN TABLE remote_parcels (id integer NOT NULL, label text) SERVER fixture_remote;
+
 -- ---------------------------------------------------------------------------
 -- Collation-gated distinctness (Wave 9).
 -- ---------------------------------------------------------------------------

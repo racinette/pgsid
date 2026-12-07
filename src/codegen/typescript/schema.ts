@@ -62,6 +62,37 @@ export interface RenderTypescriptSchemaArtifactsOptions {
   emitJsonSchemaTypes?: boolean
 }
 
+// A schema's checks module: its tables' and domains' validations and evaluations.
+export function renderTypescriptSchemaChecks(
+  schema: string,
+  catalog: CatalogSnapshot,
+  config: Config,
+): ReturnType<typeof renderTypescriptSchemaCheckArtifacts> {
+  return renderTypescriptSchemaCheckArtifacts(
+    catalog.tables.filter((item) => item.schema === schema && item.relkind !== 'S'),
+    catalog.domains,
+    catalog.domains.filter((item) => item.schema === schema).sort(byName),
+    {
+      typedInputs: true,
+      deferRust: true,
+      executionContext: config.sql.codegen?.checks,
+      enums: catalog.enums,
+      rangeTypes: catalog.rangeTypes,
+      compositeTypeGraph: catalog.compositeTypeGraph,
+      functions: catalog.functions,
+      catalogTables: catalog.tables,
+      columnMappings: config.sql.codegen?.typescript?.mappings.column,
+      moduleSchema: schema,
+      domainTypesModules: new Map(
+        catalog.domains.map((domain) => [
+          domain.schema,
+          `../${schemaDirectory(domain.schema)}/domains.js`,
+        ]),
+      ),
+    },
+  )
+}
+
 export function renderTypescriptSchemaArtifacts(
   catalog: CatalogSnapshot,
   config: Config,
@@ -183,24 +214,7 @@ export function renderTypescriptSchemaArtifacts(
         ...importDeclarations(domainImports),
         ...domainDeclarations,
       ])
-      const checks = renderTypescriptSchemaCheckArtifacts(tables, catalog.domains, domains, {
-        typedInputs: true,
-        deferRust: true,
-        executionContext: config.sql.codegen?.checks,
-        enums: catalog.enums,
-        rangeTypes: catalog.rangeTypes,
-        compositeTypeGraph: catalog.compositeTypeGraph,
-        functions: catalog.functions,
-        catalogTables: catalog.tables,
-        columnMappings: config.sql.codegen?.typescript?.mappings.column,
-        moduleSchema: schema,
-        domainTypesModules: new Map(
-          catalog.domains.map((domain) => [
-            domain.schema,
-            `../${schemaDirectory(domain.schema)}/domains.js`,
-          ]),
-        ),
-      })
+      const checks = renderTypescriptSchemaChecks(schema, catalog, config)
       const zodFile = config.sql.codegen?.typescript?.schema?.zod
         ? renderTypescriptZodSchemas({
             schema,

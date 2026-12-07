@@ -201,7 +201,7 @@ it.each(scalarRangeBatchStarts)(
               ].map((text) => wrap(scalarRangeText(text, text)))
             : []
         const textForms =
-          form.backend.kind === 8 && form.backend.type !== 'pg_catalog.name'
+          form.backend.kind === 8
             ? ['', 'a', 'a ', 'alpha', 'longer', 'é', '𐍈'].map((text) =>
                 wrap(scalarRangeText(text, text)),
               )

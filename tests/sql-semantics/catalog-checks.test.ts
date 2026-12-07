@@ -15,8 +15,13 @@ import {
   lowerDomainCheck,
   lowerTableCheck,
 } from '../../src/sql-semantics/catalog-checks.js'
-import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
+import {
+  renderTypescriptSchemaCheckArtifacts,
+  typescriptCheckInputHelperNames,
+} from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import { goCheckInputHelperNames } from '../../src/codegen/go/sql/check-inputs.js'
+import { goDeclarations } from '../support/go-declarations.js'
 import { importTypescriptChecks, writeGoChecks } from './check-production.js'
 import {
   goCheckEntryTest,
@@ -38,6 +43,38 @@ import { type CheckResult, resultValue } from '../support/check-server-results.j
 import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
+
+const sourceFile = (source: string): ts.SourceFile =>
+  ts.createSourceFile('source.ts', source, ts.ScriptTarget.ES2022, true)
+// The functions a TypeScript source declares at its top level, and those it exports.
+const declaredFunctions = (source: string, exported = false): string[] =>
+  sourceFile(source).statements.flatMap((statement) =>
+    ts.isFunctionDeclaration(statement) &&
+    statement.name &&
+    (!exported ||
+      (statement.modifiers ?? []).some((item) => item.kind === ts.SyntaxKind.ExportKeyword))
+      ? [statement.name.text]
+      : [],
+  )
+// The module a TypeScript source imports each namespace from, by the namespace's name.
+const namespaceImports = (source: string): Map<string, string> =>
+  new Map(
+    sourceFile(source).statements.flatMap((statement) => {
+      const bindings = ts.isImportDeclaration(statement)
+        ? statement.importClause?.namedBindings
+        : undefined
+      return bindings &&
+        ts.isNamespaceImport(bindings) &&
+        ts.isStringLiteral((statement as ts.ImportDeclaration).moduleSpecifier)
+        ? [
+            [
+              bindings.name.text,
+              ((statement as ts.ImportDeclaration).moduleSpecifier as ts.StringLiteral).text,
+            ] as const,
+          ]
+        : []
+    }),
+  )
 
 describe('catalog CHECK lowering', () => {
   let pg: PGlite
@@ -114,12 +151,25 @@ describe('catalog CHECK lowering', () => {
     )
     expect(typescript.rust).not.toBeNull()
     expect(go.rust).not.toBeNull()
-    expect(typescript.checks).toContain('_checkRust.evaluateCheck')
-    expect(typescript.checks).toContain('checkRustEvaluate')
-    expect(go.checks).toContain('return checkrust.EvaluateCheck')
     // Each named check is evaluated by a call into its evaluator entry: in TypeScript by the
     // generated source's syntax tree, in Go by a test the Go module below runs over its own.
-    const entryConstraints = checkEntryCalls(typescript.checks).calls.map((call) => call.constraint)
+    const entryCalls = checkEntryCalls(typescript.checks).calls
+    const entryConstraints = entryCalls.map((call) => call.constraint)
+    expect(entryCalls.map((call) => call.adapter)).toContain('checkRustEvaluate')
+    // An entry is a function the translated evaluator's checks module exports, read through the
+    // namespace the checks import that module as.
+    const evaluatorChecks = checkTypescriptArtifacts(typescript.rustFiles!).find(
+      (artifact) => artifact.path === 'checks.ts',
+    )!.content
+    const entries = new Set(declaredFunctions(evaluatorChecks, true))
+    expect(namespaceImports(typescript.checks).get('_checkRust')).toBe('./checks-rust/checks.js')
+    for (const call of entryCalls) {
+      expect(
+        ts.isIdentifier(call.entry.expression) && call.entry.expression.text,
+        call.constraint,
+      ).toBe('_checkRust')
+      expect(entries.has(call.entry.name.text), call.constraint).toBe(true)
+    }
     const simple = [
       'simple_int4',
       'simple_bool',
@@ -715,20 +765,31 @@ func TestMixedChecks(t *testing.T) {
       ...table,
       constraints: table.constraints.filter((item) => item.name === 'catalog_privilege'),
     }
-    const typescript = renderTypescriptSchemaCheckArtifacts([unsupported]).checks
-    expect(typescript).not.toContain('function checkRawInput(')
-    const goSource = renderGoSchemaCheckArtifacts(
-      [unsupported],
-      'main',
-      [],
-      [],
-      catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
-      undefined,
-      'unsupported-checks',
-    ).checks
-    expect(goSource).not.toContain('func checkPrimitive(')
-    expect(goSource).not.toContain('"reflect"')
+    const typescriptInputs = (source: string) =>
+      declaredFunctions(source).filter((name) => typescriptCheckInputHelperNames.includes(name))
+    expect(typescriptInputs(renderTypescriptSchemaCheckArtifacts([unsupported]).checks)).toEqual([])
+    // The checks of the whole table read their inputs through those helpers.
+    expect(typescriptInputs(renderTypescriptSchemaCheckArtifacts([table]).checks)).not.toEqual([])
+    const goChecks = (tables: readonly (typeof table)[]) =>
+      renderGoSchemaCheckArtifacts(
+        tables,
+        'main',
+        [],
+        [],
+        catalog,
+        parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+        undefined,
+        'unsupported-checks',
+      ).checks
+    const [unsupportedGo, wholeGo] = await goDeclarations([
+      goChecks([unsupported]),
+      goChecks([table]),
+    ])
+    const goInputs = (declared: { functions: string[] }) =>
+      declared.functions.filter((name) => goCheckInputHelperNames.includes(name))
+    expect(goInputs(unsupportedGo!)).toEqual([])
+    expect(unsupportedGo!.imports).not.toContain('reflect')
+    expect(goInputs(wholeGo!)).not.toEqual([])
   })
 
   it('runs a catalog regex predicate in generated TypeScript and Go', async () => {
@@ -876,8 +937,11 @@ func main() {
         undefined,
         'entity-check',
       )
-      expect(go.checks).toMatch(/Id\s+CheckOptional\[int64\]/u)
-      expect(go.checks).toMatch(/LastName\s+CheckOptional\[\*string\]/u)
+      const [entityDeclarations] = await goDeclarations([go.checks])
+      expect(entityDeclarations!.structs['PublicRegulatedCheckInput']).toMatchObject({
+        Id: 'CheckOptional[int64]',
+        LastName: 'CheckOptional[*string]',
+      })
       const goSource = `package main
 import ("encoding/json"; "os")
 func ptr[T any](value T) *T { return &value }
@@ -948,8 +1012,6 @@ func main() {
       context,
       'example.com/typed',
     )
-    expect(checks.checks).toMatch(/Id\s+CheckOptional\[int64\]/u)
-    expect(checks.checks).toMatch(/LastName\s+CheckOptional\[pgsid\.Null\[string\]\]/u)
     const handle = catalog.domains.find((item) => item.name === 'handle')!
     const standalone = renderGoSchemaCheckArtifacts(
       [],
@@ -961,7 +1023,6 @@ func main() {
       undefined,
       'example.com/typed/standalone',
     )
-    expect(standalone.checks).toMatch(/Value\s+CheckOptional\[\*string\]/u)
     const standaloneStructs = renderGoSchemaCheckArtifacts(
       [],
       'main',
@@ -975,7 +1036,18 @@ func main() {
       },
       'example.com/typed/standalone',
     )
-    expect(standaloneStructs.checks).toMatch(/Value\s+CheckOptional\[pgsid\.Null\[string\]\]/u)
+    const [typedDeclarations, standaloneDeclarations, standaloneStructDeclarations] =
+      await goDeclarations([checks.checks, standalone.checks, standaloneStructs.checks])
+    expect(typedDeclarations!.structs['PublicRegulatedCheckInput']).toMatchObject({
+      Id: 'CheckOptional[int64]',
+      LastName: 'CheckOptional[pgsid.Null[string]]',
+    })
+    expect(standaloneDeclarations!.structs['PublicHandleCheckInput']).toEqual({
+      Value: 'CheckOptional[*string]',
+    })
+    expect(standaloneStructDeclarations!.structs['PublicHandleCheckInput']).toEqual({
+      Value: 'CheckOptional[pgsid.Null[string]]',
+    })
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-typed-check-'))
     try {
       await mkdir(join(directory, 'pgsid'))
@@ -1197,7 +1269,9 @@ func TestPartialCheckInputs(t *testing.T) {
       },
     )
     expect(rustQuery.checkRust).not.toBeNull()
-    expect(rustQuery.runtime).toContain('from "./query.check-rust/checks.js"')
+    expect([...namespaceImports(rustQuery.runtime!).values()]).toContain(
+      './query.check-rust/checks.js',
+    )
     const rustDirectory = await mkdtemp(join(tmpdir(), 'pgsid-query-rust-ts-'))
     try {
       await writeFile(join(rustDirectory, 'package.json'), '{"type":"module"}\n')
@@ -1231,7 +1305,8 @@ func TestPartialCheckInputs(t *testing.T) {
       helperImportPath: 'example.com/checks/pgsid/pgx',
     })
     expect(goQuery.diagnostics).toEqual([])
-    expect(goQuery.types).toContain('pgsidpgx.ValidatePublicRegulatedChecks')
+    const [queryDeclarations] = await goDeclarations([goQuery.types!])
+    expect(queryDeclarations!.qualified).toContain('pgsidpgx.ValidatePublicRegulatedChecks')
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-query-check-'))
     try {
       const helperDir = join(directory, 'pgsid', 'pgx')

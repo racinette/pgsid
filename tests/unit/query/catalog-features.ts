@@ -689,14 +689,10 @@ export const FEATURES: Record<string, Feature> = {
       s.views.some((v) => v.writeRewrites.insteadRules.length > 0),
   },
   'foreign-table': {
-    category: 'conservative',
-    unread: 'relkind === "f"',
-    why: "TableInfo.relkind admits 'f' and no branch distinguishes it; a foreign table's columns are read like any other relation's",
+    category: 'handled',
+    reads: 'resolveWriteReachesForeign',
+    why: "resolveWriteReachesForeign — the server applies no constraint to a row a foreign table's wrapper writes, so a write naming a foreign table, or a partitioned table that may route the row to a foreign partition, is grounded by none of its NOT NULLs or CHECKs",
     detect: (s) => s.tables.some((t) => t.relkind === 'f'),
-    absent:
-      'IMPOSSIBLE here rather than unwritten — the marker every other feature shed on 2026-08-08 is the last one left, and it is the only one no DDL can lift. relkind \'f\' needs a foreign-data wrapper and PGlite ships none (re-measured 2026-08-08: CREATE EXTENSION file_fdw and postgres_fdw both answer "is not available").',
-    unreachableByQuery:
-      "PGlite ships no FDW — `postgres_fdw` and `file_fdw` are both absent from pg_available_extensions (measured) — so relkind 'f' cannot be produced in this harness at all.",
   },
 
   // --- constraints --------------------------------------------------------

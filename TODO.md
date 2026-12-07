@@ -89,7 +89,7 @@ again on every run.
       server; review the bound check the CHECK routing makes for that case. (Matched already; an UPDATE
       through the partitioned table, which may change a row the foreign partition stores in place, is
       now left to the server.)
-- [ ] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
+- [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
 ## 3a. Combinations, compared with the server
@@ -294,17 +294,20 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
-- [ ] The catalog features list says no code reads a foreign table and that the test server cannot make
+- [x] The catalog features list says no code reads a foreign table and that the test server cannot make
       one; both are false now. Mark it handled and add a foreign table to the fixture schema.
-- [ ] The world test finds unsupported columns by pattern-matching generated code; read the generator's
+- [x] The world test finds unsupported columns by pattern-matching generated code; read the generator's
       own data instead.
 - [x] The int8 and predicates suites check generated code structurally, not by matching its text.
-- [ ] The catalog checks suite matches generated code text with patterns; replace with structural
+- [x] The catalog checks suite matches generated code text with patterns; replace with structural
       checks.
-- [ ] The scalar range values suite skips the name profile, and the scalar range input suite's text
+- [x] The scalar range values suite skips the name profile, and the scalar range input suite's text
       forms leave name out; both were written before name input was decided. Bring name back.
-- [ ] One of the evaluator crate's own Rust tests (the numeric ownership one) no longer compiles: the
+- [x] One of the evaluator crate's own Rust tests (the numeric ownership one) no longer compiles: the
       numeric types it compares lost their equality and debug output. Bring it back and keep it built.
+      (The crate's tests now run in every vitest run; a second rotten one was found and fixed.)
+- [ ] The query census still finds catalog facts nothing reads by matching text in the query sources;
+      read them structurally.
 
 ## 7. Subquery planning step
 

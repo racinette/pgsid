@@ -633,6 +633,9 @@ const rowCounts: Record<string, Record<string, [number, number]>> = {
     // Six rows so the composite column has present values of both shapes
     // (with and without a qty) as well as its NULLs.
     cc: [6, 6],
+    // A foreign table's rows are its wrapper's, and this one's has no handler
+    // to take them.
+    remote_parcels: [0, 0],
   },
 }
 

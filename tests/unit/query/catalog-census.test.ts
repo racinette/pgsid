@@ -133,7 +133,10 @@ const ENUMERATED_COLUMNS: Record<string, EnumeratedColumn> = {
     values: {
       r: { meaning: "ordinary table — TableInfo.relkind 'r'" },
       p: { meaning: "partitioned table — resolveIsPartitioned's whole question" },
-      f: { meaning: 'foreign table', absent: 'see the `foreign-table` feature' },
+      f: {
+        meaning:
+          "foreign table — remote_parcels; resolveWriteReachesForeign's subject, since its wrapper writes a row the server checks no constraint of",
+      },
       v: { meaning: 'view — analysed through viewAsts' },
       m: {
         meaning:

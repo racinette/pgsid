@@ -200,6 +200,9 @@ export function renderTypescriptSchemaCheckArtifacts(
   } | null
   // The evaluator's source, where its translation is deferred.
   rustParts?: CheckRustParts | null
+  // The columns, by the owner of the checks that read them, whose public value the converter
+  // reads as undecided unless it is NULL.
+  undecidedColumns: readonly { owner: string; column: string }[]
 } {
   const typedInputs = options.typedInputs ?? false
   const catalogGroups = catalogCheckGroups(
@@ -239,7 +242,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     }),
     ...catalogGroups.filter((group) => group.kind === 'domain'),
   ]
-  if (!groups.length) return { checks: '', rust: null, rustFiles: null }
+  if (!groups.length) return { checks: '', rust: null, rustFiles: null, undecidedColumns: [] }
   const publicText = new Map<(typeof groups)[number], Map<string, 'text' | 'json'>>()
   const groupColumns = (group: (typeof groups)[number]): ReadonlySet<string> =>
     new Set(
@@ -328,6 +331,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   const row = identifier('row')
   const inputHelpers = new Set<string>()
   const rustInputAdapters = new Set<string>()
+  const undecidedColumns = new Map<string, { owner: string; column: string }>()
   // Public values reach the evaluator through generated converters, one per type: a scalar through
   // its adapter, a range through the evaluator's range constructor, so PostgreSQL's rules
   // (canonical bounds, empty and reversed ranges) apply as they do on input.
@@ -1000,7 +1004,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   const emitted = groups.map((group) => ({
     ...group,
     entries: groupEntries.get(group)!,
-    results: groupEntries.get(group)!.map(({ plan }) => {
+    results: groupEntries.get(group)!.map(({ owner, plan }) => {
       const prepared = rustGroup.checks[rustIndex++]
       const unknownMessage = checkUnknownMessage(
         plan.expression,
@@ -1008,6 +1012,12 @@ export function renderTypescriptSchemaCheckArtifacts(
         options.executionContext,
       )
       if (prepared?.kind === 'supported') {
+        const columnConverter = (item: (typeof prepared.inputs)[number], convert: string) => {
+          if (undecided(convert))
+            undecidedColumns.set(JSON.stringify([owner, item.name]), { owner, column: item.name })
+          rustInputAdapters.add(convert)
+          return convert
+        }
         const read = (item: (typeof prepared.inputs)[number]): ts.Expression => {
           if (!checkRustReadTypes.has(item.rustType))
             throw new Error(`Unsupported TypeScript Rust CHECK input: ${item.rustType}`)
@@ -1064,11 +1074,10 @@ export function renderTypescriptSchemaCheckArtifacts(
                 )
             const column = composite ? 'checkRustCompositeColumn' : 'checkRustArrayColumn'
             rustInputAdapters.add(column)
-            rustInputAdapters.add(convert)
             return factory.createCallExpression(identifier(column), undefined, [
               row,
               factory.createStringLiteral(item.name),
-              identifier(convert),
+              identifier(columnConverter(item, convert)),
             ])
           }
           const helper = textRead
@@ -1223,11 +1232,10 @@ export function renderTypescriptSchemaCheckArtifacts(
               helper === 'checkRustRangeColumn'
                 ? rangeConverter(item.type)
                 : multirangeConverter(item.type)
-            rustInputAdapters.add(convert)
             return factory.createCallExpression(identifier(helper), undefined, [
               row,
               factory.createStringLiteral(item.name),
-              identifier(convert),
+              identifier(columnConverter(item, convert)),
             ])
           }
           return factory.createCallExpression(identifier(helper), undefined, [
@@ -1861,6 +1869,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     })),
     rustFiles,
     ...(options.deferRust ? { rustParts } : {}),
+    undecidedColumns: [...undecidedColumns.values()],
   }
 }
 
@@ -2816,6 +2825,9 @@ const checkInputHelpers: Record<string, { dependencies: readonly string[]; sourc
 }`,
   },
 }
+
+// The functions a checks module may declare to read a public input.
+export const typescriptCheckInputHelperNames: readonly string[] = Object.keys(checkInputHelpers)
 
 function checkInputStatements(required: ReadonlySet<string>): ts.Statement[] {
   const included = new Set<string>()

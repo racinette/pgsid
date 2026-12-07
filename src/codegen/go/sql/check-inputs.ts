@@ -208,6 +208,9 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
   },
 }
 
+// The functions a checks file may declare to read a public input.
+export const goCheckInputHelperNames: readonly string[] = Object.keys(helpers)
+
 export function goCheckInputSource(required: ReadonlySet<string>): {
   source: string
   reflect: boolean

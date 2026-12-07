@@ -16,7 +16,9 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // sub-partitions and DEFAULT partitions, by list, range and hash; a row no partition takes fails
 // before any check, as does one a partition written directly refuses; a row an UPDATE through an
 // inheritance parent changes is checked in the child that stores it, which only the stored data
-// decides, so the targets leave that violation to the server.
+// decides, so the targets leave that violation to the server; an UPDATE of a partitioned table's
+// ONLY changes no row, so it meets no table check, while a domain parameter is still checked as the
+// server binds it.
 const schema = `CREATE TABLE r (k int, v int, CONSTRAINT parent_ok CHECK (v > 0)) PARTITION BY RANGE (k);
 CREATE TABLE r1 PARTITION OF r (CONSTRAINT a_leaf CHECK (v < 100)) FOR VALUES FROM (0) TO (10);
 CREATE TABLE r2 PARTITION OF r FOR VALUES FROM (10) TO (20) PARTITION BY LIST (v);
@@ -44,11 +46,21 @@ CREATE TABLE p (v int, CONSTRAINT pv CHECK (v > 0));
 CREATE TABLE c (CONSTRAINT cv CHECK (v < 100)) INHERITS (p);
 CREATE DOMAIN small AS int CONSTRAINT small_bound CHECK (VALUE < 1000);
 CREATE TABLE d (x small, CONSTRAINT d_positive CHECK (x > 0));
+CREATE SCHEMA other;
+CREATE DOMAIN other.tiny AS int CONSTRAINT tiny_bound CHECK (VALUE < 1000);
+CREATE TABLE dp (k int, x other.tiny, CONSTRAINT dp_positive CHECK (x > 0)) PARTITION BY LIST (k);
+CREATE TABLE dp1 PARTITION OF dp FOR VALUES IN (1);
 `
 const statements = {
   InsertR: { sql: 'INSERT INTO r (k, v) VALUES (@k, @v)', table: 'r' },
   MoveR: { sql: 'UPDATE r SET k = @k, v = @v', table: 'r' },
   SetR: { sql: 'UPDATE r SET v = @v', table: null },
+  SetOnlyR: { sql: 'UPDATE ONLY r SET k = @k, v = @v', table: null },
+  MergeOnlyR: {
+    sql: 'MERGE INTO ONLY r USING (VALUES (5)) s (k) ON r.k = s.k WHEN MATCHED THEN UPDATE SET k = @k, v = @v WHEN NOT MATCHED THEN INSERT VALUES (@k, @w)',
+    table: null,
+  },
+  SetOnlyDp: { sql: 'UPDATE ONLY dp SET k = @k, x = @x', table: null },
   InsertR2: { sql: 'INSERT INTO r2 (k, v) VALUES (@k, @v)', table: 'r2' },
   InsertN: { sql: 'INSERT INTO n (k, v) VALUES (@k, @v)', table: 'n' },
   InsertM: { sql: 'INSERT INTO m (a, b) VALUES (@a, @b)', table: 'm' },
@@ -123,6 +135,14 @@ const cases: Case[] = [
   })),
   // An UPDATE leaving the key as stored: the partition is the stored row's.
   { statement: 'SetR', params: { v: -6 }, setup: 'INSERT INTO r VALUES (15, 1)', sent: true },
+  // ONLY scans none of the partitions: no row is changed, whatever the stored rows, and a MERGE
+  // inserts each source row through the routing.
+  { statement: 'SetOnlyR', params: { k: 5, v: 0 }, setup: 'INSERT INTO r VALUES (5, 1)' },
+  { statement: 'SetOnlyR', params: { k: 50, v: -6 } },
+  { statement: 'MergeOnlyR', params: { k: 5, v: 0, w: 3 }, setup: 'INSERT INTO r VALUES (5, 1)' },
+  { statement: 'MergeOnlyR', params: { k: 5, v: 0, w: 0 }, setup: 'INSERT INTO r VALUES (5, 1)' },
+  { statement: 'SetOnlyDp', params: { k: 1, x: 0 }, setup: 'INSERT INTO dp VALUES (1, 5)' },
+  { statement: 'SetOnlyDp', params: { k: 1, x: 2000 }, setup: 'INSERT INTO dp VALUES (1, 5)' },
   // Two key columns and MINVALUE bounds.
   ...grid([4, 5, 6, 9, 10, 11, null], [9, 10, 11, null]).map(([a, b]): Case => ({
     statement: 'InsertM',
@@ -272,6 +292,15 @@ it('the server names the partition a row lands in, the child an UPDATE changes, 
   expect(named('SetP', { v: 200 })).toBe('new row for relation "c" violates check constraint "cv"')
   expect(named('SetOnlyP', { v: 0 })).toBe(
     'new row for relation "p" violates check constraint "pv"',
+  )
+  expect(named('SetOnlyR', { k: 5, v: 0 })).toBe('accepted')
+  expect(named('MergeOnlyR', { k: 5, v: 0, w: 3 })).toBe('accepted')
+  expect(named('MergeOnlyR', { k: 5, v: 0, w: 0 })).toBe(
+    'new row for relation "r1" violates check constraint "parent_ok"',
+  )
+  expect(named('SetOnlyDp', { k: 1, x: 0 })).toBe('accepted')
+  expect(named('SetOnlyDp', { k: 1, x: 2000 })).toBe(
+    'value for domain other.tiny violates check constraint "tiny_bound"',
   )
   // Every hash partition is met.
   for (const leaf of ['h0', 'h1', 'h3', 'g0', 'g2'])

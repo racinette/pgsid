@@ -100,30 +100,3 @@ export function entryNullness(runtime: Record<string, unknown>): (value: unknown
     return kind === 'Unknown' || kind === 'Unimplemented' ? boolUnknown() : makeBool(false)
   }
 }
-
-// The columns, as owner and column name, whose generated public converter does not read any
-// non-NULL value: the public CHECK API leaves them unsupported, while the entries can read them.
-export function undecidedPublicColumns(source: string): Set<string> {
-  const columns = new Set<string>()
-  for (const call of evaluationCalls(source).calls)
-    for (const arg of call.args) {
-      const visit = (node: ts.Node): void => {
-        if (
-          ts.isCallExpression(node) &&
-          ts.isIdentifier(node.expression) &&
-          node.expression.text.startsWith('checkRust') &&
-          node.expression.text.endsWith('Column') &&
-          node.arguments.length === 3 &&
-          ts.isIdentifier(node.arguments[0]!) &&
-          node.arguments[0].text === 'row' &&
-          ts.isStringLiteral(node.arguments[1]!) &&
-          ts.isIdentifier(node.arguments[2]!) &&
-          node.arguments[2].text.startsWith('checkRustUnsupported')
-        )
-          columns.add(`${call.owner}\0${node.arguments[1].text}`)
-        ts.forEachChild(node, visit)
-      }
-      visit(arg)
-    }
-  return columns
-}
