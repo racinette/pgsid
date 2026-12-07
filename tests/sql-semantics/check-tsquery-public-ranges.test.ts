@@ -51,6 +51,7 @@ import { readMultirangeQueryFixture } from './check-multirange-fixtures.js'
 import { readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { readCompositeFixture } from './check-composite-fixtures.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
+import { evaluating } from './check-evaluations.js'
 
 const packet = 'artifacts/goal-checks/tsquery-public-ranges-active'
 const context = {
@@ -275,7 +276,9 @@ it('validates public tsquery range, array, record and nested range inputs with n
             const outcome: Outcome = state
               ? { kind: 'Error', value: { state: parseInt(state, 36) } }
               : { kind: value === null ? 'Null' : value ? 'True' : 'False' }
-            const deploymentIds = ['array_span', 'record_span'].includes(p.name),
+            // An array's send writes its element type's OID, which a built-in element fixes; a
+            // record's send is left to the database.
+            const deploymentIds = p.name === 'record_span',
               spans =
                 name === 'multi_wire'
                   ? values.m.kind === 'Value'
@@ -403,7 +406,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
     const evaluate = (family: number, row: unknown): Record<string, unknown> =>
       Object.fromEntries(
         api[`evaluatePublicOwnedRange${family}Checks`](row).map(
