@@ -14,11 +14,11 @@ import { goName } from './names.js'
 import { inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js'
 
 // A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, as that
-// domain's checks take it. The table's inputs may be none where only its domains' checks take a
-// parameter.
+// domain's checks take it, with the name a value its type cannot read is reported by. The table's
+// inputs may be none where only its domains' checks take a parameter.
 export interface GoCheckInputPlan extends CheckInputPlan {
   columns: readonly { name: string; parameter: number; value: GoExpression }[]
-  domains: readonly { domain: DomainInfo; parameter: number; value: GoExpression }[]
+  domains: readonly { domain: DomainInfo; parameter: number; name: string; value: GoExpression }[]
 }
 
 const id = go.ident
@@ -369,14 +369,18 @@ export function goExecutorDeclaration(
       go.assign([id('err')], [call]),
     )
   // A domain parameter meets its domain's checks first, as the server reads it through the
-  // domain's input; the domain's validation reports a violation naming that domain.
+  // domain's input; the domain's validation reports a violation naming that domain. That input
+  // reads the base type before any check, so a value it cannot read fails as the parameter.
   const domainStatements = inParameterOrder(checkInputs.flatMap((plan) => plan.domains)).map(
-    ({ domain, value }) => {
+    ({ domain, name: parameter, value }) => {
       const domainName = goName(`${domain.schema}_${domain.name}`)
       return rejected(
-        go.call(member('pgsidpgx', `Validate${domainName}DomainChecks`), [
-          go.composite(member('pgsidpgx', `${domainName}CheckInput`), [
-            go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
+        go.call(member('pgsidpgx', 'CheckParameter'), [
+          go.string(parameter),
+          go.call(member('pgsidpgx', `Validate${domainName}DomainChecks`), [
+            go.composite(member('pgsidpgx', `${domainName}CheckInput`), [
+              go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
+            ]),
           ]),
         ]),
       )

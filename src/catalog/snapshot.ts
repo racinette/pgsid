@@ -1195,16 +1195,25 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     })
   }
   const partitionKeyByRel = new Map<number, PartitionKeyInfo>()
+  const expressionTypes = await queryPartitionExpressionTypes(pg, partitionKeyRows)
   for (const k of partitionKeyRows) {
     const strategy = PART_STRATEGIES[k.strategy]
     if (!strategy) continue
     const key = partitionKeyByRel.get(k.oid) ?? {
       strategy,
       keys: [],
+      expressions: k.expressions,
       partitionCount: childrenOf.get(k.oid)?.length ?? 0,
     }
+    // An expression key computes the next of the table's expression types.
+    const expressionsBefore = key.keys.filter((item) => item.column === null).length
     key.keys.push({
-      column: k.column_name,
+      ...(k.column_name === null
+        ? {
+            column: null,
+            expressionType: expressionTypes.get(k.oid)![expressionsBefore]!,
+          }
+        : { column: k.column_name }),
       collation:
         k.collation_schema === null || k.collation_name === null
           ? null
@@ -1706,6 +1715,8 @@ interface PartitionKeyRow {
   collation_name: string | null
   support_schema: string | null
   support_name: string | null
+  expressions: string | null
+  expressions_select: string | null
 }
 
 /**
@@ -1713,14 +1724,20 @@ interface PartitionKeyRow {
  * with the support function tuple routing calls as RelationBuildPartitionKey
  * finds it: the operator class's procedure number 1 (the btree comparison)
  * for list and range, number 2 (the seeded hash) for hash, between the
- * class's input type and itself.
+ * class's input type and itself. The table's expression keys come as their
+ * deparsed list, and as a select of that list from the table.
  */
 async function queryPartitionKeys(pg: PGlite): Promise<PartitionKeyRow[]> {
   const res = await pg.query<PartitionKeyRow>(
     `SELECT pt.partrelid AS oid, pt.partstrat AS strategy,
             a.attname AS column_name,
             cn.nspname AS collation_schema, co.collname AS collation_name,
-            fn.nspname AS support_schema, f.proname AS support_name
+            fn.nspname AS support_schema, f.proname AS support_name,
+            pg_get_expr(pt.partexprs, pt.partrelid) AS expressions,
+            CASE WHEN pt.partexprs IS NOT NULL THEN
+              format('SELECT %s FROM ONLY %I.%I',
+                     pg_get_expr(pt.partexprs, pt.partrelid), n.nspname, c.relname)
+            END AS expressions_select
      FROM pg_partitioned_table pt
      JOIN pg_class c ON c.oid = pt.partrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1741,6 +1758,33 @@ async function queryPartitionKeys(pg: PGlite): Promise<PartitionKeyRow[]> {
      ORDER BY pt.partrelid, k.position;`,
   )
   return res.rows
+}
+
+/**
+ * The types a partitioned table's expression keys compute, in key order, by
+ * table: the result types of a select of those expressions from the table,
+ * which the server describes without running it, as format_type names them.
+ */
+async function queryPartitionExpressionTypes(
+  pg: PGlite,
+  rows: readonly PartitionKeyRow[],
+): Promise<Map<number, string[]>> {
+  const types = new Map<number, string[]>()
+  for (const row of rows) {
+    if (row.expressions_select === null || types.has(row.oid)) continue
+    const described = await pg.describeQuery(row.expressions_select)
+    const named = await pg.query<{ name: string }>(
+      `SELECT format_type(t.oid, NULL) AS name
+       FROM unnest($1::oid[]) WITH ORDINALITY AS t(oid, position)
+       ORDER BY t.position;`,
+      [described.resultFields.map((field) => field.dataTypeID)],
+    )
+    types.set(
+      row.oid,
+      named.rows.map((type) => type.name),
+    )
+  }
+  return types
 }
 
 /**

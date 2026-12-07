@@ -477,6 +477,40 @@ export function spelledTypeNames(statement: unknown): {
   return { unqualified }
 }
 
+// The statement with each type name of one name that `schemaOf` places qualified by that schema,
+// as LookupTypeName takes the type the search path finds: the names spelledTypeNames reads. Each
+// keeps the names as written, which the parser's messages print.
+export function withTypeSchemas(
+  statement: unknown,
+  schemaOf: (name: string) => string | null,
+): unknown {
+  const qualified = (type: unknown): unknown => {
+    const fields = fieldsOf(type)
+    const names = fields === null ? null : stringsOf(fields['names'])
+    const schema = names?.length === 1 ? schemaOf(names[0]!) : null
+    return schema === null
+      ? type
+      : {
+          ...fields,
+          names: [{ String: { sval: schema } }, ...(fields!['names'] as unknown[])],
+          __pgsid_written_names: fields!['names'],
+        }
+  }
+  const rewrite = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(rewrite)
+    const node = fieldsOf(value)
+    if (node === null) return value
+    const rewritten = Object.fromEntries(
+      Object.entries(node).map(([key, child]) => [key, rewrite(child)]),
+    )
+    if ('TypeName' in rewritten) rewritten['TypeName'] = qualified(rewritten['TypeName'])
+    const cast = fieldsOf(rewritten['TypeCast'])
+    if (cast !== null) rewritten['TypeCast'] = { ...cast, typeName: qualified(cast['typeName']) }
+    return rewritten
+  }
+  return rewrite(statement)
+}
+
 // The schemas a statement names explicitly, each of which LookupExplicitNamespace finds and
 // checks USAGE on as it parses: those qualifying a function, an operator, a type or a relation.
 function qualifyingSchemas(statement: unknown): readonly string[] {

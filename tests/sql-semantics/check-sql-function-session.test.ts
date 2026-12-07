@@ -11,7 +11,8 @@ import { runCheckParity, type Outcome, type Row } from '../../tools/check-rust/p
 
 // Roles and schemas the bodies run as and search: definer_role owns no schema of its own name,
 // definer_named's schema of that name belongs to another role that grants it nothing, shared
-// grants USAGE to PUBLIC, and tools grants nobody anything.
+// grants USAGE to PUBLIC, and tools grants nobody anything. A type named counted is in shared, in
+// other as a bigint, and in tables as a table's row type.
 const setup = `
   CREATE ROLE definer_role;
   CREATE ROLE definer_named;
@@ -22,6 +23,11 @@ const setup = `
   GRANT USAGE ON SCHEMA shared TO PUBLIC;
   CREATE SCHEMA tools;
   CREATE DOMAIN shared.counted AS int4;
+  CREATE SCHEMA other;
+  GRANT USAGE ON SCHEMA other TO PUBLIC;
+  CREATE DOMAIN other.counted AS int8;
+  CREATE SCHEMA tables;
+  CREATE TABLE tables.counted (x int4);
   CREATE FUNCTION shared.add_two(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE RETURN x + 2;
   CREATE FUNCTION tools.add_one(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE RETURN x + 1;
   GRANT EXECUTE ON FUNCTION tools.add_one(int4) TO PUBLIC;
@@ -49,6 +55,10 @@ const setup = `
     AS 'SELECT x + pg_catalog.date_part(''day'', ''2020-13-01''::pg_catalog.date)::pg_catalog.int4';
   CREATE FUNCTION array_fails(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE STRICT
     SET search_path = pg_catalog AS 'SELECT x + (''{1,a}''::pg_catalog.int4[])[1]';
+  CREATE FUNCTION counted_shared(x int4) RETURNS int8 LANGUAGE sql IMMUTABLE
+    SET search_path = pg_catalog, shared, pg_temp AS 'SELECT x::counted * 1000000000';
+  CREATE FUNCTION counted_other(x int4) RETURNS int8 LANGUAGE sql IMMUTABLE
+    SET search_path = pg_catalog, other, shared, pg_temp AS 'SELECT x::counted * 1000000000';
   CREATE FUNCTION caller_tools(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
     SET search_path = tools AS 'SELECT add_one(x)';
   CREATE FUNCTION qualified_tools(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
@@ -123,7 +133,8 @@ const values = [5, -1, null]
 // recomputeNamespacePath keeps of a function's search path only the schemas that exist and that
 // the role it runs as may use, $user naming the schema called as that role; current_schema is the
 // first it keeps. A strict call with a NULL argument is NULL whatever its body reads, and a kept
-// call whose body fails while it is parsed fails only where it runs.
+// call whose body fails while it is parsed fails only where it runs. A type name is the type of
+// that name in the first schema the path keeps that holds one, whatever other schemas hold.
 it('runs SQL function bodies under the schemas their search path keeps', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-session-'))
@@ -145,6 +156,8 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
       literal_fails: { check: 'literal_fails(a) > 0' },
       date_fails: { check: 'date_fails(a) > 0' },
       array_fails: { check: 'array_fails(a) > 0' },
+      counted_shared: { check: 'counted_shared(a) > 0' },
+      counted_other: { check: 'counted_other(a) > 0' },
     }
     for (const [name, { check }] of Object.entries(checks)) {
       await pg.exec(`CREATE TABLE ${name}(a int4, CHECK(${check}))`)
@@ -160,6 +173,9 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
       if (name === 'strict_user') expect(answers.at(-1)).toBe('null')
       if (['definer_schema', 'definer_unusable', 'definer_none', 'named_user'].includes(name))
         expect(answers.slice(0, -1), name).toEqual(['true', 'true'])
+      // shared's counted overflows where other's does not.
+      if (name === 'counted_shared') expect(answers).toEqual(['22003', '23514', 'null'])
+      if (name === 'counted_other') expect(answers).toEqual(['true', '23514', 'null'])
       for (const origin of ['source', 'stored'] as const) {
         names.push(`${name}_${origin}`)
         plans.push({
@@ -176,7 +192,7 @@ it('runs SQL function bodies under the schemas their search path keeps', async (
       }
     }
     // A body that fails while it is parsed fails for a row the call runs on.
-    expect(fixtures.filter((fixture) => fixture.expected.kind === 'Error').length).toBe(12)
+    expect(fixtures.filter((fixture) => fixture.expected.kind === 'Error').length).toBe(14)
     const group = prepareCheckRustGroup(plans)
     for (const [index, check] of group.checks.entries())
       expect(

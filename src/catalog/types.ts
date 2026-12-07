@@ -314,20 +314,26 @@ export interface PartitionBoundInfo {
 
 /**
  * One column of a partitioned table's partition key, as tuple routing
- * reads it: the column (null for an expression key), the collation the
- * comparisons run under (null for a type without one), and the support
- * function of the key's operator class that routing calls — the btree
- * comparison for list and range, the seeded hash for hash.
+ * reads it: the column, or for an expression key the type the expression
+ * computes (format_type of its result type, without a modifier), the
+ * collation the comparisons run under (null for a type without one), and
+ * the support function of the key's operator class that routing calls —
+ * the btree comparison for list and range, the seeded hash for hash.
  */
-export interface PartitionKeyColumn {
-  column: string | null
+export type PartitionKeyColumn = {
   collation: { schema: string; name: string } | null
   support: { schema: string; name: string } | null
-}
+} & ({ column: string } | { column: null; expressionType: string })
 
 export interface PartitionKeyInfo {
   strategy: 'range' | 'list' | 'hash'
   keys: PartitionKeyColumn[]
+  /**
+   * The expression keys, each the next key whose column is null, as
+   * `pg_get_expr(partexprs)` deparses their list: a select list. Null where
+   * every key is a column.
+   */
+  expressions: string | null
   /**
    * How many partitions pg_inherits lists, captured or not: a partition
    * outside the captured namespaces leaves routing to the database.

@@ -94,9 +94,15 @@ again on every run.
       server; review the bound check the CHECK routing makes for that case. (Matched already; an UPDATE
       through the partitioned table, which may change a row the foreign partition stores in place, is
       now left to the server.)
-- [ ] Check: Go's query reads a domain parameter's base type before the domain's checks, as the server
+- [x] Check: Go's query reads a domain parameter's base type before the domain's checks, as the server
       does (TypeScript did not since the commit that checks every domain parameter, and gave a CHECK
-      input's error instead of the parameter's).
+      input's error instead of the parameter's). (Go had the order; its error now names the parameter.)
+- [ ] A function body's type lookup reads only the deployment's own types, so a base type an extension
+      puts in a schema earlier on the path is missed and a same-named type in a later schema is taken.
+- [ ] A domain parameter whose bytes the server refuses (invalid UTF-8 or a NUL, with the encodings
+      declared) fails as the domain check, naming the check, where the server raises 22021 while
+      reading the parameter; and a table CHECK reading a malformed parameter that is no domain reports
+      the CHECK input, where the server fails the parameter itself.
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
@@ -269,8 +275,12 @@ expression handled and another not; the suites mostly take one feature at a time
       cache, where its custom and generic plans may compute differently; the test of that is coarse
       (any part that does not fold before a later part that does), so some calls the two plans agree
       on are left. A generated function could declare the generic plan instead.
-- [ ] A partition key that is an expression is not routed yet, so a violation through its table names
+- [x] A partition key that is an expression is not routed yet, so a violation through its table names
       no partition.
+- [ ] An expression partition key whose evaluation raises an error leaves the row to the server, which
+      fails it with that error before any check: give that error (a new failure kind in every target's
+      routing).
+- [ ] The binder refuses a COLLATE inside a variadic "any" argument (num_nulls(x COLLATE "C")).
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the
@@ -290,7 +300,7 @@ expression handled and another not; the suites mostly take one feature at a time
       type modifier spelled with a byte beyond ASCII is left undecided (isspace follows the server's
       locale); a $user schema is taken to exist and be usable, and a missing one placed before
       pg_catalog is refused instead of skipped. (The modifier byte stays a platform fact.)
-- [ ] A type name in a function body that also names another type in the database (a row type of the
+- [x] A type name in a function body that also names another type in the database (a row type of the
       same name in another schema) is refused: the binder picks the deployment's types by name alone.
 - [x] A function body parsed from text resolves type names through the session's temporary schema
       first, even under the function's own search path, and through schemas the current user needs

@@ -283,6 +283,18 @@ func checkRelation(relation string, named bool, checks []CheckEvaluation) []Chec
 func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
 	return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
+
+type ParameterError struct{ Parameter string }
+
+func (e *ParameterError) Error() string {
+	return "Parameter " + e.Parameter + " holds a malformed value"
+}
+func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
+	if _, ok := failure.(*pgsid.ConversionError); ok {
+		return pgsid.NewConversionError(&ParameterError{Parameter: parameter})
+	}
+	return failure
+}
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
 		return value, &checkReadFault{input: input, failure: value.Error}

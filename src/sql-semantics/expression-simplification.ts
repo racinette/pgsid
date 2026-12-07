@@ -41,6 +41,7 @@ import {
   snapshotRoutineResolver,
   spelledTypeNames,
   typePath,
+  withTypeSchemas,
   textOutputs,
   typeIo,
   userRoutineFacts,
@@ -464,7 +465,7 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(target, parameters, { path = null, user = null, schema = null } = {}) {
+    bindBody(given, parameters, { path = null, user = null, schema = null } = {}) {
       // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
       const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
       const columns = parameters.map((column) => {
@@ -483,9 +484,11 @@ export function catalogSimplificationFacts(
           ? catalog.resolve
           : snapshotRoutineResolver(catalog.functions ?? [], routines)
       // A type name the path resolves is looked up in the session's temporary schema first, and
-      // in pg_catalog, where the path does not place them later.
+      // in pg_catalog, where the path does not place them later. The parser takes the type of
+      // that name in the first schema that holds one, which the name is then qualified by.
+      const schemas = new Map<string, string>()
       if (path !== null)
-        for (const name of spelledTypeNames(target).unqualified) {
+        for (const name of spelledTypeNames(given).unqualified) {
           const found = typeSchema(name, typePath(path), catalog)
           if (found === null) return null
           if (found === 'pg_temp')
@@ -497,7 +500,10 @@ export function catalogSimplificationFacts(
               },
               type: null,
             }
+          if (found !== 'pg_catalog') schemas.set(name, found)
         }
+      const target =
+        schemas.size === 0 ? given : withTypeSchemas(given, (name) => schemas.get(name) ?? null)
       const bindTarget = (node: unknown) =>
         bindCatalogValue(
           node,
@@ -543,10 +549,9 @@ export function catalogSimplificationFacts(
   }
 }
 
-// The schema TypenameGetTypidExtended finds a type name of one name in along the path: pg_temp
-// where the session's temporary schema comes first, which may hold any type; null where no schema
-// holds it, or where the binder, which takes a type of the deployment's by its name alone, would
-// take another.
+// The schema TypenameGetTypidExtended finds a type name of one name in along the path: the first
+// that holds a type of that name, pg_temp where the session's temporary schema comes first, which
+// may hold any type; null where no schema holds it.
 function typeSchema(
   name: string,
   path: readonly string[],
@@ -568,7 +573,7 @@ function typeSchema(
   for (const schema of path) {
     if (schema === 'pg_temp') return schema
     if (schema === 'pg_catalog' && builtin) return schema
-    if (holders.has(schema)) return builtin || holders.size > 1 ? null : schema
+    if (holders.has(schema)) return schema
   }
   return null
 }

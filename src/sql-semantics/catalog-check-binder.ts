@@ -571,7 +571,7 @@ function typeModifierFailure(
   const modifiers = typeName['typmods']
   if (!Array.isArray(modifiers) || modifiers.length === 0) return null
   if (input === null) {
-    const names = strings(typeName['names'])
+    const names = strings(typeName['__pgsid_written_names'] ?? typeName['names'])
     if (names === null) return undefined
     const bounds = typeName['arrayBounds']
     // TypeNameToString: the names as written, and brackets once for any array bounds.

@@ -369,8 +369,8 @@ const renderQuery = (
     })
     // Each parameter of a column whose domain has CHECKs, as the domain's checks take it: the
     // parameter's own type, or that made nullable where only the column is NOT NULL.
-    const domains = plan.domainColumns.flatMap(({ name, parameter }) => {
-      const column = plan.table.columns.find((item) => item.name === name)
+    const domains = plan.domainColumns.flatMap(({ name: columnName, parameter }) => {
+      const column = plan.table.columns.find((item) => item.name === columnName)
       const domain = checkCatalog.domains.find((item) => item.oid === column?.typeOid)
       const target = parameterField(parameter)
       if (!target || !domain) return []
@@ -380,12 +380,15 @@ const renderQuery = (
         config,
       )
       const parameterValue = go.selector(go.ident('params'), target.name)
+      const name = named.get(parameter) ?? `$${parameter}`
       if (JSON.stringify(domainType) === JSON.stringify(target.type))
-        return [{ domain, parameter, value: parameterValue }]
+        return [{ domain, parameter, name, value: parameterValue }]
       if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(domainType))
         return []
       addGoNullImport(imports, config, context, domainType)
-      return [{ domain, parameter, value: nullableGoValue(parameterValue, target.type, config) }]
+      return [
+        { domain, parameter, name, value: nullableGoValue(parameterValue, target.type, config) },
+      ]
     })
     return columns.length || domains.length ? [{ ...plan, columns, domains }] : []
   })

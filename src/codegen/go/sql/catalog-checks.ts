@@ -2030,6 +2030,17 @@ func checkRelation(relation string, named bool, checks []CheckEvaluation) []Chec
 func checkUnsupported(owner, constraint, reason string) CheckEvaluation {
   return CheckEvaluation{owner: owner, constraint: constraint, failure: pgsid.NewUnsupported(reason)}
 }
+// ParameterError reports a statement's parameter that holds no value of its type.
+type ParameterError struct { Parameter string }
+func (e *ParameterError) Error() string { return "Parameter " + e.Parameter + " holds a malformed value" }
+// CheckParameter is the error a statement fails with before it is sent where a domain's validation
+// fails for its parameter. A domain's only input is its value, which the server reads as the base
+// type before any of the domain's checks, so a value of the base type the server cannot read
+// fails as the parameter.
+func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) error {
+  if _, ok := failure.(*pgsid.ConversionError); ok { return pgsid.NewConversionError(&ParameterError{Parameter: parameter}) }
+  return failure
+}
 `
 
 // Tuple routing through a partitioned table: at each level the first partition whose test of its

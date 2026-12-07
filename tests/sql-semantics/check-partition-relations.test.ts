@@ -18,7 +18,9 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // inheritance parent changes is checked in the child that stores it, which only the stored data
 // decides, so the targets leave that violation to the server; an UPDATE of a partitioned table's
 // ONLY changes no row, so it meets no table check, while a domain parameter is still checked as the
-// server binds it.
+// server binds it. A key that is an expression routes by the expression's value over the row, which
+// the server computes for every key before it compares any bound: one that raises an error fails the
+// row before any check, which the targets leave to the server.
 const schema = `CREATE TABLE r (k int, v int, CONSTRAINT parent_ok CHECK (v > 0)) PARTITION BY RANGE (k);
 CREATE TABLE r1 PARTITION OF r (CONSTRAINT a_leaf CHECK (v < 100)) FOR VALUES FROM (0) TO (10);
 CREATE TABLE r2 PARTITION OF r FOR VALUES FROM (10) TO (20) PARTITION BY LIST (v);
@@ -42,6 +44,18 @@ CREATE TABLE h3 PARTITION OF h FOR VALUES WITH (modulus 4, remainder 3);
 CREATE TABLE g (x bigint, CONSTRAINT g_never CHECK (x < 0)) PARTITION BY HASH (x);
 CREATE TABLE g0 PARTITION OF g FOR VALUES WITH (modulus 4, remainder 0);
 CREATE TABLE g2 PARTITION OF g FOR VALUES WITH (modulus 4, remainder 2);
+CREATE TABLE el (s text COLLATE "C", v int, CONSTRAINT el_positive CHECK (v > 0)) PARTITION BY LIST (lower(s));
+CREATE TABLE el1 PARTITION OF el FOR VALUES IN ('a', 'b');
+CREATE TABLE el2 PARTITION OF el FOR VALUES IN ('c', NULL);
+CREATE TABLE er (a int, b int, CONSTRAINT er_never CHECK (coalesce(a, 0) < -100))
+  PARTITION BY RANGE ((a + b), (b * 2));
+CREATE TABLE er1 PARTITION OF er FOR VALUES FROM (MINVALUE, MINVALUE) TO (10, 0);
+CREATE TABLE er2 PARTITION OF er FOR VALUES FROM (10, 0) TO (100, 0);
+CREATE TABLE erd PARTITION OF er DEFAULT;
+CREATE TABLE eh (a int, b text COLLATE "C", CONSTRAINT eh_never CHECK (a IS NULL OR a < -1000))
+  PARTITION BY HASH ((a / 2), upper(b));
+CREATE TABLE eh0 PARTITION OF eh FOR VALUES WITH (modulus 2, remainder 0);
+CREATE TABLE eh1 PARTITION OF eh FOR VALUES WITH (modulus 2, remainder 1);
 CREATE TABLE p (v int, CONSTRAINT pv CHECK (v > 0));
 CREATE TABLE c (CONSTRAINT cv CHECK (v < 100)) INHERITS (p);
 CREATE DOMAIN small AS int CONSTRAINT small_bound CHECK (VALUE < 1000);
@@ -67,6 +81,9 @@ const statements = {
   InsertT: { sql: 'INSERT INTO t (s) VALUES (@s)', table: 't' },
   InsertH: { sql: 'INSERT INTO h (a, b) VALUES (@a, @b)', table: 'h' },
   InsertG: { sql: 'INSERT INTO g (x) VALUES (@x)', table: 'g' },
+  InsertEl: { sql: 'INSERT INTO el (s, v) VALUES (@s, @v)', table: 'el' },
+  InsertEr: { sql: 'INSERT INTO er (a, b) VALUES (@a, @b)', table: 'er' },
+  InsertEh: { sql: 'INSERT INTO eh (a, b) VALUES (@a, @b)', table: 'eh' },
   InsertP: { sql: 'INSERT INTO p (v) VALUES (@v)', table: 'p' },
   SetP: { sql: 'UPDATE p SET v = @v', table: null },
   SetOnlyP: { sql: 'UPDATE ONLY p SET v = @v', table: 'p' },
@@ -84,7 +101,8 @@ type Case = {
   params: Record<string, Value>
   // Rows stored before the statement runs.
   setup?: string
-  // Whether the targets leave the statement's checks to the server, which names the relation.
+  // Whether the targets leave the statement's checks to the server, which names the relation or
+  // raises an error: a table's validation then decides nothing.
   sent?: true
 }
 const grid = <T, U>(left: readonly T[], right: readonly U[]): [T, U][] =>
@@ -163,6 +181,22 @@ const cases: Case[] = [
     statement: 'InsertG',
     params: { x },
   })),
+  // An expression key by list and by hash, NULLs skipped, its text under the C collation.
+  ...grid(['A', 'b', 'C', 'd', null], [0, 1]).map(([s, v]): Case => ({
+    statement: 'InsertEl',
+    params: { s, v },
+  })),
+  ...grid([0, 1, 2, 3, 7, 1000, -5, null], ['', 'a', 'B', 'hello', null]).map(([a, b]): Case => ({
+    statement: 'InsertEh',
+    params: { a, b },
+  })),
+  // Two expression keys by range, the second overflowing even where the first is NULL.
+  ...grid([0, 5, 50, 200, null], [-1, 0, 5, 1073741824, null]).map(([a, b]): Case => ({
+    statement: 'InsertEr',
+    params: { a, b },
+    ...(b === 1073741824 ? { sent: true as const } : {}),
+  })),
+  { statement: 'InsertEr', params: { a: 2147483647, b: 1 }, sent: true },
   // An inheritance parent: an INSERT stores the row in the parent, an UPDATE checks a child's row
   // in the child, and ONLY keeps to the parent's rows.
   { statement: 'InsertP', params: { v: 0 } },
@@ -195,10 +229,11 @@ const rolledBack = async <T>(work: () => Promise<T>): Promise<T> => {
     await db.exec('ROLLBACK')
   }
 }
+// A violation's message, or another error's SQLSTATE and message.
 const message = (error: unknown): string => {
   const failed = error as { code?: string; message?: string }
-  expect(failed.code).toBe('23514')
-  return failed.message!
+  expect(failed.code).toBeDefined()
+  return failed.code === '23514' ? failed.message! : `${failed.code} ${failed.message}`
 }
 
 beforeAll(async () => {
@@ -302,8 +337,17 @@ it('the server names the partition a row lands in, the child an UPDATE changes, 
   expect(named('SetOnlyDp', { k: 1, x: 2000 })).toBe(
     'value for domain other.tiny violates check constraint "tiny_bound"',
   )
-  // Every hash partition is met.
-  for (const leaf of ['h0', 'h1', 'h3', 'g0', 'g2'])
+  expect(named('InsertEl', { s: 'C', v: 0 })).toBe(
+    'new row for relation "el2" violates check constraint "el_positive"',
+  )
+  expect(named('InsertEl', { s: 'd', v: 1 })).toBe('no partition of relation "el" found for row')
+  expect(named('InsertEr', { a: 5, b: 5 })).toBe(
+    'new row for relation "er2" violates check constraint "er_never"',
+  )
+  expect(named('InsertEr', { a: null, b: 1073741824 })).toBe('22003 integer out of range')
+  expect(named('InsertEr', { a: 2147483647, b: 1 })).toBe('22003 integer out of range')
+  // Every hash partition, and every expression-keyed partition the cases aim at, is met.
+  for (const leaf of ['h0', 'h1', 'h3', 'g0', 'g2', 'eh0', 'eh1', 'er1', 'erd'])
     expect(
       [...server.values()].some((text) => text.includes(`"${leaf}"`)),
       leaf,
@@ -363,6 +407,9 @@ const reported = (result: { ok: boolean; error?: Failure }): string => {
 }
 // The cases whose row a table's validation checks as written through that table.
 const validated = cases.filter((item) => statements[item.statement].table !== null)
+// What a table's validation of a case reports: the server's message, or nothing where it decides
+// nothing.
+const validation = (item: Case): string | undefined => (item.sent ? 'accepted' : server.get(item))
 const pascal = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 
 it("validates a TypeScript row and refines a zod shape with the server's relation", async () => {
@@ -384,7 +431,7 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
     expect(
       reported(checks[`validatePublic${table}Checks`]!(typescriptParams(item))),
       caseName(item),
-    ).toBe(server.get(item))
+    ).toBe(validation(item))
     const shape = z.object(
       Object.fromEntries(Object.keys(item.params).map((name) => [name, z.unknown()])),
     )
@@ -393,7 +440,7 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
     expect(
       parsed.success ? 'accepted' : parsed.error!.issues[0]!.message,
       `zod ${caseName(item)}`,
-    ).toBe(server.get(item))
+    ).toBe(validation(item))
   }
   // A key left out leaves the partition undecided: a check every partition shares is still
   // violated, naming no relation, and a level that may also reject the row decides nothing.
@@ -465,7 +512,7 @@ it("rejects a TypeScript query's row with the server's relation, or sends it", a
 const keyType = (name: string, statement: Statement): { go: string; rust: string } =>
   statement === 'InsertG'
     ? { go: 'int64', rust: 'i64' }
-    : name === 's' || (name === 'b' && statement === 'InsertH')
+    : name === 's' || (name === 'b' && (statement === 'InsertH' || statement === 'InsertEh'))
       ? { go: 'string', rust: 'String' }
       : { go: 'int32', rust: 'i32' }
 
@@ -644,7 +691,7 @@ it("validates a Go row and rejects a Go query's with the server's relation, or s
     string
   >
   for (const item of validated)
-    expect(validations[String(cases.indexOf(item))], caseName(item)).toBe(server.get(item))
+    expect(validations[String(cases.indexOf(item))], caseName(item)).toBe(validation(item))
   const queried = JSON.parse(await readFile(env.PGSID_QUERIES, 'utf8')) as Record<string, string>
   let run = 0
   for (const [index, item] of cases.entries()) {
@@ -715,7 +762,7 @@ ${lines.join('\n')}
         .map((line) => line.split('\t') as [string, string]),
     )
     for (const item of validated)
-      expect(printed.get(String(cases.indexOf(item))), caseName(item)).toBe(server.get(item))
+      expect(printed.get(String(cases.indexOf(item))), caseName(item)).toBe(validation(item))
   },
   1_000_000,
 )

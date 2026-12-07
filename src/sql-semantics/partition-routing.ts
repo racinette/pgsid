@@ -107,27 +107,73 @@ const HASH_PARTITION_SEED = 0x7a5b22367996dcfdn
 const TWO_64 = 1n << 64n
 const TWO_63 = 1n << 63n
 
+// A key's value under the collation its comparisons run in, and the value as computed, which the
+// collation only labels.
 type Key = {
   readonly value: Node
+  readonly computed: Node
   readonly typeName: Node
   readonly support: readonly string[]
 }
 
-// The keys of a partitioned table as routing reads them, or null where routing reads what the
-// evaluator does not: an expression key, or a key whose support function is not captured.
+// The expression keys of a partitioned table, in key order, as the parser reads their list.
+const keyExpressions = (expressions: string): Node[] => {
+  const statement = parseSync(`SELECT ${expressions}`).stmts?.[0]?.stmt as
+    { SelectStmt?: { targetList?: { ResTarget?: { val?: Node } }[] } } | undefined
+  const values = statement?.SelectStmt?.targetList?.map((target) => target.ResTarget?.val)
+  if (!values || values.some((value) => value === undefined))
+    throw new Error(`Unparsable partition key expressions ${expressions}`)
+  return values as Node[]
+}
+
+// The keys of a partitioned table as routing reads them, as FormPartitionKeyDatum computes them
+// from the row: a column's value, or an expression's over the row, with the type the bound's
+// datums were coerced to. Null where a key's support function is not captured.
 const routingKeys = (table: TableInfo, key: PartitionKeyInfo): Key[] | null => {
   const keys: Key[] = []
+  const expressions = key.expressions === null ? [] : keyExpressions(key.expressions)
   for (const part of key.keys) {
+    if (!part.support) return null
+    if (part.column === null) {
+      const expression = expressions.shift()
+      if (!expression) throw new Error(`Missing partition key expression of ${table.name}`)
+      keys.push({
+        value: collate(expression, part.collation),
+        computed: expression,
+        typeName: typeNameNode(part.expressionType),
+        support: [part.support.schema, part.support.name],
+      })
+      continue
+    }
     const source = table.columns.find((item) => item.name === part.column)
-    if (part.column === null || !source || !part.support) return null
+    if (!source) return null
     keys.push({
       value: collate(column(source.name), part.collation),
+      computed: column(source.name),
       typeName: typeNameNode(source.typeName),
       support: [part.support.schema, part.support.name],
     })
   }
   return keys
 }
+
+// FormPartitionKeyDatum computes every key before any bound is compared, so a key whose expression
+// raises an error fails the row whichever bound it meets. A test reading the keys first raises it
+// wherever a bound's comparisons would stop short of that key.
+const computedFirst = (key: PartitionKeyInfo, keys: readonly Key[], test: Node): Node =>
+  key.expressions === null
+    ? test
+    : logic('AND_EXPR', [
+        operator(
+          '>=',
+          call(
+            ['pg_catalog', 'num_nulls'],
+            keys.map((item) => item.computed),
+          ),
+          integer(0),
+        ),
+        test,
+      ])
 
 // The support function's comparison of a bound datum with the row's key value, in the order
 // FunctionCall2Coll passes them: the datum first.
@@ -322,10 +368,15 @@ export function partitionRoute<Predicate, Checks>(
     }
     const expression = (spec: BoundSpec): Node | null => {
       if (!keys) return null
-      if (key.strategy === 'list') return listTest(keys[0]!, spec.listdatums ?? [])
+      if (key.strategy === 'list')
+        return computedFirst(key, keys, listTest(keys[0]!, spec.listdatums ?? []))
       if (key.strategy === 'range')
-        return rangeTest(keys, spec.lowerdatums ?? [], spec.upperdatums ?? [])
-      return hashTest(keys, spec.modulus ?? 0, spec.remainder ?? 0)
+        return computedFirst(
+          key,
+          keys,
+          rangeTest(keys, spec.lowerdatums ?? [], spec.upperdatums ?? []),
+        )
+      return computedFirst(key, keys, hashTest(keys, spec.modulus ?? 0, spec.remainder ?? 0))
     }
     const own = checks(table)
     return {
@@ -338,7 +389,9 @@ export function partitionRoute<Predicate, Checks>(
         })),
         otherwise,
         // A foreign partition below shares no check: the server checks no row it routes there.
-        undecided: rejects || table.foreignInTree ? null : own,
+        // An expression key that raises an error leaves its test undecided too, where the server
+        // fails the row before any check.
+        undecided: rejects || table.foreignInTree || key.expressions !== null ? null : own,
       },
       rejects,
     }
