@@ -16,6 +16,7 @@ import {
   checkTypescriptNotices,
   translateCheckRustTypescriptChecks,
   type CheckRustFileParts,
+  type CheckRustParses,
 } from '../shared/check-rust-transpile.js'
 import { combineCheckRustParts } from './sql/check-rust-parts.js'
 
@@ -75,9 +76,16 @@ export function typescriptEvaluator(): readonly Omit<DescribedCheckTypescript, '
 export function renderTypescriptEvaluator(
   parts: readonly CheckRustParts[],
   consumers: readonly CheckTypescriptConsumer[],
+  parses?: CheckRustParses,
 ): { path: string; content: string }[] {
   const source = combineCheckRustParts(parts)
-  const checks = translateCheckRustTypescriptChecks(source, checkEvaluatorRuntime())
+  const checks = translateCheckRustTypescriptChecks(
+    source,
+    checkEvaluatorRuntime(),
+    undefined,
+    undefined,
+    parses,
+  )
   const files = typescriptEvaluator()
   const notices = checkTypescriptNotices(source)
   return pruneDescribedCheckTypescript(

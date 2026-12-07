@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import {
+  catalogCompositeArrayType,
   catalogCompositeType,
   compositeProfile,
 } from '../../src/sql-semantics/composite-profiles.js'
@@ -104,6 +105,40 @@ it('captures identical composite plans after catalog allocation changes and defe
     cycle.graph.definitions.find((node) => node.identity === 'captured.leaf')!.fields[0]!.type =
       'captured.packet'
     expect(compositeNodes('composite:' + JSON.stringify(cycle))).toBeNull()
+  } finally {
+    await pg.close()
+  }
+}, 60_000)
+
+// A name finds the one definition it names in the graph: an unqualified name two schemas both
+// declare finds none. What a graph's lookups keep answers each spelling as a graph read afresh does.
+it('finds composite types by name, qualified or not, as a fresh graph does', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec(`CREATE SCHEMA a;CREATE SCHEMA b;CREATE TYPE a.span AS RANGE(subtype=int4);
+CREATE TYPE a.pair AS(s a.span,n int4);CREATE TYPE b.pair AS(n int4);CREATE TYPE b.solo AS(p a.pair);
+CREATE TABLE b.holder(p a.pair,q b.pair,r b.solo,ps a.pair[],CHECK((p).n>0),CHECK((q).n>0),CHECK(((r).p).n>0),CHECK((ps[1]).n>0));`)
+    const catalog = await snapshotCatalog(pg)
+    const graph = catalog.compositeTypeGraph!
+    const fresh = () => structuredClone(graph)
+    expect(catalogCompositeType('pair', graph, catalog.rangeTypes)).toBeNull()
+    expect(catalogCompositeArrayType('pair[]', graph, catalog.rangeTypes)).toBeNull()
+    expect(
+      compositeProfile(catalogCompositeType('a.pair', graph, catalog.rangeTypes)!)!.identity,
+    ).toBe('a.pair')
+    expect(catalogCompositeType('solo', graph, catalog.rangeTypes)).not.toBeNull()
+    for (const name of ['pair', 'a.pair', '"b".pair', 'b.solo', 'solo', 'a.span', 'missing', 'a.'])
+      for (const rangeTypes of [catalog.rangeTypes, []]) {
+        const found = catalogCompositeType(name, graph, rangeTypes)
+        expect(catalogCompositeType(name, graph, rangeTypes), name).toBe(found)
+        expect(catalogCompositeType(name, fresh(), rangeTypes), name).toBe(found)
+      }
+    for (const name of ['a.pair[]', 'b.pair[]', 'pair[]', 'b.solo[]', 'a._pair', 'missing[]']) {
+      const found = catalogCompositeArrayType(name, graph, catalog.rangeTypes)
+      expect(catalogCompositeArrayType(name, graph, catalog.rangeTypes), name).toBe(found)
+      expect(catalogCompositeArrayType(name, fresh(), catalog.rangeTypes), name).toBe(found)
+    }
+    expect(catalogCompositeArrayType('a.pair[]', graph, catalog.rangeTypes)).not.toBeNull()
   } finally {
     await pg.close()
   }

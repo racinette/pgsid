@@ -8,6 +8,7 @@ import type { CheckRustParts } from '../shared/check-rust-source.js'
 import {
   goEvaluatorReferences,
   translateGoEvaluatorChecks,
+  type CheckRustParses,
   type GoEvaluatorDeclaration,
   type GoEvaluatorTranslation,
 } from '../shared/check-rust-transpile.js'
@@ -84,7 +85,8 @@ const importable = (item: GoValuePackage, user: GoValuePackage): boolean => {
 // One package's checks, and the Go files written beside them that call the evaluator too.
 export interface GoEvaluatorUse {
   location: GoEvaluatorLocation
-  checks: { path: string; parts: CheckRustParts }
+  // `parses`: where the checks' Rust may already be parsed.
+  checks: { path: string; parts: CheckRustParts; parses?: CheckRustParses }
   sources: readonly string[]
 }
 
@@ -157,6 +159,8 @@ export function renderGoEvaluators(
         evaluator,
         importPath,
         'checkrust',
+        undefined,
+        use.checks.parses,
       )
       for (const name of translated.references) roots.add(name)
       return { path: use.checks.path, content: translated.checks }

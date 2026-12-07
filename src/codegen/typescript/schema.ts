@@ -7,6 +7,7 @@ import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { renderTypescriptEvaluator } from './evaluator.js'
+import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { withTypescriptJsonValue } from './sql/codecs.js'
 import { typescriptNumericArtifacts } from './numeric-module.js'
@@ -242,6 +243,7 @@ export function renderTypescriptSchemaArtifacts(
         for (const artifact of renderTypescriptEvaluator(
           [checks.rustParts],
           [{ source: checks.checks, prefix: './checks-rust/' }],
+          checkRustParses(catalog),
         ))
           artifacts.push({
             ...artifact,

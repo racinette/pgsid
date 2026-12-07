@@ -400,19 +400,43 @@ function reachedItems<T extends object>(items: readonly T[], roots: readonly unk
   return items.filter((item) => reached.has(item))
 }
 
+// Checks' Rust as parsed, by a digest of the text parsed: translations given the same parses parse
+// each text once.
+export type CheckRustParses = Map<string, string>
+
+const parsesByOwner = new WeakMap<object, CheckRustParses>()
+
+// The parses kept for as long as `owner` is.
+export function checkRustParses(owner: object): CheckRustParses {
+  let parses = parsesByOwner.get(owner)
+  if (!parses) parsesByOwner.set(owner, (parses = new Map()))
+  return parses
+}
+
+function parseChecks(
+  modules: CheckRustSource['modules'],
+  parserFacts: CheckRustRuntimeTranslation['parserFacts'],
+  parses?: CheckRustParses,
+): Parameters<typeof transpile>[0] {
+  const text = JSON.stringify({ schemaVersion: 1, modules, runtimeFacts: parserFacts })
+  const key = parses && createHash('sha256').update(text).digest('hex')
+  let ast = key === undefined ? undefined : parses!.get(key)
+  if (ast === undefined) {
+    ast = parseRust(text, checkRustAsset('check-rust-parser.wasm'))
+    if (key !== undefined) parses!.set(key, ast)
+  }
+  return JSON.parse(ast) as Parameters<typeof transpile>[0]
+}
+
 function typescriptChecks(
   source: CheckRustSource,
   runtime: TypescriptRuntimeTranslation,
   schemaImportPath: string,
   reachedOnly = false,
+  parses?: CheckRustParses,
 ): CheckRustFileParts {
   const modules = source.modules.filter((module) => module.name === 'checks')
-  const checks = JSON.parse(
-    parseRust(
-      JSON.stringify({ schemaVersion: 1, modules, runtimeFacts: runtime.parserFacts }),
-      checkRustAsset('check-rust-parser.wasm'),
-    ),
-  ) as Parameters<typeof transpile>[0]
+  const checks = parseChecks(modules, runtime.parserFacts, parses)
   const all = [...runtime.items, ...checks.items]
   const options = { ...checkValueOptions(all), split: true, schemaImportPath }
   // The option lists name runtime types the transpiler checks, so they are reached too, as is
@@ -500,14 +524,10 @@ function translateGoChecks(
   schemaImportPath: string,
   declarations: (roots: readonly unknown[]) => string,
   checksPackage?: string,
+  parses?: CheckRustParses,
 ): { checks: string; references: readonly string[] } {
   const modules = source.modules.filter((module) => module.name === 'checks')
-  const checks = JSON.parse(
-    parseRust(
-      JSON.stringify({ schemaVersion: 1, modules, runtimeFacts: runtime.parserFacts }),
-      checkRustAsset('check-rust-parser.wasm'),
-    ),
-  ) as Parameters<typeof transpile>[0]
+  const checks = parseChecks(modules, runtime.parserFacts, parses)
   const options = {
     ...checkValueOptions([...runtime.items, ...checks.items]),
     split: true,
@@ -598,6 +618,7 @@ export function translateGoEvaluatorChecks(
   importPath: string,
   checksPackage: string,
   reachedOnly = true,
+  parses?: CheckRustParses,
 ): { checks: string; references: readonly string[] } {
   return translateGoChecks(
     source,
@@ -605,6 +626,7 @@ export function translateGoEvaluatorChecks(
     `${importPath}/pg_catalog`,
     (roots) => goDeclarations(reachedOnly ? reachedItems(evaluator.items, roots) : evaluator.items),
     checksPackage,
+    parses,
   )
 }
 
@@ -632,12 +654,14 @@ export function translateCheckRustTypescriptChecks(
   >,
   schemaImportPath = 'checkrust/pg_catalog',
   reachedOnly = true,
+  parses?: CheckRustParses,
 ): string {
   return typescriptChecks(
     source,
     { ...runtime, modules: [], typescript: {} as CheckRustFileParts },
     schemaImportPath,
     reachedOnly,
+    parses,
   ).checks
 }
 

@@ -867,6 +867,59 @@ function boundDomainCheck(
   )
 }
 
+// A CHECK's binding and plan depend on the catalog's objects and the execution context alone, so
+// they are kept with those objects: each CHECK is bound and planned once, however many groups of
+// checks name it.
+interface CatalogBindings {
+  tables: WeakMap<TableInfo, WeakMap<ConstraintInfo, BoundCheck | null>>
+  // A domain's checks bound with the collation of the domain a value is read as, by that domain.
+  domains: WeakMap<DomainInfo, WeakMap<DomainInfo['checks'][number], BoundCheck | null>>
+  // A partition's test of its bound, by the partitioned table whose key it tests.
+  partitions: WeakMap<TableInfo, WeakMap<TableInfo, BoundCheck>>
+  // Each bound CHECK's plan, by the execution context it was planned in.
+  plans: Map<string, WeakMap<BoundCheck, CatalogCheckPlan>>
+}
+
+const catalogBindingScopes = new WeakMap<object, unknown>()
+const noCompositeGraph = {}
+
+// The bindings against these objects of a catalog, each of which a binding may read.
+function catalogBindings(keys: readonly [object, ...object[]]): CatalogBindings {
+  let level = catalogBindingScopes
+  for (const key of keys.slice(0, -1)) {
+    let next = level.get(key) as WeakMap<object, unknown> | undefined
+    if (!next) level.set(key, (next = new WeakMap()))
+    level = next
+  }
+  const last = keys[keys.length - 1]!
+  let bindings = level.get(last) as CatalogBindings | undefined
+  if (!bindings)
+    level.set(
+      last,
+      (bindings = {
+        tables: new WeakMap(),
+        domains: new WeakMap(),
+        partitions: new WeakMap(),
+        plans: new Map(),
+      }),
+    )
+  return bindings
+}
+
+const kept = <Owner extends object, Key extends object, Value>(
+  map: WeakMap<Owner, WeakMap<Key, Value>>,
+  owner: Owner,
+  key: Key,
+  make: () => Value,
+): Value => {
+  let values = map.get(owner)
+  if (!values) map.set(owner, (values = new WeakMap()))
+  if (values.has(key)) return values.get(key)!
+  const value = make()
+  values.set(key, value)
+  return value
+}
+
 export function catalogCheckGroups(
   tables: readonly TableInfo[],
   domains: readonly DomainInfo[],
@@ -880,6 +933,14 @@ export function catalogCheckGroups(
   catalogTables: readonly TableInfo[] = tables,
 ): CatalogCheckGroup[] {
   type Entry = CatalogCheckGroup['checks'][number]
+  const bindings = catalogBindings([
+    domains,
+    enums,
+    rangeTypes,
+    compositeGraph ?? noCompositeGraph,
+    functions,
+    catalogTables,
+  ])
   const tableChecks = new Map<TableInfo, Entry[]>()
   const checksOf = (table: TableInfo): Entry[] => {
     let checks = tableChecks.get(table)
@@ -890,16 +951,18 @@ export function catalogCheckGroups(
     checks = table.constraints
       .filter((constraint) => !unchecked && constraint.type === 'check' && constraint.enforced)
       .flatMap((constraint) => {
-        const plan = boundTableCheck(
-          table,
-          constraint,
-          enums,
-          domains,
-          'stored',
-          rangeTypes,
-          compositeGraph,
-          undefined,
-          functions,
+        const plan = kept(bindings.tables, table, constraint, () =>
+          boundTableCheck(
+            table,
+            constraint,
+            enums,
+            domains,
+            'stored',
+            rangeTypes,
+            compositeGraph,
+            undefined,
+            functions,
+          ),
         )
         return plan
           ? [
@@ -925,42 +988,44 @@ export function catalogCheckGroups(
       (level, partition, expression) => {
         const relation = { schema: partition.schema, name: partition.name }
         if (expression === null) return { partition: relation, plan: null }
-        const bind = (parseFacts: boolean) =>
-          bindCatalogCheck(
-            level.columns,
-            expression,
-            [],
-            enums,
-            domains,
-            [],
-            'source',
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            rangeTypes,
-            compositeGraph,
-            { schema: level.schema, name: level.name },
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            'check',
-            { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
-          )
-        const bound = bind(false)
-        const withFacts = bind(true)
-        const plan: BoundCheck = {
-          name: partition.name,
-          expression: bound.expression,
-          inputs: bound.inputs,
-          withFacts: withFacts.expression,
-          withFactsInputs: withFacts.inputs,
-          parsed: true,
-        }
+        const plan = kept(bindings.partitions, level, partition, (): BoundCheck => {
+          const bind = (parseFacts: boolean) =>
+            bindCatalogCheck(
+              level.columns,
+              expression,
+              [],
+              enums,
+              domains,
+              [],
+              'source',
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              rangeTypes,
+              compositeGraph,
+              { schema: level.schema, name: level.name },
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              'check',
+              { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
+            )
+          const bound = bind(false)
+          const withFacts = bind(true)
+          return {
+            name: partition.name,
+            expression: bound.expression,
+            inputs: bound.inputs,
+            withFacts: withFacts.expression,
+            withFactsInputs: withFacts.inputs,
+            parsed: true,
+          }
+        })
         predicates.push(plan)
         return { partition: relation, plan }
       },
@@ -1000,19 +1065,21 @@ export function catalogCheckGroups(
         // VALUE has the layer's own base type, a domain where the layer is over one: the stored
         // CHECK relabels it to that domain's base type, and binding VALUE at the base type
         // instead leaves that RelabelType a cast of the value to its own type.
-        const plan = boundDomainCheck(
-          {
-            ...layer,
-            collationIsC: domain.collationIsC,
-            collationDeterministic: domain.collationDeterministic,
-            collationIsDefault: domain.collationIsDefault,
-            collationOid: domain.collationOid,
-          },
-          check,
-          enums,
-          domains,
-          rangeTypes,
-          compositeGraph,
+        const plan = kept(bindings.domains, domain, check, () =>
+          boundDomainCheck(
+            {
+              ...layer,
+              collationIsC: domain.collationIsC,
+              collationDeterministic: domain.collationDeterministic,
+              collationIsDefault: domain.collationIsDefault,
+              collationOid: domain.collationOid,
+            },
+            check,
+            enums,
+            domains,
+            rangeTypes,
+            compositeGraph,
+          ),
         )
         return plan
           ? [
@@ -1042,13 +1109,19 @@ export function catalogCheckGroups(
       ...predicates,
     ]),
   ]
-  const plannedList = plannedChecks(bound, domains, executionContext, {
+  const contextKey = JSON.stringify(executionContext)
+  let plans = bindings.plans.get(contextKey)
+  if (!plans) bindings.plans.set(contextKey, (plans = new WeakMap()))
+  // Planning a CHECK in a batch gives the plan planning it alone gives, so one planned with
+  // another batch keeps that plan.
+  const unplanned = bound.filter((plan) => !plans.has(plan))
+  plannedChecks(unplanned, domains, executionContext, {
     enums,
     rangeTypes,
     functions,
     ...(compositeGraph ? { compositeGraph } : {}),
-  })
-  const planned = new Map(bound.map((plan, index) => [plan, plannedList[index]!] as const))
+  }).forEach((plan, index) => plans.set(unplanned[index]!, plan))
+  const planned = new Map(bound.map((plan) => [plan, plans.get(plan)!] as const))
   // The server prepares every CHECK before it evaluates any: a table's in the order of their
   // names, a domain's the domain's own first, then each base domain's. A CHECK that fails there is
   // the result before any verdict. The verdicts then come a table's in the order of their names, a

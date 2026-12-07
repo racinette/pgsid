@@ -31,23 +31,20 @@ export function catalogCompositeArrayType(
 ): ArrayType | null {
   if (!graph) return null
   if (!name.endsWith('[]') && isCatalogVectorType(catalogScalarType(name))) return null
+  const index = graphIndex(graph)
+  const found = typesFound(index, rangeTypes).arrays
+  if (found.has(name)) return found.get(name)!
   const explicit = name.endsWith('[]'),
-    parts = names(explicit ? name.replace(/(?:\[\])+$/u, '') : name)
-  if (!parts) return null
-  const matches = graph.definitions.filter((n) =>
-    parts.length === 2
-      ? n.schema === parts[0] && n.name === parts[1]
-      : parts.length === 1 && n.name === parts[0],
-  )
-  if (matches.length !== 1) return null
-  const element = explicit
-    ? matches[0]
-    : graph.definitions.find((n) => n.identity === matches[0]!.element)
+    parts = indexedNames(index, explicit ? name.replace(/(?:\[\])+$/u, '') : name)
+  if (!parts) return remember(found, name, null)
+  const matches = named(index, parts)
+  if (matches.length !== 1) return remember(found, name, null)
+  const element = explicit ? matches[0] : index.identities.get(matches[0]!.element!)?.[0]
   const visiting = new Set<string>()
   const build = (identity: string): ScalarType | null => {
     if (visiting.has(identity)) return null
     visiting.add(identity)
-    const node = graph.definitions.find((n) => n.identity === identity)
+    const node = index.identities.get(identity)?.[0]
     if (!node) return null
     const builtin = catalogScalarType(identity)
     if (isCatalogVectorType(builtin)) return builtin
@@ -68,8 +65,84 @@ export function catalogCompositeArrayType(
     return null
   }
   const type = element ? build(element.identity) : null
-  return type && !type.startsWith('array:') ? arrayType(type as ArrayElementType) : null
+  return remember(
+    found,
+    name,
+    type && !type.startsWith('array:') ? arrayType(type as ArrayElementType) : null,
+  )
 }
+
+// A graph's definitions by identity, by name and by schema and name, in the graph's order, and the
+// multiranges over each range, indexed once for the graph rather than scanned for each name.
+interface GraphIndex {
+  identities: ReadonlyMap<string, readonly CompositeTypeDefinition[]>
+  named: ReadonlyMap<string, readonly CompositeTypeDefinition[]>
+  qualified: ReadonlyMap<string, ReadonlyMap<string, readonly CompositeTypeDefinition[]>>
+  multiranges: ReadonlyMap<string, readonly CompositeTypeDefinition[]>
+  // The names each spelling parses to.
+  names: Map<string, string[] | null>
+  // The types each spelling was found to be, by the range types they were found with.
+  found: WeakMap<
+    readonly RangeTypeInfo[],
+    { composites: Map<string, CompositeType | null>; arrays: Map<string, ArrayType | null> }
+  >
+}
+
+const graphIndexes = new WeakMap<CompositeTypeGraph, GraphIndex>()
+
+function graphIndex(graph: CompositeTypeGraph): GraphIndex {
+  let index = graphIndexes.get(graph)
+  if (index) return index
+  const identities = new Map<string, CompositeTypeDefinition[]>()
+  const named = new Map<string, CompositeTypeDefinition[]>()
+  const qualified = new Map<string, Map<string, CompositeTypeDefinition[]>>()
+  const multiranges = new Map<string, CompositeTypeDefinition[]>()
+  const add = <K>(map: Map<K, CompositeTypeDefinition[]>, key: K, n: CompositeTypeDefinition) => {
+    const list = map.get(key)
+    if (list) list.push(n)
+    else map.set(key, [n])
+  }
+  for (const n of graph.definitions) {
+    add(identities, n.identity, n)
+    add(named, n.name, n)
+    let schema = qualified.get(n.schema)
+    if (!schema) qualified.set(n.schema, (schema = new Map()))
+    add(schema, n.name, n)
+    if (n.kind === 'm' && n.member) add(multiranges, n.member, n)
+  }
+  index = { identities, named, qualified, multiranges, names: new Map(), found: new WeakMap() }
+  graphIndexes.set(graph, index)
+  return index
+}
+
+function typesFound(
+  index: GraphIndex,
+  rangeTypes: readonly RangeTypeInfo[],
+): { composites: Map<string, CompositeType | null>; arrays: Map<string, ArrayType | null> } {
+  let found = index.found.get(rangeTypes)
+  if (!found) index.found.set(rangeTypes, (found = { composites: new Map(), arrays: new Map() }))
+  return found
+}
+
+const remember = <T>(found: Map<string, T>, name: string, type: T): T => {
+  found.set(name, type)
+  return type
+}
+
+function indexedNames(index: GraphIndex, name: string): string[] | null {
+  if (index.names.has(name)) return index.names.get(name)!
+  const parts = names(name)
+  index.names.set(name, parts)
+  return parts
+}
+
+// The definitions a name of one or two parts names, in the graph's order.
+const named = (index: GraphIndex, parts: readonly string[]): readonly CompositeTypeDefinition[] =>
+  (parts.length === 2
+    ? index.qualified.get(parts[0]!)?.get(parts[1]!)
+    : parts.length === 1
+      ? index.named.get(parts[0]!)
+      : undefined) ?? []
 
 function names(name: string): string[] | null {
   const statement: unknown = parseIfSql(`SELECT NULL::${name}`)
@@ -96,11 +169,11 @@ function names(name: string): string[] | null {
 }
 
 function closure(identity: string, graph: CompositeTypeGraph): CompositeTypeGraph | null {
-  const definitions = new Map(graph.definitions.map((n) => [n.identity, n])),
+  const index = graphIndex(graph),
     needed = new Set<string>()
   const visit = (id: string): boolean => {
     if (needed.has(id)) return true
-    const n = definitions.get(id)
+    const n = index.identities.get(id)?.at(-1)
     if (!n) return false
     needed.add(id)
     for (const ref of [
@@ -115,15 +188,14 @@ function closure(identity: string, graph: CompositeTypeGraph): CompositeTypeGrap
       ...n.fields.map((f) => f.type),
     ])
       if (ref && !visit(ref)) return false
-    for (const multi of graph.definitions)
-      if (multi.kind === 'm' && multi.member === id && !visit(multi.identity)) return false
+    for (const multi of index.multiranges.get(id) ?? []) if (!visit(multi.identity)) return false
     return true
   }
   return visit(identity)
     ? {
         roots: [identity],
-        definitions: graph.definitions
-          .filter((n) => needed.has(n.identity))
+        definitions: [...needed]
+          .flatMap((id) => index.identities.get(id)!)
           .sort((a, b) => (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0)),
       }
     : null
@@ -284,20 +356,19 @@ export function catalogCompositeType(
   rangeTypes: readonly RangeTypeInfo[] = [],
 ): CompositeType | null {
   if (!graph) return null
-  const parts = names(name)
-  if (!parts) return null
-  const matches = graph.definitions.filter((n) =>
-    parts.length === 2
-      ? n.schema === parts[0] && n.name === parts[1]
-      : parts.length === 1 && n.name === parts[0],
-  )
-  if (matches.length !== 1) return null
+  const index = graphIndex(graph)
+  const found = typesFound(index, rangeTypes).composites
+  if (found.has(name)) return found.get(name)!
+  const parts = indexedNames(index, name)
+  if (!parts) return remember(found, name, null)
+  const matches = named(index, parts)
+  if (matches.length !== 1) return remember(found, name, null)
   const p: CompositeProfile = { identity: matches[0]!.identity, graph, ranges: {} }
   const node = compositePhysicalType(p, p.identity)
-  if (node?.kind !== 'c') return null
+  if (node?.kind !== 'c') return remember(found, name, null)
   p.identity = node.identity
   const selected = closure(node.identity, graph)
-  if (!selected) return null
+  if (!selected) return remember(found, name, null)
   p.graph = selected
   const all = new Map<string, RangeTypeInfo>()
   const collect = (items: readonly RangeTypeInfo[]) => {
@@ -339,5 +410,5 @@ export function catalogCompositeType(
     return p.ranges[id] ?? null
   }
   for (const n of p.graph.definitions) if (n.kind === 'r' || n.kind === 'm') buildRange(n.identity)
-  return encoded(p.identity, p)
+  return remember(found, name, encoded(p.identity, p))
 }

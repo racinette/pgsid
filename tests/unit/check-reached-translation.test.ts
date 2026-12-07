@@ -6,6 +6,7 @@ import { checkRustValueEntryNames } from '../../src/codegen/shared/check-rust-na
 import { prepareCheckRustValueGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { shippedGoEvaluator } from '../../src/codegen/go/evaluator.js'
 import {
+  type CheckRustParses,
   translateCheckRustTypescriptChecks,
   translateGoEvaluatorChecks,
 } from '../../src/codegen/shared/check-rust-transpile.js'
@@ -61,4 +62,29 @@ it('translates a Go checks package identically against reached and all declarati
   const reached = translate(true)
   expect(reached.references.length).toBeGreaterThan(0)
   expect(reached).toEqual(translate(false))
+}, 120_000)
+
+// Translations given the same parses parse a checks module once, whichever target translates it,
+// and translate it as they do parsing it themselves.
+it('parses a checks module once for the translations sharing its parses', () => {
+  const runtime = JSON.parse(
+    gunzipSync(checkRustAsset('check-evaluation/runtime.json.gz')).toString('utf8'),
+  ) as Parameters<typeof translateCheckRustTypescriptChecks>[1]
+  const evaluator = shippedGoEvaluator()
+  const source = evaluators()
+  const parses: CheckRustParses = new Map()
+  const typescript = translateCheckRustTypescriptChecks(source, runtime, undefined, true, parses)
+  expect(parses.size).toBe(1)
+  const parsed = [...parses.values()]
+  const go = translateGoEvaluatorChecks(
+    source,
+    evaluator,
+    'example.com/e',
+    'checkrust',
+    true,
+    parses,
+  )
+  expect([...parses.values()]).toEqual(parsed)
+  expect(typescript).toBe(translateCheckRustTypescriptChecks(source, runtime))
+  expect(go).toEqual(translateGoEvaluatorChecks(source, evaluator, 'example.com/e', 'checkrust'))
 }, 120_000)

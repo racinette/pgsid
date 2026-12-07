@@ -9,6 +9,7 @@ import type {
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
+import { checkRustParses } from '../shared/check-rust-transpile.js'
 import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from './ast.js'
@@ -257,7 +258,11 @@ export function renderGoSchemaArtifacts(
       if (evaluator && checks.parts)
         evaluatorUses.push({
           location: evaluator,
-          checks: { path: join(outDir, directory, 'checkrust', 'checks.go'), parts: checks.parts },
+          checks: {
+            path: join(outDir, directory, 'checkrust', 'checks.go'),
+            parts: checks.parts,
+            parses: checkRustParses(catalog),
+          },
           sources: [checks.checks],
         })
       if (checks.rust)
