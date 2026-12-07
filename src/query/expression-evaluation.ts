@@ -563,15 +563,21 @@ export function planBound(
       ...(functions.length > 0 ? { resolve: snapshotRoutineResolver(functions, ['public']) } : {}),
     },
   )
-  const roots = items.map((item) => item.withFacts)
+  // An expression the server fails to parse is never planned: its error is what it runs to.
+  const unparsed = (item: (typeof items)[number]): boolean =>
+    item.expression.kind === 'parse-error' && item.withFacts.kind === 'parse-error'
+  const roots = items.filter((item) => !unparsed(item)).map((item) => item.withFacts)
   const simplifications: (Simplification | null)[] = engine.simplifyAll(
     roots,
     facts,
     context,
     parsed,
   )
-  return items.map((item, index) => {
-    const simplification = simplifications[index]!
+  let next = 0
+  return items.map((item) => {
+    if (unparsed(item))
+      return { simplification: null, planned: { kind: 'run', expression: item.expression } }
+    const simplification = simplifications[next++]!
     return {
       simplification,
       planned:

@@ -50,6 +50,7 @@ it('executes captured constructor defaults, named omissions and variadic array d
       session: '"Default.Range".session_bound()',
       session_eager: '"Default.Range".session_bound(hi=>start_position/0)',
       session_overridden: '"Default.Range".session_bound(start_position)',
+      day_of_year_eager: '"Default.Range".session_day_of_year(hi=>start_position/0)',
       division: '"Default.Range".division()',
       division_overridden: '"Default.Range".division(start_position)',
     }).map(([name, output]) => ({
@@ -157,12 +158,13 @@ it('executes captured constructor defaults, named omissions and variadic array d
             inserts++
             // A default calling a database routine is computed while the server plans, whatever
             // the row. A default reading the current date is left for execution, so a bypassed
-            // row never reads it. Where the eager form's later argument fails, the server fails
-            // whatever the date is, but the evaluator does not tell that the date's default
-            // cannot fail first, so it leaves that row unknown too.
+            // row never reads it. The day it extracts cannot fail, so where the eager form's later
+            // argument fails, the server fails whatever the date is.
             const deferred =
               ['callback', 'callback_eager'].includes(form.name) ||
-              (['session', 'session_eager'].includes(form.name) && !bypass)
+              (['session', 'session_eager', 'day_of_year_eager'].includes(form.name) &&
+                !bypass &&
+                native.kind !== 'Error')
             const outcome: Outcome = deferred ? { kind: 'Unknown' } : native
             const row: Row = {
               start_position: cell(sample.lo),

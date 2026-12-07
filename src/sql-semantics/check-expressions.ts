@@ -30,6 +30,9 @@ export type EvalBoolExpression =
       negated: boolean
       operand: EvalBoolExpression
     }
+  // An error the server raises while it parses and analyses the expression, before it computes
+  // any part of it: the whole expression's outcome, wherever the failing part stands.
+  | { kind: 'parse-error'; state: string; message: string }
 
 // What leaves a result to the database: a closed expression the server computes while it plans,
 // a value of the session the expression reads, a user, role, catalog or schema name or the

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -297,43 +297,124 @@ describe('Rust CHECK bit casts and width coercion', () => {
     await runCheckParity(directory, 'bitcastchecks', group, fixtureNames, fixtures)
   }, 180000)
 
-  // A bit or varbit type modifier is read while the server parses: past the bits ten megabytes hold,
-  // or below one, it fails there (22023) before anything is computed, which no bound expression
-  // raises, so the binder does not take it; up to that length it is a cast like any other.
-  it('takes a bit or varbit type modifier only where the server parses it', async () => {
+  // A type modifier is read while the server parses, before it computes anything: a bit or varbit
+  // length past ten megabytes of bits, a varchar or char one past ten megabytes of characters, or
+  // below one, a numeric precision or scale out of its bounds, a negative time or timestamp
+  // precision, or too many modifiers, fails there (22023), whatever the rest of the expression is
+  // and whichever row is written; within the bounds it is a cast like any other.
+  it('fails as the server parses a type modifier it does not take, in Rust and both targets', async () => {
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'bit_cast_checks')!
-    const casts = (width: number) => [
+    const bitCasts = (width: number) => [
       `width::bit(${width})`,
       `a::bit(${width})`,
       `av::varbit(${width})`,
       `source::varbit(${width})`,
       `ARRAY[width]::bit(${width})[]`,
+      `'101'::bit(${width})`,
     ]
-    for (const [width, taken] of [
-      [83886080, true],
-      [83886081, false],
-      [0, false],
-    ] as const)
-      for (const sql of casts(width)) {
-        let code = 'parsed'
-        try {
-          await pg.query(`PREPARE bit_modifier AS SELECT (${sql}) IS NULL FROM bit_cast_checks`)
-          await pg.exec('DEALLOCATE bit_modifier')
-        } catch (cause) {
-          code = (cause as { code?: string }).code ?? String(cause)
-        }
-        const expression = lowerTableCheck(
+    const characterCasts = (width: number) => [
+      `source::varchar(${width})`,
+      `alternate::character(${width})`,
+      `ARRAY[source]::varchar(${width})[]`,
+      `'abc'::character(${width})`,
+    ]
+    const forms = [
+      ...[83886080, 83886081, 0, -1].flatMap(bitCasts),
+      ...[10485760, 10485761, 0].flatMap(characterCasts),
+      "pg_catalog.varbit(1,2) 'x'",
+      'av::pg_catalog.varbit(1,2)',
+      'width::numeric(1000,-1000)',
+      'width::numeric(0)',
+      'width::numeric(1001,2)',
+      'width::numeric(5,1001)',
+      'width::numeric(5,-1001)',
+      'width::pg_catalog.numeric(1,2,3)',
+      'ARRAY[width]::numeric(1001)[]',
+      'source::pg_catalog.time(6)',
+      'source::pg_catalog.time(-1)',
+      'source::pg_catalog.timetz(-1)',
+      'source::pg_catalog.timestamp(-2)',
+      'source::pg_catalog.timestamptz(-1)',
+      'source::pg_catalog.time(1,2)',
+      'ARRAY[source]::pg_catalog.timestamptz(-1)[]',
+    ]
+      .map((sql) => `(${sql}) IS NULL`)
+      .concat([
+        // A branch the row never takes, and a cast over a cast whose target is resolved after
+        // its own.
+        'CASE WHEN true THEN true ELSE a::bit(0) IS NULL END',
+        'false AND source::char(0) IS NULL',
+        '(a::bit(0))::bit(83886081) IS NULL',
+      ])
+    const failing: { name: string; sql: string; state: string }[] = []
+    for (const [index, sql] of forms.entries()) {
+      let failure: { code: string; message: string } | null = null
+      try {
+        await pg.query(`PREPARE length_modifier AS SELECT (${sql}) FROM bit_cast_checks`)
+        await pg.exec('DEALLOCATE length_modifier')
+      } catch (cause) {
+        failure = cause as { code: string; message: string }
+      }
+      const expression = lowerTableCheck(
+        table,
+        { name: 'modifier', type: 'check', definition: `CHECK (${sql})` },
+        [],
+        catalog.domains,
+      )!.expression
+      if (failure === null) {
+        expect([sql, expression.kind]).not.toEqual([sql, 'uncertain'])
+        expect([sql, expression.kind]).not.toEqual([sql, 'parse-error'])
+        continue
+      }
+      expect([sql, failure.code]).toEqual([sql, '22023'])
+      expect([sql, expression]).toEqual([
+        sql,
+        { kind: 'parse-error', state: failure.code, message: failure.message },
+      ])
+      failing.push({ name: `modifier_${index}`, sql, state: failure.code })
+    }
+    expect(failing.length).toBe(forms.length - bitCasts(0).length - characterCasts(0).length - 2)
+    const group = prepareCheckRustGroup(
+      failing.map(({ name, sql }) => ({
+        expression: lowerTableCheck(
           table,
-          { name: 'modifier', type: 'check', definition: `CHECK ((${sql}) IS NULL)` },
+          { name, type: 'check', definition: `CHECK (${sql})` },
           [],
           catalog.domains,
-        )!.expression
-        expect([sql, code, expression.kind === 'uncertain']).toEqual([
-          sql,
-          taken ? 'parsed' : '22023',
-          !taken,
-        ])
-      }
-  }, 60000)
+        )!.expression,
+        identity: { schema: 'public', kind: 'table' as const, owner: table.name, constraint: name },
+      })),
+    )
+    for (const [index, check] of group.checks.entries())
+      expect(
+        check.kind,
+        failing[index]!.sql + (check.kind === 'unsupported' ? ': ' + check.reason : ''),
+      ).toBe('supported')
+    const row: Row = {
+      a: input('101'),
+      av: input(null),
+      source: input('101'),
+      alternate: input(null),
+      expected: input('101'),
+      rendered: input('101'),
+      width: input(3),
+      explicit: input(true),
+      skip: input(false),
+    }
+    // A directory of its own, since the generated module is imported by its path.
+    const own = join(directory, 'modifiers')
+    await mkdir(own, { recursive: true })
+    await runCheckParity(
+      own,
+      'modifierchecks',
+      group,
+      failing.map(({ name }) => name),
+      failing.map(({ name, state }) => ({
+        name,
+        row,
+        expected: { kind: 'Error', value: { state: parseInt(state, 36) } },
+      })),
+    )
+  }, 180000)
 })

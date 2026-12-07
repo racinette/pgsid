@@ -2135,6 +2135,9 @@ class Simplifier {
         )
       case 'eval-test':
         return this.booleanTest(node, node.test, node.negated, node.operand)
+      // The server fails before it plans.
+      case 'parse-error':
+        throw new PlanningFailed({ code: node.state, message: node.message })
       case 'null-test':
         return this.nullTest(
           node,

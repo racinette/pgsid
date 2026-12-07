@@ -201,7 +201,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 - [x] XPath numbers whose text form the evaluator cannot compute report "unsupported", not "depends on
       the database" (needs an evaluator change and a rebuild).
-- [ ] The two error rows in the custom-range-defaults suite: the server always raises division by zero
+- [x] The two error rows in the custom-range-defaults suite: the server always raises division by zero
       there, because the other default cannot fail first; the evaluator should prove that too.
 - [ ] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
       bytes. (TypeScript already does; Rust expression functions give the general message for it too.)
@@ -218,9 +218,20 @@ expression handled and another not; the suites mostly take one feature at a time
       exhaust the TypeScript heap on inputs of hundreds of millions of characters.
 - [ ] Over constants, folding a text past the JavaScript engine's length leaves every target Unknown,
       where Rust and Go could compute it: folding needs a "the target computes it" outcome.
-- [ ] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
+- [x] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
       binder, where the server raises 22023 while it parses: the binder has no node for an error
-      raised before anything is computed.
+      raised before anything is computed. (Also varchar, bpchar, numeric, time and timestamp.)
+- [ ] More errors the server raises while it parses are refused by the binder instead of decided:
+      interval type modifiers (22023), a modifier on a type that takes none (42601), a modifier that is
+      no integer constant (22P02, 42601).
+- [ ] An error the server raises while parsing is left undecided where a literal stands outside the
+      failing cast (the parser may read it first), or where failures with different messages stand in
+      separate branches; deciding these needs the parser's order of reading literals. Query folding
+      does not take such an error yet. The targets give it with the evaluator's general message, not
+      the server's text.
+- [ ] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
+      only for the units that are a calendar position; year, epoch and the others are still taken as
+      able to fail.
 - [ ] A call of the project's own SQL function that the planner keeps is Unknown, naming the plan
       cache, where its custom and generic plans may compute differently; the test of that is coarse
       (any part that does not fold before a later part that does), so some calls the two plans agree

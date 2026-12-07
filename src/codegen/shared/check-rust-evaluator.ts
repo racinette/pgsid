@@ -12386,6 +12386,12 @@ export function emitCheckRustEvaluator(
       lines.let(name, invoke('check_from_bool', result.name))
       return { block: lines, name, inputs: used }
     }
+    if (node.kind === 'parse-error') {
+      const name = fresh('parse_error_result')
+      const lines = block()
+      lines.let(name, invoke('check_sql_error', int(parseInt(node.state, 36))))
+      return { block: lines, name, inputs: new Set() }
+    }
     if (node.kind === 'uncertain') {
       const name = fresh('unknown_result')
       if (node.preparation !== 'runtime') prepareOpaque(scope, node.reason === 'context' ? 1 : 2)

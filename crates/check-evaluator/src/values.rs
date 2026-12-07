@@ -3958,6 +3958,11 @@ pub fn check_unresolved(flavor: i32) -> CheckOutcome {
     CheckOutcome::Unimplemented
 }
 
+// The outcome of an expression the server fails to parse: its error, whatever the row.
+pub fn check_sql_error(state: u32) -> CheckOutcome {
+    CheckOutcome::Error(make_sql_error(state))
+}
+
 // A deferral guarded by a declared-context fact needs the database, unless an input it reached was
 // already Unimplemented.
 pub fn resolution_context(flavor: i32) -> i32 {
