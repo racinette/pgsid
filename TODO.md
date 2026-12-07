@@ -55,10 +55,10 @@ again on every run.
       each); finding composite types scans every definition (8 s, growing with tables times types).
       (Now 128 s for both, 127 s TypeScript, 101 s Go, output byte-identical.)
 - [ ] Large projects, next: a build of both now takes 108 s (TypeScript's schema render 55 s). Left:
-      binding and planning about 14 s, half of it the binder scanning every built-in callable by name for
-      each resolution (index the pools by name); parsing the checks' Rust about 16 s (linear, once per
-      schema); Go's translation about 10 s; parsing the checks module again for pruning about 3 s; Go
-      emitting the per-CHECK evaluators TypeScript already emitted about 3 s.
+      binding and planning about 9 s (the binder's callables are now looked up by name); parsing the
+      checks' Rust about 16 s (linear, once per schema); Go's translation about 10 s; describing the
+      checks module for pruning about 2.5 s (once per schema; saving it needs the split to describe the
+      module it prints); Go emitting the per-CHECK evaluators TypeScript already emitted about 3 s.
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)
@@ -314,7 +314,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
-- [ ] The module split suite fails: its small program leaves the language module empty, but every checks
+- [x] The module split suite fails: its small program leaves the language module empty, but every checks
       module now imports the engine's length counter from it.
 - [x] The catalog features list says no code reads a foreign table and that the test server cannot make
       one; both are false now. Mark it handled and add a foreign table to the fixture schema.

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import ts from 'typescript'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -85,7 +86,13 @@ it('splits many cross-module Go symbols within a bounded WASM heap', () => {
 })
 
 it('qualifies module references while preserving shadowed locals, property names and string contents', async () => {
-  const generated = `
+  // A translated program begins with the language prelude, from which the checks module
+  // re-exports.
+  const prelude = readFileSync(
+    new URL('../../tools/check-transpiler/typescript/runtime-prelude.ts', import.meta.url),
+    'utf8',
+  )
+  const generated = `${prelude}
     function count(): number { return 9; }
     function sqlPgCatalogMeasure(): number {
       let count = 2;
@@ -112,6 +119,7 @@ it('qualifies module references while preserving shadowed locals, property names
   expect(files.operations).toContain('"count sqlPgCatalogMeasure"')
   expect(files.operations).toContain('return regexengine.count()')
   expect(files.operations).not.toContain('let regexengine.count')
+  expect(files.language).toContain('function engineLengthRefused(): number')
   const directory = await mkdtemp(join(tmpdir(), 'pgsid-check-split-'))
   try {
     const paths: string[] = []
@@ -138,6 +146,7 @@ it('qualifies module references while preserving shadowed locals, property names
     ).toEqual([])
     const checks = await import(pathToFileURL(join(directory, 'checks.ts')).href)
     expect(checks.evaluateCheck()).toBe(4 + 'count sqlPgCatalogMeasure'.length + 9)
+    expect(checks.engineLengthRefused()).toBe(0)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

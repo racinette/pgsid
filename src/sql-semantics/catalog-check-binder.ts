@@ -215,6 +215,22 @@ const callables = PG18_BUILTIN_GROUPS.flatMap(({ inventory }) =>
     .filter(([, item]) => !item.returnsSet)
     .map(([signature, item]) => ({ signature, item })),
 )
+// A pool's callables under their names, each name's in the pool's order.
+const poolNames = new WeakMap<typeof callables, ReadonlyMap<string, typeof callables>>()
+const callablesNamed = (pool: typeof callables, name: string): typeof callables => {
+  let names = poolNames.get(pool)
+  if (!names) {
+    const built = new Map<string, typeof callables>()
+    for (const entry of pool) {
+      const named = built.get(entry.item.name)
+      if (named) named.push(entry)
+      else built.set(entry.item.name, [entry])
+    }
+    poolNames.set(pool, built)
+    names = built
+  }
+  return names.get(name) ?? []
+}
 // The input function a cast through text to an array type calls, as the cast from one calls
 // array_out: array_in, which reads the element type from the array type it is given.
 const arrayInput = callables.find(
@@ -1453,11 +1469,10 @@ const integerCandidate = (
     args.some((arg, index) => types[index] === null && arg.literal?.kind !== 'null')
   )
     return undefined
-  const matches = pool.filter(
+  const matches = callablesNamed(pool, name).filter(
     ({ item }) =>
       item.kind === kind &&
       item.schema === 'pg_catalog' &&
-      item.name === name &&
       item.args.length === args.length &&
       item.args.every((target, index) => {
         const source = types[index]!
@@ -1590,7 +1605,8 @@ const candidate = (
   selectedSignature?: string,
   pool: typeof callables = callables,
 ): ResolvedCallable | null => {
-  const choices = selectedSignature ? pool.filter((c) => c.signature === selectedSignature) : pool
+  const named = callablesNamed(pool, name)
+  const choices = selectedSignature ? named.filter((c) => c.signature === selectedSignature) : named
   if (
     kind !== 'aggregate' &&
     !selectedSignature &&
@@ -1600,7 +1616,6 @@ const candidate = (
       ({ item }) =>
         item.kind === kind &&
         item.schema === 'pg_catalog' &&
-        item.name === name &&
         item.args.length === 2 &&
         item.args.every((type) => type === 'pg_catalog.record'),
     )
@@ -1612,7 +1627,6 @@ const candidate = (
       ({ item }) =>
         item.kind === 'function' &&
         item.schema === 'pg_catalog' &&
-        item.name === name &&
         item.args.length > args.length &&
         item.args.length - args.length <= item.numArgDefaults,
     )
@@ -1620,7 +1634,6 @@ const candidate = (
     ({ item }) =>
       item.kind === kind &&
       item.schema === 'pg_catalog' &&
-      item.name === name &&
       (item.args.includes('pg_catalog.anyelement') ||
         item.args.includes('pg_catalog."any"') ||
         (item.args.length === args.length &&
@@ -1632,7 +1645,6 @@ const candidate = (
     ({ item }) =>
       item.kind === kind &&
       item.schema === 'pg_catalog' &&
-      item.name === name &&
       item.kind === 'function' &&
       item.variadic === 'pg_catalog."any"',
   )
@@ -1642,7 +1654,6 @@ const candidate = (
       ({ item }) =>
         item.kind === kind &&
         item.kind === 'function' &&
-        item.name === name &&
         item.variadic !== null &&
         item.variadic !== 'pg_catalog."any"',
     )
@@ -1687,7 +1698,6 @@ const candidate = (
     if (
       item.kind !== kind ||
       item.schema !== 'pg_catalog' ||
-      item.name !== name ||
       (variadicAny
         ? args.length < item.args.length
         : typedVariadic
@@ -2349,11 +2359,10 @@ const comparisonCandidate = (
               : type === 'pg_catalog.anyrange'
                 ? rangeIdentity
                 : (catalogScalarType(type) ?? type)
-  const viable = callables.filter(
+  const viable = callablesNamed(callables, name).filter(
     ({ item }) =>
       item.kind === kind &&
       item.schema === 'pg_catalog' &&
-      item.name === name &&
       (!predicate || item.result === 'pg_catalog.bool') &&
       item.args.length === args.length &&
       item.args.every((type, index) => {
