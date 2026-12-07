@@ -184,6 +184,9 @@ const FLOOR: string[] = [
   // `UPDATE ONLY t` / `DELETE FROM ONLY t` — targetWriteRewrites' other arm
   'resolveWriteRewrites',
   'resolveWriteRewritesTree',
+  // parameter nullability asks it for every column a write sets: a row a
+  // foreign-data wrapper takes meets no NOT NULL the server applies
+  'resolveWriteReachesForeign',
   'viewAsts',
 ]
 
