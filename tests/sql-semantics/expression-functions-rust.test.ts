@@ -156,6 +156,7 @@ const cases: [string, Parameter[]][] = [
   ['Named', ['relation']],
   ['Named', ['x'.repeat(63)]],
   ['Named', [{ rust: `Some("${'x'.repeat(64)}".to_owned())` }]],
+  ['Named', [{ rust: 'Some("nul\\0byte".to_owned())' }]],
   ['Letter', ['q']],
   ['Length', ['héllo']],
   ['Parsed', [' 42 ']],
@@ -208,10 +209,19 @@ const cases: [string, Parameter[]][] = [
   ['Appended', [null, '3']],
   ['Counted', ['{1,NULL,3}']],
   ['Picked3', ['{a,NULL,héllo}']],
+  ['Picked3', [{ rust: 'Some(vec![Some("a".to_owned()), Some("b\\0".to_owned())])' }]],
   ['Unpaired', ['(1,one)']],
   ['Unpaired', ['(,one)']],
   ['Unpaired', [null]],
   ['Echoed2', ['(5,"a b")']],
+  [
+    'Echoed2',
+    [
+      {
+        rust: 'Some(db::public::Pair { left_side: Some(5), right_side: Some("a\\0b".to_owned()) })',
+      },
+    ],
+  ],
   ['Coded', ['(abc,1)']],
   ['Ranged', ['3', '5']],
   ['Ranged', ['7', '5']],
@@ -398,8 +408,11 @@ async fn compare<V: FromSqlOwned + PartialEq + std::fmt::Debug>(
                 expected => failures.push(format!("{name}: got {value:?}, the server gave {expected:?}")),
             }
         }
+        // Text the server refuses comes with its message, which names the bytes refused.
         (Err(ExpressionError::Sql(ours)), Err(error))
-            if error.code().map(|state| state.code()) == Some(ours.code()) =>
+            if error.code().map(|state| state.code()) == Some(ours.code())
+                && (ours.code() != "22021"
+                    || error.as_db_error().map(|error| error.message()) == Some(ours.message())) =>
         {
             outcomes[1] += 1;
         }
@@ -452,7 +465,7 @@ ${chosen.map(([name, parameters, code]) => block(name, parameters, `if !matches!
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
     // The sweep covers both values and the errors PostgreSQL raises, by SQLSTATE.
-    expect(result.stdout).toContain('outcomes 94 23 1')
+    expect(result.stdout).toContain('outcomes 94 26 1')
   },
   1_000_000,
 )

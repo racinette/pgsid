@@ -115,8 +115,9 @@ func checkPublicChecked[P, R any](field CheckOptional[P], convert func(P) (R, bo
   },
   checkPublicContainer: {
     dependencies: [],
-    source: `// checkPublicContainer converts a container input's value as checkPublicChecked does, with the
-// server's message for the error a part fails it with where that names more than the error does.
+    source: `// checkPublicContainer converts an input's value as checkPublicChecked does, with the server's
+// message for the error reading it raises where that names more than the error does: for a
+// container, the error a part fails it with.
 func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, string, bool)) (CheckOptional[R], string, bool) {
   if !field.set { return CheckOptional[R]{}, "", true }
   if field.null { return CheckOptional[R]{set: true, null: true}, "", true }
@@ -129,20 +130,32 @@ func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, 
     source: `// Raw bytes reach the server as sent. It validates them in the session's client encoding before
 // any input function reads them, and refuses a NUL byte or bytes that are no UTF-8 there. Under a
 // UTF8 client, characters beyond ASCII ahead of the refused byte convert to the server encoding
-// first, which may refuse one of them instead unless it is UTF8 too.
-func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) checkruntime.TextValue {
+// first, which may refuse one of them instead unless it is UTF8 too. A refusal comes with the
+// server's message, which names the bytes from the refused one that its lead byte says the
+// character takes, as many as remain.
+func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string) {
   refused := -1
   for index := 0; index < len(value); {
     character, width := utf8.DecodeRuneInString(value[index:])
     if character == 0 || character == utf8.RuneError && width == 1 { refused = index; break }
     index += width
   }
-  if refused < 0 { return checkruntime.MakeTextValue(value) }
-  if !clientUtf8 { return checkruntime.TextUnknown() }
+  if refused < 0 { return checkruntime.MakeTextValue(value), "" }
+  if !clientUtf8 { return checkruntime.TextUnknown(), "" }
   for index := 0; index < refused && !serverUtf8; index++ {
-    if value[index] >= 0x80 { return checkruntime.TextUnknown() }
+    if value[index] >= 0x80 { return checkruntime.TextUnknown(), "" }
   }
-  return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}
+  lead, width := value[refused], 1
+  switch {
+  case lead&0xe0 == 0xc0: width = 2
+  case lead&0xf0 == 0xe0: width = 3
+  case lead&0xf8 == 0xf0: width = 4
+  }
+  message := "invalid byte sequence for encoding \\"UTF8\\":"
+  for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
+    message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
+  }
+  return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}, message
 }`,
   },
   checkPublicCivilDays: {
@@ -737,9 +750,12 @@ const literal = (value: boolean | number): GoExpression =>
 
 export interface GoCheckPublicConversion {
   // A function from the public value to the runtime value, and whether the value is one a server
-  // input reads where it can be malformed.
+  // input reads where it can be malformed; or, with `message`, to the runtime value with the
+  // server's message for its error where that names more than the error does, and whether it is
+  // malformed.
   convert: GoExpression
   malformable?: boolean
+  message?: boolean
   converters: readonly string[]
   packages: readonly GoPublicPackage[]
 }
@@ -766,7 +782,7 @@ export function goCheckPublicConversion(
     packages,
   })
   // A type sent as text, read through its input function with the declared server settings, once
-  // the server has validated the text as it validates any.
+  // the server has validated the text as it validates any, with the server's message for a refusal.
   const text = (
     read: (value: GoExpression) => GoExpression,
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] },
@@ -774,25 +790,35 @@ export function goCheckPublicConversion(
     convert: {
       kind: 'function-literal',
       parameters: [{ names: ['value'], type: goBase }],
-      results: [{ type: go.selector(go.ident('checkruntime'), runtimeType) }],
+      results: [
+        { type: go.selector(go.ident('checkruntime'), runtimeType) },
+        { type: go.ident('string') },
+        { type: go.ident('bool') },
+      ],
       body: [
+        go.assign(
+          [go.ident('text'), go.ident('message')],
+          [
+            go.call(go.ident('checkPublicTextValue'), [
+              read(go.ident('value')),
+              ...textEncoding(context),
+            ]),
+          ],
+        ),
         go.return(
           go.call(
             go.selector(
               go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
               goCallable(call.callable),
             ),
-            [
-              go.call(go.ident('checkPublicTextValue'), [
-                read(go.ident('value')),
-                ...textEncoding(context),
-              ]),
-              ...call.args.map(literal),
-            ],
+            [go.ident('text'), ...call.args.map(literal)],
           ),
+          go.ident('message'),
+          go.ident('true'),
         ),
       ],
     },
+    message: true,
     converters: ['checkPublicTextValue'],
     packages: call.module === 'operations' ? ['operations'] : [],
   })

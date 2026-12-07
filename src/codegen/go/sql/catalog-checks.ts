@@ -178,10 +178,17 @@ const containerTypes: ReadonlySet<string> = new Set([
   'ArrayValue',
   'CompositeValue',
 ])
-// A container converted from its public value, which comes with the server's message for the error
-// a part fails it with.
-const convertedContainer = (field: GoCheckInputField | undefined): boolean =>
-  Boolean(field?.conversion && containerTypes.has(field.portable!))
+// An input converted from its public value with the server's message for the error reading it
+// raises: a container, whose message is for the error a part fails it with, or a type sent as text.
+const convertedWithMessage = (field: GoCheckInputField | undefined): boolean =>
+  Boolean(field?.conversion && (containerTypes.has(field.portable!) || field.conversion.message))
+// The adapters that read text, which give the server's message for the error refusing it beside
+// the value they read.
+const goTextAdapters: ReadonlySet<string> = new Set([
+  'checkRustName',
+  'checkRustRefcursor',
+  'checkRustText',
+])
 import { goSqlRuntime } from './runtime.js'
 
 // The runtime value types a CHECK input can be read as.
@@ -190,14 +197,25 @@ import { goSqlRuntime } from './runtime.js'
 type GoReadSteps = ReturnType<typeof goReadSteps>
 const goReadSteps = (results: GoExpression[]) => {
   const statements: GoStatement[] = []
+  // The server's message for the error reading an input's text raises, by input.
+  const messages = new Map<string, GoExpression>()
   let count = 0
   return {
     statements,
+    messages,
     checked(expression: GoExpression, input: string): GoExpression {
       if (!goMalformableAdapter(expression)) return expression
-      const name = go.ident(`value${count++}`)
+      const text =
+        expression.kind === 'call' &&
+        expression.expression.kind === 'ident' &&
+        goTextAdapters.has(expression.expression.name)
+      const name = go.ident(`value${count}`)
+      if (text) messages.set(input, go.ident(`message${count}`))
+      count++
       statements.push(
-        go.assign([name, go.ident('ok')], [expression]),
+        go.assign(text ? [name, messages.get(input)!, go.ident('ok')] : [name, go.ident('ok')], [
+          expression,
+        ]),
         go.if(go.not(go.ident('ok')), [
           go.return(
             ...results,
@@ -794,6 +812,15 @@ export function renderGoSchemaCheckArtifacts(
         : []
     return { ...group, fields, inputType: `${goName(group.name)}CheckInput` }
   })
+  // The read types whose error comes with the server's message for it where the value's converter
+  // or adapter gives one: containers, text, and the types whose public values are sent as text.
+  const messagedReadTypes: ReadonlySet<string> = new Set([
+    ...containerTypes,
+    'TextValue',
+    ...groupInputs.flatMap((group) =>
+      group.fields.flatMap((field) => (field.conversion?.message ? [field.portable!] : [])),
+    ),
+  ])
   const emitted = groupInputs.map((group) => ({
     ...group,
     entries: groupEntries.get(group.name)!,
@@ -1149,20 +1176,21 @@ export function renderGoSchemaCheckArtifacts(
         ): GoExpression => {
           readTypes.add(item.rustType)
           const field = group.fields.find((candidate) => candidate.name === item.name)
+          const value = typedRead(item, steps)
           return go.call(go.ident(`checkRustRead${item.rustType}`), [
             go.and(
               go.selector(row, 'eager'),
               go.selector(go.selector(row, goName(item.name)), 'set'),
             ),
             go.string(item.name),
-            ...(containerTypes.has(item.rustType)
+            ...(messagedReadTypes.has(item.rustType)
               ? [
-                  convertedContainer(field)
+                  convertedWithMessage(field)
                     ? go.index(go.selector(row, 'messages'), go.string(item.name))
-                    : go.string(''),
+                    : (steps.messages.get(item.name) ?? go.string('')),
                 ]
               : []),
-            typedRead(item, steps),
+            value,
           ])
         }
         // A NULL test reads the value too: a value the server's input rejects fails the check, as
@@ -1328,14 +1356,14 @@ export function renderGoSchemaCheckArtifacts(
       go.if(go.and(go.ident('supplied'), go.equal(kind, runtimeName(`${rustType}${suffix}`))), [
         fault(...fields),
       ])
-    // A container's error comes with the server's message for it, where its converter gave one.
-    const container = containerTypes.has(rustType)
+    // An error comes with the server's message for it, where its converter or adapter gave one.
+    const messaged = messagedReadTypes.has(rustType)
     return go.function(
       `checkRustRead${rustType}`,
       [
         { names: ['supplied'], type: go.ident('bool') },
         { names: ['input'], type: go.ident('string') },
-        ...(container ? [{ names: ['message'], type: go.ident('string') }] : []),
+        ...(messaged ? [{ names: ['message'], type: go.ident('string') }] : []),
         { names: ['value'], type: runtimeName(rustType) },
       ],
       [{ type: runtimeName(rustType) }, { type: go.pointer(go.ident('checkReadFault')) }],
@@ -1343,7 +1371,7 @@ export function renderGoSchemaCheckArtifacts(
         when(
           'Error',
           go.keyValue('failure', go.selector(go.ident('value'), 'Error')),
-          ...(container ? [go.keyValue('message', go.ident('message'))] : []),
+          ...(messaged ? [go.keyValue('message', go.ident('message'))] : []),
         ),
         when('Unknown', go.keyValue('database', go.ident('true'))),
         when('Unimplemented', go.keyValue('unsupported', go.ident('true'))),
@@ -1485,16 +1513,11 @@ export function renderGoSchemaCheckArtifacts(
     fields.flatMap((field) => (field.conversion ? [field] : [])),
   )
   const publicConverters = new Set(conversions.flatMap((field) => field.conversion!.converters))
-  if (conversions.some((field) => !field.conversion!.malformable))
+  if (conversions.some((field) => !field.conversion!.malformable && !convertedWithMessage(field)))
     publicConverters.add('checkPublic')
-  if (
-    conversions.some(
-      (field) => field.conversion!.malformable && !containerTypes.has(field.portable!),
-    )
-  )
+  if (conversions.some((field) => field.conversion!.malformable && !convertedWithMessage(field)))
     publicConverters.add('checkPublicChecked')
-  if (conversions.some((field) => containerTypes.has(field.portable!)))
-    publicConverters.add('checkPublicContainer')
+  if (conversions.some(convertedWithMessage)) publicConverters.add('checkPublicContainer')
   if (columnConversions) publicConverters.add('checkPublic')
   if (conversions.some((field) => field.type!.kind === 'pointer'))
     publicConverters.add('checkPublicPointer')
@@ -1547,7 +1570,7 @@ export function renderGoSchemaCheckArtifacts(
         go.struct([
           ...fields.map((field) => field.internal),
           ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
-          ...(fields.some(convertedContainer)
+          ...(fields.some(convertedWithMessage)
             ? [{ names: ['messages'], type: go.map(go.ident('string'), go.ident('string')) }]
             : []),
         ]),
@@ -1558,10 +1581,12 @@ export function renderGoSchemaCheckArtifacts(
     ...emitted.flatMap(({ name, kind, fields, inputType }) => {
       const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
       // Callers supply public values, each converted to the value the evaluator reads; a value no
-      // server input reads ends the evaluation with the conversion error naming it. A container
-      // comes with the server's message for the error a part fails it with, by input.
+      // server input reads ends the evaluation with the conversion error naming it. A container,
+      // and a value sent as text, comes with the server's message for the error reading it raises,
+      // by input.
       const statements: GoStatement[] = []
       const messages: GoExpression[] = []
+      let convertedFields = 0
       const value = (field: GoCheckInputField): GoExpression => {
         const supplied = go.selector(go.ident('input'), goName(field.name))
         if (!field.conversion) return supplied
@@ -1573,26 +1598,33 @@ export function renderGoSchemaCheckArtifacts(
               : containerTypes.has(field.portable!)
                 ? go.call(go.ident('checkPublicNilable'), [supplied])
                 : supplied
-        if (!field.conversion.malformable)
+        const withMessage = convertedWithMessage(field)
+        const malformable = field.conversion.malformable
+        if (!malformable && !withMessage)
           return go.call(go.ident('checkPublic'), [set, field.conversion.convert])
-        const name = go.ident(`field${statements.length / 2}`)
-        const container = containerTypes.has(field.portable!)
-        const message = go.ident(`message${statements.length / 2}`)
-        if (container)
+        const name = go.ident(`field${convertedFields}`)
+        const message = go.ident(`message${convertedFields}`)
+        convertedFields++
+        if (withMessage)
           messages.push({ kind: 'key-value', left: go.string(field.name), right: message })
+        const ok = go.ident(malformable ? 'ok' : '_')
         statements.push(
-          go.assign(container ? [name, message, go.ident('ok')] : [name, go.ident('ok')], [
-            go.call(go.ident(container ? 'checkPublicContainer' : 'checkPublicChecked'), [
+          go.assign(withMessage ? [name, message, ok] : [name, ok], [
+            go.call(go.ident(withMessage ? 'checkPublicContainer' : 'checkPublicChecked'), [
               set,
               field.conversion.convert,
             ]),
           ]),
-          go.if(go.not(go.ident('ok')), [
-            go.return(
-              go.ident('nil'),
-              go.call(go.ident('checkMalformed'), [go.string(field.name)]),
-            ),
-          ]),
+          ...(malformable
+            ? [
+                go.if(go.not(go.ident('ok')), [
+                  go.return(
+                    go.ident('nil'),
+                    go.call(go.ident('checkMalformed'), [go.string(field.name)]),
+                  ),
+                ]),
+              ]
+            : []),
         )
         return name
       }
@@ -3008,42 +3040,43 @@ func checkRustInt8[T any](field CheckOptional[T]) (checkruntime.Int8Value, bool)
   if !value.Value.Valid { return checkruntime.Int8Null(), true }
   return checkruntime.MakeInt8Value(value.Value.Value), true
 }
-func checkRustName[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, bool) {
-  if !field.set { return checkruntime.TextUnknown(), true }
+func checkRustName[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string, bool) {
+  if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
-  if !value.Certain { return checkruntime.TextUnresolved(2), true }
+  if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
   if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok { return checkruntime.TextValue{Kind:checkruntime.TextValueError, Error:state}, true }
-    return checkruntime.TextValue{}, false
+    if state, ok := checkRustState(value.Value.Error); ok { return checkruntime.TextValue{Kind:checkruntime.TextValueError, Error:state}, "", true }
+    return checkruntime.TextValue{}, "", false
   }
-  if !value.Value.Valid { return checkruntime.TextNull(), true }
-  if text := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text, true }
-  return checkruntime.MakeNameTextValue(value.Value.Value), true
+  if !value.Value.Valid { return checkruntime.TextNull(), "", true }
+  if text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text, message, true }
+  return checkruntime.MakeNameTextValue(value.Value.Value), "", true
 }
-func checkRustRefcursor[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, bool) {
-  if !field.set { return checkruntime.TextUnknown(), true }
+func checkRustRefcursor[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string, bool) {
+  if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
-  if !value.Certain { return checkruntime.TextUnresolved(2), true }
+  if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
   if value.Value.Error != "" {
-    if state, ok := checkRustState(value.Value.Error); ok { return checkruntime.TextValue{Kind:checkruntime.TextValueError, Error:state}, true }
-    return checkruntime.TextValue{}, false
+    if state, ok := checkRustState(value.Value.Error); ok { return checkruntime.TextValue{Kind:checkruntime.TextValueError, Error:state}, "", true }
+    return checkruntime.TextValue{}, "", false
   }
-  if !value.Value.Valid { return checkruntime.TextNull(), true }
-  if text := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text, true }
-  return checkruntime.MakeRefcursorTextValue(value.Value.Value), true
+  if !value.Value.Valid { return checkruntime.TextNull(), "", true }
+  if text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8); text.Kind != checkruntime.TextValueValue { return text, message, true }
+  return checkruntime.MakeRefcursorTextValue(value.Value.Value), "", true
 }
-func checkRustText[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, bool) {
-  if !field.set { return checkruntime.TextUnknown(), true }
+func checkRustText[T any](field CheckOptional[T], clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string, bool) {
+  if !field.set { return checkruntime.TextUnknown(), "", true }
   value := checkInputText(field)
-  if !value.Certain { return checkruntime.TextUnresolved(2), true }
+  if !value.Certain { return checkruntime.TextUnresolved(2), "", true }
   if value.Value.Error != "" {
     if state, ok := checkRustState(value.Value.Error); ok {
-      return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: state}, true
+      return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: state}, "", true
     }
-    return checkruntime.TextValue{}, false
+    return checkruntime.TextValue{}, "", false
   }
-  if !value.Value.Valid { return checkruntime.TextNull(), true }
-  return checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8), true
+  if !value.Value.Valid { return checkruntime.TextNull(), "", true }
+  text, message := checkPublicTextValue(value.Value.Value, clientUtf8, serverUtf8)
+  return text, message, true
 }
 func checkRustBool[T any](field CheckOptional[T]) (checkruntime.BoolValue, bool) {
   if !field.set { return checkruntime.BoolUnknown(), true }

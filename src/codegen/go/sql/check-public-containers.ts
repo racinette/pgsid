@@ -142,27 +142,36 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
   }
   // Statements that bind each part a converter reads which may be malformed, returning as soon as
   // one is: a value no server input reads makes the whole value malformed. A converter's part comes
-  // with its message.
+  // with its message, as does the text a scalar is read from, which is the scalar's message.
   const partSteps = (returnType: string) => {
     const statements: GoStatement[] = []
     const malformed = go.if(go.not(go.ident('ok')), [
       go.return(go.composite(runtime(returnType)), noMessage, go.ident('false')),
     ])
-    return {
+    let count = 0
+    const steps = {
       statements,
+      message: undefined as GoExpression | undefined,
       checked(expression: GoExpression): GoExpression {
-        const name = go.ident(`part${statements.length / 2}`)
+        const name = go.ident(`part${count++}`)
         statements.push(go.assign([name, go.ident('ok')], [expression]), malformed)
         return name
       },
       converted(expression: GoExpression): { value: GoExpression; message: GoExpression } {
-        const index = statements.length / 2
-        const value = go.ident(`part${index}`)
-        const message = go.ident(`message${index}`)
+        const value = go.ident(`part${count}`)
+        const message = go.ident(`message${count++}`)
         statements.push(go.assign([value, message, go.ident('ok')], [expression]), malformed)
         return { value, message }
       },
+      // Text the server validates, with its message for a refusal.
+      text(expression: GoExpression): GoExpression {
+        const value = go.ident(`part${count}`)
+        steps.message = go.ident(`message${count++}`)
+        statements.push(go.assign([value, steps.message], [expression]))
+        return value
+      },
     }
+    return steps
   }
   // Each converter takes a public value as `any`, for the type its container declares, and
   // returns the runtime value, or false where the value is malformed.
@@ -206,7 +215,11 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       ...(coercion.explicit ? [go.call(runtime('MakeBoolValue'), [go.ident('false')])] : []),
     ])
   }
-  const textInput = (type: string, text: () => GoExpression): GoExpression | null => {
+  const textInput = (
+    type: string,
+    text: () => GoExpression,
+    steps: ReturnType<typeof partSteps>,
+  ): GoExpression | null => {
     const input = checkRustTextInput(type, options.context)
     if (!input) return null
     callables.add(input.callable)
@@ -217,7 +230,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         ? runtime(goCallable(input.callable))
         : operations(goCallable(input.callable)),
       [
-        go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
+        steps.text(
+          go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
+        ),
         ...input.args.map(literal),
       ],
     )
@@ -257,7 +272,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       helpers.add('checkPublicTextValue')
       return wrap(
         go.call(operations('JsonpathFromText'), [
-          go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
+          steps.text(
+            go.call(go.ident('checkPublicTextValue'), [text(), ...textEncoding(options.context)]),
+          ),
           literal(options.context?.defaultCollation === 'C'),
           literal(options.context?.serverEncoding === 'UTF8'),
         ]),
@@ -279,7 +296,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       return wrap(typed.malformable ? steps.checked(converted) : converted)
     }
     // A value sent as text goes through its type's input, as array input reads each element.
-    const input = textInput(type, text)
+    const input = textInput(type, text, steps)
     if (input) return wrap(input)
     const known = go.call(go.index(go.ident('KnownCheckValue'), go.any()), [cell])
     const adapter = adaptedFamilies[valueType]
@@ -320,9 +337,11 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
               ? 'checkRustRefcursor'
               : 'checkRustText'
         adapters.add(textAdapter)
-        return wrap(
-          steps.checked(go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)])),
+        const read = steps.converted(
+          go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)]),
         )
+        steps.message = read.message
+        return wrap(read.value)
       }
       case 'EnumValue': {
         const [schema, enumName] = JSON.parse(type.slice('enum:'.length)) as [string, string]
@@ -460,7 +479,8 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return container('ArrayElementFromRange', rangeConverter(type))
       if (arrayLikeElementType(type) && !isCatalogVectorType(type))
         return container('ArrayElementFromArray', arrayConverter(type, [1], typeMod))
-      return cellBody(scalar(type, typeMod, steps))
+      const read = scalar(type, typeMod, steps)
+      return cellBody(read, steps.message)
     })
   // An array's type modifier is its elements': array input reads each element through the
   // coercion an assignment uses, which refuses a value too long where an explicit cast cuts it.

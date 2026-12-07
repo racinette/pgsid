@@ -70,6 +70,9 @@ again on every run.
       an inheritance parent with children it rejects a row the server accepts (a NO INHERIT check of the
       parent, which the child storing the row does not have) and otherwise names the parent where the
       server names the child. The validators and queries leave that case to the server.
+- [ ] Check: a Rust expression function's parameter sent as text (xml, jsonpath, tsvector, tsquery,
+      aclitem) reaches the evaluator's text input without the server's check of the text, so a NUL in
+      it may not raise 22021 as the server does.
 
 ## 3a. Combinations, compared with the server
 
@@ -207,7 +210,7 @@ expression handled and another not; the suites mostly take one feature at a time
       the database" (needs an evaluator change and a rebuild).
 - [x] The two error rows in the custom-range-defaults suite: the server always raises division by zero
       there, because the other default cannot fail first; the evaluator should prove that too.
-- [ ] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
+- [x] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
       bytes. (TypeScript already does; Rust expression functions give the general message for it too.)
 - [ ] XPath number text is ported from the libxml2 that PGlite ships; whether other libxml2 releases
       format numbers the same is not verified (if not, it is a platform fact to name).

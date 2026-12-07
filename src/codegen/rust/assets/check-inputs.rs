@@ -90,6 +90,8 @@ pub enum Decision {
     False,
     Null,
     Error(SqlError),
+    /// The error a given value's reading raises, before any check runs.
+    ReadError(SqlError),
     Rejected(Rejection),
     Database { waits: Vec<String>, reason: String },
     Unsupported(String),
@@ -127,7 +129,7 @@ fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<Strin
 fn read_fault(reads: &[Read]) -> Option<Decision> {
     reads.iter().find_map(|read| {
         read.fault.map(|fault| match fault {
-            Fault::Error(error) => Decision::Error(error),
+            Fault::Error(error) => Decision::ReadError(error),
             Fault::Rejected(rejection) => Decision::Rejected(rejection),
             Fault::Database => Decision::Database {
                 waits: Vec::new(),
@@ -184,6 +186,10 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
             state_code(error),
             sql_error_message(error).message.to_owned(),
         ))),
+        Decision::ReadError(error) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
+            state_code(error),
+            read_message(error),
+        ))),
         Decision::Rejected(rejection) => Err(super::super::CheckFailure::Sql(rejection_error(rejection))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
         Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
@@ -236,6 +242,15 @@ pub fn validate_routed(routed: Routed) -> Result<(), super::super::CheckError> {
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
+
+/// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
+/// the one byte the server's validation of the text refuses is a NUL, which its message names.
+fn read_message(error: SqlError) -> String {
+    if error.state == CHARACTER_NOT_IN_REPERTOIRE {
+        return "invalid byte sequence for encoding \"UTF8\": 0x00".to_owned();
+    }
+    sql_error_message(error).message.to_owned()
+}
 
 /// The server validates text in the session's UTF8 client encoding before any input function
 /// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the
@@ -621,7 +636,7 @@ fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Faul
         match &item.decision {
             Decision::True | Decision::Null => {}
             Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
-            Decision::Error(error) => return Err(Fault::Error(*error)),
+            Decision::Error(error) | Decision::ReadError(error) => return Err(Fault::Error(*error)),
             Decision::Rejected(rejection) => return Err(Fault::Rejected(*rejection)),
             Decision::Database { .. } => return Err(Fault::Database),
             Decision::Unsupported(_) => return Err(Fault::Unsupported),
