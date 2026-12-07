@@ -24,6 +24,7 @@ CREATE TABLE tasks (
   id integer PRIMARY KEY, status text NOT NULL CHECK (status IN ('todo', 'in progress', 'done')),
   level integer CHECK (level IN (1, 2, -1)), urgency priority
 );
+CREATE TABLE task_holders (id integer PRIMARY KEY, held tasks, many tasks[]);
 `
 
 // The generated schema module against the server through tokio-postgres: each value is written
@@ -33,7 +34,7 @@ const main = `mod db;
 
 use chrono::{NaiveDate, TimeZone, Utc};
 use db::pgsid::{Bound, Date, Interval, Json, Multirange, Range, Timestamp, Timestamptz};
-use db::public::{Mood, NestedPositive, Pair, Positive, Priority, Tasks, TasksLevel, TasksStatus, Things};
+use db::public::{row_types, Mood, NestedPositive, Pair, Positive, Priority, TaskHolders, Tasks, TasksLevel, TasksStatus, Things};
 
 const COLUMNS: &str = "id, feeling, couple, amount, nested, instant, local, day, gap, span, stamps, many, doc, plain, items, words, flag";
 
@@ -166,6 +167,32 @@ async fn main() {
     let back = Tasks::from_row(&client.query_one("SELECT id, status, level, urgency FROM tasks WHERE id = 1", &[]).await.unwrap()).unwrap();
     if back != task || back.status.value() != "in progress" || back.level.map(|level| level.value()) != Some(-1) {
         eprintln!("task read back as {back:?}");
+        failures += 1;
+    }
+    // A table's row type is a composite of its columns, each of which may be null whatever the
+    // table's constraints say, and a whole row of the table reads as it.
+    let holder = TaskHolders {
+        id: 1,
+        held: Some(row_types::Tasks { id: Some(2), status: None, level: Some(-1), urgency: Some(Priority::Low) }),
+        many: Some(vec![None, Some(row_types::Tasks { id: None, status: Some("done".to_owned()), level: None, urgency: None })]),
+    };
+    client
+        .execute("INSERT INTO task_holders (id, held, many) VALUES ($1, $2, $3)", &[&holder.id, &holder.held, &holder.many])
+        .await
+        .unwrap();
+    let stored = client.query_one("SELECT held::text, many::text FROM task_holders WHERE id = 1", &[]).await.unwrap();
+    if (stored.get::<_, String>(0), stored.get::<_, String>(1)) != ("(2,,-1,low)".to_owned(), "{NULL,\\"(,done,,)\\"}".to_owned()) {
+        eprintln!("holder stored as {stored:?}");
+        failures += 1;
+    }
+    let back = TaskHolders::from_row(&client.query_one("SELECT id, held, many FROM task_holders WHERE id = 1", &[]).await.unwrap()).unwrap();
+    if back != holder {
+        eprintln!("holder read back as {back:?}");
+        failures += 1;
+    }
+    let whole: row_types::Tasks = client.query_one("SELECT t FROM tasks t WHERE id = 1", &[]).await.unwrap().get(0);
+    if whole != (row_types::Tasks { id: Some(1), status: Some("in progress".to_owned()), level: Some(-1), urgency: Some(Priority::High) }) {
+        eprintln!("whole task row read as {whole:?}");
         failures += 1;
     }
     if failures > 0 {

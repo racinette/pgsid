@@ -9,7 +9,7 @@ import (
 const SetItemSQL = "UPDATE public.items SET user_id = $1, state = $2, payload = $3, numbers = $4, metadata = $5 WHERE id = $6;"
 
 type SetItemParams struct {
-	UserId   *any                              `db:"user_id"`
+	UserId   *int64                            `db:"user_id"`
 	State    *any                              `db:"state"`
 	Payload  *pgsid.JSON[jsonschemas.Document] `db:"payload"`
 	Numbers  []int64                           `db:"numbers"`

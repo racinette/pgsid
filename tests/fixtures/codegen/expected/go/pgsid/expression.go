@@ -1,11 +1,12 @@
 package pgsid
 
 import "strings"
-
+//sumtype:decl
 type CheckFailure interface {
 	error
 	isCheckFailure()
 }
+//sumtype:decl
 type ExpressionFailure interface {
 	error
 	isExpressionFailure()
@@ -97,7 +98,7 @@ func (e *ConversionError) isExpressionFailure() {
 }
 func (e *ConversionError) isCheckValidationFailure() {
 }
-
+//sumtype:decl
 type CheckValidationFailure interface {
 	error
 	isCheckValidationFailure()

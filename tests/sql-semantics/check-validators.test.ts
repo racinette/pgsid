@@ -883,3 +883,176 @@ sql:
     }
   }, 600_000)
 })
+
+// A domain parameter meets its domain's checks also where the table's checks cannot take it: its
+// column mapped to another Go type, which the parameter is not, and no schema package, where the
+// parameter is the domain's base type.
+const goMapped = `package ledger
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	pgsid "example.com/pgsid-check-validators/generated/go/pgsid"
+	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
+	public "example.com/pgsid-check-validators/generated/go/schema/public"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type recordingDB struct {
+	pgsidpgx.DBTX
+	calls int
+}
+
+func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	db.calls++
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func ptr[T any](value T) *T { return &value }
+
+func TestMappedDomainColumn(t *testing.T) {
+	db := &recordingDB{}
+	queries := New(db)
+	ctx := context.Background()
+	// The schema's row holds the column as the type it is mapped to.
+	var mapped *int64 = public.Ledger{}.Amount
+	_ = mapped
+	ledger := func(amount int32, label string) error {
+		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(public.Negative(amount)), Label: ptr(label), Divisor: ptr(int32(1))})
+	}
+	message := "value for domain public.negative violates check constraint \\"z_nonzero\\""
+	var violation *pgsid.CheckViolation
+	if err := ledger(0, "x"); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || violation.Constraint() != "z_nonzero" || err.Error() != message {
+		t.Fatalf("ledger domain: %v", err)
+	}
+	if err := ledger(-10, ""); !errors.As(err, &violation) || violation.Constraint() != "c_label" {
+		t.Fatalf("ledger table: %v", err)
+	}
+	if db.calls != 0 {
+		t.Fatalf("a rejected write was sent: %d", db.calls)
+	}
+	// The table's check of the mapped column is left to the database.
+	if err := ledger(-3, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if db.calls != 1 {
+		t.Fatalf("calls: %d", db.calls)
+	}
+}
+`
+
+const goQueryOnly = `package ledger
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	pgsid "example.com/pgsid-check-validators/generated/go/queries/pgsid"
+	pgsidpgx "example.com/pgsid-check-validators/generated/go/queries/pgsid/pgx"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type recordingDB struct {
+	pgsidpgx.DBTX
+	calls int
+}
+
+func (db *recordingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	db.calls++
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func ptr[T any](value T) *T { return &value }
+
+func TestQueryOnlyDomainColumn(t *testing.T) {
+	db := &recordingDB{}
+	queries := New(db)
+	ctx := context.Background()
+	ledger := func(amount int32) error {
+		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(amount), Label: ptr("x"), Divisor: ptr(int32(1))})
+	}
+	message := "value for domain public.negative violates check constraint \\"z_nonzero\\""
+	var violation *pgsid.CheckViolation
+	var evaluation *pgsid.CheckEvaluationFailure
+	if err := ledger(0); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || violation.Constraint() != "z_nonzero" || err.Error() != message {
+		t.Fatalf("ledger domain: %v", err)
+	}
+	if err := ledger(-3); !errors.As(err, &violation) || violation.Constraint() != "b_amount" {
+		t.Fatalf("ledger table: %v", err)
+	}
+	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: 0}); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || err.Error() != message {
+		t.Fatalf("debt domain: %v", err)
+	}
+	if err := queries.InsertRatio(ctx, InsertRatioParams{R: ptr(int32(0))}); !errors.As(err, &evaluation) || evaluation.Owner() != "public.ratio" || evaluation.Constraint() != "r_divides" {
+		t.Fatalf("ratio domain: %v", err)
+	}
+	if db.calls != 0 {
+		t.Fatalf("a rejected write was sent: %d", db.calls)
+	}
+	if err := ledger(-10); err != nil {
+		t.Fatal(err)
+	}
+	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: -3}); err != nil {
+		t.Fatal(err)
+	}
+	if db.calls != 2 {
+		t.Fatalf("calls: %d", db.calls)
+	}
+}
+`
+
+describe('generated Go domain parameter checks', () => {
+  const run = async (codegen: string, test: string) => {
+    const project = await mkdtemp(join(tmpdir(), 'pgsid-check-validators-domains-'))
+    try {
+      await mkdir(join(project, 'queries'))
+      await writeFile(join(project, 'schema.sql'), schema)
+      await writeFile(join(project, 'queries/ledger.sql'), queries)
+      await writeFile(
+        join(project, 'pgsid.yaml'),
+        `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    go:
+      driver: pgx
+${codegen}      queries:
+        out:
+          queries: generated/go/queries
+`,
+      )
+      await writeGoModule(project, 'example.com/pgsid-check-validators')
+      const built = await buildProject({ baseDirectory: project })
+      expect(built.state.diagnostics).toEqual([])
+      await writeFile(join(project, 'generated/go/queries/ledger/domains_test.go'), test)
+      await promisify(execFile)(
+        process.env.PGSID_GO_BINARY ?? 'go',
+        ['test', '-count=1', './generated/go/queries/ledger/'],
+        { cwd: project },
+      ).catch((error: { stdout: string; stderr: string }) => {
+        throw new Error(error.stdout + error.stderr, { cause: error })
+      })
+    } finally {
+      await rm(project, { recursive: true, force: true })
+    }
+  }
+
+  it('reject a failing domain parameter whose column is mapped to another type', async () => {
+    await run(
+      `      mappings:
+        column:
+          public.ledger.amount: int64
+      schema: { outDir: generated/go/schema }
+`,
+      goMapped,
+    )
+  }, 600_000)
+
+  it('reject a failing domain parameter without schema output, given as its base type', async () => {
+    await run('', goQueryOnly)
+  }, 600_000)
+})

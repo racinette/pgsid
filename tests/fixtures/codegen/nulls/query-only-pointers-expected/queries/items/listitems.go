@@ -12,7 +12,7 @@ type ListItemsParams struct {
 }
 type ListItemsRow struct {
 	Id            int64                                 `db:"id"`
-	UserId        *any                                  `db:"user_id"`
+	UserId        *int64                                `db:"user_id"`
 	State         *any                                  `db:"state"`
 	Payload       *pgsid.JSON[jsonschemas.Document]     `db:"payload"`
 	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument] `db:"maybe_payload"`

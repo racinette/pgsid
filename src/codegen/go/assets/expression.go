@@ -3,6 +3,8 @@ package pgsid
 import "strings"
 
 // CheckFailure is why a CHECK has no value here: *SQLError, *UndecidedDatabase or *Unsupported.
+//
+//sumtype:decl
 type CheckFailure interface {
 	error
 	isCheckFailure()
@@ -10,6 +12,8 @@ type CheckFailure interface {
 
 // ExpressionFailure is why an expression function has no value: *SQLError, *UndecidedDatabase,
 // *Unsupported or *ConversionError.
+//
+//sumtype:decl
 type ExpressionFailure interface {
 	error
 	isExpressionFailure()
@@ -100,6 +104,8 @@ func (e *ConversionError) isCheckValidationFailure() {}
 // CheckValidationFailure is why the server rejects a value or a row before storing it:
 // *CheckViolation, *CheckEvaluationFailure, or *ConversionError for a value its Go type holds but
 // PostgreSQL cannot.
+//
+//sumtype:decl
 type CheckValidationFailure interface {
 	error
 	isCheckValidationFailure()

@@ -37,7 +37,7 @@ import {
   runtimeGoJsonSchemas,
   goJsonSchemasImportPath,
 } from './jsonschemas.js'
-import { createGoTypeContext, localGoTypeContext } from './type-mapping.js'
+import { createGoTypeContext, localGoTypeContext, type GoTypeContext } from './type-mapping.js'
 import { renderGoSchemaArtifacts } from './schema.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
@@ -125,6 +125,16 @@ export function createGoCodegenTarget(
               },
             ]
       })
+
+  // The type context a query helper's CHECK inputs are declared in.
+  const helperCheckContext = (helper: { importPath: string }): GoTypeContext | undefined =>
+    typeContext ??
+    (usesGoNullStructs(config)
+      ? {
+          importPath: helper.importPath,
+          nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
+        }
+      : undefined)
 
   return {
     id: 'go',
@@ -231,14 +241,7 @@ export function createGoCodegenTarget(
               return {
                 shared,
                 artifacts: [...helpers.values()].flatMap((helper) => {
-                  const checkContext =
-                    typeContext ??
-                    (usesGoNullStructs(config)
-                      ? {
-                          importPath: helper.importPath,
-                          nullsImportPath: helper.importPath.replace(/\/pgx$/u, ''),
-                        }
-                      : undefined)
+                  const checkContext = helperCheckContext(helper)
                   // The checks' results name the value package: the schema's where it exists,
                   // else the one above the helpers.
                   const valueDirectory = schemaOutDir
@@ -430,11 +433,15 @@ export function createGoCodegenTarget(
       const helperContext = helper
         ? createGoTypeContext(`${helper.importPath.replace(/\/pgsid\/pgx$/u, '')}/schema`, config)
         : undefined
+      const outsideContext =
+        usesGoNullStructs(config) || referencedGoJsonSchemas(config).length > 0
+          ? helperContext
+          : localGoTypeContext(helperContext)
       const queryContext =
         typeContext ??
-        (usesGoNullStructs(config) || referencedGoJsonSchemas(config).length > 0
-          ? helperContext
-          : localGoTypeContext(helperContext))
+        (outsideContext && options.catalog
+          ? { ...outsideContext, baseDomains: options.catalog.domains }
+          : outsideContext)
       const results = analyses.map((analysis) => {
         const rendered = renderGoQueryArtifacts(
           [analysis],
@@ -443,7 +450,12 @@ export function createGoCodegenTarget(
           schemaOutDir ? options.catalog : undefined,
           target.package ?? goPackageName(basename(directory)),
           queryContext,
-          { executor: true, helperImportPath: helper?.importPath, checkCatalog: options.catalog },
+          {
+            executor: true,
+            helperImportPath: helper?.importPath,
+            checkCatalog: options.catalog,
+            checkContext: helper && helperCheckContext(helper),
+          },
         )
         return {
           values: rendered.values,

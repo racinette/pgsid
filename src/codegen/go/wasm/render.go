@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -116,6 +117,21 @@ func renderFile(input []byte) ([]byte, error) {
 		if parsed.Name.Name != source.Package {
 			return nil, fmt.Errorf("runtime package does not match %q", source.Package)
 		}
+		// A type declaration keeps the directives of its doc comment, such as a linter's; the
+		// runtime's other comments are left out.
+		commented, err := parser.ParseFile(token.NewFileSet(), "runtime.go", source.Source, parser.ParseComments)
+		if err != nil {
+			return nil, fmt.Errorf("parse runtime comments: %w", err)
+		}
+		for index, decl := range parsed.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
+				if gen.Doc = directives(commented.Decls[index].(*ast.GenDecl).Doc); gen.Doc != nil {
+					// The positions are the parse's, which the printer does not know; it writes the
+					// comment before a declaration only where the declaration has none.
+					gen.TokPos = token.NoPos
+				}
+			}
+		}
 		for _, decl := range parsed.Decls {
 			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.IMPORT {
 				for _, spec := range gen.Specs {
@@ -171,6 +187,44 @@ func renderFile(input []byte) ([]byte, error) {
 		return nil, fmt.Errorf("format AST: %w", err)
 	}
 	return result.Bytes(), nil
+}
+
+// The directives of a doc comment, without its prose.
+func directives(doc *ast.CommentGroup) *ast.CommentGroup {
+	if doc == nil {
+		return nil
+	}
+	var kept []*ast.Comment
+	for _, comment := range doc.List {
+		if strings.HasPrefix(comment.Text, "//") && isDirective(comment.Text[2:]) {
+			kept = append(kept, &ast.Comment{Text: comment.Text})
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return &ast.CommentGroup{List: kept}
+}
+
+// Whether a line comment, without its //, is a directive, as the go/ast package decides it.
+func isDirective(c string) bool {
+	if strings.HasPrefix(c, "line ") || strings.HasPrefix(c, "extern ") || strings.HasPrefix(c, "export ") {
+		return true
+	}
+	colon := strings.Index(c, ":")
+	if colon <= 0 || colon+1 >= len(c) {
+		return false
+	}
+	for i := 0; i <= colon+1; i++ {
+		if i == colon {
+			continue
+		}
+		b := c[i]
+		if !('a' <= b && b <= 'z' || '0' <= b && b <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func declaration(node *wireNode) (ast.Decl, error) {

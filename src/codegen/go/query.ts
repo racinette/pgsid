@@ -4,6 +4,7 @@ import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
 import { domainChecked, planCheckInputs } from '../shared/check-inputs.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
+import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
 import type { GoTypeContext } from './type-mapping.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
@@ -33,7 +34,6 @@ import {
   addGoNullImport,
   nullableGoType,
   nullableGoValue,
-  resolveGoColumnType,
   resolveGoPgType,
   resolveGoValueType,
   storedGoColumnNotNull,
@@ -66,7 +66,13 @@ export function renderGoQueryArtifacts(
   catalog: CatalogSnapshot | undefined,
   packageName: string,
   context?: GoTypeContext,
-  options: { executor?: boolean; helperImportPath?: string; checkCatalog?: CatalogSnapshot } = {},
+  options: {
+    executor?: boolean
+    helperImportPath?: string
+    checkCatalog?: CatalogSnapshot
+    // The type context the helper's CHECK inputs are declared in, where it is not the queries'.
+    checkContext?: GoTypeContext
+  } = {},
 ): GoQueryArtifacts {
   if (options.executor && config.sql.codegen?.go?.nulls === 'structs') {
     if (!options.helperImportPath)
@@ -109,6 +115,7 @@ export function renderGoQueryArtifacts(
         options.executor ?? false,
         options.helperImportPath,
         options.checkCatalog ?? catalog,
+        'checkContext' in options ? options.checkContext : context,
       )
     } catch (error) {
       diagnostics.push({
@@ -162,6 +169,7 @@ const renderQuery = (
   executor: boolean,
   helperImportPath: string | undefined,
   checkCatalog: CatalogSnapshot | undefined,
+  checkContext: GoTypeContext | undefined,
 ): void => {
   const queryName = goName(analysis.query.name)
   declarations.push(go.const(`${queryName}SQL`, go.string(analysis.query.definition.sql)))
@@ -323,49 +331,38 @@ const renderQuery = (
   })
   assertUniqueFields(parameterFields, analysis.query.name, 'parameter')
   declarations.push(go.type(`${queryName}Params`, go.struct(parameterFields)))
+  // A parameter reaches a CHECK input given in the parameter's own type: the table's, or its
+  // column domain's, which the server checks reading the parameter, before the row exists.
   const checkPlans: GoCheckInputPlan[] = checkInputs.flatMap((plan) => {
+    if (!checkCatalog) return []
+    const parameterField = (parameter: number) => {
+      const field = parameterFields[parameter - 1]
+      return field?.names?.[0] ? { name: field.names[0], type: field.type } : undefined
+    }
     const columns = plan.columns.filter(({ name, parameter }) => {
       const column = plan.table.columns.find((item) => item.name === name)
-      const parameterType = parameterFields[parameter - 1]?.type
-      if (!column || !parameterType || !checkCatalog) return false
-      const resolved = resolveGoColumnType(
-        plan.table.schema,
-        plan.table.name,
-        column,
-        checkCatalog,
-        config,
-        context,
-      )
+      const target = parameterField(parameter)
+      if (!column || !target) return false
       const inputType = nullableGoType(
-        resolved.type,
+        goCheckColumnType(plan.table, column, checkCatalog, config, checkContext).type,
         storedGoColumnNotNull(column, checkCatalog),
         config,
       )
-      return JSON.stringify(inputType) === JSON.stringify(parameterType)
+      return JSON.stringify(inputType) === JSON.stringify(target.type)
     })
-    if (!columns.length || !checkCatalog) return []
     // Each parameter of a column whose domain has CHECKs, in column order, as the domain's checks
     // take it: the parameter's own type, or that made nullable where only the column is NOT NULL.
-    // A parameter of a column mapped to another type is not given to them.
     const domains = plan.table.columns.flatMap((column) => {
-      const parameter = columns.find((item) => item.name === column.name)?.parameter
+      const parameter = plan.columns.find((item) => item.name === column.name)?.parameter
       const domain = checkCatalog.domains.find((item) => item.oid === column.typeOid)
-      const target = parameter === undefined ? undefined : parameterFields[parameter - 1]
-      if (!target?.names?.[0] || !domain || !domainChecked(domain, checkCatalog.domains)) return []
-      const resolved = resolveGoPgType(
-        `${domain.schema}.${domain.name}`,
-        config,
-        checkCatalog,
-        domain.schema,
-        domain.oid,
-        context,
-      )
+      const target = parameter === undefined ? undefined : parameterField(parameter)
+      if (!target || !domain || !domainChecked(domain, checkCatalog.domains)) return []
       const domainType = nullableGoType(
-        resolved.type,
+        goCheckDomainType(domain, checkCatalog, config, checkContext).type,
         storedGoDomainNotNull(domain, checkCatalog),
         config,
       )
-      const parameterValue = go.selector(go.ident('params'), target.names[0])
+      const parameterValue = go.selector(go.ident('params'), target.name)
       if (JSON.stringify(domainType) === JSON.stringify(target.type))
         return [{ domain, value: parameterValue }]
       if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(domainType))
@@ -373,10 +370,12 @@ const renderQuery = (
       addGoNullImport(imports, config, context, domainType)
       return [{ domain, value: nullableGoValue(parameterValue, target.type, config) }]
     })
-    return [{ ...plan, columns, domains }]
+    return columns.length || domains.length ? [{ ...plan, columns, domains }] : []
   })
   for (const message of new Set(
-    checkPlans.map((plan) => checkTriggerWarning(plan.table, plan.operation)),
+    checkPlans.flatMap((plan) =>
+      plan.columns.length ? [checkTriggerWarning(plan.table, plan.operation)] : [],
+    ),
   )) {
     if (message)
       diagnostics.push({

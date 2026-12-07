@@ -38,3 +38,13 @@ impl Events {
         })
     }
 }
+
+pub mod row_types {
+    /// The row type of billing_extra.events.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "events")]
+    pub struct Events {
+        #[postgres(name = "id")]
+        pub id: Option<super::super::billing_extra::EventId>,
+    }
+}

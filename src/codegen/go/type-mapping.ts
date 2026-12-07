@@ -35,6 +35,9 @@ export interface GoTypeContext {
   // Names catalog types as identifiers of the package being written, while value types still
   // come from the pgsid package.
   localNames?: boolean
+  // Where no schema package declares the catalog's types: the domains, each written as its base
+  // type.
+  baseDomains?: readonly DomainInfo[]
 }
 
 // A context that reaches the pgsid package and nothing else.
@@ -211,7 +214,11 @@ export function resolveGoPgType(
         )
       : undefined
   const sourceSchema = defaultSchema ?? visibleSchema
-  const domain = catalog ? findDomain(base, catalog, sourceSchema, typeOid) : undefined
+  const domain = catalog
+    ? findDomain(base, catalog, sourceSchema, typeOid)
+    : context?.baseDomains
+      ? findDomain(base, { domains: context.baseDomains }, defaultSchema, typeOid)
+      : undefined
   const enumeration = catalog ? findEnum(base, catalog, sourceSchema) : undefined
   const composite = catalog ? findComposite(base, catalog, sourceSchema) : undefined
   const range = rangeSubtype(
@@ -220,7 +227,16 @@ export function resolveGoPgType(
     catalog,
   )
   let resolved: ResolvedGoType
-  if (domain) {
+  if (domain && !catalog) {
+    resolved = resolveGoPgType(
+      domain.baseTypeName,
+      config,
+      undefined,
+      domain.schema,
+      domain.baseTypeOid,
+      context,
+    )
+  } else if (domain) {
     resolved = config.sql.codegen?.go?.domains
       ? namedType(domain.name, domain.schema, context)
       : resolveGoDomainBase(domain, catalog!, config, context)
@@ -487,7 +503,7 @@ const mapped = (
 
 const findDomain = (
   name: string,
-  catalog: CatalogSnapshot,
+  catalog: { domains: readonly DomainInfo[] },
   defaultSchema?: string,
   oid?: number,
 ): DomainInfo | undefined => {

@@ -14,7 +14,7 @@ type GetItemParams struct {
 }
 type GetItemRow struct {
 	Id            int64                                        `db:"id"`
-	UserId        pgsid.Null[any]                              `db:"user_id"`
+	UserId        pgsid.Null[int64]                            `db:"user_id"`
 	State         pgsid.Null[any]                              `db:"state"`
 	Payload       pgsid.Null[pgsid.JSON[jsonschemas.Document]] `db:"payload"`
 	MaybePayload  pgsid.JSON[jsonschemas.MaybeDocument]        `db:"maybe_payload"`

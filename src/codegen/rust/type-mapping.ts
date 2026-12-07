@@ -1,4 +1,4 @@
-import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo, TableInfo, ViewInfo } from '../../catalog/types.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 import { rust, type RustType } from './ast.js'
 import { rustFieldName, rustTypeName } from './names.js'
@@ -147,6 +147,50 @@ export const rustDeclaredType = (
     ? rust.path(rustTypeName(name))
     : relative(context, rustSchemaModule(schema, context), rustTypeName(name))
 
+// The module inside a schema's module that declares the row types of its relations, apart from the
+// structs of their rows: a value of a row type holds what any row value does, so every field may be
+// null and no constraint of the relation narrows it.
+export const rustRowTypeModule = 'row_types'
+
+// The relations whose row types the schema modules declare; a sequence's is left out.
+export const rustRowTypeRelations = (catalog: CatalogSnapshot): (TableInfo | ViewInfo)[] => [
+  ...catalog.tables.filter((table) => table.relkind !== 'S'),
+  ...catalog.views,
+  ...catalog.materializedViews,
+]
+
+// Whether the schema modules declare a relation's row type: they do where each column has a type.
+export const rustRowTypeDeclared = (
+  relation: TableInfo | ViewInfo,
+  catalog: CatalogSnapshot,
+): boolean =>
+  relation.columns.every((column) => {
+    try {
+      resolveRustType(column.typeName, catalog, { depth: 0 }, column.typeOid)
+      return true
+    } catch (cause) {
+      if (cause instanceof UnsupportedRustTypeError) return false
+      throw cause
+    }
+  })
+
+// A relation's row type, as the generated schema modules declare it.
+export const rustRowType = (schema: string, name: string, context: RustTypeContext): RustType =>
+  schema === context.schema
+    ? rust.path(rustRowTypeModule, rustTypeName(name))
+    : relative(context, rustSchemaModule(schema, context), rustRowTypeModule, rustTypeName(name))
+
+// A composite type: a declared one, or the row type of a relation.
+export const rustCompositeType = (
+  schema: string,
+  name: string,
+  catalog: CatalogSnapshot,
+  context: RustTypeContext,
+): RustType =>
+  catalog.compositeTypes.some((item) => item.schema === schema && item.name === name)
+    ? rustDeclaredType(schema, name, context)
+    : rustRowType(schema, name, context)
+
 /**
  * The Rust type of a SQL type, not counting nullability. `pgType` is the catalog's spelling,
  * possibly schema-qualified and with `[]` for an array.
@@ -173,9 +217,12 @@ export function resolveRustType(
   const visible =
     schema ??
     (context.searchPath ?? ['public']).find((item) =>
-      [...catalog.domains, ...catalog.enums, ...catalog.compositeTypes].some(
-        (type) => type.schema === item && type.name === name,
-      ),
+      [
+        ...catalog.domains,
+        ...catalog.enums,
+        ...catalog.compositeTypes,
+        ...rustRowTypeRelations(catalog),
+      ].some((type) => type.schema === item && type.name === name),
     )
   const matches = (item: { schema: string; name: string; oid?: number }) =>
     (typeOid !== undefined && item.oid === typeOid) ||
@@ -186,6 +233,22 @@ export function resolveRustType(
   if (enumeration) return rustDeclaredType(enumeration.schema, enumeration.name, context)
   const composite = catalog.compositeTypes.find(matches)
   if (composite) return rustDeclaredType(composite.schema, composite.name, context)
+  const relation = rustRowTypeRelations(catalog).find(
+    (item) => item.name === name && item.schema === visible,
+  )
+  const rowType = (found: TableInfo | ViewInfo): RustType => {
+    if (!rustRowTypeDeclared(found, catalog))
+      throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
+    return rustRowType(found.schema, found.name, context)
+  }
+  // An unqualified name is a built-in type's before a relation's, unless the search path places
+  // the relation's schema before pg_catalog, which the server otherwise searches first.
+  const searchPath = context.searchPath ?? ['public']
+  if (
+    relation &&
+    (schema !== undefined || searchPath.indexOf(relation.schema) < searchPath.indexOf('pg_catalog'))
+  )
+    return rowType(relation)
   const range = rangeSubtype(schema, name, catalog)
   if (range) {
     const subtype = resolveRustType(range.subtype, catalog, context)
@@ -196,6 +259,7 @@ export function resolveRustType(
   if (values[alias]) return rustValues(context, values[alias])
   const type = builtin[alias]
   if (type) return type
+  if (relation) return rowType(relation)
   throw new UnsupportedRustTypeError(`Rust has no mapping for PostgreSQL type ${pgType}`)
 }
 

@@ -88,4 +88,41 @@ const EventReady string = "ready"
     expect(source).toContain('type Null[T any] struct')
     expect(source.indexOf('"context"')).toBeLessThan(source.indexOf('type Null'))
   })
+
+  it("keeps a runtime type declaration's directives and leaves out its prose", () => {
+    expect(
+      printGoFile({
+        package: 'example',
+        source: `package example
+
+// Failure is closed.
+//
+//sumtype:decl
+type Failure interface {
+\terror
+\t// The marker.
+\tisFailure()
+}
+
+// Plain has prose only.
+type Plain int
+
+//sumtype:decl
+func F() {}
+`,
+        imports: [],
+        declarations: [],
+      }),
+    ).toBe(`package example
+//sumtype:decl
+type Failure interface {
+\terror
+\tisFailure()
+}
+type Plain int
+
+func F() {
+}
+`)
+  })
 })

@@ -119,19 +119,12 @@ import (
  "context"
  "encoding/json"
  "errors"
- "reflect"
  "testing"
- "unsafe"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  schema "example.com/pgsid-fixture/generated/schema/public"
  values "example.com/pgsid-fixture/generated/pgsid"
  "github.com/jackc/pgx/v5/pgconn"
 )
-func inputJSON(input any) []byte {
- row:=reflect.New(reflect.TypeOf(input)).Elem();row.Set(reflect.ValueOf(input));fields:=map[string]any{}
- for i:=0;i<row.NumField();i++{optional:=row.Field(i);state:=map[string]any{};for j:=0;j<optional.NumField();j++{part:=optional.Field(j);state[optional.Type().Field(j).Name]=reflect.NewAt(part.Type(),unsafe.Pointer(part.UnsafeAddr())).Elem().Interface()};fields[row.Type().Field(i).Name]=state}
- out,err:=json.Marshal(fields);if err!=nil{panic(err)};return out
-}
 func documentText(t *testing.T,text string) values.JSON[any]{document,err:=values.JSONText[any](text);if err!=nil{t.Fatal(err)};return document}
 func jsonbDocument(t *testing.T,text string) *values.JSON[any]{document:=documentText(t,text);return &document}
 func numericText(text string) *values.Numeric{value,err:=values.NumericOf(text);if err!=nil{panic(err)};return &value}
@@ -195,11 +188,15 @@ func TestJSONBCustomConversionBoundary(t *testing.T){
  bypass=true;if err:=pgsid.ValidatePublicJsonbConversionBoundariesChecks(input);err!=nil{t.Fatal("skipped custom conversion failed",err)}
 }
 func TestJSONBConversionWrites(t *testing.T){
- text:="[1,null]";flag:=true;integer:=int64(9223372036854775807);bypass:=false
- input:=pgsid.PublicJsonbConversionWritesCheckInput{SourceText:pgsid.KnownCheckValue(&text),SourceNumber:pgsid.KnownCheckValue(numericText("9007199254740993.12300")),SourceFlag:pgsid.KnownCheckValue(&flag),SourceInteger:pgsid.KnownCheckValue(&integer),SourceJson:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"a":1,"a":2}')})),SourceStored:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})),ExpectedText:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('"[1,null]"')})),ExpectedNumber:pgsid.KnownCheckValue(jsonbDocument(t,"9007199254740993.12300")),ExpectedFlag:pgsid.KnownCheckValue(jsonbDocument(t,"true")),ExpectedInteger:pgsid.KnownCheckValue(jsonbDocument(t,"9223372036854775807")),ExpectedJson:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"a":2}')})),ExpectedStored:pgsid.KnownCheckValue(jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})),Bypass:pgsid.KnownCheckValue(&bypass)}
- before:=inputJSON(input)
+ text:="[1,null]";flag:=true;integer:=int64(9223372036854775807);bypass:=false;number:=numericText("9007199254740993.12300")
+ sourceJson:=jsonbDocument(t,${JSON.stringify('{"a":1,"a":2}')});sourceStored:=jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')});targetText:=jsonbDocument(t,${JSON.stringify('"[1,null]"')});targetNumber:=jsonbDocument(t,"9007199254740993.12300")
+ targetFlag:=jsonbDocument(t,"true");targetInteger:=jsonbDocument(t,"9223372036854775807");targetJson:=jsonbDocument(t,${JSON.stringify('{"a":2}')});targetStored:=jsonbDocument(t,${JSON.stringify('{"aa":1,"é":2}')})
+ input:=pgsid.PublicJsonbConversionWritesCheckInput{SourceText:pgsid.KnownCheckValue(&text),SourceNumber:pgsid.KnownCheckValue(number),SourceFlag:pgsid.KnownCheckValue(&flag),SourceInteger:pgsid.KnownCheckValue(&integer),SourceJson:pgsid.KnownCheckValue(sourceJson),SourceStored:pgsid.KnownCheckValue(sourceStored),ExpectedText:pgsid.KnownCheckValue(targetText),ExpectedNumber:pgsid.KnownCheckValue(targetNumber),ExpectedFlag:pgsid.KnownCheckValue(targetFlag),ExpectedInteger:pgsid.KnownCheckValue(targetInteger),ExpectedJson:pgsid.KnownCheckValue(targetJson),ExpectedStored:pgsid.KnownCheckValue(targetStored),Bypass:pgsid.KnownCheckValue(&bypass)}
+ // The input's fields, each a value or NULL, and the values they point to.
+ saved:=input;held:=[]any{&text,number,&flag,&integer,sourceJson,sourceStored,targetText,targetNumber,targetFlag,targetInteger,targetJson,targetStored,&bypass}
+ before,_:=json.Marshal(held)
  if err:=pgsid.ValidatePublicJsonbConversionWritesChecks(input);err!=nil{t.Fatal(err)}
- after:=inputJSON(input);if string(before)!=string(after){t.Fatal("conversion mutated input")}
+ after,_:=json.Marshal(held);if input!=saved||string(before)!=string(after){t.Fatal("conversion mutated input")}
  input.ExpectedText=pgsid.KnownCheckValue(jsonbDocument(t,"false"))
  if err:=pgsid.ValidatePublicJsonbConversionWritesChecks(input);err==nil{t.Fatal("string category lost")}
  input.SourceText=pgsid.NullCheckValue[*string]();input.ExpectedText=pgsid.NullCheckValue[*values.JSON[any]]()

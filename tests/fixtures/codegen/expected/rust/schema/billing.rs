@@ -88,3 +88,19 @@ impl From<&Events> for EventsCheckInput {
         }
     }
 }
+
+pub mod row_types {
+    /// The row type of billing.events.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "events")]
+    pub struct Events {
+        #[postgres(name = "id")]
+        pub id: Option<super::super::billing::EventId>,
+        #[postgres(name = "source_id")]
+        pub source_id: Option<super::super::public::EventId>,
+        #[postgres(name = "state")]
+        pub state: Option<super::super::billing::EventState>,
+        #[postgres(name = "metadata")]
+        pub metadata: Option<super::super::billing::EventMetadata>,
+    }
+}

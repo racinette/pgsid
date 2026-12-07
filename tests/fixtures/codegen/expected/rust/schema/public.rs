@@ -209,3 +209,65 @@ impl From<&Events> for EventsCheckInput {
         }
     }
 }
+
+pub mod row_types {
+    /// The row type of public.accounts.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "accounts")]
+    pub struct Accounts {
+        #[postgres(name = "id")]
+        pub id: Option<i64>,
+        #[postgres(name = "display_name")]
+        pub display_name: Option<String>,
+    }
+
+    /// The row type of public.events.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "events")]
+    pub struct Events {
+        #[postgres(name = "id")]
+        pub id: Option<super::super::public::EventId>,
+        #[postgres(name = "default_id")]
+        pub default_id: Option<super::super::public::DefaultEventId>,
+        #[postgres(name = "account_id")]
+        pub account_id: Option<i64>,
+        #[postgres(name = "state")]
+        pub state: Option<super::super::public::EventState>,
+        #[postgres(name = "states")]
+        pub states: Option<Vec<Option<super::super::public::EventState>>>,
+        #[postgres(name = "payload")]
+        pub payload: Option<super::super::pgsid::Json>,
+        #[postgres(name = "audit")]
+        pub audit: Option<super::super::pgsid::Json>,
+        #[postgres(name = "metadata")]
+        pub metadata: Option<super::super::public::EventMetadata>,
+        #[postgres(name = "note")]
+        pub note: Option<String>,
+        #[postgres(name = "created_at")]
+        pub created_at: Option<super::super::pgsid::Timestamptz>,
+    }
+
+    /// The row type of public.event_details.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "event_details")]
+    pub struct EventDetails {
+        #[postgres(name = "id")]
+        pub id: Option<super::super::public::EventId>,
+        #[postgres(name = "actor")]
+        pub actor: Option<super::super::pgsid::Json>,
+        #[postgres(name = "account_id")]
+        pub account_id: Option<i64>,
+        #[postgres(name = "display_name")]
+        pub display_name: Option<String>,
+    }
+
+    /// The row type of public.event_totals.
+    #[derive(Debug, Clone, PartialEq, postgres_types::ToSql, postgres_types::FromSql)]
+    #[postgres(name = "event_totals")]
+    pub struct EventTotals {
+        #[postgres(name = "state")]
+        pub state: Option<super::super::public::EventState>,
+        #[postgres(name = "total")]
+        pub total: Option<i64>,
+    }
+}

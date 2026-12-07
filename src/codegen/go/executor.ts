@@ -14,7 +14,8 @@ import { goName } from './names.js'
 import type { CheckInputPlan } from '../shared/check-inputs.js'
 
 // A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, in column
-// order, as that domain's checks take it.
+// order, as that domain's checks take it. The table's inputs may be none where only its domains'
+// checks take a parameter.
 export interface GoCheckInputPlan extends CheckInputPlan {
   domains: readonly { domain: DomainInfo; value: GoExpression }[]
 }
@@ -400,12 +401,20 @@ export function goExecutorDeclaration(
           ]),
         )
       }),
-      rejected(
-        go.call(
-          member('pgsidpgx', `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-          [values],
-        ),
-      ),
+      // A table's checks given none of its columns decide nothing.
+      ...(plan.columns.length
+        ? [
+            rejected(
+              go.call(
+                member(
+                  'pgsidpgx',
+                  `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
+                ),
+                [values],
+              ),
+            ),
+          ]
+        : []),
     ]
   })
   return go.function(

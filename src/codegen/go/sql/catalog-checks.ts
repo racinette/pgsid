@@ -85,6 +85,7 @@ import {
   storedGoColumnNotNull,
   storedGoDomainNotNull,
   type GoTypeContext,
+  type ResolvedGoType,
 } from '../type-mapping.js'
 import { domainChecked } from '../../shared/check-inputs.js'
 import { goCheckInputSource } from './check-inputs.js'
@@ -98,6 +99,60 @@ import {
   type GoCheckPublicConversion,
 } from './check-public-inputs.js'
 import { createGoCheckPublicContainers } from './check-public-containers.js'
+
+// Whether CHECK inputs name the schema packages' types: without them a domain is its base type and
+// the catalog's other types are named in the checks' own package.
+const goCheckSchemaTypes = (config: Config, context: GoTypeContext | undefined): boolean =>
+  Boolean(config.sql.codegen?.go?.schema && context)
+
+const goCheckTypeConfig = (config: Config, context: GoTypeContext | undefined): Config =>
+  !goCheckSchemaTypes(config, context) && config.sql.codegen?.go
+    ? {
+        ...config,
+        sql: {
+          ...config.sql,
+          codegen: {
+            ...config.sql.codegen,
+            go: { ...config.sql.codegen.go, domains: false },
+          },
+        },
+      }
+    : config
+
+// The type a table's CHECK input takes a column's value in, NULL aside.
+export const goCheckColumnType = (
+  table: TableInfo,
+  column: ColumnInfo,
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: GoTypeContext | undefined,
+): ResolvedGoType =>
+  goCheckSchemaTypes(config, context)
+    ? resolveGoColumnType(table.schema, table.name, column, catalog, config, context)
+    : resolveGoPgType(
+        column.typeName,
+        goCheckTypeConfig(config, context),
+        catalog,
+        table.schema,
+        column.typeOid,
+        localGoTypeContext(context),
+      )
+
+// The type a domain's CHECK input takes its value in, NULL aside.
+export const goCheckDomainType = (
+  domain: DomainInfo,
+  catalog: CatalogSnapshot,
+  config: Config,
+  context: GoTypeContext | undefined,
+): ResolvedGoType =>
+  resolveGoPgType(
+    `${domain.schema}.${domain.name}`,
+    goCheckTypeConfig(config, context),
+    catalog,
+    domain.schema,
+    domain.oid,
+    goCheckSchemaTypes(config, context) ? context : localGoTypeContext(context),
+  )
 
 interface GoCheckInputField {
   name: string
@@ -493,20 +548,7 @@ export function renderGoSchemaCheckArtifacts(
   const inputHelpers = new Set<string>()
   const rustInputAdapters = new Set<string>()
   const imports: GoTypeImport[] = []
-  const schemaTypes = Boolean(config.sql.codegen?.go?.schema && context)
-  const typeConfig: Config =
-    !schemaTypes && config.sql.codegen?.go
-      ? {
-          ...config,
-          sql: {
-            ...config.sql,
-            codegen: {
-              ...config.sql.codegen,
-              go: { ...config.sql.codegen.go, domains: false },
-            },
-          },
-        }
-      : config
+  const schemaTypes = goCheckSchemaTypes(config, context)
   // Public containers reach the evaluator through converters generated per type.
   const containers = rustGroup.source
     ? createGoCheckPublicContainers({
@@ -708,17 +750,7 @@ export function renderGoSchemaCheckArtifacts(
             portableValueType(column.typeName, column.typeOid),
             goCheckBaseOid(column.typeOid, domains),
             storedGoColumnNotNull(column, catalog),
-            () =>
-              schemaTypes
-                ? resolveGoColumnType(table.schema, table.name, column, catalog, config, context)
-                : resolveGoPgType(
-                    column.typeName,
-                    typeConfig,
-                    catalog,
-                    table.schema,
-                    column.typeOid,
-                    localGoTypeContext(context),
-                  ),
+            () => goCheckColumnType(table, column, catalog, config, context),
           ),
         )
       : domain
@@ -728,15 +760,7 @@ export function renderGoSchemaCheckArtifacts(
               portableValueType(domain.baseTypeName, domain.baseTypeOid),
               goCheckBaseOid(domain.baseTypeOid, domains),
               storedGoDomainNotNull(domain, catalog),
-              () =>
-                resolveGoPgType(
-                  `${domain.schema}.${domain.name}`,
-                  typeConfig,
-                  catalog,
-                  domain.schema,
-                  domain.oid,
-                  schemaTypes ? context : localGoTypeContext(context),
-                ),
+              () => goCheckDomainType(domain, catalog, config, context),
             ),
           ]
         : []

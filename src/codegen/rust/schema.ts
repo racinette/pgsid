@@ -24,6 +24,9 @@ import {
   resolveRustType,
   rustDeclaredType,
   rustDomainBase,
+  rustRowTypeDeclared,
+  rustRowTypeModule,
+  rustRowTypeRelations,
   rustSchemaModule,
   rustValues,
   type RustTypeContext,
@@ -78,6 +81,7 @@ function compositeItems(
   attributes: readonly { name: string; typeName: string; typeOid: number }[],
   catalog: CatalogSnapshot,
   context: RustTypeContext,
+  doc = `The composite type ${schema}.${name}.`,
 ): RustItem[] {
   assertUniqueRustNames(
     attributes.map((attribute) => ({
@@ -101,7 +105,7 @@ function compositeItems(
         ),
         { path: postgres(name) },
       ],
-      doc: `The composite type ${schema}.${name}.`,
+      doc,
       fields: {
         kind: 'struct',
         items: attributes.map((attribute) => ({
@@ -673,6 +677,9 @@ export function renderRustSchemaArtifacts(
     return Boolean(literals && literalBase(rustDomainBase(domain, catalog, { depth: 1 }), literals))
   }
   const dimensions = (column: string) => mappings[column]?.dimensions
+  const rowTypes = rustRowTypeRelations(catalog).filter((relation) =>
+    rustRowTypeDeclared(relation, catalog),
+  )
   const schemas = [
     ...new Set(
       [
@@ -680,6 +687,7 @@ export function renderRustSchemaArtifacts(
         ...catalog.compositeTypes,
         ...catalog.domains,
         ...catalog.tables.filter((table) => table.relkind !== 'S'),
+        ...rowTypes,
       ].map((item) => item.schema),
     ),
   ].sort()
@@ -755,6 +763,33 @@ export function renderRustSchemaArtifacts(
           ),
         ),
     ]
+    const schemaRowTypes = rowTypes.filter((item) => item.schema === schema)
+    assertUniqueRustNames(
+      schemaRowTypes.map((item) => ({ source: item.name, generated: rustTypeName(item.name) })),
+      `row type in schema ${schema}`,
+    )
+    // The row types' module is a level below the schema's, so it names every type by its path.
+    const rowContext: RustTypeContext = {
+      depth: 2,
+      modules,
+      searchPath: config?.sql.searchPath ?? ['public'],
+    }
+    if (schemaRowTypes.length)
+      items.push({
+        kind: 'mod',
+        name: rustRowTypeModule,
+        visibility: 'pub',
+        items: schemaRowTypes.flatMap((item) =>
+          compositeItems(
+            schema,
+            item.name,
+            item.columns,
+            catalog,
+            rowContext,
+            `The row type of ${schema}.${item.name}.`,
+          ),
+        ),
+      })
     return {
       path: join(directory, `${rustSchemaModule(schema, { modules })}.rs`),
       content: printRustFile(items),

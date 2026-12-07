@@ -132,7 +132,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Reading a table's CHECK constraints turns any thrown error into "undecided": when the SQL parser
       has not been loaded yet, every check comes out undecided, depending on what ran before. Load the
       parser before use, and let defects crash instead of being swallowed.
-- [ ] One column whose type is a table's row type fails the whole Rust schema output, with "no mapping for
+- [x] One column whose type is a table's row type fails the whole Rust schema output, with "no mapping for
       PostgreSQL type". Map it, as TypeScript and Go do, or leave out only what uses it and say so.
 - [x] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
@@ -143,14 +143,18 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
 - [ ] Expression functions report the settings their database-dependent results wait on.
 - [ ] TypeScript checks the elements inside a returned value, not only the top level.
-- [ ] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
+- [x] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
       another type, and when no schema output is generated (believed skipped there today; untested).
-      Check whether TypeScript has the same gaps.
+      Check whether TypeScript has the same gaps (it has none).
+- [ ] A domain column that no table CHECK reads, or any domain column of a table without CHECKs, gets
+      no check of its parameter before sending, in TypeScript and Go: the plan holds only the columns
+      the table's checks read.
 - [ ] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
       Decide whether a hand-made value of that form stays a defect or becomes an error value.
-- [ ] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
-- [ ] Mark Go's closed failure interfaces for the exhaustiveness linter (go-sumtype), so a type switch
-      over them that misses a case is reported.
+- [x] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
+- [x] Mark Go's closed failure interfaces for the exhaustiveness linter (go-sumtype), so a type switch
+      over them that misses a case is reported. (The linter itself is not installed here, so it was not
+      run over a switch that misses a case.)
 
 ## 5. Precision gaps (correct today, but less decided than possible)
 
@@ -224,6 +228,8 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] INTERSECT and EXCEPT (and the remaining order-dependent set operations, DISTINCT and ORDER BY)
       in folding.
 - [ ] Split the Rust output into items.
+- [ ] Rust matches a composite value with its type by the type's name alone, not its schema, so two
+      schemas' types (or tables' row types) of one name could be mixed up.
 - [ ] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.

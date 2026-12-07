@@ -36,6 +36,7 @@ import {
 import { rustFieldName } from './names.js'
 import {
   resolveRustType,
+  rustCompositeType,
   rustDeclaredType,
   rustValues,
   type RustTypeContext,
@@ -118,7 +119,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       return rustDeclaredType(schema, name, typeContext)
     }
     const composite = compositeProfile(type)
-    if (composite) return rustDeclaredType(...qualified(composite.identity), typeContext)
+    if (composite) return rustCompositeType(...qualified(composite.identity), catalog, typeContext)
     try {
       return resolveRustType(type, catalog, typeContext)
     } catch {
