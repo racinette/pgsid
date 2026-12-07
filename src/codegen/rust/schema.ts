@@ -561,7 +561,7 @@ function tableItems(
           domains: columns.flatMap(({ column, set }) => {
             const domain = catalog.domains.find((item) => item.oid === column.typeOid)
             return domain && checks.domainChecked(domain) && !literal.has(column.name)
-              ? [{ column: column.name, type: set }]
+              ? [{ column: column.name, type: set, domain: domain.quotedName }]
               : []
           }),
         },

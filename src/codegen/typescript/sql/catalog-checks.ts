@@ -23,7 +23,11 @@ import {
   arrayInputPlan,
 } from '../../shared/check-array-types.js'
 import type { CheckExecutionContext } from '../../shared/check-rust-evaluator.js'
-import { checkRustTextInput, checkRustValueType } from '../../shared/check-rust-value-types.js'
+import {
+  checkRustTextInput,
+  checkRustValueType,
+  checkRustValueTypeOrNull,
+} from '../../shared/check-rust-value-types.js'
 import ts from 'typescript'
 import type {
   DomainInfo,
@@ -755,12 +759,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     typeMod: number,
     steps: ReturnType<typeof readSteps>,
   ): ts.Expression | null => {
-    let valueType: string
-    try {
-      valueType = checkRustValueType(type)
-    } catch {
-      return null
-    }
+    const valueType = checkRustValueTypeOrNull(type)
+    if (valueType === null) return null
     const wrap = (prefix: string, value: ts.Expression) => {
       const modified = typeModified(type, typeMod, steps.value(value))
       return modified && runtimeCall(`arrayElementFrom${prefix}`, [modified])
@@ -1478,14 +1478,10 @@ export function renderTypescriptSchemaCheckArtifacts(
         // A NULL test reads the value too: a value of the wrong shape is a type error and one the
         // server's input rejects fails the check, as for any other read of the column.
         const nullnessRead = (item: (typeof prepared.inputs)[number]): ts.Expression | null => {
-          let rustType: string
           const type = item.enum ? enumType(item.enum) : item.type
-          try {
-            rustType = checkRustValueType(type)
-          } catch {
+          const rustType = checkRustValueTypeOrNull(type)
+          if (rustType === null || rustType === 'BoolValue' || !checkRustReadTypes.has(rustType))
             return null
-          }
-          if (rustType === 'BoolValue' || !checkRustReadTypes.has(rustType)) return null
           rustInputAdapters.add('checkRustNullnessOf')
           inputHelpers.add('checkInputNullness')
           const steps = readSteps()
@@ -2879,7 +2875,8 @@ function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | Chec
   let hex: string
   try {
     hex = blocks.join('')
-  } catch {
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
     return new CheckReadFault({ kind: 'database', waits: [], message: 'The bytes given for ' + name + ' are longer as hex digits than the longest string the JavaScript engine holds; the server checks them.' })
   }
   return _checkRust.makeByteaValue(hex)

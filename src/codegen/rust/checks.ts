@@ -375,8 +375,9 @@ export function rustCheckItems(
         table: TableInfo
         row: string
         fields: ReadonlyMap<string, { field: string; nullable: boolean }>
-        // Columns of a domain with CHECKs, which the server checks as it reads them.
-        domains: readonly { column: string; type: RustType }[]
+        // Columns of a domain with CHECKs, which the server checks as it reads them, each with the
+        // domain's name as the server's message prints it.
+        domains: readonly { column: string; type: RustType; domain: string }[]
       }
     | { kind: 'domain'; domain: DomainInfo; type: string },
 ): RustItem[] {
@@ -396,32 +397,40 @@ export function rustCheckItems(
     owner.kind === 'table'
       ? rust.ref_(rust.field(rust.ident('self'), owner.fields.get(name)!.field))
       : rust.ref_(rust.ident('value'))
+  // A container goes through its converter, which applies the type modifier itself and gives the
+  // value or how a part failed it.
+  const container = (input: Input, rustType: string): boolean =>
+    ['ArrayValue', 'RangeValue', 'MultirangeValue', 'CompositeValue'].includes(rustType) &&
+    !isCatalogVectorType(input.type)
   const read = (input: Input, rustType: string): RustExpression | null => {
     const found = subject.input(input.name)
     if (!found) return null
     const base = found.access(rust.ident('value'))
-    // A container goes through its converter, which applies the type modifier itself.
-    const container =
-      ['ArrayValue', 'RangeValue', 'MultirangeValue', 'CompositeValue'].includes(rustType) &&
-      !isCatalogVectorType(input.type)
-    const convert =
-      container &&
-      subject.containers.input(input.type, found.typeMod, found.counts ?? [1], rustType)
-    const converted = container
-      ? convert &&
-        rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.ref_(base))
-      : payload(input, rustType, base, subject, context, found.baseOid)
+    let converted: RustExpression | null
+    if (container(input, rustType)) {
+      const convert = subject.containers.input(
+        input.type,
+        found.typeMod,
+        found.counts ?? [1],
+        rustType,
+      )
+      converted = convert
+        ? rust.call(path(...subject.values, 'evaluator', 'checks', convert), rust.ref_(base))
+        : null
+    } else converted = payload(input, rustType, base, subject, context, found.baseOid)
     if (!converted) return null
+    const given = (value: RustExpression) =>
+      container(input, rustType) ? rust.call(rust.ident('Ok'), value) : value
     let value: RustExpression = rust.call(
       valueExpression('evaluator', 'checks', 'read'),
       field(input.name),
-      path(...runtime(rustType), 'Unknown'),
-      path(...runtime(rustType), 'Null'),
+      given(path(...runtime(rustType), 'Unknown')),
+      given(path(...runtime(rustType), 'Null')),
       { kind: 'closure', parameters: [{ pattern: rust.binding('value') }], body: converted },
     )
     // A value is read through the type modifier too, which a type without a length coercion leaves
     // as it is; one the evaluator cannot apply leaves a value it does not read.
-    if (found.typeMod >= 0 && !container) {
+    if (found.typeMod >= 0 && !container(input, rustType)) {
       const coercion = checkTypeModifierCoercion(input.type)
       if (coercion.kind === 'function')
         value = rust.call(
@@ -436,42 +445,51 @@ export function rustCheckItems(
     }
     return value
   }
-  const fault = (rustType: string, value: RustExpression): RustExpression => ({
-    kind: 'match',
-    value: rust.ref_(value),
-    arms: [
-      {
-        pattern: {
-          kind: 'tuple-struct',
-          path: [...runtime(rustType), 'Error'],
-          items: [rust.binding('error')],
+  const fault = (input: Input, rustType: string, value: RustExpression): RustExpression => {
+    const valueFault = (read: RustExpression): RustExpression => ({
+      kind: 'match',
+      value: read,
+      arms: [
+        {
+          pattern: {
+            kind: 'tuple-struct',
+            path: [...runtime(rustType), 'Error'],
+            items: [rust.binding('error')],
+          },
+          body: rust.call(
+            rust.ident('Some'),
+            rust.call(valueExpression('evaluator', 'checks', 'Fault', 'Error'), {
+              kind: 'unary',
+              operator: '*',
+              operand: rust.ident('error'),
+            }),
+          ),
         },
-        body: rust.call(
-          rust.ident('Some'),
-          rust.call(valueExpression('evaluator', 'checks', 'Fault', 'Error'), {
-            kind: 'unary',
-            operator: '*',
-            operand: rust.ident('error'),
-          }),
-        ),
-      },
-      {
-        pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
-        body: rust.call(
-          rust.ident('Some'),
-          valueExpression('evaluator', 'checks', 'Fault', 'Database'),
-        ),
-      },
-      {
-        pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
-        body: rust.call(
-          rust.ident('Some'),
-          valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
-        ),
-      },
-      { pattern: { kind: 'wild' }, body: rust.ident('None') },
-    ],
-  })
+        {
+          pattern: { kind: 'path', path: [...runtime(rustType), 'Unknown'] },
+          body: rust.call(
+            rust.ident('Some'),
+            valueExpression('evaluator', 'checks', 'Fault', 'Database'),
+          ),
+        },
+        {
+          pattern: { kind: 'path', path: [...runtime(rustType), 'Unimplemented'] },
+          body: rust.call(
+            rust.ident('Some'),
+            valueExpression('evaluator', 'checks', 'Fault', 'Unsupported'),
+          ),
+        },
+        { pattern: { kind: 'wild' }, body: rust.ident('None') },
+      ],
+    })
+    return container(input, rustType)
+      ? rust.call(valueExpression('evaluator', 'checks', 'container_fault'), rust.ref_(value), {
+          kind: 'closure',
+          parameters: [{ pattern: rust.binding('value') }],
+          body: valueFault(rust.ident('value')),
+        })
+      : valueFault(rust.ref_(value))
+  }
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>
       rust.call(
@@ -515,7 +533,7 @@ export function rustCheckItems(
           valueExpression('evaluator', 'checks', 'supplied'),
           field(input.name),
           rust.string(input.name),
-          fault(valueType, input.nullness ? value : rust.ident(input.rustName)),
+          fault(input, valueType, input.nullness ? value : rust.ident(input.rustName)),
         ),
       )
     }
@@ -535,9 +553,18 @@ export function rustCheckItems(
             kind: 'closure',
             move: true,
             parameters: [],
+            // A container's fault fails the check before its evaluation, which reads only values.
             body: rust.call(
               valueExpression('evaluator', 'checks', entry),
-              ...check.prepared.inputs.map((input) => rust.ident(input.rustName)),
+              ...check.prepared.inputs.map((input) =>
+                !input.nullness && container(input, input.rustType)
+                  ? rust.method(
+                      rust.ident(input.rustName),
+                      'unwrap_or',
+                      path(...runtime(input.rustType), 'Unknown'),
+                    )
+                  : rust.ident(input.rustName),
+              ),
             ),
           },
         ),
@@ -553,7 +580,7 @@ export function rustCheckItems(
     parameters: [],
     result: rust.vec(evaluationType),
   }
-  const validate = (name: string, doc: string) => ({
+  const validate = (name: string, doc: string, body: RustStatement[]) => ({
     kind: 'fn' as const,
     name,
     visibility: 'pub' as const,
@@ -561,14 +588,7 @@ export function rustCheckItems(
     receiver: '&self' as const,
     parameters: [],
     result: rust.generic('Result', { kind: 'tuple', items: [] }, values('CheckError')),
-    body: [
-      rust.return(
-        rust.call(
-          valueExpression('validate_checks'),
-          rust.method(rust.ident('self'), name === 'validate' ? 'evaluate' : 'evaluate_checks'),
-        ),
-      ),
-    ],
+    body,
   })
   const decisions = rust.macro('vec', ...checks.map(evaluation))
   const reported = (decided: RustExpression) =>
@@ -619,6 +639,15 @@ export function rustCheckItems(
           validate(
             'validate_checks',
             'The first CHECK of the domain the value fails, as the server would report it.',
+            [
+              rust.return(
+                rust.call(
+                  valueExpression('validate_domain_checks'),
+                  rust.string(owner.domain.quotedName),
+                  rust.method(rust.ident('self'), 'evaluate_checks'),
+                ),
+              ),
+            ],
           ),
         ],
       },
@@ -636,13 +665,16 @@ export function rustCheckItems(
       field: owner.fields.get(column.name)!,
       type: subject.input(column.name)?.type,
     }))
-  // A domain column's own CHECKs come first, as the server checks a value as it reads it.
-  const domainEvaluations = owner.domains.map((item): RustExpression =>
+  // A domain column's own CHECKs come first, as the server checks a value as it reads it, and a
+  // violation of one names the column's domain.
+  const domainEvaluation = (item: (typeof owner.domains)[number]): RustExpression =>
     rust.call(
       path(...(item.type as { path: string[] }).path, 'check_value'),
       rust.method(rust.field(rust.ident('self'), owner.fields.get(item.column)!.field), 'as_ref'),
-    ),
-  )
+    )
+  // The table's own checks, apart from its domain columns' where it has both.
+  const apart = owner.domains.length > 0 && checks.length > 0
+  const rowEvaluations = apart ? rust.method(rust.ident('self'), 'evaluate_row') : evaluations
   return [
     {
       kind: 'struct',
@@ -669,11 +701,15 @@ export function rustCheckItems(
           doc: `Evaluates the CHECKs of ${table.schema}.${table.name}, and those of its columns' domains, on the columns given.`,
           body: [
             rust.return(
-              domainEvaluations.length
+              owner.domains.length
                 ? rust.method(
                     rust.method(
                       rust.method(
-                        rust.macro('vec', ...domainEvaluations, evaluations),
+                        rust.macro(
+                          'vec',
+                          ...owner.domains.map(domainEvaluation),
+                          ...(checks.length ? [rowEvaluations] : []),
+                        ),
                         'into_iter',
                       ),
                       'flatten',
@@ -684,9 +720,42 @@ export function rustCheckItems(
             ),
           ],
         },
+        ...(apart
+          ? [
+              {
+                kind: 'fn' as const,
+                name: 'evaluate_row',
+                receiver: '&self' as const,
+                parameters: [],
+                result: rust.vec(evaluationType),
+                body: [rust.return(evaluations)],
+              },
+            ]
+          : []),
         validate(
           'validate',
           'The first CHECK of the table the columns fail, as the server would report it.',
+          [
+            ...owner.domains.map((item) =>
+              rust.expression(
+                rust.try(
+                  rust.call(
+                    valueExpression('validate_domain_checks'),
+                    rust.string(item.domain),
+                    domainEvaluation(item),
+                  ),
+                ),
+              ),
+            ),
+            rust.return(
+              !checks.length
+                ? rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })
+                : rust.call(
+                    valueExpression('validate_checks'),
+                    apart ? rowEvaluations : rust.method(rust.ident('self'), 'evaluate'),
+                  ),
+            ),
+          ],
         ),
       ],
     },

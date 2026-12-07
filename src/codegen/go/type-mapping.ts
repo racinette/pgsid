@@ -26,6 +26,10 @@ import {
 } from '../shared/array-dimensions.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
 
+// A type of the value package, which a file generated without that package's import path cannot
+// name.
+export class GoValuePackageError extends Error {}
+
 export interface GoTypeContext {
   importPath: string
   schema?: string
@@ -246,7 +250,7 @@ export function resolveGoPgType(
     resolved = namedType(composite.name, composite.schema, context)
   } else if (range) {
     if (!context?.nullsImportPath)
-      throw new Error(`Go ${unqualified} values require an import path context`)
+      throw new GoValuePackageError(`Go ${unqualified} values require an import path context`)
     const subtype = resolveGoPgType(range.subtype, config, catalog, undefined, undefined, context)
     resolved = {
       type: go.index(
@@ -259,7 +263,7 @@ export function resolveGoPgType(
     resolved = jsonContainer({ type: go.ident('any'), imports: [] }, context)
   } else if (Object.hasOwn(pgsidTypes, alias)) {
     if (!context?.nullsImportPath)
-      throw new Error(`Go ${alias} values require an import path context`)
+      throw new GoValuePackageError(`Go ${alias} values require an import path context`)
     resolved = {
       type: go.selector(go.ident('pgsid'), pgsidTypes[alias]!),
       imports: [{ path: context.nullsImportPath, as: 'pgsid' }],
@@ -283,7 +287,9 @@ function arrayType(
     config.sql.codegen?.go?.nulls === 'structs' ? nullStruct('Null', resolved.type) : resolved.type
   if (typeof dimensions !== 'number') {
     if (!context?.nullsImportPath)
-      throw new Error('Go arrays of several dimension counts require an import path context')
+      throw new GoValuePackageError(
+        'Go arrays of several dimension counts require an import path context',
+      )
     return {
       ...resolved,
       type: go.index(go.selector(go.ident('pgsid'), goArrayUnionName(dimensions)), element),
@@ -490,7 +496,8 @@ export const addGoNullImport = (
 ): void => {
   if (type && !hasNullStruct(type)) return
   if (config.sql.codegen?.go?.nulls !== 'structs' && goJsonNulls(config) !== 'structs') return
-  if (!context?.nullsImportPath) throw new Error('Go struct nulls require an import path context')
+  if (!context?.nullsImportPath)
+    throw new GoValuePackageError('Go struct nulls require an import path context')
   imports.push({ path: context.nullsImportPath, as: 'pgsid' })
 }
 
@@ -591,7 +598,8 @@ export const goArrayUnion = (type: GoExpression): number[] | null =>
 
 // A json or jsonb value is the pgsid package's container of its document, decoded as the type given.
 const jsonContainer = (resolved: ResolvedGoType, context?: GoTypeContext): ResolvedGoType => {
-  if (!context?.nullsImportPath) throw new Error('Go JSON values require an import path context')
+  if (!context?.nullsImportPath)
+    throw new GoValuePackageError('Go JSON values require an import path context')
   return {
     ...resolved,
     type: go.index(go.selector(go.ident('pgsid'), 'JSON'), resolved.type),

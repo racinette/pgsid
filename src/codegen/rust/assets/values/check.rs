@@ -105,18 +105,22 @@ pub struct CheckEvaluation {
     pub result: Result<Option<bool>, CheckFailure>,
 }
 
-/// The error the server would raise for a row: a check that is false, or one whose evaluation
-/// fails.
+/// The error the server would raise for a row: a check that is false, for the row or for a value
+/// read as a domain, or one whose evaluation fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
     Violation { owner: &'static str, constraint: &'static str },
+    /// A check false for a value read as `domain`, named as the server's message names it,
+    /// qualified and quoted where a part needs it. The check is `owner`'s: that domain's, or a
+    /// domain it is based on.
+    DomainViolation { domain: &'static str, owner: &'static str, constraint: &'static str },
     Evaluation { owner: &'static str, constraint: &'static str, error: SqlError },
 }
 
 impl CheckError {
     pub fn sqlstate(&self) -> &str {
         match self {
-            Self::Violation { .. } => "23514",
+            Self::Violation { .. } | Self::DomainViolation { .. } => "23514",
             Self::Evaluation { error, .. } => error.code(),
         }
     }
@@ -128,6 +132,9 @@ impl fmt::Display for CheckError {
             Self::Violation { owner, constraint } => {
                 write!(formatter, "new row for {owner} violates check constraint \"{constraint}\"")
             }
+            Self::DomainViolation { domain, constraint, .. } => {
+                write!(formatter, "value for domain {domain} violates check constraint \"{constraint}\"")
+            }
             Self::Evaluation { constraint, error, .. } => {
                 write!(formatter, "check constraint \"{constraint}\" fails to evaluate: {error}")
             }
@@ -138,19 +145,20 @@ impl Error for CheckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Evaluation { error, .. } => Some(error),
-            Self::Violation { .. } => None,
+            Self::Violation { .. } | Self::DomainViolation { .. } => None,
         }
     }
 }
 
-/// The first check a row fails, in order, as the server would reject the row. A check undecided
-/// here passes, since the server decides it.
-pub fn validate_checks(evaluations: impl IntoIterator<Item = CheckEvaluation>) -> Result<(), CheckError> {
+// The first check that is false, as `violation` reports it, or whose evaluation fails. A check
+// undecided here passes, since the server decides it.
+fn first_failure(
+    evaluations: impl IntoIterator<Item = CheckEvaluation>,
+    violation: impl Fn(&'static str, &'static str) -> CheckError,
+) -> Result<(), CheckError> {
     for evaluation in evaluations {
         match evaluation.result {
-            Ok(Some(false)) => {
-                return Err(CheckError::Violation { owner: evaluation.owner, constraint: evaluation.constraint })
-            }
+            Ok(Some(false)) => return Err(violation(evaluation.owner, evaluation.constraint)),
             Err(CheckFailure::Sql(error)) => {
                 return Err(CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error })
             }
@@ -158,4 +166,19 @@ pub fn validate_checks(evaluations: impl IntoIterator<Item = CheckEvaluation>) -
         }
     }
     Ok(())
+}
+
+/// The first check a row fails, in order, as the server would reject the row. A check undecided
+/// here passes, since the server decides it.
+pub fn validate_checks(evaluations: impl IntoIterator<Item = CheckEvaluation>) -> Result<(), CheckError> {
+    first_failure(evaluations, |owner, constraint| CheckError::Violation { owner, constraint })
+}
+
+/// The first check a value read as `domain` fails, in order, as the server would reject the value;
+/// `domain` is the name its message prints.
+pub fn validate_domain_checks(
+    domain: &'static str,
+    evaluations: impl IntoIterator<Item = CheckEvaluation>,
+) -> Result<(), CheckError> {
+    first_failure(evaluations, |owner, constraint| CheckError::DomainViolation { domain, owner, constraint })
 }

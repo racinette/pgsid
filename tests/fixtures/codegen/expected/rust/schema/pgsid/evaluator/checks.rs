@@ -81,12 +81,35 @@ pub fn read<T, V>(value: &super::super::CheckValue<T>, omitted: V, null: V, read
     }
 }
 
+/// A part of a domain type that the domain's NOT NULL constraint or one of its CHECKs rejects, which
+/// the server reports naming the domain the part is read as, qualified and quoted as its message
+/// prints it, and the CHECK.
+#[derive(Clone, Copy)]
+pub enum Rejection {
+    Null { domain: &'static str },
+    Check { domain: &'static str, constraint: &'static str },
+}
+
+fn rejection_error(rejection: Rejection) -> super::super::SqlError {
+    match rejection {
+        Rejection::Null { domain } => super::super::SqlError::new(
+            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            format!("domain {domain} does not allow null values"),
+        ),
+        Rejection::Check { domain, constraint } => super::super::SqlError::new(
+            state_code(make_sql_error(CHECK_VIOLATION)),
+            format!("value for domain {domain} violates check constraint \"{constraint}\""),
+        ),
+    }
+}
+
 /// How a given value's reading fails every check that reads it, before any check runs: with the
-/// error the server's input raises, undecided as only the database decides it, or with a value the
-/// evaluator does not read.
+/// error the server's input raises or a domain's rejection of one of its parts, undecided as only
+/// the database decides it, or with a value the evaluator does not read.
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
+    Rejected(Rejection),
     Database,
     Unsupported,
 }
@@ -129,6 +152,7 @@ pub enum Decision {
     False,
     Null,
     Error(SqlError),
+    Rejected(Rejection),
     Database { waits: Vec<String>, reason: String },
     Unsupported(String),
 }
@@ -166,6 +190,7 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
     reads.iter().find_map(|read| {
         read.fault.map(|fault| match fault {
             Fault::Error(error) => Decision::Error(error),
+            Fault::Rejected(rejection) => Decision::Rejected(rejection),
             Fault::Database => Decision::Database {
                 waits: Vec::new(),
                 reason: format!("How the server reads the value given for {} depends on the database or the session.", read.input),
@@ -202,6 +227,7 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
             state_code(error),
             sql_error_message(error).message.to_owned(),
         ))),
+        Decision::Rejected(rejection) => Err(super::super::CheckFailure::Sql(rejection_error(rejection))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
         Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
     };
@@ -216,3 +242,7 @@ pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
 pub fn int8(value: &i64) -> Int8Value {
     make_int8_value(*value)
 }
+
+const NOT_NULL_VIOLATION: u32 = 3505682;
+
+const CHECK_VIOLATION: u32 = 3505720;

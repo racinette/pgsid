@@ -20,12 +20,35 @@ pub fn nullness<T>(value: &super::super::CheckValue<T>) -> BoolValue {
     }
 }
 
+/// A part of a domain type that the domain's NOT NULL constraint or one of its CHECKs rejects, which
+/// the server reports naming the domain the part is read as, qualified and quoted as its message
+/// prints it, and the CHECK.
+#[derive(Clone, Copy)]
+pub enum Rejection {
+    Null { domain: &'static str },
+    Check { domain: &'static str, constraint: &'static str },
+}
+
+fn rejection_error(rejection: Rejection) -> super::super::SqlError {
+    match rejection {
+        Rejection::Null { domain } => super::super::SqlError::new(
+            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            format!("domain {domain} does not allow null values"),
+        ),
+        Rejection::Check { domain, constraint } => super::super::SqlError::new(
+            state_code(make_sql_error(CHECK_VIOLATION)),
+            format!("value for domain {domain} violates check constraint \"{constraint}\""),
+        ),
+    }
+}
+
 /// How a given value's reading fails every check that reads it, before any check runs: with the
-/// error the server's input raises, undecided as only the database decides it, or with a value the
-/// evaluator does not read.
+/// error the server's input raises or a domain's rejection of one of its parts, undecided as only
+/// the database decides it, or with a value the evaluator does not read.
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
+    Rejected(Rejection),
     Database,
     Unsupported,
 }
@@ -67,6 +90,7 @@ pub enum Decision {
     False,
     Null,
     Error(SqlError),
+    Rejected(Rejection),
     Database { waits: Vec<String>, reason: String },
     Unsupported(String),
 }
@@ -104,6 +128,7 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
     reads.iter().find_map(|read| {
         read.fault.map(|fault| match fault {
             Fault::Error(error) => Decision::Error(error),
+            Fault::Rejected(rejection) => Decision::Rejected(rejection),
             Fault::Database => Decision::Database {
                 waits: Vec::new(),
                 reason: format!("How the server reads the value given for {} depends on the database or the session.", read.input),
@@ -159,6 +184,7 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
             state_code(error),
             sql_error_message(error).message.to_owned(),
         ))),
+        Decision::Rejected(rejection) => Err(super::super::CheckFailure::Sql(rejection_error(rejection))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
         Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
     };
@@ -410,7 +436,7 @@ pub fn enumeration(ordinal: i32) -> EnumValue {
 
 /// The server reads a container's parts in order: the first part its input refuses fails the whole
 /// value, and an undecided part leaves it undecided as that part is, since that part may be the one
-/// refused.
+/// refused. A converter gives a part's value, or how reading the part fails the value it is in.
 pub struct Parts {
     fault: Option<Fault>,
 }
@@ -422,23 +448,36 @@ fn fail(parts: &mut Parts, fault: Fault) {
         parts.fault = Some(fault);
     }
 }
-pub fn part(parts: &mut Parts, element: ArrayElement) -> ArrayElement {
-    match &element {
-        ArrayElement::Error(error) => fail(parts, Fault::Error(*error)),
-        ArrayElement::Unknown => fail(parts, Fault::Database),
-        ArrayElement::Unimplemented => fail(parts, Fault::Unsupported),
-        _ => {}
+pub fn part(parts: &mut Parts, element: Result<ArrayElement, Fault>) -> ArrayElement {
+    let fault = match &element {
+        Ok(ArrayElement::Error(error)) => Some(Fault::Error(*error)),
+        Ok(ArrayElement::Unknown) => Some(Fault::Database),
+        Ok(ArrayElement::Unimplemented) => Some(Fault::Unsupported),
+        Ok(_) => None,
+        Err(fault) => Some(*fault),
+    };
+    if let Some(fault) = fault {
+        fail(parts, fault);
     }
-    element
+    element.unwrap_or(ArrayElement::Unknown)
 }
-/// A container's failure, if a part failed it.
-pub fn parts_fault(parts: &Parts) -> Option<Fault> {
-    parts.fault
+/// A container's value, or how a part failed it.
+pub fn parts_read<V>(parts: &Parts, value: impl FnOnce() -> V) -> Result<V, Fault> {
+    parts.fault.map_or_else(|| Ok(value()), Err)
 }
 
 /// A part that may be NULL, through its converter where it is not.
-pub fn cell<T>(value: Option<&T>, convert: impl FnOnce(&T) -> ArrayElement) -> ArrayElement {
-    value.map_or(ArrayElement::Null, convert)
+pub fn cell<T>(value: Option<&T>, convert: impl FnOnce(&T) -> Result<ArrayElement, Fault>) -> Result<ArrayElement, Fault> {
+    value.map_or(Ok(ArrayElement::Null), convert)
+}
+
+/// How reading a given value fails each check that reads it: the fault its converter gives, else
+/// the error, unknown or unsupported value the evaluator's own constructors give.
+pub fn container_fault<V>(read: &Result<V, Fault>, value: impl FnOnce(&V) -> Option<Fault>) -> Option<Fault> {
+    match read {
+        Ok(read) => value(read),
+        Err(fault) => Some(*fault),
+    }
 }
 
 /// An array of nested vectors, read as array input reads it: sub-arrays must match, and an array
@@ -447,8 +486,8 @@ pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
     value: &N,
     element_type: &str,
     kind: i32,
-    convert: impl Fn(Option<&T>) -> ArrayElement,
-) -> ArrayValue {
+    convert: impl Fn(Option<&T>) -> Result<ArrayElement, Fault>,
+) -> Result<ArrayValue, Fault> {
     let mut parts = parts();
     let mut lengths = Vec::new();
     if value.lengths(&mut lengths, 0).is_err() {
@@ -465,24 +504,19 @@ pub fn array<T, N: super::super::dims::Nested<Option<T>>>(
     for item in cells {
         arguments = append_array_argument(arguments, part(&mut parts, convert(item.as_ref())));
     }
-    match parts_fault(&parts) {
-        Some(Fault::Error(error)) => ArrayValue::Error(error),
-        Some(Fault::Database) => ArrayValue::Unknown,
-        Some(Fault::Unsupported) => ArrayValue::Unimplemented,
-        None => finish_array_arguments(arguments),
-    }
+    parts_read(&parts, || finish_array_arguments(arguments))
 }
 
 /// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
 /// and canonicalizes them as range input does.
 pub fn range<T>(
     value: &super::super::Range<T>,
-    bound: impl Fn(Option<&T>) -> ArrayElement,
+    bound: impl Fn(Option<&T>) -> Result<ArrayElement, Fault>,
     empty: impl FnOnce() -> RangeValue,
     construct: impl FnOnce(ArrayElement, ArrayElement, TextValue) -> RangeValue,
-) -> RangeValue {
+) -> Result<RangeValue, Fault> {
     let (lower, upper) = match value {
-        super::super::Range::Empty => return empty(),
+        super::super::Range::Empty => return Ok(empty()),
         super::super::Range::Bounds { lower, upper } => (lower, upper),
     };
     let mut parts = parts();
@@ -491,18 +525,12 @@ pub fn range<T>(
         std::ops::Bound::Included(value) | std::ops::Bound::Excluded(value) => part(&mut parts, bound(Some(value))),
     };
     let (lower_element, upper_element) = (read(lower), read(upper));
-    match parts_fault(&parts) {
-        Some(Fault::Error(error)) => return RangeValue::Error(error),
-        Some(Fault::Database) => return RangeValue::Unknown,
-        Some(Fault::Unsupported) => return RangeValue::Unimplemented,
-        None => {}
-    }
     let flags = format!(
         "{}{}",
         if matches!(lower, std::ops::Bound::Included(_)) { "[" } else { "(" },
         if matches!(upper, std::ops::Bound::Included(_)) { "]" } else { ")" },
     );
-    construct(lower_element, upper_element, make_text_value(&flags))
+    parts_read(&parts, || construct(lower_element, upper_element, make_text_value(&flags)))
 }
 
 /// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input
@@ -510,20 +538,15 @@ pub fn range<T>(
 pub fn multirange<T>(
     value: &super::super::Multirange<T>,
     range_type: &str,
-    span: impl Fn(&super::super::Range<T>) -> RangeValue,
+    span: impl Fn(&super::super::Range<T>) -> Result<RangeValue, Fault>,
     construct: impl FnOnce(ArrayValue) -> MultirangeValue,
-) -> MultirangeValue {
+) -> Result<MultirangeValue, Fault> {
     let mut members = make_array_arguments(range_type, 42);
     let mut parts = parts();
     for item in value.0.iter() {
-        members = append_array_argument(members, part(&mut parts, array_element_from_range(span(item))));
+        members = append_array_argument(members, part(&mut parts, span(item).map(array_element_from_range)));
     }
-    match parts_fault(&parts) {
-        Some(Fault::Error(error)) => MultirangeValue::Error(error),
-        Some(Fault::Database) => MultirangeValue::Unknown,
-        Some(Fault::Unsupported) => MultirangeValue::Unimplemented,
-        None => construct(finish_array_constructor(members)),
-    }
+    parts_read(&parts, || construct(finish_array_constructor(members)))
 }
 
 const NOT_NULL_VIOLATION: u32 = 3505682;
@@ -532,30 +555,38 @@ const CHECK_VIOLATION: u32 = 3505720;
 /// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
 /// on its first read of a value of the domain, so the first `planned` checks, which fail there,
 /// come before the base type's input; the domain's NOT NULL and its other CHECKs follow it, base
-/// domains first.
-pub fn domain_cell(base: ArrayElement, null: bool, not_null: bool, decided: Vec<Decided>, planned: usize) -> ArrayElement {
-    if let Some(failed) = first_rejection(&decided[..planned]) {
-        return failed;
-    }
+/// domains first. A rejection names `domain`, the domain the part is read as.
+pub fn domain_cell(
+    base: Result<ArrayElement, Fault>,
+    domain: &'static str,
+    null: bool,
+    not_null: bool,
+    decided: Vec<Decided>,
+    planned: usize,
+) -> Result<ArrayElement, Fault> {
+    first_rejection(domain, &decided[..planned])?;
+    let base = base?;
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
-        return base;
+        return Ok(base);
     }
     if null && not_null {
-        return ArrayElement::Error(make_sql_error(NOT_NULL_VIOLATION));
+        return Err(Fault::Rejected(Rejection::Null { domain }));
     }
-    first_rejection(&decided[planned..]).unwrap_or(base)
+    first_rejection(domain, &decided[planned..])?;
+    Ok(base)
 }
 
 /// The first of the checks that rejects the value or leaves it undecided, if any.
-fn first_rejection(decided: &[Decided]) -> Option<ArrayElement> {
+fn first_rejection(domain: &'static str, decided: &[Decided]) -> Result<(), Fault> {
     for item in decided {
         match &item.decision {
             Decision::True | Decision::Null => {}
-            Decision::False => return Some(ArrayElement::Error(make_sql_error(CHECK_VIOLATION))),
-            Decision::Error(error) => return Some(ArrayElement::Error(*error)),
-            Decision::Database { .. } => return Some(ArrayElement::Unknown),
-            Decision::Unsupported(_) => return Some(ArrayElement::Unimplemented),
+            Decision::False => return Err(Fault::Rejected(Rejection::Check { domain, constraint: item.constraint })),
+            Decision::Error(error) => return Err(Fault::Error(*error)),
+            Decision::Rejected(rejection) => return Err(Fault::Rejected(*rejection)),
+            Decision::Database { .. } => return Err(Fault::Database),
+            Decision::Unsupported(_) => return Err(Fault::Unsupported),
         }
     }
-    None
+    Ok(())
 }

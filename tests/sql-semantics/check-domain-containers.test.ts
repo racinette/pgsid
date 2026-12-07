@@ -18,8 +18,9 @@ const run = promisify(execFile)
 // raises, whatever the value: here the outer domain's, over a base domain whose own CHECK the
 // value fails. A table CHECK that builds such an array or record plans the domain's CHECKs with
 // its own, before any CHECK of the table is evaluated; one that reads it from text plans them
-// only once it reads an element. The messages name domains whose name or schema needs quoting,
-// one a keyword.
+// only once it reads an element. The messages, for a domain value inside an array, a record, a
+// range or a multirange and for a domain column, name domains whose name or schema needs quoting,
+// one a keyword, in each target as the server prints them.
 const schema = `CREATE DOMAIN base_d AS integer CONSTRAINT a_positive CHECK (VALUE > 0);
 CREATE DOMAIN outer_d AS base_d CONSTRAINT b_planned CHECK (VALUE <> 1 / 0);
 CREATE DOMAIN strict_d AS integer NOT NULL CONSTRAINT b_planned CHECK (VALUE <> 1 / 0);
@@ -58,13 +59,21 @@ CREATE TABLE read_record (
 CREATE DOMAIN "Odd Dom" AS integer CONSTRAINT "Odd ""C""" CHECK (VALUE > 0);
 CREATE DOMAIN "select" AS integer NOT NULL;
 CREATE TYPE "odd pair" AS (x "Odd Dom", y integer);
+CREATE TYPE picked AS (x "select", y integer);
+CREATE TYPE odd_range AS RANGE (subtype = "Odd Dom");
 CREATE TABLE odd_values (
   id integer,
   odd "Odd Dom",
   odds "Odd Dom"[],
   op "odd pair",
   picks "select"[],
-  CONSTRAINT reads CHECK (id > 0 OR odd > 0 OR cardinality(odds) > 0 OR (op).y > 0 OR cardinality(picks) > 0)
+  pick picked,
+  span odd_range,
+  spans odd_multirange,
+  CONSTRAINT reads CHECK (
+    id > 0 OR odd > 0 OR cardinality(odds) > 0 OR (op).y > 0 OR cardinality(picks) > 0
+    OR (pick).y > 0 OR NOT isempty(span) OR NOT isempty(spans)
+  )
 );
 CREATE SCHEMA "Other S";
 CREATE DOMAIN "Other S".code AS integer CONSTRAINT code_positive CHECK (VALUE > 0);
@@ -213,7 +222,73 @@ const cases: Case[] = [
     row: { id: 1, picks: [null] },
     rust: 'OddValuesCheckInput { id: CheckValue::Value(1), picks: CheckValue::Value(vec![None]), ..Default::default() }.validate()',
   },
+  {
+    label: 'NULL in a record field of a NOT NULL keyword domain',
+    table: 'odd_values',
+    text: { id: '1', pick: '(,1)' },
+    row: { id: 1, pick: { x: null, y: 1 } },
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Pick: KnownCheckValue(&Picked{Y: ptr(int32(1))})})',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), pick: CheckValue::Value(Picked { x: None, y: Some(1) }), ..Default::default() }.validate()',
+  },
+  {
+    label: 'domain range bound',
+    table: 'odd_values',
+    text: { id: '1', span: '[0,3)' },
+    row: {
+      id: 1,
+      span: {
+        empty: false,
+        lower: { value: 0, inclusive: true },
+        upper: { value: 3, inclusive: false },
+      },
+    },
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Span: KnownCheckValue(ptr(pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))))})',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), span: CheckValue::Value(Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }), ..Default::default() }.validate()',
+  },
+  {
+    label: 'domain multirange bound',
+    table: 'odd_values',
+    text: { id: '1', spans: '{[0,3)}' },
+    row: {
+      id: 1,
+      spans: [
+        {
+          empty: false,
+          lower: { value: 0, inclusive: true },
+          upper: { value: 3, inclusive: false },
+        },
+      ],
+    },
+    go: 'ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Spans: KnownCheckValue(&pgsid.Multirange[OddDom]{pgsid.RangeOf(pgsid.Inclusive(OddDom(0)), pgsid.Exclusive(OddDom(3)))})})',
+    rust: 'OddValuesCheckInput { id: CheckValue::Value(1), spans: CheckValue::Value(Multirange(vec![Range::Bounds { lower: Bound::Included(OddDom(0)), upper: Bound::Excluded(OddDom(3)) }])), ..Default::default() }.validate()',
+  },
+  {
+    label: 'domain column of a schema that needs quoting',
+    table: 'coded',
+    text: { id: '1', code: '0' },
+    row: { id: 1, code: 0 },
+    rust: 'CodedCheckInput { id: CheckValue::Value(1), code: CheckValue::Value(db::other_s::Code(0)) }.validate()',
+  },
+  {
+    label: 'domain value of a domain itself',
+    table: 'odd_values',
+    text: { odd: '0' },
+    row: { odd: 0 },
+    rust: 'OddDom(0).validate_checks()',
+  },
 ]
+
+// What a target prints for a case: "ok", "violation <constraint>" for a table's CHECK that is false,
+// or the SQLSTATE and message of the error it reports. The server's answer matches it when it
+// accepts the row too, when it raises a check violation naming that constraint, or when it raises
+// that error with that message.
+const matches = (shown: string, answer: { code: string; message: string } | null): boolean => {
+  if (shown === 'ok') return answer === null
+  if (answer === null) return false
+  const violation = /^violation (.*)$/u.exec(shown)
+  if (violation) return answer.code === '23514' && answer.message.includes(`"${violation[1]}"`)
+  return shown === `${answer.code} ${answer.message}`
+}
 
 let root: string
 let db: PGlite
@@ -288,6 +363,25 @@ const server = async (
     await db.exec('ROLLBACK')
   }
 }
+// Each case a target printed as "case <label>: <shown>" matches the server's answer for its row.
+const expectShown = async (
+  stdout: string,
+  printed: readonly Pick<Case, 'label' | 'table' | 'text'>[],
+): Promise<void> => {
+  const shown = new Map<string, string>()
+  for (const line of stdout.split('\n')) {
+    const match = /^case (.*?): (.*)$/u.exec(line)
+    if (match) shown.set(match[1]!, match[2]!)
+  }
+  for (const item of printed) {
+    const answer = await server(item.table, item.text)
+    const line = shown.get(item.label)
+    expect(
+      line !== undefined && matches(line, answer),
+      `${item.label}: ${line} where the server answers ${JSON.stringify(answer)}`,
+    ).toBe(true)
+  }
+}
 const validator = (table: string) =>
   checks[
     `validatePublic${table.replace(/(?:^|_)([a-z])/gu, (_, letter: string) => letter.toUpperCase())}Checks`
@@ -349,10 +443,13 @@ describe('domain values inside arrays and records', () => {
     expect(sent).toBe(0)
   })
 
-  it('fail as the server does in Go, with its message for a domain column', async () => {
+  it('fail as the server does in Go, with its message', async () => {
     const lines = cases
       .filter((item) => item.go)
-      .map((item) => `\tshow(${JSON.stringify(item.label)}, ${item.go})`)
+      .map(
+        (item) =>
+          `\tshow(${JSON.stringify(item.label)}, ${JSON.stringify(`public.${item.table}`)}, ${item.go})`,
+      )
     await writeFile(
       join(root, 'generated/go/schema/public/containers_test.go'),
       `package public
@@ -367,14 +464,19 @@ import (
 
 func ptr[T any](value T) *T { return &value }
 
-// Each case's SQLSTATE.
-func show(label string, failure pgsid.CheckValidationFailure) {
-	var state interface{ SQLState() string }
+// Each case's violation of its table's own CHECK, or its error's SQLSTATE and message.
+func show(label, table string, failure pgsid.CheckValidationFailure) {
+	var violation *pgsid.CheckViolation
+	var sql *pgsid.SQLError
 	switch {
 	case failure == nil:
 		fmt.Printf("case %s: ok\\n", label)
-	case errors.As(failure, &state):
-		fmt.Printf("case %s: %s\\n", label, state.SQLState())
+	case errors.As(failure, &violation) && violation.Owner() == table:
+		fmt.Printf("case %s: violation %s\\n", label, violation.Constraint())
+	case errors.As(failure, &violation):
+		fmt.Printf("case %s: %s %s\\n", label, violation.SQLState(), violation.Error())
+	case errors.As(failure, &sql):
+		fmt.Printf("case %s: %s %s\\n", label, sql.SQLState(), sql.Message())
 	default:
 		panic(failure)
 	}
@@ -382,8 +484,7 @@ func show(label string, failure pgsid.CheckValidationFailure) {
 
 func TestContainers(t *testing.T) {
 ${lines.join('\n')}
-	odd := ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(0)))})
-	fmt.Printf("message %s\\n", odd.Error())
+	show("domain column", "public.odd_values", ValidatePublicOddValuesChecks(PublicOddValuesCheckInput{Id: KnownCheckValue(ptr(int32(1))), Odd: KnownCheckValue(ptr(OddDom(0)))}))
 }
 `,
     )
@@ -405,25 +506,22 @@ ${lines.join('\n')}
     ).catch((error: { stdout?: string; stderr?: string }) => {
       throw new Error(`${error.stdout}${error.stderr}`)
     })
-    const shown = result.stdout
-      .split('\n')
-      .filter((line) => line.startsWith('case ') || line.startsWith('message '))
-    const expected: string[] = []
-    for (const item of cases.filter((item) => item.go)) {
-      const answer = await server(item.table, item.text)
-      expected.push(`case ${item.label}: ${answer === null ? 'ok' : answer.code}`)
-    }
-    const odd = await server('odd_values', { id: '1', odd: '0' })
-    expect(shown).toEqual([...expected, `message ${odd!.message}`])
+    await expectShown(result.stdout, [
+      ...cases.filter((item) => item.go),
+      { label: 'domain column', table: 'odd_values', text: { id: '1', odd: '0' } },
+    ])
   }, 300_000)
 
   const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
   it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
-    'fail as the server does in Rust',
+    'fail as the server does in Rust, with its message',
     async () => {
       const lines = cases
         .filter((item) => item.rust)
-        .map((item) => `    show(${JSON.stringify(item.label)}, ${item.rust});`)
+        .map(
+          (item) =>
+            `    show(${JSON.stringify(item.label)}, ${JSON.stringify(`public.${item.table}`)}, ${item.rust});`,
+        )
       await writeFile(
         join(root, 'src/main.rs'),
         `mod db;
@@ -431,10 +529,15 @@ ${lines.join('\n')}
 use db::pgsid::*;
 use db::public::*;
 
-fn show(label: &str, result: Result<(), CheckError>) {
+// Each case's violation of its table's own CHECK, or its error's SQLSTATE and message: a domain
+// violation's as it displays.
+fn show(label: &str, table: &str, result: Result<(), CheckError>) {
     match result {
         Ok(()) => println!("case {label}: ok"),
-        Err(error) => println!("case {label}: {}", error.sqlstate()),
+        Err(CheckError::Violation { owner, constraint }) if owner == table => println!("case {label}: violation {constraint}"),
+        Err(error @ CheckError::DomainViolation { .. }) => println!("case {label}: {} {error}", error.sqlstate()),
+        Err(CheckError::Evaluation { error, .. }) => println!("case {label}: {} {}", error.code(), error.message()),
+        Err(error) => panic!("{error}"),
     }
 }
 
@@ -451,12 +554,10 @@ ${lines.join('\n')}
       }).catch((error: { stdout?: string; stderr?: string }) => {
         throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
       })
-      const expected: string[] = []
-      for (const item of cases.filter((item) => item.rust)) {
-        const answer = await server(item.table, item.text)
-        expected.push(`case ${item.label}: ${answer === null ? 'ok' : answer.code}`)
-      }
-      expect(result.stdout.trim().split('\n')).toEqual(expected)
+      await expectShown(
+        result.stdout,
+        cases.filter((item) => item.rust),
+      )
     },
     1_000_000,
   )

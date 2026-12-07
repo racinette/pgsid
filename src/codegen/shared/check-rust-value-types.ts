@@ -34,8 +34,8 @@ export const oidAliasGrammar = (type: string): { dash: boolean; grammar: number 
           : 0,
 })
 
-// The runtime value type that holds a SQL type's values.
-export const checkRustValueType = (type: string): string => {
+// The runtime value type that holds a SQL type's values, or null where the runtime holds none.
+export const checkRustValueTypeOrNull = (type: string): string | null => {
   type = arrayElementBaseType(type)
   if (compositeProfile(type) || anonymousRecordProfile(type)) return 'CompositeValue'
   if (type === 'pg_catalog."json"') return 'JsonValue'
@@ -94,7 +94,16 @@ export const checkRustValueType = (type: string): string => {
     return 'TextValue'
   if (type === 'pg_catalog.bool') return 'BoolValue'
   if (type.startsWith('enum:')) return 'EnumValue'
-  throw new UnsupportedCheckRustExpression(`Unsupported Rust CHECK input type: ${type}`)
+  return null
+}
+// The runtime value type that holds a SQL type's values, which the runtime must have.
+export const checkRustValueType = (type: string): string => {
+  const valueType = checkRustValueTypeOrNull(type)
+  if (valueType === null)
+    throw new UnsupportedCheckRustExpression(
+      `Unsupported Rust CHECK input type: ${arrayElementBaseType(type)}`,
+    )
+  return valueType
 }
 export const checkRustValuePrefix = (type: string): string =>
   rustValuePrefix(checkRustValueType(type))

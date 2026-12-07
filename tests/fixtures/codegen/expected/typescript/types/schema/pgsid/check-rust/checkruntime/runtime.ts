@@ -311,85 +311,90 @@ export function copyNumericValue(value: NumericValue): NumericValue {
     }
 }
 export function makeNumericValue(value: string): NumericValue {
-    value = langruntime.checkedString(value);
-    const layout: NumericLayout = copyNumericLayout(numericParts(value));
-    if (layout.valid === false) {
-        return numericUnresolved(0);
-    }
-    if (layout.special === 3) {
-        return { kind: "Value", value: numericVarSpecial(numericSignNan) };
-    }
-    if (layout.special === 2) {
-        return { kind: "Value", value: numericVarSpecial(numericSignPinf) };
-    }
-    if (layout.special === 0) {
-        return { kind: "Value", value: numericVarSpecial(numericSignNinf) };
-    }
-    const chars: string[] = Array.from(value);
-    let index: number = 0;
-    let point: boolean = false;
-    let power: boolean = false;
-    let fractional: number = 0;
-    let exponent: number = 0;
-    let exponentSign: number = 1;
-    while (index < chars.length) {
-        const digit: number = numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index)));
-        if (digit >= 0) {
-            if (power) {
-                exponent = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(exponent, 10), digit));
+    try {
+        value = langruntime.checkedString(value);
+        const layout: NumericLayout = copyNumericLayout(numericParts(value));
+        if (layout.valid === false) {
+            return numericUnresolved(0);
+        }
+        if (layout.special === 3) {
+            return { kind: "Value", value: numericVarSpecial(numericSignNan) };
+        }
+        if (layout.special === 2) {
+            return { kind: "Value", value: numericVarSpecial(numericSignPinf) };
+        }
+        if (layout.special === 0) {
+            return { kind: "Value", value: numericVarSpecial(numericSignNinf) };
+        }
+        const chars: string[] = langruntime.textCharacters(value);
+        let index: number = 0;
+        let point: boolean = false;
+        let power: boolean = false;
+        let fractional: number = 0;
+        let exponent: number = 0;
+        let exponentSign: number = 1;
+        while (index < chars.length) {
+            const digit: number = numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index)));
+            if (digit >= 0) {
+                if (power) {
+                    exponent = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(exponent, 10), digit));
+                }
+                else if (point) {
+                    fractional = langruntime.checkedI32(langruntime.checkedSignedAdd(fractional, 1));
+                }
             }
-            else if (point) {
-                fractional = langruntime.checkedI32(langruntime.checkedSignedAdd(fractional, 1));
+            else if (langruntime.indexChar(chars, langruntime.checkedIndex(index)) === ".") {
+                point = langruntime.checkedBool(true);
             }
-        }
-        else if (langruntime.indexChar(chars, langruntime.checkedIndex(index)) === ".") {
-            point = langruntime.checkedBool(true);
-        }
-        else if (langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "e" || langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "E") {
-            power = langruntime.checkedBool(true);
-        }
-        else if (power && langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "-") {
-            exponentSign = langruntime.checkedI32(langruntime.checkedSignedNegate(1));
-        }
-        index = langruntime.checkedAdd(index, 1);
-    }
-    let dscale: number = langruntime.checkedSignedSubtract(fractional, langruntime.checkedSignedMultiply(exponent, exponentSign));
-    if (dscale < 0) {
-        dscale = langruntime.checkedI32(0);
-    }
-    let digits: number[] = [];
-    if (layout.sign === 0) {
-        return { kind: "Value", value: { sign: 1, weight: 0, dscale: dscale, digits: digits } };
-    }
-    let weight: number = langruntime.checkedSignedDivide(layout.weight, 4);
-    if (langruntime.checkedSignedRemainder(layout.weight, 4) < 0) {
-        weight = langruntime.checkedI32(langruntime.checkedSignedSubtract(weight, 1));
-    }
-    let leading: number = langruntime.checkedSignedSubtract(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(weight, 4), 3), layout.weight);
-    let emitted: number = 0;
-    let group: number = 0;
-    index = langruntime.checkedIndex(layout.first);
-    while (index < layout.end || !(langruntime.checkedSignedRemainder(emitted, 4) === 0)) {
-        let decimal: number = 0;
-        if (leading > 0) {
-            leading = langruntime.checkedI32(langruntime.checkedSignedSubtract(leading, 1));
-        }
-        else if (index < layout.end) {
-            decimal = langruntime.checkedI32(numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index))));
-            while (decimal < 0) {
-                index = langruntime.checkedAdd(index, 1);
-                decimal = langruntime.checkedI32(numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index))));
+            else if (langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "e" || langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "E") {
+                power = langruntime.checkedBool(true);
+            }
+            else if (power && langruntime.indexChar(chars, langruntime.checkedIndex(index)) === "-") {
+                exponentSign = langruntime.checkedI32(langruntime.checkedSignedNegate(1));
             }
             index = langruntime.checkedAdd(index, 1);
         }
-        group = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(group, 10), decimal));
-        emitted = langruntime.checkedI32(langruntime.checkedSignedAdd(emitted, 1));
-        if (langruntime.checkedSignedRemainder(emitted, 4) === 0) {
-            langruntime.pushIndex(digits, langruntime.indexFromI32(group, 0));
-            group = langruntime.checkedI32(0);
+        let dscale: number = langruntime.checkedSignedSubtract(fractional, langruntime.checkedSignedMultiply(exponent, exponentSign));
+        if (dscale < 0) {
+            dscale = langruntime.checkedI32(0);
         }
+        let digits: number[] = [];
+        if (layout.sign === 0) {
+            return { kind: "Value", value: { sign: 1, weight: 0, dscale: dscale, digits: digits } };
+        }
+        let weight: number = langruntime.checkedSignedDivide(layout.weight, 4);
+        if (langruntime.checkedSignedRemainder(layout.weight, 4) < 0) {
+            weight = langruntime.checkedI32(langruntime.checkedSignedSubtract(weight, 1));
+        }
+        let leading: number = langruntime.checkedSignedSubtract(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(weight, 4), 3), layout.weight);
+        let emitted: number = 0;
+        let group: number = 0;
+        index = langruntime.checkedIndex(layout.first);
+        while (index < layout.end || !(langruntime.checkedSignedRemainder(emitted, 4) === 0)) {
+            let decimal: number = 0;
+            if (leading > 0) {
+                leading = langruntime.checkedI32(langruntime.checkedSignedSubtract(leading, 1));
+            }
+            else if (index < layout.end) {
+                decimal = langruntime.checkedI32(numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index))));
+                while (decimal < 0) {
+                    index = langruntime.checkedAdd(index, 1);
+                    decimal = langruntime.checkedI32(numericDigit(langruntime.indexChar(chars, langruntime.checkedIndex(index))));
+                }
+                index = langruntime.checkedAdd(index, 1);
+            }
+            group = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(group, 10), decimal));
+            emitted = langruntime.checkedI32(langruntime.checkedSignedAdd(emitted, 1));
+            if (langruntime.checkedSignedRemainder(emitted, 4) === 0) {
+                langruntime.pushIndex(digits, langruntime.indexFromI32(group, 0));
+                group = langruntime.checkedI32(0);
+            }
+        }
+        return { kind: "Value", value: { sign: layout.sign, weight: weight, dscale: dscale, digits: digits } };
     }
-    return { kind: "Value", value: { sign: layout.sign, weight: weight, dscale: dscale, digits: digits } };
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 export interface JsonbNode {
     readonly kind: number;
@@ -542,7 +547,7 @@ function numericDigit(value: string): number {
 }
 export function numericParts(value: string): NumericLayout {
     value = langruntime.checkedString(value);
-    const chars: string[] = Array.from(value);
+    const chars: string[] = langruntime.textCharacters(value);
     if (chars.length > 1000000) {
         return invalidNumericParts();
     }
@@ -713,11 +718,11 @@ export function numericText(value: NumericVar): string {
     }
     let output: string = "";
     if (value.sign < 0) {
-        output = output + langruntime.checkedChar("-");
+        output = langruntime.appendText(output, langruntime.checkedChar("-"));
     }
     const count: number = langruntime.checkedI32(langruntime.checkedIndex(value.digits.length));
     if (value.weight < 0) {
-        output = output + langruntime.checkedChar("0");
+        output = langruntime.appendText(output, langruntime.checkedChar("0"));
     }
     else {
         let d: number = 0;
@@ -735,16 +740,16 @@ export function numericText(value: NumericVar): string {
                     putit = langruntime.checkedBool(true);
                 }
                 if (putit) {
-                    output = output + langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(d1, 48)), "0"));
+                    output = langruntime.appendText(output, langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(d1, 48)), "0")));
                 }
                 place = langruntime.checkedI32(langruntime.checkedSignedDivide(place, 10));
             }
-            output = output + langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(dig, 48)), "0"));
+            output = langruntime.appendText(output, langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(dig, 48)), "0")));
             d = langruntime.checkedI32(langruntime.checkedSignedAdd(d, 1));
         }
     }
     if (value.dscale > 0) {
-        output = output + langruntime.checkedChar(".");
+        output = langruntime.appendText(output, langruntime.checkedChar("."));
         let written: number = 0;
         let d: number = langruntime.checkedSignedAdd(value.weight, 1);
         while (written < value.dscale) {
@@ -756,7 +761,7 @@ export function numericText(value: NumericVar): string {
             while (place > 0 && written < value.dscale) {
                 const d1: number = langruntime.checkedSignedDivide(dig, place);
                 dig = langruntime.checkedI32(langruntime.checkedSignedSubtract(dig, langruntime.checkedSignedMultiply(d1, place)));
-                output = output + langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(d1, 48)), "0"));
+                output = langruntime.appendText(output, langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(d1, 48)), "0")));
                 written = langruntime.checkedI32(langruntime.checkedSignedAdd(written, 1));
                 place = langruntime.checkedI32(langruntime.checkedSignedDivide(place, 10));
             }
@@ -912,7 +917,7 @@ function jsonSyntaxKeyword(source: JsonSyntaxSource, begin: number, word: string
     begin = langruntime.checkedIndex(begin);
     word = langruntime.checkedString(word);
     kind = langruntime.checkedI32(kind);
-    const expected: string[] = Array.from(word);
+    const expected: string[] = langruntime.textCharacters(word);
     let index: number = 0;
     let position: number = begin;
     while (index < expected.length) {
@@ -1198,7 +1203,7 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
                     if (code > 127 && utf8 === false) {
                         return textUnresolved(resolutionContext(unresolvedFlavor));
                     }
-                    output = output + langruntime.checkedChar(langruntime.characterFromI32(code, " "));
+                    output = langruntime.appendText(output, langruntime.checkedChar(langruntime.characterFromI32(code, " ")));
                 }
             }
             else {
@@ -1224,14 +1229,14 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
                 else if (!(escape === "\"") && !(escape === "\\") && !(escape === "/")) {
                     return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
                 }
-                output = output + langruntime.checkedChar(decoded);
+                output = langruntime.appendText(output, langruntime.checkedChar(decoded));
             }
         }
         else {
             if (high >= 0) {
                 return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
             }
-            output = output + langruntime.checkedChar(character);
+            output = langruntime.appendText(output, langruntime.checkedChar(character));
         }
     }
     return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
@@ -1366,7 +1371,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     }
     let output: string = "";
     if (first >= 0 && negative) {
-        output = output + langruntime.checkedChar("-");
+        output = langruntime.appendText(output, langruntime.checkedChar("-"));
     }
     let place: bigint = 0n;
     if (first >= 0 && weight > 0n) {
@@ -1378,11 +1383,11 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         if (first >= 0 && index >= 0n && index < BigInt(langruntime.checkedI32(count))) {
             digit = langruntime.checkedChar(langruntime.indexChar(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
         }
-        output = output + langruntime.checkedChar(digit);
+        output = langruntime.appendText(output, langruntime.checkedChar(digit));
         place = langruntime.checkedI64(langruntime.checkedI64Subtract(place, 1n));
     }
     if (scale > 0n) {
-        output = output + langruntime.checkedChar(".");
+        output = langruntime.appendText(output, langruntime.checkedChar("."));
     }
     let fraction: bigint = 0n;
     while (fraction < scale) {
@@ -1391,7 +1396,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         if (first >= 0 && index >= 0n && index < BigInt(langruntime.checkedI32(count))) {
             digit = langruntime.checkedChar(langruntime.indexChar(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
         }
-        output = output + langruntime.checkedChar(digit);
+        output = langruntime.appendText(output, langruntime.checkedChar(digit));
         fraction = langruntime.checkedI64(langruntime.checkedI64Add(fraction, 1n));
     }
     const numeric: NumericLayout = copyNumericLayout(numericParts(output));
@@ -1528,7 +1533,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
     }
     if (input.kind === "Value") {
         const value: string = langruntime.checkedString(input.value);
-        const source: JsonSyntaxSource = { characters: Array.from(value) };
+        const source: JsonSyntaxSource = { characters: langruntime.textCharacters(value) };
         let characters: string[] = [];
         let nodes: JsonbNode[] = [];
         langruntime.pushStruct(nodes, { kind: langruntime.checkedSignedNegate(1), child: 0, next: 0, keyStart: 0, keyEnd: 0, textStart: 0, textEnd: 0 }, copyJsonbNode);
@@ -1632,7 +1637,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                     keyStart = langruntime.checkedIndex(characters.length);
                     if (decoded.kind === "Value") {
                         const key: string = langruntime.checkedString(decoded.value);
-                        const content: string[] = Array.from(key);
+                        const content: string[] = langruntime.textCharacters(key);
                         let i: number = 0;
                         while (i < content.length) {
                             langruntime.pushChar(characters, langruntime.indexChar(content, langruntime.checkedIndex(i)));
@@ -1682,7 +1687,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                         const sizeText: TextValue = decoded;
                         if (sizeText.kind === "Value") {
                             const text: string = langruntime.checkedString(sizeText.value);
-                            const content: string[] = Array.from(text);
+                            const content: string[] = langruntime.textCharacters(text);
                             let low: bigint = 0n;
                             let high: bigint = 0n;
                             let position1: number = 0;
@@ -1716,7 +1721,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                     const textStart: number = characters.length;
                     if (decoded.kind === "Value") {
                         const text: string = langruntime.checkedString(decoded.value);
-                        const content: string[] = Array.from(text);
+                        const content: string[] = langruntime.textCharacters(text);
                         let i: number = 0;
                         while (i < content.length) {
                             langruntime.pushChar(characters, langruntime.indexChar(content, langruntime.checkedIndex(i)));
@@ -1761,44 +1766,44 @@ function jsonbQuote(source: JsonbPayload, begin: number, end: number): string {
     begin = langruntime.checkedIndex(begin);
     end = langruntime.checkedIndex(end);
     let output: string = "";
-    output = output + langruntime.checkedChar("\"");
-    const hex: string[] = Array.from("0123456789abcdef");
+    output = langruntime.appendText(output, langruntime.checkedChar("\""));
+    const hex: string[] = langruntime.textCharacters("0123456789abcdef");
     let position: number = begin;
     while (position < end) {
         const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
         const code: number = langruntime.checkedChar(character).codePointAt(0)!;
         if (character === "\"") {
-            output = output + "\\\"";
+            output = langruntime.appendText(output, "\\\"");
         }
         else if (character === "\\") {
-            output = output + "\\\\";
+            output = langruntime.appendText(output, "\\\\");
         }
         else if (character === "\b") {
-            output = output + "\\b";
+            output = langruntime.appendText(output, "\\b");
         }
         else if (character === "\f") {
-            output = output + "\\f";
+            output = langruntime.appendText(output, "\\f");
         }
         else if (character === "\n") {
-            output = output + "\\n";
+            output = langruntime.appendText(output, "\\n");
         }
         else if (character === "\r") {
-            output = output + "\\r";
+            output = langruntime.appendText(output, "\\r");
         }
         else if (character === "\t") {
-            output = output + "\\t";
+            output = langruntime.appendText(output, "\\t");
         }
         else if (code < 32) {
-            output = output + "\\u00";
-            output = output + langruntime.checkedChar(langruntime.indexChar(hex, langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedDivide(code, 16), 0))));
-            output = output + langruntime.checkedChar(langruntime.indexChar(hex, langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedRemainder(code, 16), 0))));
+            output = langruntime.appendText(output, "\\u00");
+            output = langruntime.appendText(output, langruntime.checkedChar(langruntime.indexChar(hex, langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedDivide(code, 16), 0)))));
+            output = langruntime.appendText(output, langruntime.checkedChar(langruntime.indexChar(hex, langruntime.checkedIndex(langruntime.indexFromI32(langruntime.checkedSignedRemainder(code, 16), 0)))));
         }
         else {
-            output = output + langruntime.checkedChar(character);
+            output = langruntime.appendText(output, langruntime.checkedChar(character));
         }
         position = langruntime.checkedAdd(position, 1);
     }
-    output = output + langruntime.checkedChar("\"");
+    output = langruntime.appendText(output, langruntime.checkedChar("\""));
     return output;
 }
 interface JsonbOutputFrame {
@@ -1844,24 +1849,24 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
             if (visiting) {
                 const node: JsonbNode = langruntime.indexStruct(value.nodes, langruntime.checkedIndex(current), copyJsonbNode);
                 if (node.kind === 0) {
-                    output = output + "null";
+                    output = langruntime.appendText(output, "null");
                 }
                 else if (node.kind === 1) {
-                    output = output + "false";
+                    output = langruntime.appendText(output, "false");
                 }
                 else if (node.kind === 2) {
-                    output = output + "true";
+                    output = langruntime.appendText(output, "true");
                 }
                 else if (node.kind === 3) {
                     let position: number = node.textStart;
                     while (position < node.textEnd) {
-                        output = output + langruntime.checkedChar(langruntime.indexChar(value.characters, langruntime.checkedIndex(position)));
+                        output = langruntime.appendText(output, langruntime.checkedChar(langruntime.indexChar(value.characters, langruntime.checkedIndex(position))));
                         position = langruntime.checkedAdd(position, 1);
                     }
                 }
                 else if (node.kind === 4) {
                     const quoted: string = jsonbQuote(value, node.textStart, node.textEnd);
-                    output = output + quoted;
+                    output = langruntime.appendText(output, quoted);
                 }
                 else {
                     if (node.kind === 6 && requireOrder) {
@@ -1887,10 +1892,10 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
                         }
                     }
                     if (node.kind === 5) {
-                        output = output + langruntime.checkedChar("[");
+                        output = langruntime.appendText(output, langruntime.checkedChar("["));
                     }
                     else {
-                        output = output + langruntime.checkedChar("{");
+                        output = langruntime.appendText(output, langruntime.checkedChar("{"));
                     }
                     const frame: JsonbOutputFrame = copyJsonbOutputFrame({ node: current, child: node.child });
                     if (depth < frames.length) {
@@ -1908,18 +1913,18 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
                 const node: JsonbNode = langruntime.indexStruct(value.nodes, langruntime.checkedIndex(frame.node), copyJsonbNode);
                 if (frame.child === 0) {
                     if (pretty) {
-                        output = output + langruntime.checkedChar("\n");
+                        output = langruntime.appendText(output, langruntime.checkedChar("\n"));
                         let level: number = 0;
                         while (langruntime.checkedAdd(level, 1) < depth) {
-                            output = output + "    ";
+                            output = langruntime.appendText(output, "    ");
                             level = langruntime.checkedAdd(level, 1);
                         }
                     }
                     if (node.kind === 5) {
-                        output = output + langruntime.checkedChar("]");
+                        output = langruntime.appendText(output, langruntime.checkedChar("]"));
                     }
                     else {
-                        output = output + langruntime.checkedChar("}");
+                        output = langruntime.appendText(output, langruntime.checkedChar("}"));
                     }
                     depth = langruntime.checkedIndex(langruntime.checkedSubtract(depth, 1));
                 }
@@ -1927,24 +1932,24 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
                     const child: JsonbNode = langruntime.indexStruct(value.nodes, langruntime.checkedIndex(frame.child), copyJsonbNode);
                     if (!(frame.child === node.child)) {
                         if (pretty) {
-                            output = output + langruntime.checkedChar(",");
+                            output = langruntime.appendText(output, langruntime.checkedChar(","));
                         }
                         else {
-                            output = output + ", ";
+                            output = langruntime.appendText(output, ", ");
                         }
                     }
                     if (pretty) {
-                        output = output + langruntime.checkedChar("\n");
+                        output = langruntime.appendText(output, langruntime.checkedChar("\n"));
                         let level: number = 0;
                         while (level < depth) {
-                            output = output + "    ";
+                            output = langruntime.appendText(output, "    ");
                             level = langruntime.checkedAdd(level, 1);
                         }
                     }
                     if (node.kind === 6) {
                         const key: string = jsonbQuote(value, child.keyStart, child.keyEnd);
-                        output = output + key;
-                        output = output + ": ";
+                        output = langruntime.appendText(output, key);
+                        output = langruntime.appendText(output, ": ");
                     }
                     frames[langruntime.checkedIndexIn(frames, langruntime.checkedSubtract(depth, 1))] = copyJsonbOutputFrame({ node: frame.node, child: child.next });
                     current = langruntime.checkedIndex(frame.child);
@@ -1957,11 +1962,21 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
     return textUnresolved(unresolvedFlavor);
 }
 export function jsonbToText(input: JsonbValue): TextValue {
-    input = copyJsonbValue(input);
-    return jsonbRender(input, true, false);
+    try {
+        input = copyJsonbValue(input);
+        return jsonbRender(input, true, false);
+    }
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 export function jsonbFromText(input: TextValue): JsonbValue {
-    return jsonbParseText(input, true);
+    try {
+        return jsonbParseText(input, true);
+    }
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 function jsonbParseText(input: TextValue, admission: boolean): JsonbValue {
     admission = langruntime.checkedBool(admission);
@@ -2079,7 +2094,7 @@ function jsonbStorageNumeric(source: JsonbPayload, node: JsonbNode): JsonbStorag
     let scale: number = 0;
     while (position < node.textEnd) {
         const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
-        number = number + langruntime.checkedChar(character);
+        number = langruntime.appendText(number, langruntime.checkedChar(character));
         if (fractional) {
             scale = langruntime.checkedI32(langruntime.checkedSignedAdd(scale, 1));
         }
@@ -2248,6 +2263,11 @@ function jsonbStorageLayout(source: JsonbPayload): JsonbStorageSize {
     return langruntime.indexStruct(sizes, langruntime.checkedIndex(source.root), copyJsonbStorageSize);
 }
 export function jsonbStorageAdmission(source: JsonbPayload): BoolValue {
-    source = copyJsonbPayload(source);
-    return jsonbStorageDecision(jsonbStorageLayout(source));
+    try {
+        source = copyJsonbPayload(source);
+        return jsonbStorageDecision(jsonbStorageLayout(source));
+    }
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }

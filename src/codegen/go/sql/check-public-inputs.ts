@@ -113,6 +113,17 @@ func checkPublicChecked[P, R any](field CheckOptional[P], convert func(P) (R, bo
   return KnownCheckValue(value), ok
 }`,
   },
+  checkPublicContainer: {
+    dependencies: [],
+    source: `// checkPublicContainer converts a container input's value as checkPublicChecked does, with the
+// server's message for the error a part fails it with where that names more than the error does.
+func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, string, bool)) (CheckOptional[R], string, bool) {
+  if !field.set { return CheckOptional[R]{}, "", true }
+  if field.null { return CheckOptional[R]{set: true, null: true}, "", true }
+  value, message, ok := convert(field.value)
+  return KnownCheckValue(value), message, ok
+}`,
+  },
   checkPublicTextValue: {
     dependencies: [],
     source: `// Raw bytes reach the server as sent. It validates them in the session's client encoding before
@@ -392,22 +403,24 @@ func checkPublicUnsigned(cell any) (uint64, bool) {
     dependencies: [],
     source: `// The server reads a container's parts in order: the first part its input rejects fails the
 // whole value, and an undecided part leaves it undecided as that part is, since that part may be
-// the one rejected.
+// the one rejected. A converter gives, beside a part's error, the server's message for it where
+// that names more than the error does, such as a domain's rejection of the part.
 type checkPublicParts struct {
   failed bool
   // The kind of the first failed part: an error, Unknown or Unimplemented.
   kind checkruntime.ArrayElementKind
   failure checkruntime.SqlError
+  message string
 }
-func (p *checkPublicParts) read(part checkruntime.ArrayElement) checkruntime.ArrayElement {
+func (p *checkPublicParts) read(part checkruntime.ArrayElement, message string) checkruntime.ArrayElement {
   switch part.Kind {
-  case checkruntime.ArrayElementError, checkruntime.ArrayElementUnknown, checkruntime.ArrayElementUnimplemented: p.fail(part.Kind, part.Error)
+  case checkruntime.ArrayElementError, checkruntime.ArrayElementUnknown, checkruntime.ArrayElementUnimplemented: p.fail(part.Kind, part.Error, message)
   }
   return part
 }
-func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure checkruntime.SqlError) {
+func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure checkruntime.SqlError, message string) {
   if p.failed { return }
-  p.failed, p.kind, p.failure = true, kind, failure
+  p.failed, p.kind, p.failure, p.message = true, kind, failure, message
 }`,
   },
   checkPublicRange: {
@@ -415,52 +428,52 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
     packages: ['pgtype'],
     source: `// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
 // and canonicalizes them as range input does.
-func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue) (checkruntime.RangeValue, bool) {
+func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, string, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue) (checkruntime.RangeValue, string, bool) {
   span, ok := value.(interface{ BoundTypes() (pgtype.BoundType, pgtype.BoundType); Bounds() (any, any) })
-  if !ok { return checkruntime.RangeValue{}, false }
+  if !ok { return checkruntime.RangeValue{}, "", false }
   lowerType, upperType := span.BoundTypes()
-  if lowerType == pgtype.Empty { return empty(), true }
+  if lowerType == pgtype.Empty { return empty(), "", true }
   lowerValue, upperValue := span.Bounds()
   var parts checkPublicParts
   cell := func(kind pgtype.BoundType, item any) (checkruntime.ArrayElement, bool) {
     if kind == pgtype.Unbounded { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementNull}, true }
-    part, ok := bound(item)
-    return parts.read(part), ok
+    part, message, ok := bound(item)
+    return parts.read(part, message), ok
   }
   lower, ok := cell(lowerType, lowerValue)
-  if !ok { return checkruntime.RangeValue{}, false }
+  if !ok { return checkruntime.RangeValue{}, "", false }
   upper, ok := cell(upperType, upperValue)
-  if !ok { return checkruntime.RangeValue{}, false }
+  if !ok { return checkruntime.RangeValue{}, "", false }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, true }
-    return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), "", true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, "", true }
+    return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.message, true
   }
   flags := "("
   if lowerType == pgtype.Inclusive { flags = "[" }
   if upperType == pgtype.Inclusive { flags += "]" } else { flags += ")" }
-  return construct(lower, upper, checkruntime.MakeTextValue(flags)), true
+  return construct(lower, upper, checkruntime.MakeTextValue(flags)), "", true
 }`,
   },
   checkPublicMultirange: {
     dependencies: ['checkPublicParts'],
     source: `// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input does.
-func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue) (checkruntime.MultirangeValue, bool) {
+func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, string, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue) (checkruntime.MultirangeValue, string, bool) {
   items, ok := value.(interface{ Len() int; Index(int) any })
-  if !ok { return checkruntime.MultirangeValue{}, false }
+  if !ok { return checkruntime.MultirangeValue{}, "", false }
   members := checkruntime.MakeArrayArguments(rangeType, 42)
   var parts checkPublicParts
   for index := 0; index < items.Len(); index++ {
-    member, ok := span(items.Index(index))
-    if !ok { return checkruntime.MultirangeValue{}, false }
-    members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member)))
+    member, message, ok := span(items.Index(index))
+    if !ok { return checkruntime.MultirangeValue{}, "", false }
+    members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), message))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, true }
-    return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), "", true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, "", true }
+    return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, parts.message, true
   }
-  return construct(checkruntime.FinishArrayConstructor(members)), true
+  return construct(checkruntime.FinishArrayConstructor(members)), "", true
 }`,
   },
   checkPublicArray: {
@@ -469,14 +482,14 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
     source: `// An array has the dimension count its column declares, each level a slice, or one of several
 // declared counts as the dimension type it holds; below the declared levels a slice is one element.
 // Array input's rules apply: sub-arrays must match and an array without elements has no dimensions.
-func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, bool)) (checkruntime.ArrayValue, bool) {
+func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, string, bool)) (checkruntime.ArrayValue, string, bool) {
   depth := counts[0]
   native := reflect.ValueOf(value)
   if len(counts) > 1 {
     // The dimension types are named for their counts.
     name := native.Type().Name()
     count, err := strconv.Atoi(strings.TrimPrefix(name[:max(strings.IndexByte(name, '['), 0)], "D"))
-    if err != nil { return checkruntime.ArrayValue{}, false }
+    if err != nil { return checkruntime.ArrayValue{}, "", false }
     depth = count
   }
   var parts checkPublicParts
@@ -488,7 +501,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     if len(lengths) == level {
       lengths = append(lengths, items.Len())
     } else if lengths[level] != items.Len() {
-      parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946))
+      parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946), "")
     }
     for index := 0; index < items.Len(); index++ {
       if level+1 >= depth {
@@ -499,46 +512,46 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     }
     return true
   }
-  if !walk(native, 0) { return checkruntime.ArrayValue{}, false }
+  if !walk(native, 0) { return checkruntime.ArrayValue{}, "", false }
   arguments := checkruntime.MakeArrayArguments(elementType, kind)
   if len(cells) > 0 {
     for _, length := range lengths { arguments = checkruntime.AppendArrayDimension(arguments, 1, length) }
   }
   for _, cell := range cells {
-    part, ok := element(cell)
-    if !ok { return checkruntime.ArrayValue{}, false }
-    arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part))
+    part, message, ok := element(cell)
+    if !ok { return checkruntime.ArrayValue{}, "", false }
+    arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, message))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, true }
-    return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), "", true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, "", true }
+    return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.message, true
   }
-  return checkruntime.FinishArrayArguments(arguments), true
+  return checkruntime.FinishArrayArguments(arguments), "", true
 }`,
   },
   checkPublicComposite: {
     dependencies: ['checkPublicParts'],
     packages: ['reflect'],
     source: `// A composite is the struct of its fields, read in attribute order.
-func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, bool)) (checkruntime.CompositeValue, bool) {
+func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, string, bool)) (checkruntime.CompositeValue, string, bool) {
   native := reflect.ValueOf(value)
-  if native.Kind() != reflect.Struct { return checkruntime.CompositeValue{}, false }
+  if native.Kind() != reflect.Struct { return checkruntime.CompositeValue{}, "", false }
   composite := checkruntime.MakeCompositeFields(typeName)
   var parts checkPublicParts
   for index, name := range fields {
     field := native.FieldByName(name)
-    if !field.IsValid() { return checkruntime.CompositeValue{}, false }
-    part, ok := convert[index](field.Interface())
-    if !ok { return checkruntime.CompositeValue{}, false }
-    composite = checkruntime.AppendCompositeField(composite, parts.read(part))
+    if !field.IsValid() { return checkruntime.CompositeValue{}, "", false }
+    part, message, ok := convert[index](field.Interface())
+    if !ok { return checkruntime.CompositeValue{}, "", false }
+    composite = checkruntime.AppendCompositeField(composite, parts.read(part, message))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, true }
-    return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: parts.failure}, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), "", true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, "", true }
+    return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: parts.failure}, parts.message, true
   }
-  return composite, true
+  return composite, "", true
 }`,
   },
   checkPublicDomainCell: {
@@ -546,50 +559,51 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
     source: `// The server reads a part of a domain type through the domain's input: it plans the domain's
 // CHECKs on its first read of a value of the domain, so the leading planned checks, which fail
 // there, come before the base type's input; the domain's NOT NULL and its other CHECKs follow it,
-// base domains first.
-func checkPublicDomainCell(value any, notNull bool, base func(any) (checkruntime.ArrayElement, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, bool) {
-  element, ok := base(value)
-  if !ok { return checkruntime.ArrayElement{}, false }
+// base domains first. A rejection names domain, the domain the part is read as, as the server's
+// message prints it.
+func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, string, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, string, bool) {
+  element, message, ok := base(value)
+  if !ok { return checkruntime.ArrayElement{}, "", false }
   var results []CheckEvaluation
   evaluated := evaluate == nil
   // The first check in the range, which ends at the last where its end is negative, that rejects
   // the value or leaves it undecided, if any.
-  first := func(from, to int) (checkruntime.ArrayElement, bool, bool) {
+  first := func(from, to int) (checkruntime.ArrayElement, string, bool, bool) {
     if !evaluated {
       var decided, ok bool
       results, decided, ok = evaluate(value)
-      if !ok { return checkruntime.ArrayElement{}, false, true }
+      if !ok { return checkruntime.ArrayElement{}, "", false, true }
       // A domain whose checks take no public value is one the evaluator does not read.
-      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true, true }
+      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, "", true, true }
       evaluated = true
     }
     if to < 0 { to = len(results) }
     for _, result := range results[from:to] {
       value, failure := result.Result()
       switch failure := failure.(type) {
-      case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true, true
-      case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, true, true
+      case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, "", true, true
+      case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, "", true, true
       case *pgsid.SQLError:
         state, ok := checkRustState(failure.SQLState())
         if !ok { panic("invalid Rust CHECK outcome") }
-        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, true, true
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, failure.Message(), true, true
       }
       if value.Valid && !value.V {
-        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, true, true
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, "value for domain " + domain + " violates check constraint \\"" + result.Constraint() + "\\"", true, true
       }
     }
-    return checkruntime.ArrayElement{}, true, false
+    return checkruntime.ArrayElement{}, "", true, false
   }
   if planned > 0 {
-    if failed, ok, done := first(0, planned); done { return failed, ok }
+    if failed, message, ok, done := first(0, planned); done { return failed, message, ok }
   }
-  if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, true }
+  if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, message, true }
   if _, null := checkPublicCell(value); null && notNull {
-    return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, true
+    return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, "domain " + domain + " does not allow null values", true
   }
-  if evaluate == nil { return element, true }
-  if failed, ok, done := first(planned, -1); done { return failed, ok }
-  return element, true
+  if evaluate == nil { return element, "", true }
+  if failed, message, ok, done := first(planned, -1); done { return failed, message, ok }
+  return element, "", true
 }`,
   },
   checkPublicOptional: {

@@ -24,7 +24,7 @@ import {
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
-import { checkRustValueType } from '../shared/check-rust-value-types.js'
+import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import {
   rust,
@@ -37,6 +37,7 @@ import { rustFieldName } from './names.js'
 import {
   resolveRustType,
   rustCompositeType,
+  UnsupportedRustTypeError,
   rustDeclaredType,
   rustValues,
   type RustTypeContext,
@@ -123,11 +124,29 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     }
     const composite = compositeProfile(type)
     if (composite) return rustCompositeType(...qualified(composite.identity), catalog, typeContext)
+    // A range or multirange a schema declares is spelled by its definition; its type is named.
+    const range = isArrayLikeType(type) ? null : rangeTypeProfile(type)
+    const multirange = isArrayLikeType(type) ? null : multirangeTypeProfile(type)
+    const named = range?.captured
+      ? range.identity
+      : multirange?.captured
+        ? multirange.multirange
+        : type
     try {
-      return resolveRustType(type, catalog, typeContext)
-    } catch {
-      return null
+      return resolveRustType(named, catalog, typeContext)
+    } catch (error) {
+      if (error instanceof UnsupportedRustTypeError) return null
+      throw error
     }
+  }
+  // The domain a range's subtype is, as the range's definition names it.
+  const subtypeDomain = (profile: NonNullable<ReturnType<typeof rangeTypeProfile>>) => {
+    const domain = catalog.domains.find((item) =>
+      [item.quotedName, `${item.schema}.${item.name}`].includes(profile.subtype),
+    )
+    return domain
+      ? `domain:${JSON.stringify([domain.schema, domain.name, profile.elementType])}`
+      : null
   }
   // An array's public type for its declared dimension counts.
   const arrayType = (type: string, counts: readonly number[]): RustType | null => {
@@ -160,7 +179,8 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   }
   /**
    * The evaluator's value of a set value of the spelled type, which `base` refers to, or null
-   * where it is not read. A container goes through its converter.
+   * where it is not read. A container goes through its converter, which gives the value or how a
+   * part failed it.
    */
   const value = (
     type: string,
@@ -169,8 +189,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     counts: readonly number[] = [1],
   ): RustExpression | null => {
     const reference = rust.ref_(base)
-    const container = (name: string | null) =>
-      name ? typeModified(type, typeMod, call(name, reference)) : null
+    const container = (name: string | null) => (name ? call(name, reference) : null)
     if (compositeProfile(type)) return typeMod >= 0 ? null : container(composite(type))
     if (multirangeTypeProfile(type) && !isArrayLikeType(type))
       return typeMod >= 0 ? null : container(multirange(type))
@@ -178,16 +197,10 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       return typeMod >= 0 ? null : container(range(type))
     // The server reads an array parameter of a modified type as an assignment, each element through
     // the modifier's implicit coercion, which refuses what an explicit cast would cut.
-    if (arrayLikeElementType(type) && !isCatalogVectorType(type)) {
-      const name = array(type, counts, typeMod)
-      return name ? call(name, reference) : null
-    }
-    let rustType: string
-    try {
-      rustType = checkRustValueType(type)
-    } catch {
-      return null
-    }
+    if (arrayLikeElementType(type) && !isCatalogVectorType(type))
+      return container(array(type, counts, typeMod))
+    const rustType = checkRustValueTypeOrNull(type)
+    if (rustType === null) return null
     const scalar = options.scalar(type, rustType, base, values)
     return scalar && typeModified(type, typeMod, scalar)
   }
@@ -197,16 +210,20 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
     if (multirangeTypeProfile(type) && !isArrayLikeType(type)) return 'multirange'
     if (rangeTypeProfile(type) && !isArrayLikeType(type)) return 'range'
     if (arrayLikeElementType(type) && !isCatalogVectorType(type)) return 'array'
-    try {
-      return prefix(checkRustValueType(type))
-    } catch {
-      return null
-    }
+    const valueType = checkRustValueTypeOrNull(type)
+    return valueType && prefix(valueType)
   }
+  // A converter's result: the value, or how reading it failed.
+  const result = (type: RustType): RustType => rust.generic('Result', type, rust.path('Fault'))
+  // A part from its family's value; a container's converter gives how its own parts failed it.
+  const partOf = (valueFamily: string, converted: RustExpression): RustExpression =>
+    ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
+      ? rust.method(converted, 'map', rust.ident(`array_element_from_${valueFamily}`))
+      : rust.call(rust.ident('Ok'), call(`array_element_from_${valueFamily}`, converted))
   /**
-   * A converter of a part that may be NULL: `fn(Option<&T>) -> ArrayElement`. A part of a domain
-   * type is read through the domain's input: the base type's, then the domain's NOT NULL and
-   * CHECK constraints, base domains first.
+   * A converter of a part that may be NULL: `fn(Option<&T>) -> Result<ArrayElement, Fault>`. A
+   * part of a domain type is read through the domain's input: the base type's, then the domain's
+   * NOT NULL and CHECK constraints, base domains first.
    */
   const element = (type: string, typeMod = -1): string | null =>
     define(`element\0${typeMod}\0${type}`, (name) => {
@@ -253,11 +270,14 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         const base = call('cell', rust.ident('value'), {
           kind: 'closure',
           parameters: [{ pattern: rust.binding('value') }],
-          body: call(`array_element_from_${baseFamily}`, converted),
+          body: partOf(baseFamily, converted),
         })
         body = call(
           'domain_cell',
           base,
+          // The name the server's message prints, qualified, since the name it prints unqualified
+          // depends on the session's search_path.
+          rust.string(domain.quotedName),
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
           checks.length
@@ -278,14 +298,14 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body = call('cell', rust.ident('value'), {
           kind: 'closure',
           parameters: [{ pattern: rust.binding('value') }],
-          body: call(`array_element_from_${valueFamily}`, converted),
+          body: partOf(valueFamily, converted),
         })
       }
       return {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.option(rust.ref(parameter)) }],
-        result: rust.path('ArrayElement'),
+        result: result(rust.path('ArrayElement')),
         body: [rust.return(body)],
       }
     })
@@ -310,12 +330,16 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         if (!compositeProfile(item)) return array
         const plan = compositePlan(item)
         return plan
-          ? call(
-              'array_from_coerced_composite_plan',
-              array,
-              rust.string(arrayElementIdentity(item)),
-              plan,
-            )
+          ? rust.method(array, 'map', {
+              kind: 'closure',
+              parameters: [{ pattern: rust.binding('array') }],
+              body: call(
+                'array_from_coerced_composite_plan',
+                rust.ident('array'),
+                rust.string(arrayElementIdentity(item)),
+                plan,
+              ),
+            })
           : array
       }
       if (compositeProfile(item) && !compositePlan(item)) return null
@@ -348,7 +372,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
-        result: rust.path('ArrayValue'),
+        result: result(rust.path('ArrayValue')),
         body: [rust.return(body)],
       }
     })
@@ -434,9 +458,9 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         rangeContainerKind(profile.elementType) === null
           ? []
           : rangeBoundProfiles(profile, options.context)
-      const subtypeDomain = domainElementDefinition(profile.subtype) ? profile.subtype : null
-      const bound = element(subtypeDomain ?? profile.elementType)
-      const subtype = publicType(subtypeDomain ?? profile.elementType)
+      const domain = subtypeDomain(profile)
+      const bound = element(domain ?? profile.elementType)
+      const subtype = publicType(domain ?? profile.elementType)
       if (!nodes || !bound || !subtype) return null
       const labels = profile.subtypeEnum?.values
       const identity = [
@@ -493,7 +517,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         parameters: [
           { pattern: rust.binding('value'), type: rust.ref(rustValues(context, 'Range', subtype)) },
         ],
-        result: rust.path('RangeValue'),
+        result: result(rust.path('RangeValue')),
         body: [
           rust.return(
             call(
@@ -521,12 +545,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
       const span = range(profile.rangeType)
       const rangeProfile = rangeTypeProfile(profile.rangeType)
       const subtype =
-        rangeProfile &&
-        publicType(
-          domainElementDefinition(rangeProfile.subtype)
-            ? rangeProfile.subtype
-            : rangeProfile.elementType,
-        )
+        rangeProfile && publicType(subtypeDomain(rangeProfile) ?? rangeProfile.elementType)
       if (!span || !subtype) return null
       return {
         kind: 'fn',
@@ -537,7 +556,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
             type: rust.ref(rustValues(context, 'Multirange', subtype)),
           },
         ],
-        result: rust.path('MultirangeValue'),
+        result: result(rust.path('MultirangeValue')),
         body: [
           rust.return(
             call(
@@ -605,63 +624,24 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           }),
         ),
         rust.return(
-          call(
-            'composite_from_coerced_plan',
-            {
-              kind: 'match',
-              value: call('parts_fault', rust.ref_(rust.ident('parts'))),
-              arms: [
-                {
-                  pattern: {
-                    kind: 'tuple-struct',
-                    path: ['Some'],
-                    items: [
-                      {
-                        kind: 'tuple-struct',
-                        path: ['Fault', 'Error'],
-                        items: [rust.binding('error')],
-                      },
-                    ],
-                  },
-                  body: rust.call(
-                    rust.expressionPath('CompositeValue', 'Error'),
-                    rust.ident('error'),
-                  ),
-                },
-                {
-                  pattern: {
-                    kind: 'tuple-struct',
-                    path: ['Some'],
-                    items: [{ kind: 'path', path: ['Fault', 'Database'] }],
-                  },
-                  body: rust.expressionPath('CompositeValue', 'Unknown'),
-                },
-                {
-                  pattern: {
-                    kind: 'tuple-struct',
-                    path: ['Some'],
-                    items: [{ kind: 'path', path: ['Fault', 'Unsupported'] }],
-                  },
-                  body: rust.expressionPath('CompositeValue', 'Unimplemented'),
-                },
-                { pattern: { kind: 'path', path: ['None'] }, body: rust.ident('composite') },
-              ],
-            },
-            plan,
-          ),
+          call('parts_read', rust.ref_(rust.ident('parts')), {
+            kind: 'closure',
+            parameters: [],
+            body: call('composite_from_coerced_plan', rust.ident('composite'), plan),
+          }),
         ),
       ]
       return {
         kind: 'fn',
         name,
         parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
-        result: rust.path('CompositeValue'),
+        result: result(rust.path('CompositeValue')),
         body: statements,
       }
     })
   /**
    * A converter of a set input of the spelled type, a container, through the input's type
-   * modifier: `fn(&T) -> V`. `parameter` is the input's public type.
+   * modifier: `fn(&T) -> Result<V, Fault>`. `parameter` is the input's public type.
    */
   const input = (
     type: string,
@@ -678,7 +658,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
             name,
             visibility: 'pub',
             parameters: [{ pattern: rust.binding('value'), type: rust.ref(parameter) }],
-            result: rust.path(rustType),
+            result: result(rust.path(rustType)),
             body: [rust.return(converted)],
           }
         : null

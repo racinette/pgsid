@@ -72,12 +72,13 @@ pub struct EventsCheckInput {
 impl EventsCheckInput {
     /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        vec!(super::public::EventId::check_value(self.source_id.as_ref()), super::pgsid::evaluator::checks::reported(vec!())).into_iter().flatten().collect()
+        vec!(super::public::EventId::check_value(self.source_id.as_ref())).into_iter().flatten().collect()
     }
 
     /// The first CHECK of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::validate_checks(self.evaluate())
+        super::pgsid::validate_domain_checks("public.event_id", super::public::EventId::check_value(self.source_id.as_ref()))?;
+        Ok(())
     }
 }
 

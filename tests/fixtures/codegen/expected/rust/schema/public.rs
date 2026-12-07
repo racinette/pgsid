@@ -72,7 +72,7 @@ impl DefaultEventId {
 
     /// The first CHECK of the domain the value fails, as the server would report it.
     pub fn validate_checks(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::validate_checks(self.evaluate_checks())
+        super::pgsid::validate_domain_checks("public.default_event_id", self.evaluate_checks())
     }
 }
 
@@ -128,7 +128,7 @@ impl EventId {
 
     /// The first CHECK of the domain the value fails, as the server would report it.
     pub fn validate_checks(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::validate_checks(self.evaluate_checks())
+        super::pgsid::validate_domain_checks("public.event_id", self.evaluate_checks())
     }
 }
 
@@ -192,12 +192,14 @@ pub struct EventsCheckInput {
 impl EventsCheckInput {
     /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        vec!(EventId::check_value(self.id.as_ref()), DefaultEventId::check_value(self.default_id.as_ref()), super::pgsid::evaluator::checks::reported(vec!())).into_iter().flatten().collect()
+        vec!(EventId::check_value(self.id.as_ref()), DefaultEventId::check_value(self.default_id.as_ref())).into_iter().flatten().collect()
     }
 
     /// The first CHECK of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::validate_checks(self.evaluate())
+        super::pgsid::validate_domain_checks("public.event_id", EventId::check_value(self.id.as_ref()))?;
+        super::pgsid::validate_domain_checks("public.default_event_id", DefaultEventId::check_value(self.default_id.as_ref()))?;
+        Ok(())
     }
 }
 

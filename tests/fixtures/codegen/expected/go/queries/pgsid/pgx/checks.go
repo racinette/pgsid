@@ -114,6 +114,7 @@ func checkInputInteger[T any](field CheckOptional[T]) EvalValue[SqlInteger] {
 type checkReadFault struct {
 	input                            string
 	failure                          checkruntime.SqlError
+	message                          string
 	database, unsupported, malformed bool
 }
 
@@ -130,14 +131,20 @@ func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.unsupported {
 		return pgsid.NewUnsupported("The evaluator does not read the value given for " + read.input + ".")
 	}
+	if read.message != "" {
+		return pgsid.NewSQLError(checkRustStateCode(read.failure), read.message)
+	}
 	return checkRustSQLError(read.failure)
 }
-func checkRustSQLError(failure checkruntime.SqlError) *pgsid.SQLError {
+func checkRustStateCode(failure checkruntime.SqlError) string {
 	state := strings.ToUpper(strconv.FormatInt(int64(failure.State), 36))
 	for len(state) < 5 {
 		state = "0" + state
 	}
-	return pgsid.NewSQLError(state, checkruntime.SqlErrorMessage(failure).Message)
+	return state
+}
+func checkRustSQLError(failure checkruntime.SqlError) *pgsid.SQLError {
+	return pgsid.NewSQLError(checkRustStateCode(failure), checkruntime.SqlErrorMessage(failure).Message)
 }
 
 type checkInput struct {

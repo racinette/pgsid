@@ -39,6 +39,7 @@ CREATE TABLE items (
   CHECK (name IS NOT NULL OR kind = 'x')
 );
 CREATE TYPE pair AS (n int, label varchar(3), p positive);
+CREATE TYPE floatrange AS RANGE (subtype = float8);
 CREATE TABLE boxes (
   id int PRIMARY KEY,
   nums int[] CHECK (cardinality(nums) < 4),
@@ -52,7 +53,8 @@ CREATE TABLE boxes (
   couples pair[] CHECK (cardinality(couples) < 3),
   moods mood[] CHECK (moods[1] <> 'sad'),
   vec int2vector CHECK (vec[0] > 0),
-  labels varchar(2)[] CHECK (cardinality(labels) < 5)
+  labels varchar(2)[] CHECK (cardinality(labels) < 5),
+  ratios floatrange CHECK (NOT isempty(ratios))
 );
 `
 
@@ -165,6 +167,7 @@ async fn main() {
         moods: Some(vec![Some(Mood::Happy)]),
         vec: Some(vec![1, 2]),
         labels: Some(vec![Some("ab".to_owned()), None]),
+        ratios: Some(Range::Bounds { lower: Bound::Included(0.5), upper: Bound::Excluded(1.5) }),
     };
     let containers: Vec<(&str, Boxes)> = vec![
         ("valid containers", full(1)),
@@ -188,6 +191,8 @@ async fn main() {
         ("vector from zero", Boxes { vec: Some(vec![0, 1]), ..full(19) }),
         ("element beyond its length", Boxes { labels: Some(vec![Some("abc".to_owned())]), ..full(20) }),
         ("element padded to its length", Boxes { labels: Some(vec![Some("ab  ".to_owned())]), ..full(21) }),
+        ("empty range of a declared type", Boxes { ratios: Some(Range::Bounds { lower: Bound::Included(1.5), upper: Bound::Excluded(1.5) }), ..full(22) }),
+        ("reversed range of a declared type", Boxes { ratios: Some(Range::Bounds { lower: Bound::Included(2.0), upper: Bound::Included(1.0) }), ..full(23) }),
     ];
     for (name, row) in containers {
         let evaluations = BoxesCheckInput::from(&row).evaluate();
@@ -199,8 +204,8 @@ async fn main() {
         let expected = validate_checks(evaluations.clone()).err();
         let stored = client
             .execute(
-                "INSERT INTO boxes (id, nums, grid, either, pos, span, days, many, couple, couples, moods, vec, labels) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-                &[&row.id, &row.nums, &row.grid, &row.either, &row.pos, &row.span, &row.days, &row.many, &row.couple, &row.couples, &row.moods, &row.vec, &row.labels],
+                "INSERT INTO boxes (id, nums, grid, either, pos, span, days, many, couple, couples, moods, vec, labels, ratios) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                &[&row.id, &row.nums, &row.grid, &row.either, &row.pos, &row.span, &row.days, &row.many, &row.couple, &row.couples, &row.moods, &row.vec, &row.labels, &row.ratios],
             )
             .await;
         let server = stored.as_ref().err().and_then(|error| error.code()).map(|code| code.code().to_owned());

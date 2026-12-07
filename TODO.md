@@ -144,7 +144,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Expression functions report the settings their database-dependent results wait on.
 - [x] TypeScript checks the elements inside a returned value, not only the top level. (No gap: every
       nested position PostgreSQL can make NULL is typed nullable, as in Rust; a test pins it.)
-- [ ] Go and Rust report a domain violation inside an array or record with a general text, where
+- [x] Go and Rust report a domain violation inside an array or record with a general text, where
       TypeScript gives the server's message; and Rust never prints the server's message for a domain
       violation (it prints the table form, with the owner unquoted).
 - [x] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
@@ -156,12 +156,23 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] TypeScript and Go check domain parameters before sending in the table's column order; the server
       reads parameters in their own order, so with two failing the first error may differ. Compare with
       the server and follow its order.
-- [ ] Catch-alls that turn any error into "undecided" remain outside reading CHECKs: query folding's
+- [x] Catch-alls that turn any error into "undecided" remain outside reading CHECKs: query folding's
       binding and type lookups, the constant engine's nullability of non-built-in functions, the
       written-value guards, and the targets' CHECK generators (a value type that throws becomes no
       type). Keep a catch only for a named, expected error.
-- [ ] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
-      Decide whether a hand-made value of that form stays a defect or becomes an error value.
+- [x] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
+      Decide whether a hand-made value of that form stays a defect or becomes an error value. (No
+      input type admits that form, so it stays a type error; a test pins it.)
+- [ ] Remove TypeScript's unreachable readers of CHECK inputs in the evaluator's own value form.
+- [ ] Go's message for a table CHECK violation leaves out the relation and the quotes, and Rust's names
+      the table unquoted, where the server prints both quoted. Give the server's message.
+- [ ] Catches that turn any error into a diagnostic or a fallback remain: the schema generators of all
+      three targets, a built-in lookup in the Rust expression generator, the query catalog adapter
+      (parsing CHECK, partition-bound, view and function definitions), type delegation (deparsing, and
+      server prepares where a refusal is expected but not named), and the nullability walk. Keep a
+      catch only for a named, expected error.
+- [ ] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
+      result, by design and with tests; decide whether a defect there should crash instead.
 - [x] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
 - [x] Mark Go's closed failure interfaces for the exhaustiveness linter (go-sumtype), so a type switch
       over them that misses a case is reported. (The linter itself is not installed here, so it was not
