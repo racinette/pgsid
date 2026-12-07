@@ -8,16 +8,25 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
 function isJson(value: unknown): value is PgsidJson<unknown> {
     return typeof value === "object" && value !== null && (value as Record<symbol, unknown>)[Symbol.for("pgsid.json")] === true && typeof (value as {
         text?: unknown;
     }).text === "string";
 }
-function encodeJson(value: unknown, name: string): string | null {
+function encodeJson(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     if (!isJson(value))
         return encodeInvalid(name, "JSON");
+    if (/[\uD800-\uDFFF]/u.test(value.text))
+        return encodeRefused(name, "JSON");
     return value.text;
 }
 export const tupleUpdateSql = "UPDATE items SET (payload, unchecked) = ($1, $2);";
@@ -38,8 +47,12 @@ export function validateTupleUpdateParamsFirstPublicItemsPayload(value: unknown)
 }
 export async function tupleUpdate(db: pgsid.Queryable, params: TupleUpdateParams): Promise<pgsid.Result<void, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["first"], "first");
+    if (jsonInput1 !== null && typeof jsonInput1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     const jsonInput2 = params["second"] === null ? null : encodeJson(params["second"], "second");
+    if (jsonInput2 !== null && typeof jsonInput2 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(jsonInput2.refused) };
     if (jsonInput1 !== null) {
         if (!isTupleUpdateParamsFirstPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("TupleUpdate", "first", validateTupleUpdateParamsFirstPublicItemsPayload(jsonInput1Value).issues) };

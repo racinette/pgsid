@@ -377,6 +377,11 @@ export const typescriptCodecNames = (codec: TypescriptCodec, direction: 'decode'
 export const typescriptCodecSource = `function encodeInvalid(name: string, type: string): never {
   throw new TypeError('Parameter ' + name + ' holds a malformed ' + type + ' value')
 }
+// A value its type allows that no driver sends, such as a fractional integer or a lone surrogate
+// in text: nothing is sent, and the caller gets the reason.
+function encodeRefused(name: string, type: string): { readonly refused: string } {
+  return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
+}
 function decodeBool(value: string | null): boolean | null {
   return value === null ? null : value === 't'
 }
@@ -388,9 +393,10 @@ function encodeBool(value: unknown, name: string): string | null {
 function decodeInt(value: string | null): number | null {
   return value === null ? null : Number(value)
 }
-function encodeInt(value: unknown, name: string): string | null {
+function encodeInt(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) return encodeInvalid(name, 'integer')
+  if (typeof value !== 'number') return encodeInvalid(name, 'integer')
+  if (!Number.isSafeInteger(value)) return encodeRefused(name, 'integer')
   return String(value)
 }
 function decodeBigint(value: string | null): bigint | null {
@@ -432,9 +438,11 @@ function encodeNumeric(value: unknown, name: string): string | null {
 function decodeText(value: string | null): string | null {
   return value
 }
-function encodeText(value: unknown, name: string): string | null {
+// UTF-8, which drivers send text in, has no lone surrogate.
+function encodeText(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   if (typeof value !== 'string') return encodeInvalid(name, 'text')
+  if (/[\\uD800-\\uDFFF]/u.test(value)) return encodeRefused(name, 'text')
   return value
 }
 function decodeBytea(value: string | null): Uint8Array | null {
@@ -493,9 +501,10 @@ function decodeJson(value: string | null): unknown {
   return value === null ? null : jsonContainer(value)
 }
 // A JSON value is sent as its container's text; a plain null is SQL NULL.
-function encodeJson(value: unknown, name: string): string | null {
+function encodeJson(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   if (!isJson(value)) return encodeInvalid(name, 'JSON')
+  if (/[\\uD800-\\uDFFF]/u.test(value.text)) return encodeRefused(name, 'JSON')
   return value.text
 }
 // A column's JSON Schema checks its value when it is read, not when the row is.
@@ -541,23 +550,26 @@ function readRange(value: string, start: number, element: (item: string | null) 
 function decodeRange(value: string | null, element: (item: string | null) => unknown): unknown {
   return value === null ? null : readRange(value, 0, element)[0]
 }
-function writeRange(value: unknown, element: (item: unknown, name: string) => string | null, name: string): string {
+function writeRange(value: unknown, element: (item: unknown, name: string) => string | null | { readonly refused: string }, name: string): string | { readonly refused: string } {
   if (!value || typeof value !== 'object' || !('empty' in value) || typeof value.empty !== 'boolean') return encodeInvalid(name, 'range')
   if (value.empty) return 'empty'
   if (!('lower' in value) || !('upper' in value)) return encodeInvalid(name, 'range')
   // An unbounded side is open and empty; a bound is quoted after or before its bracket.
-  const bound = (item: unknown, open: string, closed: string): [string, string] => {
+  const bound = (item: unknown, open: string, closed: string): [string, string] | { readonly refused: string } => {
     if (item === null) return [open, '']
     if (!item || typeof item !== 'object' || !('value' in item) || !('inclusive' in item) || typeof item.inclusive !== 'boolean' || item.value === null || item.value === undefined) return encodeInvalid(name, 'range')
     const text = element(item.value, name)
     if (text === null) return encodeInvalid(name, 'range')
+    if (typeof text !== 'string') return text
     return [item.inclusive ? closed : open, '"' + text.replace(/["\\\\]/gu, '\\\\$&') + '"']
   }
-  const [lowerBracket, lower] = bound(value.lower, '(', '[')
-  const [upperBracket, upper] = bound(value.upper, ')', ']')
-  return lowerBracket + lower + ',' + upper + upperBracket
+  const lower = bound(value.lower, '(', '[')
+  if (!Array.isArray(lower)) return lower
+  const upper = bound(value.upper, ')', ']')
+  if (!Array.isArray(upper)) return upper
+  return lower[0] + lower[1] + ',' + upper[1] + upper[0]
 }
-function encodeRange(value: unknown, element: (item: unknown, name: string) => string | null, name: string): string | null {
+function encodeRange(value: unknown, element: (item: unknown, name: string) => string | null | { readonly refused: string }, name: string): string | null | { readonly refused: string } {
   return value === null || value === undefined ? null : writeRange(value, element, name)
 }
 function decodeComposite(value: string | null, fields: readonly (readonly [string, (item: string | null) => unknown])[]): unknown {
@@ -594,13 +606,16 @@ function decodeComposite(value: string | null, fields: readonly (readonly [strin
   }
   return row
 }
-function encodeComposite(value: unknown, fields: readonly (readonly [string, (item: unknown, name: string) => string | null])[], name: string): string | null {
+function encodeComposite(value: unknown, fields: readonly (readonly [string, (item: unknown, name: string) => string | null | { readonly refused: string }])[], name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   if (typeof value !== 'object' || Array.isArray(value)) return encodeInvalid(name, 'composite')
-  return '(' + fields.map(([field, element]) => {
+  const parts: string[] = []
+  for (const [field, element] of fields) {
     const text = element((value as Record<string, unknown>)[field], name)
-    return text === null ? '' : '"' + text.replace(/["\\\\]/gu, '\\\\$&') + '"'
-  }).join(',') + ')'
+    if (text !== null && typeof text !== 'string') return text
+    parts.push(text === null ? '' : '"' + text.replace(/["\\\\]/gu, '\\\\$&') + '"')
+  }
+  return '(' + parts.join(',') + ')'
 }
 function decodeMultirange(value: string | null, element: (item: string | null) => unknown): unknown {
   if (value === null) return null
@@ -612,10 +627,16 @@ function decodeMultirange(value: string | null, element: (item: string | null) =
   }
   return ranges
 }
-function encodeMultirange(value: unknown, element: (item: unknown, name: string) => string | null, name: string): string | null {
+function encodeMultirange(value: unknown, element: (item: unknown, name: string) => string | null | { readonly refused: string }, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   if (!Array.isArray(value)) return encodeInvalid(name, 'multirange')
-  return '{' + value.map((range) => writeRange(range, element, name)).join(',') + '}'
+  const ranges: string[] = []
+  for (const range of value) {
+    const text = writeRange(range, element, name)
+    if (typeof text !== 'string') return text
+    ranges.push(text)
+  }
+  return '{' + ranges.join(',') + '}'
 }
 // Calendar arithmetic is proleptic Gregorian with astronomical years, as the server's is; output is
 // read in the ISO date style that client libraries already assume.
@@ -675,11 +696,12 @@ function decodeDate(value: string | null): string | null {
   const text = year >= 0 && year <= 9999 ? String(year).padStart(4, '0') : (year < 0 ? '-' : '+') + String(Math.abs(year)).padStart(6, '0')
   return text + '-' + match[2] + '-' + match[3]
 }
-function encodeDate(value: unknown, name: string): string | null {
+function encodeDate(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
+  if (typeof value !== 'string') return encodeInvalid(name, 'date')
   if (value === 'infinity' || value === '-infinity') return value
-  const match = typeof value === 'string' ? /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value) : null
-  if (!match || match[2] === '-000000') return encodeInvalid(name, 'date')
+  const match = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value)
+  if (!match || match[2] === '-000000') return encodeRefused(name, 'date')
   const year = Number(match[1] ?? match[2])
   return serverDate(year, Number(match[3]), Number(match[4])) + (year <= 0 ? ' BC' : '')
 }
@@ -708,9 +730,10 @@ function readClock(value: string, type: string): [number, number] {
 function decodeTime(value: string | null): unknown {
   return value === null ? null : { microseconds: readClock(value, 'time')[0] }
 }
-function encodeTime(value: unknown, name: string): string | null {
+function encodeTime(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
-  if (!value || typeof value !== 'object' || !('microseconds' in value) || typeof value.microseconds !== 'number' || !Number.isSafeInteger(value.microseconds) || value.microseconds < 0) return encodeInvalid(name, 'time')
+  if (!value || typeof value !== 'object' || !('microseconds' in value) || typeof value.microseconds !== 'number') return encodeInvalid(name, 'time')
+  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0) return encodeRefused(name, 'time')
   return serverClock(BigInt(value.microseconds))
 }
 function decodeTimetz(value: string | null): unknown {
@@ -718,9 +741,10 @@ function decodeTimetz(value: string | null): unknown {
   const [microseconds, offsetSeconds] = readClock(value, 'timetz')
   return { microseconds, offsetSeconds }
 }
-function encodeTimetz(value: unknown, name: string): string | null {
+function encodeTimetz(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
-  if (!value || typeof value !== 'object' || !('microseconds' in value) || !('offsetSeconds' in value) || typeof value.microseconds !== 'number' || !Number.isSafeInteger(value.microseconds) || value.microseconds < 0 || typeof value.offsetSeconds !== 'number' || !Number.isSafeInteger(value.offsetSeconds)) return encodeInvalid(name, 'timetz')
+  if (!value || typeof value !== 'object' || !('microseconds' in value) || !('offsetSeconds' in value) || typeof value.microseconds !== 'number' || typeof value.offsetSeconds !== 'number') return encodeInvalid(name, 'timetz')
+  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0 || !Number.isSafeInteger(value.offsetSeconds)) return encodeRefused(name, 'timetz')
   const offset = Math.abs(value.offsetSeconds)
   const pad = (part: number) => String(part).padStart(2, '0')
   return serverClock(BigInt(value.microseconds)) + (value.offsetSeconds < 0 ? '-' : '+') + pad(Math.floor(offset / 3600)) + ':' + pad(Math.floor(offset / 60) % 60) + ':' + pad(offset % 60)
@@ -745,10 +769,11 @@ function decodeInterval(value: string | null): unknown {
     microseconds: (BigInt(iso[4] ?? 0) * 3600n + BigInt(iso[5] ?? 0) * 60n) * 1000000n + fraction(iso[6], iso[7], iso[8]),
   }
 }
-function encodeInterval(value: unknown, name: string): string | null {
+function encodeInterval(value: unknown, name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   if (value && typeof value === 'object' && 'infinity' in value && (value.infinity === 1 || value.infinity === -1)) return value.infinity === 1 ? 'infinity' : '-infinity'
-  if (!value || typeof value !== 'object' || !('months' in value) || !('days' in value) || !('microseconds' in value) || typeof value.months !== 'number' || !Number.isSafeInteger(value.months) || typeof value.days !== 'number' || !Number.isSafeInteger(value.days) || typeof value.microseconds !== 'bigint') return encodeInvalid(name, 'interval')
+  if (!value || typeof value !== 'object' || !('months' in value) || !('days' in value) || !('microseconds' in value) || typeof value.months !== 'number' || typeof value.days !== 'number' || typeof value.microseconds !== 'bigint') return encodeInvalid(name, 'interval')
+  if (!Number.isSafeInteger(value.months) || !Number.isSafeInteger(value.days)) return encodeRefused(name, 'interval')
   // Under the SQL-standard style a leading minus also negates later unsigned fields.
   const signed = (part: number | bigint) => (part < 0 ? '' : '+') + part
   return signed(value.months) + ' mons ' + signed(value.days) + ' days ' + signed(value.microseconds) + ' microseconds'
@@ -889,7 +914,7 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
   const elements = list()
   return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements }
 }
-function encodeArray(value: unknown, element: (item: unknown, name: string) => string | null, delimiter: string, dimensions: readonly number[], name: string): string | null {
+function encodeArray(value: unknown, element: (item: unknown, name: string) => string | null | { readonly refused: string }, delimiter: string, dimensions: readonly number[], name: string): string | null | { readonly refused: string } {
   if (value === null || value === undefined) return null
   let depth = dimensions[0]!
   if (dimensions.length > 1) {
@@ -897,13 +922,15 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
     depth = value.dimensions
     value = value.elements
   }
-  const list = (items: unknown, level: number): string => {
+  const list = (items: unknown, level: number): string | { readonly refused: string } => {
     if (!Array.isArray(items)) return encodeInvalid(name, 'array')
-    return '{' + items.map((item) => {
-      if (level > 1) return list(item, level - 1)
-      const text = item === null ? null : element(item, name)
-      return text === null ? 'NULL' : '"' + text.replace(/[\\\\"]/gu, '\\\\$&') + '"'
-    }).join(delimiter) + '}'
+    const parts: string[] = []
+    for (const item of items) {
+      const text = level > 1 ? list(item, level - 1) : item === null ? null : element(item, name)
+      if (text !== null && typeof text !== 'string') return text
+      parts.push(level > 1 ? text! : text === null ? 'NULL' : '"' + text.replace(/[\\\\"]/gu, '\\\\$&') + '"')
+    }
+    return '{' + parts.join(delimiter) + '}'
   }
   return list(value, depth)
 }`
@@ -965,7 +992,7 @@ export class DriverError extends Error {
     this.name = 'DriverError'
   }
 }
-export type QueryError = QueryValidationError | SqlError | DriverError
+export type QueryError = QueryValidationError | SqlError | DriverError | ConversionError
 // A value only the database can compute, because it depends on the database or the session, such
 // as the collation's order of texts: why, as the message, and the declarable settings it waits on.
 export class UndecidedDatabaseError extends Error {
@@ -985,7 +1012,9 @@ export class UnsupportedError extends Error {
   }
 }
 // A value the generated code cannot read into its type, failing as reading the server's value into
-// that type would, with the reader's own error as the cause where it raised one.
+// that type would, with the reader's own error as the cause where it raised one; or a parameter
+// value its type allows that no driver sends, such as a fractional integer or a lone surrogate in
+// text, with the CHECK input that holds it as the cause where a CHECK read it.
 export class ConversionError extends Error {
   readonly kind = 'conversion'
   constructor(message: string, readonly cause?: unknown) {

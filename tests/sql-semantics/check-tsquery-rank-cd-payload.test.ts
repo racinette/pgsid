@@ -24,6 +24,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { type CheckResult, entryResult, entryOutcome } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('ranks owned minimal covers and binary-origin queries with public weight arrays, metadata independence and native Float4 behavior', async () => {
   const pg = await PGlite.create(),
@@ -623,7 +624,8 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(module)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
@@ -872,12 +874,15 @@ it('ranks owned minimal covers and binary-origin queries with public weight arra
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
-      '\ud800',
     ])
       expect(
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(module.evaluatePublicVectorRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
+      malformedInput('item'),
+    )
     for (const weights of [fullWeights, { kind: 'Unknown' }, [0.1, '0.2', 0.4, 1], [1n, 1, 1, 1]])
       expect(
         () => evaluate({ ...publicBase, weights }),

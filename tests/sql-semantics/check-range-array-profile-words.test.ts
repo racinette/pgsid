@@ -33,6 +33,7 @@ import { readMultirangeArrayFixture } from './check-multirange-array-fixtures.js
 import { arrayInputPlan } from '../../src/codegen/shared/check-array-types.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('decodes complete profile words before validating caller hints in public range, multirange and nested arrays', async () => {
   const pg = await PGlite.create(),
@@ -105,7 +106,7 @@ it('decodes complete profile words before validating caller hints in public rang
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(ts.checks, runtime),
       declarations: GoDeclaration[] = [],

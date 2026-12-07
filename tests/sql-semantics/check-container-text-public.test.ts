@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating } from './check-evaluations.js'
 
 // Elements and fields whose public value is the server's text (a JSON value as its container's
 // text, exactly as written) go through their type's input inside arrays, records and ranges, as array and record input read
@@ -161,7 +162,9 @@ sql:
   support = (await import(
     join(root, 'generated/runtime/notes/pgsid/queryable.ts')
   )) as typeof support
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  checks = evaluating(
+    await import(join(root, 'generated/schema/public/checks.ts')),
+  ) as typeof checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)

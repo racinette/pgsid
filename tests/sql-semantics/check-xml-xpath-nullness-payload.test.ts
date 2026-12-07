@@ -18,6 +18,7 @@ import {
   serverCheckResults,
   type CheckResult,
 } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('preserves validated partial XML knowledge through public scalars, arrays and records', async () => {
   const pg = await PGlite.create(),
@@ -80,7 +81,7 @@ it('preserves validated partial XML knowledge through public scalars, arrays and
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     type Result = {

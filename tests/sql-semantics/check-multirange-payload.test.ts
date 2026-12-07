@@ -20,6 +20,7 @@ import { serverCheckResults, type CheckResult } from '../support/check-server-re
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('validates public multirange payloads, nominal subtype guards, partial finite bounds and lazy behavior in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -87,7 +88,7 @@ it('validates public multirange payloads, nominal subtype guards, partial finite
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     type Result = CheckResult

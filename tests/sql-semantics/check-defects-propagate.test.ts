@@ -13,6 +13,7 @@ import { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-c
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
@@ -81,10 +82,9 @@ it('lets a defect raised inside a CHECK evaluation reach the caller in every tar
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = (await import(pathToFileURL(join(directory, 'js/checks.js')).href)) as Record<
-      string,
-      (row: object) => unknown
-    >
+    const generated = evaluating(
+      await import(pathToFileURL(join(directory, 'js/checks.js')).href),
+    ) as Record<string, (row: object) => unknown>
     // A defect carrying a SQLSTATE, raised by a getter the read reaches: on the column itself, and
     // on an array element.
     const defect = Object.assign(new Error('defect'), { code: '22012' })

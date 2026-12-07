@@ -116,6 +116,7 @@ import {
 import { constantInput } from '../unit/query/espalier/worlds/[world]/check-seed.sql.mjs'
 import type { CheckResult } from '../support/check-server-results.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 // Exploratory measurements point the runner at generated worlds; their report sits beside them
@@ -711,7 +712,7 @@ type Codec =
   | { kind: 'range' | 'multirange'; element: Codec }
   | { kind: 'composite'; fields: readonly { name: string; codec: Codec }[] }
 const scalarDecoders: Record<string, (value: string | null) => unknown> = { Bool: decodeBool, Int: decodeInt, Bigint: decodeBigint, Float: decodeFloat, Float4: decodeFloat4, Numeric: decodeNumeric, Text: decodeText, Bytea: decodeBytea, Json: decodeJson, Date: decodeDate, Timestamp: decodeTimestamp, Timestamptz: decodeTimestamptz, Time: decodeTime, Timetz: decodeTimetz, Interval: decodeInterval, Point: decodePoint, Line: decodeLine, Lseg: decodeLseg, Box: decodeBox, Path: decodePath, Polygon: decodePolygon, Circle: decodeCircle }
-const scalarEncoders: Record<string, (value: unknown, name: string) => string | null> = { Bool: encodeBool, Int: encodeInt, Bigint: encodeBigint, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle }
+const scalarEncoders: Record<string, (value: unknown, name: string) => string | null | { readonly refused: string }> = { Bool: encodeBool, Int: encodeInt, Bigint: encodeBigint, Float: encodeFloat, Float4: encodeFloat4, Numeric: encodeNumeric, Text: encodeText, Bytea: encodeBytea, Json: encodeJson, Date: encodeDate, Timestamp: encodeTimestamp, Timestamptz: encodeTimestamptz, Time: encodeTime, Timetz: encodeTimetz, Interval: encodeInterval, Point: encodePoint, Line: encodeLine, Lseg: encodeLseg, Box: encodeBox, Path: encodePath, Polygon: encodePolygon, Circle: encodeCircle }
 export function publicDecoder(codec: Codec): (value: string | null) => unknown {
   if (codec.kind === 'scalar') return scalarDecoders[codec.name]!
   if (codec.kind === 'composite') {
@@ -725,7 +726,7 @@ export function publicDecoder(codec: Codec): (value: string | null) => unknown {
   }
   return codec.kind === 'range' ? (value) => decodeRange(value, element) : (value) => decodeMultirange(value, element)
 }
-export function publicEncoder(codec: Codec): (value: unknown, name: string) => string | null {
+export function publicEncoder(codec: Codec): (value: unknown, name: string) => string | null | { readonly refused: string } {
   if (codec.kind === 'scalar') return scalarEncoders[codec.name]!
   if (codec.kind === 'composite') {
     const fields = codec.fields.map((field) => [field.name, publicEncoder(field.codec)] as const)
@@ -1088,10 +1089,11 @@ describe('world CHECK INSERT parity', () => {
       )
     type Checks = Record<
       string,
-      (row: Record<string, unknown>) => { constraint: string; result: CheckResult }[]
+      (row: Record<string, unknown>) => { owner: string; constraint: string; result: CheckResult }[]
     >
     generated = {}
-    for (const { path } of checkSources) Object.assign(generated, await load<Checks>(path))
+    for (const { path } of checkSources)
+      Object.assign(generated, evaluating(await load<Checks>(path)))
     for (const table of tables)
       expect(
         generated[`evaluate${typeName(table.schema + '_' + table.name)}Checks`],
@@ -1099,7 +1101,9 @@ describe('world CHECK INSERT parity', () => {
       ).toBeTypeOf('function')
     const publicValues = await load<{
       publicDecoder(codec: TypescriptCodec): (value: string | null) => unknown
-      publicEncoder(codec: TypescriptCodec): (value: unknown, name: string) => string | null
+      publicEncoder(
+        codec: TypescriptCodec,
+      ): (value: unknown, name: string) => string | null | { readonly refused: string }
     }>(join(valuesDirectory, 'public-values.ts'))
     // The same checks with each evaluator entry call open to substituted inputs.
     const substitutable = new Map<
@@ -1113,7 +1117,7 @@ describe('world CHECK INSERT parity', () => {
       }
     >()
     for (const { schema, path } of checkSources)
-      substitutable.set(schema, await load(substitutablePath(path)))
+      substitutable.set(schema, evaluating(await load(substitutablePath(path))))
     const entryInputs = new Map(checkSources.flatMap(({ source }) => [...checkEntryInputs(source)]))
     const undecidedColumns = new Set(
       checkSources.flatMap(({ source }) => [...undecidedPublicColumns(source)]),
@@ -2280,6 +2284,11 @@ describe('world CHECK INSERT parity', () => {
           throw new Error(
             `${item.name}: ${name} has neither a public nor an evaluator value (${entryValues.get(name)}: ${JSON.stringify(inexactInputs.get(`${item.name}/${name}`))})`,
           )
+      // A table's evaluation lists its domain columns' checks before its own; this suite compares
+      // the table's own with the server's and Go's.
+      const ownChecks = (
+        results: readonly { owner: string; constraint: string; result: CheckResult }[],
+      ) => results.filter((check) => check.owner === owner)
       // The evaluator entries, taking the evaluator's value of each input in `values` and the
       // public value of every other, as the generated checks report them.
       const runEntries = (
@@ -2300,8 +2309,10 @@ describe('world CHECK INSERT parity', () => {
           [...values.keys()],
         )
         try {
-          return checks[evaluate]!(
-            Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),
+          return ownChecks(
+            checks[evaluate]!(
+              Object.fromEntries(Object.entries(publicRow).filter(([name]) => !values.has(name))),
+            ),
           )
         } finally {
           checks.setCheckWorldSubstitute(undefined)
@@ -2349,7 +2360,7 @@ describe('world CHECK INSERT parity', () => {
         })
       else
         try {
-          typescriptResults.set(item.name, normalized(generated[evaluate]!(publicRow)))
+          typescriptResults.set(item.name, normalized(ownChecks(generated[evaluate]!(publicRow))))
           publicCases.push(item.name)
         } catch (error) {
           // Every input here is the server's own value, so rejecting one is a defect.

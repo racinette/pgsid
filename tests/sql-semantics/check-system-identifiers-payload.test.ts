@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 const failure = (code: string) => ({ kind: 'Error', value: { state: parseInt(code, 36) } })
 describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
   const maximum = type === 'xid8' ? -1n : 4294967295n
@@ -57,7 +58,8 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
@@ -102,13 +104,47 @@ describe.each(['xid', 'cid', 'xid8'] as const)('public %s payloads', (type) => {
           error: expect.objectContaining({ kind: 'database' }),
         })),
       )
+    // A number is sent as its decimal text, which the type's input reads wrapping a negative one
+    // around and refusing one past its range, as the server does.
+    const outside = type === 'xid8' ? invalidHigh * 2n : Number(invalidHigh)
+    await expect(pg.query(`SELECT $1::${type}`, [String(outside)])).rejects.toMatchObject({
+      code: '22003',
+    })
+    expect(evaluate(outside)).toEqual(
+      Object.fromEntries(
+        ['wire', 'same', 'present', 'absent', 'price'].map((name) => [
+          name,
+          {
+            ok: false,
+            error: {
+              kind: 'sql',
+              code: '22003',
+              message: `value "${outside}" is out of range for type ${type}`,
+            },
+          },
+        ]),
+      ),
+    )
+    const negative = type === 'xid8' ? -1n : -1
+    expect(
+      (await pg.query<{ read: string }>(`SELECT $1::${type}::text AS read`, [String(negative)]))
+        .rows[0]!.read,
+    ).toBe(String(publicMaximum))
+    expect(evaluate(negative)).toEqual(evaluate(publicMaximum))
+    // A fraction is no number a driver sends as an integer.
+    if (type !== 'xid8')
+      expect(
+        module.evaluatePublicIdentifierPayloadsChecks({
+          amount: 1.25,
+          reference: publicMaximum,
+          expected: expectedWire,
+        }),
+      ).toEqual(malformedInput('amount'))
     for (const amount of [
       '$1.25',
       '125',
-      1.25,
+      ...(type === 'xid8' ? [1.25] : []),
       type === 'xid8' ? 125 : 125n,
-      type === 'xid8' ? invalidHigh * 2n : Number(invalidHigh),
-      type === 'xid8' ? -1n : -1,
       { kind: 'Value', value: maximum },
       { kind: 'Value', value: 125 },
       { kind: 'Value', value: '125' },

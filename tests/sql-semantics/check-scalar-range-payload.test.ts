@@ -38,6 +38,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 // A deep copy that keeps a JSON container as its text, which is all of its state.
 const snapshot = (value: unknown): unknown =>
@@ -211,7 +212,7 @@ it('validates public scalar range payloads, compiled support and snapshots indep
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     const True = { kind: 'True' }

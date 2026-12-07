@@ -10,6 +10,7 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 type Evaluation = {
   constraint: string
@@ -58,7 +59,7 @@ it('fails a TypeScript integer outside its width with the server integer input e
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const local: Record<string, unknown> = {},
       server: Record<string, unknown> = {}
     for (const [column, values] of [

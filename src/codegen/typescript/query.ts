@@ -203,6 +203,7 @@ export function renderTypescriptQueryArtifacts(
     'QueryError',
     'SqlError',
     'DriverError',
+    'ConversionError',
     'queryResult',
     'queryFailure',
     'pgsid',
@@ -1162,6 +1163,22 @@ const renderWrapper = (
         ts.NodeFlags.Const,
       ),
     )
+  // A value its type allows that no driver sends fails the query before anything is sent.
+  const refusal = (encoded: ts.Identifier): ts.Statement =>
+    factory.createIfStatement(
+      factory.createLogicalAnd(
+        factory.createStrictInequality(encoded, factory.createNull()),
+        factory.createStrictInequality(
+          factory.createTypeOfExpression(encoded),
+          factory.createStringLiteral('string'),
+        ),
+      ),
+      failure(
+        factory.createNewExpression(runtime('ConversionError'), undefined, [
+          factory.createPropertyAccessExpression(encoded, 'refused'),
+        ]),
+      ),
+    )
   for (const number of jsonParameters) {
     const parameter = analysis.contract.params[number - 1]!
     const parameterName = named.find((item) => item.index === number)?.name
@@ -1194,6 +1211,7 @@ const renderWrapper = (
               encoded,
             ),
       ),
+      refusal(jsonEncoded(number)),
     )
     if (!inputValidators.some((validator) => validator.parameter === number)) continue
     inputStatements.push(
@@ -1233,7 +1251,7 @@ const renderWrapper = (
       ),
     )
     // A rejection as the server reports it: a false check as a violation in the message given, a
-    // check whose evaluation raises as that error.
+    // check whose evaluation raises as that error; or an input no driver sends, naming it.
     const rejection = (call: ts.Expression, message: string): ts.Statement => {
       const validation = factory.createIdentifier('validation')
       const failed = factory.createPropertyAccessExpression(validation, 'error')
@@ -1249,30 +1267,42 @@ const renderWrapper = (
               factory.createConditionalExpression(
                 factory.createStrictEquality(
                   factory.createPropertyAccessExpression(failed, 'kind'),
-                  factory.createStringLiteral('evaluation'),
+                  factory.createStringLiteral('conversion'),
                 ),
                 factory.createToken(ts.SyntaxKind.QuestionToken),
-                factory.createNewExpression(runtime('SqlError'), undefined, [
-                  factory.createPropertyAccessExpression(raised, 'code'),
-                  factory.createPropertyAccessExpression(raised, 'message'),
-                  owner,
-                  constraint,
+                factory.createNewExpression(runtime('ConversionError'), undefined, [
+                  factory.createPropertyAccessExpression(failed, 'message'),
+                  failed,
                 ]),
                 factory.createToken(ts.SyntaxKind.ColonToken),
-                factory.createNewExpression(runtime('SqlError'), undefined, [
-                  factory.createStringLiteral('23514'),
-                  factory.createBinaryExpression(
-                    factory.createStringLiteral(message),
-                    ts.SyntaxKind.PlusToken,
-                    factory.createBinaryExpression(
-                      constraint,
-                      ts.SyntaxKind.PlusToken,
-                      factory.createStringLiteral('"'),
-                    ),
+                factory.createConditionalExpression(
+                  factory.createStrictEquality(
+                    factory.createPropertyAccessExpression(failed, 'kind'),
+                    factory.createStringLiteral('evaluation'),
                   ),
-                  owner,
-                  constraint,
-                ]),
+                  factory.createToken(ts.SyntaxKind.QuestionToken),
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createPropertyAccessExpression(raised, 'code'),
+                    factory.createPropertyAccessExpression(raised, 'message'),
+                    owner,
+                    constraint,
+                  ]),
+                  factory.createToken(ts.SyntaxKind.ColonToken),
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createStringLiteral('23514'),
+                    factory.createBinaryExpression(
+                      factory.createStringLiteral(message),
+                      ts.SyntaxKind.PlusToken,
+                      factory.createBinaryExpression(
+                        constraint,
+                        ts.SyntaxKind.PlusToken,
+                        factory.createStringLiteral('"'),
+                      ),
+                    ),
+                    owner,
+                    constraint,
+                  ]),
+                ),
               ),
             ),
           ),
@@ -1321,6 +1351,9 @@ const renderWrapper = (
       ),
     )
   }
+  // Each parameter is encoded in order, once its checks and JSON Schema pass, and one whose encoder
+  // may refuse its value is bound so a refusal fails the query.
+  const encodings: ts.Statement[] = []
   const values = factory.createArrayLiteralExpression(
     analysis.contract.params.map((_, index) => {
       const name = named.find((item) => item.index === index + 1)?.name
@@ -1328,13 +1361,16 @@ const renderWrapper = (
         factory.createIdentifier('params'),
         name ? factory.createStringLiteral(name) : factory.createNumericLiteral(index),
       )
-      return jsonParameters.includes(index + 1)
-        ? jsonEncoded(index + 1)
-        : encodeExpression(
-            parameterCodecs[index]!,
-            value,
-            factory.createStringLiteral(name ?? `$${index + 1}`),
-          )
+      if (jsonParameters.includes(index + 1)) return jsonEncoded(index + 1)
+      const encoded = encodeExpression(
+        parameterCodecs[index]!,
+        value,
+        factory.createStringLiteral(name ?? `$${index + 1}`),
+      )
+      if (!encodeRefuses(parameterCodecs[index]!)) return encoded
+      const input = factory.createIdentifier(`input${index + 1}`)
+      encodings.push(constant(input, encoded), refusal(input))
+      return input
     }),
   )
   const decodedRow = (values: ts.Expression) =>
@@ -1490,6 +1526,7 @@ const renderWrapper = (
             ),
           ),
         ]),
+        ...encodings,
         ...statements,
       ],
       true,
@@ -1597,6 +1634,23 @@ export const decodeExpression = (codec: TypescriptCodec, value: ts.Expression): 
     value,
     ...codecArguments(codec, 'decode'),
   ])
+
+// Whether a codec's encoder may refuse a value its type allows, as the encoder's declared result
+// says.
+let encoderResults: ReadonlyMap<string, ts.TypeNode | undefined> | undefined
+export const encodeRefuses = (codec: TypescriptCodec): boolean => {
+  encoderResults ??= new Map(
+    synthesizedStatements(typescriptCodecSource).flatMap((statement) =>
+      ts.isFunctionDeclaration(statement) && statement.name
+        ? [[statement.name.text, statement.type] as const]
+        : [],
+    ),
+  )
+  const result = encoderResults.get(codecName(codec, 'encode'))
+  return (
+    result !== undefined && ts.isUnionTypeNode(result) && result.types.some(ts.isTypeLiteralNode)
+  )
+}
 
 export const encodeExpression = (
   codec: TypescriptCodec,

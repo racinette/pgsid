@@ -24,6 +24,7 @@ import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/sc
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const supported: Record<string, string> = {
@@ -338,7 +339,7 @@ describe('portable Rust CHECK timestamptz', () => {
       evaluatePublicTimestamptzChecksChecks: evaluate,
       evaluatePublicValidInstantDomainChecks: evaluateDomain,
       evaluatePublicChronologyChecksChecks: evaluateChronology,
-    } = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    } = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
     const runtimeEntries = await import(
       pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href
     )
@@ -447,11 +448,26 @@ describe('portable Rust CHECK timestamptz', () => {
       { epochMicroseconds: 0 },
       { localMicroseconds: 0n },
       { infinity: 2 },
-      // The internal infinity sentinels are not finite instants.
+    ])
+      expect(() => evaluate({ a: invalid, b: epoch2000 })).toThrow(TypeError)
+    // The internal infinity sentinels are no finite instants: sent as their text, they lie past
+    // the range timestamp input accepts, as the first instant past it does.
+    const pastRange = { epochMicroseconds: 9223371331200000000n + 946684800000000n }
+    expect(evaluate({ a: pastRange, b: epoch2000 })).toContainEqual(
+      expect.objectContaining({
+        result: {
+          ok: false,
+          error: { kind: 'sql', code: '22008', message: 'timestamp out of range' },
+        },
+      }),
+    )
+    for (const invalid of [
       { epochMicroseconds: 9223372036854775807n + 946684800000000n },
       { epochMicroseconds: -9223372036854775808n + 946684800000000n },
     ])
-      expect(() => evaluate({ a: invalid, b: epoch2000 })).toThrow(TypeError)
+      expect(evaluate({ a: invalid, b: epoch2000 })).toEqual(
+        evaluate({ a: pastRange, b: epoch2000 }),
+      )
     // An operand that failed range validation is no public value; it fails the checks that read it.
     const [first] = evaluate({})
     expect(

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
+import { evaluating } from './check-evaluations.js'
 
 // Names that sort against declaration order: the server checks a table's CHECKs by name and a
 // domain's base domain first, after the columns' domains in column order. The array of a
@@ -118,7 +119,7 @@ sql:
   await writeGoModule(root, 'example.com/pgsid-check-validators')
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as Checks
+  checks = evaluating(await import(join(root, 'generated/schema/public/checks.ts'))) as Checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)

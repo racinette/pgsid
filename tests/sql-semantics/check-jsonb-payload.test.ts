@@ -25,6 +25,7 @@ import {
   resultValue,
   entryOutcome,
 } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates public JSONB logical payloads, rejects malformed graphs and preserves SQL-coerced semantics through real INSERTs', async () => {
   const pg = await PGlite.create(),
@@ -195,7 +196,8 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
     ]).catch((e: { stdout: string; stderr: string; message: string }) => {
       throw new Error(e.stdout + e.stderr || e.message, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     expect(generated.evaluatePublicJsonbConversionLegacyChecks({ flag: true })[0].result).toEqual({
       ok: true,
       value: true,
@@ -842,7 +844,9 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         ok: false,
         error: expect.objectContaining({ kind: 'sql', code: '22012' }),
       })
-    const deferredGenerated = await import(pathToFileURL(join(root, 'js/deferred-checks.js')).href)
+    const deferredGenerated = evaluating(
+      await import(pathToFileURL(join(root, 'js/deferred-checks.js')).href),
+    )
     for (const c of deferredGenerated.evaluatePublicJsonbRelationInputsChecks({
       lhs: constructors.json(1),
       rhs: constructors.json(2),
@@ -1170,8 +1174,16 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    for (const input of ['"\ud800"', 123, {}])
+    for (const input of [123, {}])
       expect(() => evaluateText(input), String(input)).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(
+      module.evaluatePublicJsonbTextInputsChecks({
+        source_text: '"\ud800"',
+        expected_source: '{}',
+        bypass: false,
+      }),
+    ).toEqual(malformedInput('source_text'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
     expect(evaluateText('"a\0b"')).toEqual({
       ok: false,

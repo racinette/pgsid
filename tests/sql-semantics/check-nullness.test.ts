@@ -21,6 +21,7 @@ import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { writeCheckRustSources } from '../../tools/check-rust/sources.js'
 import { internalCheckRows, type InternalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors, type PublicNumeric } from './public-value-constructors.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const portableItems = (value: unknown) =>
@@ -223,8 +224,9 @@ describe('CHECK input nullness', () => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    evaluate = (await import(pathToFileURL(join(directory, 'js/checks.js')).href))
-      .evaluatePublicNullInputsChecks
+    evaluate = evaluating(
+      await import(pathToFileURL(join(directory, 'js/checks.js')).href),
+    ).evaluatePublicNullInputsChecks
     runtime = await import(pathToFileURL(join(directory, 'js/checks-rust/checks.js')).href)
     internal = internalCheckRows(ts.checks, runtime)
     ;({ numeric } = await publicValueConstructors())

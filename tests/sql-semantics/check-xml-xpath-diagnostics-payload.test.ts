@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('exposes precise reached XPath requirements through the stable public Go and TypeScript result shape', async () => {
   const pg = await PGlite.create(),
@@ -92,7 +93,7 @@ it('exposes precise reached XPath requirements through the stable public Go and 
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     type Result = {
       owner: string
       constraint: string

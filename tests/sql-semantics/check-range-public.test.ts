@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 // Public ranges are built by the evaluator's own range constructor, which orders, canonicalizes
 // and empties ranges as range_in does for the text the query sends.
@@ -114,6 +115,7 @@ let fromPglite: (db: PGlite) => {
 let checks: {
   evaluatePublicNotesChecks(row: object): { constraint: string; result: unknown }[]
 }
+let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-range-checks-'))
@@ -144,7 +146,8 @@ sql:
   ;({ fromPglite } = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated
+  checks = evaluating(generated) as unknown as typeof checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)
@@ -224,7 +227,6 @@ describe('CHECKs on public TypeScript ranges', () => {
       { empty: 'no' },
       { empty: false, lower: 1 },
       span(1n, 2),
-      span(1.5, 2),
       [1, 2],
       ...malformedBounds,
     ])
@@ -232,6 +234,10 @@ describe('CHECKs on public TypeScript ranges', () => {
         () => result({ seats }, 'ten_seats'),
         JSON.stringify(seats, (_, v) => String(v)),
       ).toThrow(TypeError)
+    // A fractional bound is no number a driver sends as an integer.
+    expect(generated.evaluatePublicNotesChecks({ seats: span(1.5, 2) })).toEqual(
+      malformedInput('seats'),
+    )
     // The query rejects the same malformed bounds, at its CHECK inputs or its encoder, before
     // anything reaches the server.
     const empty = Object.fromEntries(columns.map((column) => [column, null]))

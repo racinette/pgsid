@@ -18,6 +18,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
@@ -44,6 +45,15 @@ CREATE TABLE grants (
   keying text,
   CONSTRAINT listed CHECK (array_to_json(ARRAY[makeaclitem(grantee, grantor, 'SELECT', false)])::text = listing),
   CONSTRAINT keyed CHECK (jsonb_build_object('entry', makeaclitem(grantee, grantor, 'SELECT', false))::text = keying)
+);
+CREATE DOMAIN small AS integer CONSTRAINT small_bound CHECK (VALUE < 10);
+CREATE DOMAIN tiny AS small CONSTRAINT tiny_bound CHECK (VALUE < 5);
+CREATE TABLE sized (
+  a tiny,
+  b small,
+  c integer,
+  CONSTRAINT c_positive CHECK (c > 0),
+  CONSTRAINT b_above_a CHECK (b > a)
 );
 CREATE TABLE thirds (
   n integer,
@@ -130,7 +140,7 @@ const typescriptChecks = async (context: CheckExecutionContext = {}, usage?: str
 }
 
 it('tells an unsupported read from one the database decides in TypeScript', async () => {
-  const generated = await typescriptChecks()
+  const generated = evaluating(await typescriptChecks())
   const evaluate = (row: object) =>
     Object.fromEntries(
       (generated.evaluatePublicKindsChecks(row) as { constraint: string; result: unknown }[]).map(
@@ -152,9 +162,10 @@ it('tells an unsupported read from one the database decides in TypeScript', asyn
 // The TypeScript reasons and waits are Rust's for the same causes, and the runtime's error classes
 // are failures a check can report.
 it('says why a check is undecided and what it waits on as Rust does, in TypeScript', async () => {
-  const generated = await typescriptChecks(
-    { serverEncoding: 'UTF8' },
-    `import type { CheckFailure } from './checks.js'
+  const generated = evaluating(
+    await typescriptChecks(
+      { serverEncoding: 'UTF8' },
+      `import type { CheckFailure } from './checks.js'
 import { SqlError, UndecidedDatabaseError, UnsupportedError } from './queryable.js'
 const failures: CheckFailure[] = [
   new SqlError('22012', 'division by zero'),
@@ -163,6 +174,7 @@ const failures: CheckFailure[] = [
 ]
 void failures
 `,
+    ),
   )
   const results = (name: string, row: object) =>
     Object.fromEntries(
@@ -200,14 +212,32 @@ it('refuses a NUL in text another type reads as the server does in TypeScript', 
     pg.query('INSERT INTO notes (x) VALUES ($1)', ['a' + String.fromCharCode(0) + 'b']),
   ).rejects.toMatchObject({ code: '22021' })
   const row = { x: 'a' + String.fromCharCode(0) + 'b' }
-  const declared = await typescriptChecks({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' })
+  const declared = evaluating(
+    await typescriptChecks({ clientEncoding: 'UTF8', serverEncoding: 'UTF8' }),
+  )
   expect(
     (declared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
   ).toEqual([{ ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) }])
-  const undeclared = await typescriptChecks()
+  const undeclared = evaluating(await typescriptChecks())
   expect(
     (undeclared.evaluatePublicNotesChecks(row) as { result: unknown }[]).map((item) => item.result),
   ).toEqual([database])
+}, 240_000)
+
+// The error Go returns for the same input: the whole evaluation fails, naming the input.
+it('returns a value its type holds and no input reads as an error naming it, in TypeScript', async () => {
+  const generated = await typescriptChecks()
+  const malformed = {
+    ok: false,
+    error: {
+      kind: 'conversion',
+      input: 'area',
+      message: 'CHECK input area holds a malformed value',
+    },
+  }
+  expect(generated.evaluatePublicShapesChecks({ area: { points: [] } })).toEqual(malformed)
+  expect(generated.validatePublicShapesChecks({ area: { points: [] } })).toEqual(malformed)
+  expect(generated.evaluatePublicShapesChecks({})).toMatchObject({ ok: true })
 }, 240_000)
 
 it('tells an unsupported read from one the database decides in Go', async () => {
@@ -424,7 +454,28 @@ fn show(evaluations: Vec<CheckEvaluation>) {
     }
 }
 
+// Each check's owner beside its constraint and result, in the order evaluated.
+fn show_owned(evaluations: Vec<CheckEvaluation>) {
+    for evaluation in evaluations {
+        let shown = match evaluation.result {
+            Ok(value) => format!("{value:?}"),
+            Err(CheckFailure::Sql(error)) => format!("error {}", error.code()),
+            Err(CheckFailure::Database { waits, reason }) => format!("database {waits:?} {reason}"),
+            Err(CheckFailure::Unsupported { reason }) => format!("unsupported {reason}"),
+        };
+        println!("{} {} {}", evaluation.owner, evaluation.constraint, shown);
+    }
+}
+
 fn main() {
+    show_owned(
+        SizedCheckInput {
+            a: CheckValue::Value(Tiny(Small(7))),
+            b: CheckValue::Value(Small(3)),
+            c: CheckValue::Omitted,
+        }
+        .evaluate(),
+    );
     show(
         KindsCheckInput {
             codes: CheckValue::Value(vec![Some(Code("ab".to_owned()))]),
@@ -469,9 +520,40 @@ it.skipIf(!cargoAvailable)(
     }).catch((error: { stdout?: string; stderr?: string }) => {
       throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
     })
+    // A table's list of results is the same in TypeScript: its domain columns' checks first, in
+    // column order, a base domain's before its derived domain's, then the table's own.
+    const typescript = await typescriptChecks({ serverEncoding: 'UTF8' })
+    const shown = (result: {
+      ok: boolean
+      value?: boolean | null
+      error?: { kind: string; code?: string; waits?: readonly string[]; message: string }
+    }) =>
+      result.ok
+        ? result.value === null
+          ? 'None'
+          : `Some(${result.value})`
+        : result.error!.kind === 'sql'
+          ? `error ${result.error!.code}`
+          : result.error!.kind === 'database'
+            ? `database ${JSON.stringify(result.error!.waits)} ${result.error!.message}`
+            : `unsupported ${result.error!.message}`
+    const sized = (
+      typescript.evaluatePublicSizedChecks({ a: 7, b: 3 }) as {
+        ok: true
+        value: { owner: string; constraint: string; result: Parameters<typeof shown>[0] }[]
+      }
+    ).value.map(({ owner, constraint, result }) => `${owner} ${constraint} ${shown(result)}`)
+    expect(sized).toEqual([
+      'public.small small_bound Some(true)',
+      'public.tiny tiny_bound Some(false)',
+      'public.small small_bound Some(true)',
+      'public.sized b_above_a Some(false)',
+      'public.sized c_positive database [] The check reads the omitted input c.',
+    ])
     // A number's XPath text follows the session's extra_float_digits, which the project does not
     // declare, whether the server computes it while planning or for the row.
     expect(result.stdout.trim().split('\n')).toEqual([
+      ...sized,
       'codes_present unsupported Rust CHECK evaluation does not read values of type array:domain:["public","code","pg_catalog.\\"varchar\\""].',
       'moods_present Some(true)',
       `n_positive database [] ${omitted.message}`,

@@ -4,14 +4,23 @@ import * as pgsid from "./pgsid/queryable.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
 function decodeInt(value: string | null): number | null {
     return value === null ? null : Number(value);
 }
-function encodeInt(value: unknown, name: string): string | null {
+function encodeInt(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
-    if (typeof value !== "number" || !Number.isSafeInteger(value))
+    if (typeof value !== "number")
         return encodeInvalid(name, "integer");
+    if (!Number.isSafeInteger(value))
+        return encodeRefused(name, "integer");
     return String(value);
 }
 function arrayDimensionError(depth: number, dimensions: readonly number[], setting: string): never {
@@ -70,7 +79,11 @@ function decodeArray(value: string | null, element: (item: string | null) => unk
     const elements = list();
     return dimensions.length === 1 ? elements : { dimensions: depth || dimensions[0], elements };
 }
-function encodeArray(value: unknown, element: (item: unknown, name: string) => string | null, delimiter: string, dimensions: readonly number[], name: string): string | null {
+function encodeArray(value: unknown, element: (item: unknown, name: string) => string | null | {
+    readonly refused: string;
+}, delimiter: string, dimensions: readonly number[], name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     let depth = dimensions[0]!;
@@ -80,21 +93,31 @@ function encodeArray(value: unknown, element: (item: unknown, name: string) => s
         depth = value.dimensions;
         value = value.elements;
     }
-    const list = (items: unknown, level: number): string => {
+    const list = (items: unknown, level: number): string | {
+        readonly refused: string;
+    } => {
         if (!Array.isArray(items))
             return encodeInvalid(name, "array");
-        return "{" + items.map(item => {
-            if (level > 1)
-                return list(item, level - 1);
-            const text = item === null ? null : element(item, name);
-            return text === null ? "NULL" : "\"" + text.replace(/[\\"]/gu, "\\$&") + "\"";
-        }).join(delimiter) + "}";
+        const parts: string[] = [];
+        for (const item of items) {
+            const text = level > 1 ? list(item, level - 1) : item === null ? null : element(item, name);
+            if (text !== null && typeof text !== "string")
+                return text;
+            parts.push(level > 1 ? text! : text === null ? "NULL" : "\"" + text.replace(/[\\"]/gu, "\\$&") + "\"");
+        }
+        return "{" + parts.join(delimiter) + "}";
     };
     return list(value, depth);
 }
 export const returnFlexibleSql = "UPDATE arrays SET flexible = $1 WHERE id = $2 RETURNING flexible;";
 export async function returnFlexible(db: pgsid.Queryable, params: ReturnFlexibleParams): Promise<pgsid.Result<ReturnFlexibleRow | undefined, pgsid.QueryError>> {
-    const result = await pgsid.queryResult(db, returnFlexibleSql, [encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible"), encodeInt(params["id"], "id")]);
+    const input1 = encodeArray(params["flexible"], encodeInt, ",", [1, 2], "flexible");
+    if (input1 !== null && typeof input1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(input1.refused) };
+    const input2 = encodeInt(params["id"], "id");
+    if (input2 !== null && typeof input2 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(input2.refused) };
+    const result = await pgsid.queryResult(db, returnFlexibleSql, [input1, input2]);
     if (!result.ok)
         return result;
     const values = result.value.rows[0];

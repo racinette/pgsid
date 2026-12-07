@@ -134,9 +134,9 @@ expression handled and another not; the suites mostly take one feature at a time
       parser before use, and let defects crash instead of being swallowed.
 - [ ] One column whose type is a table's row type fails the whole Rust schema output, with "no mapping for
       PostgreSQL type". Map it, as TypeScript and Go do, or leave out only what uses it and say so.
-- [ ] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
+- [x] TypeScript returns a bad input value (one its type allows but PostgreSQL cannot hold, such as a
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
-- [ ] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
+- [x] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
       does.
 - [ ] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
       while being planned comes first).
@@ -146,6 +146,8 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
       another type, and when no schema output is generated (believed skipped there today; untested).
       Check whether TypeScript has the same gaps.
+- [ ] A malformed CHECK input given in the evaluator's own value form still throws in TypeScript.
+      Decide whether a hand-made value of that form stays a defect or becomes an error value.
 - [ ] Replace the one Go test that reads private fields through `unsafe` with a cleaner check.
 - [ ] Mark Go's closed failure interfaces for the exhaustiveness linter (go-sumtype), so a type switch
       over them that misses a case is reported.

@@ -14,6 +14,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults, type CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('checks public JSONPath graph boundaries and preserves valid coerced values in Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -72,7 +73,8 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     ]).catch((failure: { stdout: string; stderr: string }) => {
       throw new Error(failure.stdout + failure.stderr, { cause: failure })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     const operations = await import(
@@ -245,10 +247,13 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       build('$.a'),
       operations.jsonpathFromStoredText(runtime.makeTextValue('$."a"')),
       { kind: 'Error', value: { state: parseInt('22012', 36) } },
-      '\ud800',
       1,
     ])
       expect(() => evaluate(path), JSON.stringify(path)).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(
+      module.evaluatePublicPathPayloadsChecks({ path: '\ud800', expected: '$."a"', bypass: false }),
+    ).toEqual(malformedInput('path'))
     // How the session refuses a NUL byte depends on its client encoding, which is not declared.
     for (const check of evaluate('\0'))
       expect(check.result).toEqual({

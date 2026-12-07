@@ -25,6 +25,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 const outcome = (value: boolean | null): Outcome => ({
   kind: value === null ? 'Null' : value ? 'True' : 'False',
@@ -457,7 +458,8 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+      generated = evaluating(module),
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (
@@ -543,11 +545,19 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE a::text='{"(2,z,hi)"}' E
     // A field of the wrong shape or outside its type is a type error.
     for (const leaf of [
       { n: '2', phase: 'z', label: 'hi' },
-      { n: 2.5, phase: 'z', label: 'hi' },
       { n: 2, phase: 0, label: 'hi' },
-      { n: 2, phase: 'z', label: '\ud800' },
     ])
       expect(() => evaluate({ a: [leaf], bypass: false }), JSON.stringify(leaf)).toThrow(TypeError)
+    // A field its type allows that no driver sends, a fractional integer or a lone surrogate in
+    // text, leaves nothing for the server to check.
+    for (const leaf of [
+      { n: 2.5, phase: 'z', label: 'hi' },
+      { n: 2, phase: 'z', label: '\ud800' },
+    ])
+      expect(
+        module.evaluatePublicBundlesChecks({ a: [leaf], bypass: false }),
+        JSON.stringify(leaf),
+      ).toEqual(malformedInput('a'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused,
     // and the server reads the array before any check runs.
     for (const [name, result] of Object.entries(

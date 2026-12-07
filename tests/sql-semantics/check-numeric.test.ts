@@ -22,6 +22,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { builtinCallables } from '../../src/postgres/builtins/inventory.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
+import { evaluating } from './check-evaluations.js'
 
 const expressions: Record<string, string> = {
   equal: 'a = b',
@@ -518,7 +519,9 @@ describe('portable Rust CHECK numeric comparisons', () => {
       join(publicDirectory, 'js'),
       join(publicDirectory, 'checks.ts'),
     ])
-    const generated = await import(pathToFileURL(join(publicDirectory, 'js/checks.js')).href)
+    const generated = evaluating(
+      await import(pathToFileURL(join(publicDirectory, 'js/checks.js')).href),
+    )
     const runtime = await import(
       pathToFileURL(join(publicDirectory, 'js/checks-rust/checks.js')).href
     )

@@ -27,6 +27,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const schema = `CREATE TYPE leaf AS(n int2,label varchar(3) COLLATE "C");
 CREATE DOMAIN approved AS leaf CHECK((VALUE).n>0);
@@ -322,7 +323,7 @@ CONSTRAINT output CHECK(CASE WHEN bypass THEN true ELSE length(a::text)>2 END));
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       evaluate = (a: unknown, bypass = false) =>
         generated.evaluatePublicBundlesChecks({ a, bypass }) as {
           constraint: string

@@ -38,6 +38,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { evaluating } from './check-evaluations.js'
 
 const expressions = {
   equal: 'raw::timestamptz = anchor',
@@ -369,8 +370,8 @@ describe('Rust text-to-timestamptz CHECK casts', () => {
     const operations = await import(
       pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
     )
-    const { evaluatePublicTimestamptzTextRowsChecks: evaluate } = await import(
-      pathToFileURL(join(root, 'js/checks.js')).href
+    const { evaluatePublicTimestamptzTextRowsChecks: evaluate } = evaluating(
+      await import(pathToFileURL(join(root, 'js/checks.js')).href),
     )
     // The anchor the INSERTs write, as the public instant PostgreSQL reports for it.
     const anchor = {

@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates public XML arrays and record fields while preserving storage, output, partial states and owned snapshots', async () => {
   const pg = await PGlite.create(),
@@ -78,7 +79,8 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const evaluate = (xs: unknown, r: unknown, expected: string | null, bypass = false) =>
       Object.fromEntries(
         generated
@@ -166,9 +168,28 @@ CREATE TABLE xml_container_payloads(xs xml[],r xml_packet,expected text,bypass b
           ]),
         ),
       )
-    for (const bad of ['\ud800', 1, { kind: 'Text', value: rendered }]) {
+    for (const bad of [1, { kind: 'Text', value: rendered }]) {
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered)).toThrow(TypeError)
       expect(() => evaluate([bad], { x: bad, xs: [bad] }, rendered, true)).toThrow(TypeError)
+    }
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    for (const bypass of [false, true]) {
+      expect(
+        module.evaluatePublicXmlContainerPayloadsChecks({
+          xs: ['\ud800'],
+          r: null,
+          expected: rendered,
+          bypass,
+        }),
+      ).toEqual(malformedInput('xs'))
+      expect(
+        module.evaluatePublicXmlContainerPayloadsChecks({
+          xs: null,
+          r: { x: '\ud800', xs: null },
+          expected: rendered,
+          bypass,
+        }),
+      ).toEqual(malformedInput('r'))
     }
     for (const bad of [
       { kind: 'Xml', value: raw },

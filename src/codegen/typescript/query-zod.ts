@@ -3,12 +3,12 @@ import type { OutputLiterals } from '../../query/check-cases.js'
 import { exportModifier, factory, identifier } from './ast.js'
 import { encodeExpression } from './query.js'
 import { typescriptCodecNames, type TypescriptCodec } from './sql/codecs.js'
-import { literalSchema, method, z } from './zod.js'
+import { literalSchema, method, nativeSchema, z } from './zod.js'
 
 // zod v4 schemas of a query's parameters and rows. A field takes exactly the values the query's
-// codec handles: a value of a CHECK literal set, a boolean, safe integer, bigint or text natively
-// where the field's type is that plain type, and every other shape through the codec's own
-// encoder, typed as the field of the generated parameters or row.
+// codec sends: a value of a CHECK literal set, a boolean, safe integer, bigint or text without a
+// lone surrogate natively where the field's type is that plain type, and every other shape
+// through the codec's own encoder, typed as the field of the generated parameters or row.
 
 export interface QueryZodField {
   // The parameter's or column's key: a name, or a position in a parameter list.
@@ -41,7 +41,7 @@ export function queryZodSchema(
     let schema: ts.Expression
     const plain = item.codec.kind === 'scalar' ? native[item.codec.name as string] : undefined
     if (item.literals) schema = literalSchema(item.literals)
-    else if (plain && item.base.kind === plain.kind) schema = z(plain.schema)
+    else if (plain && item.base.kind === plain.kind) schema = nativeSchema(plain.schema)
     else {
       accepts = true
       encoders.push(...typescriptCodecNames(item.codec, 'encode'))

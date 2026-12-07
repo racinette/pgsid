@@ -36,6 +36,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { parseConfigString } from '../../src/config/loader.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('preserves ACL arrays, generic equality and hashing, privilege containment, shape errors and obsolete update behavior in every target', async () => {
   const pg = await PGlite.create(),
@@ -454,7 +455,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href),
+    const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)),
       evaluate = (row: unknown): Record<string, unknown> =>
         Object.fromEntries(
           api

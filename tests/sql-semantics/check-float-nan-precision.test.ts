@@ -20,6 +20,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const value = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -232,7 +233,7 @@ func TestZeroFloatValuesRemainUnknown(t *testing.T) {
       join(folder, 'js'),
       join(folder, 'checks.ts'),
     ])
-    const generated = await import(pathToFileURL(join(folder, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(folder, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(folder, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(output.checks, runtime)
     type NativeRow = {

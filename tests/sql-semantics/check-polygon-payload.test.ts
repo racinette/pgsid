@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates public polygon payloads, cached bounds, malformed inputs and partial binary precision', async () => {
   const pg = await PGlite.create(),
@@ -45,7 +46,8 @@ it('validates public polygon payloads, cached bounds, malformed inputs and parti
     ]).catch((caught: { stdout: string; stderr: string }) => {
       throw new Error(caught.stdout + caught.stderr, { cause: caught })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     const row = (
@@ -104,9 +106,16 @@ it('validates public polygon payloads, cached bounds, malformed inputs and parti
       })),
     )
     const payloadPoints = points.map((point) => ({ ...point, wireKnown: true }))
+    // A polygon without points is one no input reads.
+    expect(
+      module.evaluatePublicPolygonPayloadsChecks({
+        shape: { points: [] },
+        expected: row.wire,
+        expected_bounds: row.bounds,
+      }),
+    ).toEqual(malformedInput('shape'))
     for (const bad of [
       '((0,0))',
-      { points: [] },
       {},
       { points: [null] },
       { points: [{ x: 0, y: 0n }] },

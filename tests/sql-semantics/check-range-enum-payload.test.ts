@@ -34,6 +34,7 @@ import { readMultirangeFixture } from './check-multirange-fixtures.js'
 import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtures.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
+import { evaluating } from './check-evaluations.js'
 
 it('attaches compiled enum definitions before public range, multirange and recursive array validation in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -116,7 +117,7 @@ it('attaches compiled enum definitions before public range, multirange and recur
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const first = '[z,mid]',
       last = '[mid,a]',
       multi = `{${first},${last}}`,

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 // Public arrays are nested lists, one level per declared dimension (grid declares two), sent as
 // array text, so array_in's rules decide their shape; each element converts as its own type does
@@ -98,6 +99,7 @@ let fromPglite: (db: PGlite) => {
 let checks: {
   evaluatePublicNotesChecks(row: object): { constraint: string; result: unknown }[]
 }
+let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-array-checks-'))
@@ -131,7 +133,8 @@ sql:
   ;({ fromPglite } = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated
+  checks = evaluating(generated) as unknown as typeof checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)
@@ -204,10 +207,11 @@ describe('CHECKs on public TypeScript arrays', () => {
       '{1,2}',
       [[1, 2], [3]],
       [1n],
-      [1.5],
       [undefined],
       { kind: 'Value', value: { elementType: 'pg_catalog.int4', elements: [] } },
     ])
       expect(() => result({ counts }, 'few_counts'), String(counts)).toThrow(TypeError)
+    // A fraction is a number no driver sends as an integer, so nothing reaches the server.
+    expect(generated.evaluatePublicNotesChecks({ counts: [1.5] })).toEqual(malformedInput('counts'))
   })
 })

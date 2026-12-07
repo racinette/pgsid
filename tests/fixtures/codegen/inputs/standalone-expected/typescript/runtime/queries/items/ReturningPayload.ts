@@ -8,6 +8,11 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
 function jsonContainer(text: string, validate?: (value: unknown) => Error | null): PgsidJson<unknown> {
     let read: {
         value: unknown;
@@ -43,11 +48,15 @@ function isJson(value: unknown): value is PgsidJson<unknown> {
 function decodeJson(value: string | null): unknown {
     return value === null ? null : jsonContainer(value);
 }
-function encodeJson(value: unknown, name: string): string | null {
+function encodeJson(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     if (!isJson(value))
         return encodeInvalid(name, "JSON");
+    if (/[\uD800-\uDFFF]/u.test(value.text))
+        return encodeRefused(name, "JSON");
     return value.text;
 }
 function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
@@ -86,6 +95,8 @@ export function validateReturningPayloadParamsPayloadPublicItemsPayload(value: u
 }
 export async function returningPayload(db: pgsid.Queryable, params: ReturningPayloadParams): Promise<pgsid.Result<ReturningPayloadRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
+    if (jsonInput1 !== null && typeof jsonInput1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isReturningPayloadParamsPayloadPublicItemsPayload(jsonInput1Value))

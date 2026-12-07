@@ -37,6 +37,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { evaluating } from './check-evaluations.js'
 
 const expressions = {
   equal: 'raw::date = anchor',
@@ -321,8 +322,8 @@ describe('Rust text-to-date CHECK casts', () => {
     const operations = await import(
       pathToFileURL(join(root, 'js/checks-rust/pg_catalog/operations.js')).href
     )
-    const { evaluatePublicDateTextRowsChecks: evaluate } = await import(
-      pathToFileURL(join(root, 'js/checks.js')).href
+    const { evaluatePublicDateTextRowsChecks: evaluate } = evaluating(
+      await import(pathToFileURL(join(root, 'js/checks.js')).href),
     )
     const cases: GoCheckCase[] = []
     const byTableCast = castTableDecides(pg, 'date')

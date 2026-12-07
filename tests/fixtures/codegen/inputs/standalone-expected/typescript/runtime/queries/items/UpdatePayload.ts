@@ -8,11 +8,20 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
-function encodeInt(value: unknown, name: string): string | null {
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
+function encodeInt(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
-    if (typeof value !== "number" || !Number.isSafeInteger(value))
+    if (typeof value !== "number")
         return encodeInvalid(name, "integer");
+    if (!Number.isSafeInteger(value))
+        return encodeRefused(name, "integer");
     return String(value);
 }
 function isJson(value: unknown): value is PgsidJson<unknown> {
@@ -20,11 +29,15 @@ function isJson(value: unknown): value is PgsidJson<unknown> {
         text?: unknown;
     }).text === "string";
 }
-function encodeJson(value: unknown, name: string): string | null {
+function encodeJson(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     if (!isJson(value))
         return encodeInvalid(name, "JSON");
+    if (/[\uD800-\uDFFF]/u.test(value.text))
+        return encodeRefused(name, "JSON");
     return value.text;
 }
 export const updatePayloadSql = "UPDATE items SET payload = $1 WHERE id = $2;";
@@ -45,12 +58,17 @@ export function validateUpdatePayloadParamsPayloadPublicItemsPayload(value: unkn
 }
 export async function updatePayload(db: pgsid.Queryable, params: UpdatePayloadParams): Promise<pgsid.Result<number, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
+    if (jsonInput1 !== null && typeof jsonInput1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("UpdatePayload", "payload", validateUpdatePayloadParamsPayloadPublicItemsPayload(jsonInput1Value).issues) };
     }
-    const result = await pgsid.queryResult(db, updatePayloadSql, [jsonInput1, encodeInt(params["id"], "id")]);
+    const input2 = encodeInt(params["id"], "id");
+    if (input2 !== null && typeof input2 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(input2.refused) };
+    const result = await pgsid.queryResult(db, updatePayloadSql, [jsonInput1, input2]);
     if (!result.ok)
         return result;
     return { ok: true, value: result.value.rowCount ?? 0 };

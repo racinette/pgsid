@@ -27,10 +27,11 @@ const actor = event.actor?.value()
 if (actor?.ok) expectType<EventPayloadActor>(actor.value)
 expectType<string>(event.payload.text)
 
-// A query returns its rows or the error that stopped it, and throws only for a malformed argument.
+// A query returns its rows or the error that stopped it, and throws only for an argument of the
+// wrong shape.
 declare const fetched: Awaited<ReturnType<typeof getEvent>>
 if (fetched.ok) expectType<GetEventRow | undefined>(fetched.value)
-else expectType<'validation' | 'sql' | 'driver'>(fetched.error.kind)
+else expectType<'validation' | 'sql' | 'driver' | 'conversion'>(fetched.error.kind)
 
 declare const types: GetEventTypesRow
 expectType<DefaultEventId | null>(types.default_id)

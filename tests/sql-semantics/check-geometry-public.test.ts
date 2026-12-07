@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating } from './check-evaluations.js'
 
 const schema = `CREATE TABLE windows (
   id integer PRIMARY KEY,
@@ -87,7 +88,9 @@ sql:
   ;({ fromPglite } = (await import(join(root, 'generated/runtime/windows/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  checks = evaluating(
+    await import(join(root, 'generated/schema/public/checks.ts')),
+  ) as typeof checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)

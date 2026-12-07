@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import type { CheckExecutionContext } from '../../src/codegen/shared/check-rust-evaluator.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 type Evaluation = {
   constraint: string
@@ -130,7 +131,9 @@ it('refuses text holding a NUL byte as the server does in every target, where th
     })
     const typescript: Record<string, unknown> = {}
     for (const label of Object.keys(contexts)) {
-      const generated = await import(pathToFileURL(join(root, 'js', label, 'checks.js')).href)
+      const generated = evaluating(
+        await import(pathToFileURL(join(root, 'js', label, 'checks.js')).href),
+      )
       for (const [name, value] of Object.entries(texts)) {
         const results = generated.evaluatePublicNulTextChecks({
           t: value,

@@ -23,6 +23,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { evaluating } from './check-evaluations.js'
 
 const families = ['time', 'timetz', 'interval'] as const
 type Family = (typeof families)[number]
@@ -364,8 +365,8 @@ describe('time, timetz and interval CHECK values', () => {
     const runtime = await import(
       pathToFileURL(join(folder, 'js/checks-rust/checkruntime/runtime.js')).href
     )
-    const { evaluatePublicClockPublicChecks: evaluate } = await import(
-      pathToFileURL(join(folder, 'js/checks.js')).href
+    const { evaluatePublicClockPublicChecks: evaluate } = evaluating(
+      await import(pathToFileURL(join(folder, 'js/checks.js')).href),
     )
     const cases: GoCheckCase[] = []
     for (const [local, zoned, span] of [

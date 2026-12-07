@@ -25,6 +25,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const supported = {
   equal: "plain = 'a'",
@@ -246,7 +247,7 @@ describe('CHECK text collation', () => {
       join(root, 'js'),
       join(root, 'checks.ts'),
     ])
-    const evaluate = (await import(pathToFileURL(join(root, 'js/checks.js')).href))
+    const evaluate = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
       .evaluatePublicCollationChecksChecks as (
       row: object,
     ) => { constraint: string; result: CheckResult }[]

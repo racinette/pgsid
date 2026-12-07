@@ -22,6 +22,7 @@ import { arrayFixtureSource } from './check-array-fixtures.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('binds public arrays, metadata and owned composition through Rust, Go and TypeScript', async () => {
   const pg = await PGlite.create()
@@ -224,7 +225,8 @@ evaluatePublicFamily2Checks(nested)
     ]).catch((error) => {
       throw new Error(error.stdout + error.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(
       pathToFileURL(join(root, 'js/checks-rust/checkruntime/runtime.js')).href
     )
@@ -588,11 +590,14 @@ evaluatePublicFamily2Checks(nested)
     goCases.push(
       `{value:=checkruntime.ArrayValue{Kind:checkruntime.ArrayValueValue,Value:checkruntime.ArrayPayload{ElementType:"pg_catalog.jsonpath",ElementKind:40,Dimensions:[]checkruntime.ArrayDimension{{Lower:1,Length:1}},Elements:[]checkruntime.ArrayElement{{Kind:checkruntime.ArrayElementJsonpathStoredText,JsonpathStoredText:"$.a"}}}};result:=func() []CheckEvaluation {r, e := evaluatePublicFamily40Checks(publicFamily40CheckInput{Value:KnownCheckValue(value),ExpectedCount:KnownCheckValue(int32(1))}); if e != nil {panic(e)}; return r}()[0];if !resultDecided(result) || !resultValid(result) || !resultTrue(result) {t.Fatal("stored JSONPath array",result)}}`,
     )
+    // A fractional element is no number a driver sends as an integer.
+    expect(module.evaluatePublicFamily2Checks({ value: [1.5], expected_count: 1 })).toEqual(
+      malformedInput('value'),
+    )
     const invalid = [
       {},
       1,
       '{1}',
-      [1.5],
       [1n],
       ['1'],
       [undefined],
@@ -648,7 +653,9 @@ evaluatePublicFamily2Checks(nested)
       ).toThrow(TypeError)
     // Under two declared dimensions, sub-arrays that do not match are malformed array input as
     // the server reads them, and a level that is not a list is a type error.
-    const twoDimensional = await import(pathToFileURL(join(root, 'js/typed/checks.js')).href)
+    const twoDimensional = evaluating(
+      await import(pathToFileURL(join(root, 'js/typed/checks.js')).href),
+    )
     for (const [value, text] of [
       [[[1, 2], [3]], '{{1,2},{3}}'],
       [[[1, null]], '{{1,NULL}}'],

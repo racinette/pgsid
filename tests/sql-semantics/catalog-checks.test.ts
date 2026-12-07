@@ -35,6 +35,7 @@ import type { WriteValueLineage } from '../../src/query/value-lineage.js'
 import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 import { hasUncertain } from '../../scripts/check-measurements/expression-facts.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
@@ -165,7 +166,9 @@ describe('catalog CHECK lowering', () => {
         join(directory, 'checks.ts'),
         join(directory, 'checks-rust/checks.ts'),
       ])
-      const generated = await import(pathToFileURL(join(directory, 'js', 'checks.js')).href)
+      const generated = evaluating(
+        await import(pathToFileURL(join(directory, 'js', 'checks.js')).href),
+      )
       const result = generated.evaluatePublicRegulatedChecks({ email: 'b', amount: 1 }) as {
         constraint: string
         result: CheckResult

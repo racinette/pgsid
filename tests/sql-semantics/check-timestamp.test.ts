@@ -24,6 +24,7 @@ import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/sc
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { zoneFilesDecide } from './check-declared-temporal-input.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const lookupContext = {
@@ -510,7 +511,7 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       evaluatePublicUtcAgreementChecks: evaluate,
       evaluatePublicValidLocalTimeDomainChecks: evaluateDomain,
       evaluatePublicFixedAgreementChecks: evaluateFixed,
-    } = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    } = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
     // Public timestamps as PostgreSQL stores them: microseconds from the Unix epoch, a wall-clock
     // reading for timestamp and an instant for timestamptz, read from the binary send form
     // (extract(epoch) rounds near the end of the range), or a signed infinity.
@@ -672,11 +673,21 @@ describe('portable Rust CHECK timestamp and timezone offsets', () => {
       { localMicroseconds: '0' },
       { epochMicroseconds: 0n },
       { infinity: 0 },
-      // The internal infinity sentinels are not finite readings.
+    ])
+      expect(() => evaluate({ local_at: invalid, instant_at: epoch2000 })).toThrow(TypeError)
+    // The internal infinity sentinels are no finite readings: sent as their text, they lie past
+    // the range timestamp input accepts, and fail the check reading them as the server would.
+    for (const invalid of [
       { localMicroseconds: 9223372036854775807n + 946684800000000n },
       { localMicroseconds: -9223372036854775808n + 946684800000000n },
     ])
-      expect(() => evaluate({ local_at: invalid, instant_at: epoch2000 })).toThrow(TypeError)
+      expect(
+        evaluate({ local_at: invalid, instant_at: epoch2000 }).map(
+          ({ result }: { result: unknown }) => result,
+        ),
+      ).toEqual([
+        { ok: false, error: { kind: 'sql', code: '22008', message: 'timestamp out of range' } },
+      ])
     expect(
       evaluateDomain({
         value: await publicStamp(

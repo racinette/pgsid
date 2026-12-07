@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates SQL-coerced path point lists, partial states and binary precision through the public TypeScript API', async () => {
   const pg = await PGlite.create(),
@@ -44,7 +45,8 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
     ]).catch((caught: { stdout: string; stderr: string }) => {
       throw new Error(caught.stdout + caught.stderr, { cause: caught })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     const float = (bits: bigint): number => {
@@ -93,9 +95,16 @@ it('validates SQL-coerced path point lists, partial states and binary precision 
       { x: 0n, y: 0n, wireKnown: true },
       { x: 0x4008000000000000n, y: 0x4010000000000000n, wireKnown: true },
     ]
+    // A path without points is one no input reads.
+    expect(
+      module.evaluatePublicPathPayloadsChecks({
+        route: { closed: false, points: [] },
+        reference: value,
+        expected: wire,
+      }),
+    ).toEqual(malformedInput('route'))
     for (const bad of [
       '[(0,0),(3,4)]',
-      { closed: false, points: [] },
       { closed: 'false', points },
       { points },
       { closed: false },

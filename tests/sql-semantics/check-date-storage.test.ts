@@ -22,6 +22,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { entryResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const forms: Record<string, string> = {
@@ -238,8 +239,8 @@ it('admits projected dates through generated public row adapters and checked rec
       join(root, 'js'),
       join(root, 'checks.ts'),
     ])
-    const { evaluatePublicStorageDateValuesChecks: evaluate } = await import(
-        pathToFileURL(join(root, 'js/checks.js')).href
+    const { evaluatePublicStorageDateValuesChecks: evaluate } = evaluating(
+        await import(pathToFileURL(join(root, 'js/checks.js')).href),
       ),
       runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(ts.checks, runtime),

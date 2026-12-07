@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 it('validates SQL-coerced cursor names and defers invalid encodings without requiring live portals', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-refcursor-payload-'))
@@ -42,7 +43,8 @@ it('validates SQL-coerced cursor names and defers invalid encodings without requ
       await cp(directory, 'artifacts/goal-checks/refcursor/public-generated', { recursive: true })
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const evaluate = (amount: unknown, reference: unknown = amount, recorded: unknown = amount) =>
       Object.fromEntries(
         generated
@@ -71,8 +73,17 @@ it('validates SQL-coerced cursor names and defers invalid encodings without requ
         error: expect.objectContaining({ kind: 'database' }),
       })),
     )
-    for (const value of [123, {}, '\ud800', '\udc00'])
+    for (const value of [123, {}])
       expect(() => evaluate(value, 'valid', 'valid')).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    for (const value of ['\ud800', '\udc00'])
+      expect(
+        module.evaluatePublicCursorPayloadsChecks({
+          amount: value,
+          reference: 'valid',
+          recorded: 'valid',
+        }),
+      ).toEqual(malformedInput('amount'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
     expect(Object.values(evaluate('a\0b', 'valid', 'valid'))).toEqual(
       Array.from({ length: 5 }, () => ({

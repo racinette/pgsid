@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('evaluates public XPath XML payloads and recovers query-invariant rendered storage in Go and TypeScript', async () => {
   const pg = await PGlite.create(),
@@ -89,7 +90,8 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     type Result = {
       constraint: string
       result: CheckResult
@@ -251,13 +253,23 @@ it('evaluates public XPath XML payloads and recovers query-invariant rendered st
     for (const v of [
       { kind: 'Value', value: '<r/>' },
       { kind: 'RenderedText', value: '<r/>' },
-      '\ud800',
       { kind: 'Value', value: '\0' },
       { kind: 'RenderedText', value: '\ud800' },
     ]) {
       const row = { v, path: '/*', expected: '<r/>', found: true, amount: 1, bypass: false }
       expect(() => evaluate(row)).toThrow(TypeError)
     }
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(
+      module.evaluatePublicXpathPayloadsChecks({
+        v: '\ud800',
+        path: '/*',
+        expected: '<r/>',
+        found: true,
+        amount: 1,
+        bypass: false,
+      }),
+    ).toEqual(malformedInput('v'))
     for (const file of ['go.mod', 'go.sum'])
       await writeFile(
         join(root, file),

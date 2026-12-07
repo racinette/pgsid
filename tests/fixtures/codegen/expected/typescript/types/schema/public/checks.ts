@@ -1,4 +1,6 @@
 import * as _checkRust from "./checks-rust/checks.js";
+import type { InferSelect } from "../helpers.js";
+import type { Events } from "./tables.js";
 import type { DefaultEventId, EventId } from "./domains.js";
 type EvalValue<T> = {
     readonly certain: false;
@@ -42,6 +44,33 @@ export type CheckEvaluation = {
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
     return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
 }
+export type CheckInputError = {
+    readonly kind: "conversion";
+    readonly input: string;
+    readonly message: string;
+};
+export type CheckEvaluations = {
+    readonly ok: true;
+    readonly value: readonly CheckEvaluation[];
+} | {
+    readonly ok: false;
+    readonly error: CheckInputError;
+};
+function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[]): CheckEvaluations {
+    const evaluations: CheckEvaluation[] = [];
+    for (const item of items) {
+        if ("ok" in item) {
+            if (!item.ok)
+                return item;
+            evaluations.push(...item.value);
+        }
+        else if ("kind" in item)
+            return { ok: false, error: item };
+        else
+            evaluations.push(item);
+    }
+    return { ok: true, value: evaluations };
+}
 export type CheckValidationFailure = {
     readonly kind: "violation";
     readonly owner: string;
@@ -53,7 +82,7 @@ export type CheckValidationFailure = {
     readonly error: Extract<CheckFailure, {
         readonly kind: "sql";
     }>;
-};
+} | CheckInputError;
 export type CheckValidationResult = {
     readonly ok: true;
     readonly value: void;
@@ -61,8 +90,10 @@ export type CheckValidationResult = {
     readonly ok: false;
     readonly error: CheckValidationFailure;
 };
-function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValidationResult {
-    for (const { owner, constraint, result } of evaluations) {
+function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
+    if (!evaluated.ok)
+        return evaluated;
+    for (const { owner, constraint, result } of evaluated.value) {
         if (result.ok) {
             if (result.value === false)
                 return { ok: false, error: { kind: "violation", owner, constraint } };
@@ -72,9 +103,13 @@ function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValida
     }
     return { ok: true, value: undefined };
 }
+function checkColumnDomain(row: object, name: string, evaluate: (value: never) => CheckEvaluations): CheckEvaluations {
+    const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never);
+    return evaluated.ok ? evaluated : { ok: false, error: { kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" } };
+}
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure) { }
+    constructor(readonly failure: CheckFailure | CheckInputError) { }
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
     return new CheckReadFault({ kind: "sql", code, message });
@@ -139,39 +174,59 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
     const description = _checkRust.checkRequirementMessage(_checkRust.checkEngineLengthRequirement());
     return description.kind === "Value" ? description.value.trimEnd() : undefined;
 }
-function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluation {
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ""): CheckEvaluation | CheckInputError {
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
-    return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
+    if (value instanceof CheckReadFault)
+        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } };
+    return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
+export type PublicEventsCheckInput = {
+    [K in keyof InferSelect<Events>]?: InferSelect<Events>[K] | null;
+};
 export type PublicDefaultEventIdCheckInput = {
     value?: DefaultEventId | null;
 };
 export type PublicEventIdCheckInput = {
     value?: EventId | null;
 };
-export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): readonly CheckEvaluation[] {
-    return [
+export function evaluatePublicEventsChecks(row: PublicEventsCheckInput): CheckEvaluations {
+    return checkEvaluations([
+        checkColumnDomain(row, "id", evaluatePublicEventIdDomainChecks),
+        checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainChecks)
+    ]);
+}
+export function validatePublicEventsChecks(row: PublicEventsCheckInput): CheckValidationResult {
+    return checkFirstFailure(evaluatePublicEventsChecks(row));
+}
+export type PublicEventsCheckRow = {
+    [K in keyof PublicEventsCheckInput]-?: Exclude<PublicEventsCheckInput[K], undefined>;
+};
+export function validatePublicEventsRow(row: PublicEventsCheckRow): CheckValidationResult {
+    return validatePublicEventsChecks(row);
+}
+export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
+    return checkEvaluations([
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = checkRustRead(row, "value", checkRustInt8(row, "value"));
             if (read0 instanceof CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read0);
         })
-    ];
+    ]);
 }
 export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicDefaultEventIdDomainChecks(row));
 }
-export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): readonly CheckEvaluation[] {
-    return [
+export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckEvaluations {
+    return checkEvaluations([
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = checkRustRead(row, "value", checkRustInt8(row, "value"));
             if (read0 instanceof CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ];
+    ]);
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));

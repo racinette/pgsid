@@ -37,6 +37,7 @@ import {
   type Outcome,
 } from '../../tools/check-rust/parity.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates owned tsvector arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
@@ -284,7 +285,8 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(module)
     const evaluate = (row: unknown): Record<string, unknown> =>
       Object.fromEntries(
         api
@@ -382,8 +384,12 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
             (outcomes[name] as { kind: string }).kind,
           )
     }
-    for (const bad of ['\ud800', 1, a])
+    for (const bad of [1, a])
       expect(() => evaluate({ ...cases[0]!.public, items: [bad] }), String(bad)).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(
+      module.evaluatePublicOwnedVectorsChecks({ ...cases[0]!.public, items: ['\ud800'] }),
+    ).toEqual(malformedInput('items'))
     // The server refuses a parameter whose text has a NUL byte when the client encoding is UTF8,
     // before any expression reads it, which these checks leave undeclared: every check that reads
     // the array, its NULL test included, waits on the server.

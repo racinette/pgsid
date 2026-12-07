@@ -23,6 +23,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { domainElementType } from '../../src/sql-semantics/expressions.js'
 import { arrayIdentityPlan } from '../../src/codegen/shared/check-array-types.js'
 import { parseConfigString } from '../../src/config/loader.js'
+import { evaluating } from './check-evaluations.js'
 
 it('validates nested domain array identities and owned payloads in public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create()
@@ -93,7 +94,7 @@ it('validates nested domain array identities and owned payloads in public Go and
     ]).catch((error) => {
       throw new Error(error.stdout + error.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(typescript.checks, runtime)
     const sample = () => ({

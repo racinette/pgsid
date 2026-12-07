@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { succeeding } from './query-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const schema = `CREATE DOMAIN ints AS integer[];
 CREATE TABLE grids (
@@ -102,7 +103,9 @@ sql:
     json: typeof json
   }
   json = helpers.json
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  checks = evaluating(
+    await import(join(root, 'generated/schema/public/checks.ts')),
+  ) as typeof checks
   db = new PGlite()
   await db.exec(schema)
   queryable = helpers.fromPglite(db)

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const schema = `CREATE TABLE booking (
@@ -259,7 +260,7 @@ export async function usage(): Promise<bigint | null | undefined> {
   })
 
   it('evaluates the schema-level CHECK API on public values', async () => {
-    const checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as {
+    const checks = evaluating(await import(join(root, 'generated/schema/public/checks.ts'))) as {
       evaluatePublicBookingChecks: (row: object) => { constraint: string; result: unknown }[]
     }
     expect(checks.evaluatePublicBookingChecks({ seats: range('(0,100]') })).toMatchObject([

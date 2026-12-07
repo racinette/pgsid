@@ -25,6 +25,7 @@ import {
 } from '../support/check-server-results.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const input = (value: string | number | boolean | null) =>
   value === null ? { kind: 'Null' as const } : { kind: 'Value' as const, value }
@@ -253,7 +254,7 @@ INSERT INTO bundles VALUES(ARRAY[ROW(2,'z','hi')::required],false);`)
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       evaluate = (row: unknown) =>
         Object.fromEntries(
           (

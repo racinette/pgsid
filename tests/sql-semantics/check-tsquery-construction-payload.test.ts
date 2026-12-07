@@ -24,6 +24,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('constructs owned query trees, preserves identity sizes and rebuilds known metadata through public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -323,7 +324,8 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(module)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
@@ -485,13 +487,16 @@ it('constructs owned query trees, preserves identity sizes and rebuilds known me
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
-      '\ud800',
     ]
     for (const bad of malformed)
       expect(
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(module.evaluatePublicQueryRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
+      malformedInput('item'),
+    )
     // Unknown and failed items handed to the evaluator directly.
     const stored = (input: Input) =>
       input.kind === 'Value' && typeof input.value === 'object'

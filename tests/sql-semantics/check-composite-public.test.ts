@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating } from './check-evaluations.js'
 
 // Public composites are objects of their fields in attribute order; queries send a missing field
 // as NULL. Each field converts as its own type does, ranges and arrays inside included.
@@ -133,7 +134,9 @@ sql:
   ;({ fromPglite } = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  checks = evaluating(
+    await import(join(root, 'generated/schema/public/checks.ts')),
+  ) as typeof checks
   const generated = (await import(join(root, 'generated/runtime/notes/pgsid/numeric.ts'))) as {
     numeric(value: string): { ok: true; value: unknown } | { ok: false; error: Error }
   }

@@ -37,6 +37,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('validates owned tsquery arrays and record fields through native INSERTs and public Go and TypeScript inputs', async () => {
   const pg = await PGlite.create(),
@@ -251,7 +252,7 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
     const evaluate = (row: unknown): Record<string, unknown> =>
       Object.fromEntries(
         api

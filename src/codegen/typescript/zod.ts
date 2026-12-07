@@ -10,32 +10,41 @@ import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from
 import { typeName } from './type-mapping.js'
 
 // zod v4 schemas for each table's select, insert and update shapes. Fields take exactly the values
-// the generated queries send: booleans, safe integers, bigints, text, enum labels and CHECK
-// literals natively, every other shape through the query codec's own encoder. CHECKs apply as a
-// refinement the caller adds to whichever shape it picked, `.partial()` and `.pick()` included,
-// since a column left out of a row leaves the checks reading it undecided.
+// the generated queries send: booleans, safe integers, bigints, text without a lone surrogate,
+// enum labels and CHECK literals natively, every other shape through the query codec's own
+// encoder. CHECKs apply as a refinement the caller adds to whichever shape it picked, `.partial()`
+// and `.pick()` included, since a column left out of a row leaves the checks reading it undecided.
 
-const helpers = `function pgsidAccepts(encode: () => unknown): boolean {
+const helpers = `// A value is accepted where its encoder sends it: one of the wrong shape throws, and one its type
+// allows that no driver sends is refused.
+function pgsidAccepts(encode: () => unknown): boolean {
   try {
-    encode()
-    return true
+    const encoded = encode()
+    return encoded === null || typeof encoded === 'string'
   } catch (error) {
     if (error instanceof TypeError) return false
     throw error
   }
 }
-function pgsidDomain(evaluate: (row: never) => readonly { result: PgsidCheckResult }[], value: unknown): boolean {
+function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unknown): boolean {
   try {
-    return evaluate({ value } as never).every(({ result }) => (result.ok ? result.value !== false : result.error.kind !== 'sql'))
+    const evaluated = evaluate({ value } as never)
+    return evaluated.ok && evaluated.value.every(({ result }) => (result.ok ? result.value !== false : result.error.kind !== 'sql'))
   } catch (error) {
     if (error instanceof TypeError) return false
     throw error
   }
 }
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
-function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => readonly { constraint: string; result: PgsidCheckResult }[]): S {
+type PgsidCheckEvaluations = { readonly ok: true; readonly value: readonly { constraint: string; result: PgsidCheckResult }[] } | { readonly ok: false; readonly error: { readonly input: string; readonly message: string } }
+function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => PgsidCheckEvaluations): S {
   return schema.superRefine((row, context) => {
-    for (const check of evaluate(row as never)) {
+    const evaluated = evaluate(row as never)
+    if (!evaluated.ok) {
+      context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
+      return
+    }
+    for (const check of evaluated.value) {
       if (!check.result.ok && check.result.error.kind === 'sql')
         context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
       else if (check.result.ok && check.result.value === false)
@@ -67,6 +76,15 @@ export const method = (target: ts.Expression, member: string, args: ts.Expressio
     undefined,
     args,
   )
+
+// The schema of a value sent as its plain type: text as a string without a lone surrogate, which
+// no driver sends.
+export const nativeSchema = (schema: string): ts.Expression =>
+  schema === 'string'
+    ? method(z('string'), 'regex', [
+        factory.createRegularExpressionLiteral('/^[^\\uD800-\\uDFFF]*$/u'),
+      ])
+    : z(schema)
 
 const literal = (kind: OutputLiterals['kind'], value: string): ts.Expression => {
   if (kind === 'string') return factory.createStringLiteral(value)
@@ -168,7 +186,7 @@ export function renderTypescriptZodSchemas(input: {
           const native = { Bool: 'boolean', Int: 'int', Bigint: 'bigint', Text: 'string' }[
             codec.name as string
           ]
-          if (native) return z(native)
+          if (native) return nativeSchema(native)
         }
       }
       custom = true
@@ -392,7 +410,7 @@ export function renderTypescriptZodSchemas(input: {
   const runtime = parsedHelpers().filter(
     (statement) =>
       (ts.isTypeAliasDeclaration(statement) &&
-        statement.name.text === 'PgsidCheckResult' &&
+        ['PgsidCheckResult', 'PgsidCheckEvaluations'].includes(statement.name.text) &&
         (domainEvaluators.size > 0 || evaluators.length > 0)) ||
       (ts.isFunctionDeclaration(statement) &&
         ((statement.name?.text === 'pgsidAccepts' && custom) ||

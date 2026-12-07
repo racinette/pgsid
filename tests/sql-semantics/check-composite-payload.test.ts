@@ -28,6 +28,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 type Cell =
   | RangeInputCell
@@ -310,7 +311,7 @@ CONSTRAINT selected CHECK((CASE WHEN choose_first THEN v ELSE w END).child.score
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const evaluate = (row: unknown) =>
       Object.fromEntries(
         (

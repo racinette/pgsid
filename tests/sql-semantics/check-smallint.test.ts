@@ -21,6 +21,7 @@ import {
   type Row,
   type Outcome,
 } from '../../tools/check-rust/parity.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 const callables = builtinCallables().filter(
   (fn) =>
@@ -416,7 +417,8 @@ describe('portable smallint CHECK values', () => {
       join(publicDirectory, 'js'),
       join(publicDirectory, 'checks.ts'),
     ])
-    const generated = await import(pathToFileURL(join(publicDirectory, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(publicDirectory, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const evaluate = (a: unknown) =>
       generated
         .evaluatePublicSmallintChecksChecks({ a, b: 0, i: 0, big: 0n, flag: true })
@@ -438,7 +440,11 @@ describe('portable smallint CHECK values', () => {
         error: expect.objectContaining({ kind: 'sql', code: '22003' }),
       })
     }
-    for (const a of [1.5, '1', {}]) expect(() => evaluate(a)).toThrow(TypeError)
+    // A fraction is a number no driver sends as an integer; another value is a type error.
+    expect(
+      module.evaluatePublicSmallintChecksChecks({ a: 1.5, b: 0, i: 0, big: 0n, flag: true }),
+    ).toEqual(malformedInput('a'))
+    for (const a of ['1', {}]) expect(() => evaluate(a)).toThrow(TypeError)
     for (const sql of ['a::smallint > 0', '(a % big) > 0']) {
       const probe = lowerTableCheck(
         table,

@@ -25,6 +25,7 @@ import {
 import { circleInputForms, deferredCirclePlatformForms } from './check-circle-input-forms.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
 const failure = (code: string): Input & Outcome => ({
@@ -709,7 +710,7 @@ describe('portable circles', () => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     const value = { center: { x: 0, y: 0 }, radius: 3 }
@@ -1022,7 +1023,7 @@ describe('portable circles', () => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
     type Result = CheckResult
     const evaluate = (row: object): Record<string, Result> =>
       Object.fromEntries(

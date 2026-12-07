@@ -37,6 +37,7 @@ import { go, printGoFile } from '../../src/codegen/go/ast.js'
 import { type CheckResult, resultCode, resultValue } from '../support/check-server-results.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('preserves ordered ACL domain casts, array element checks, NULL rules and lazy branches in every target', async () => {
   const pg = await PGlite.create(),
@@ -416,7 +417,7 @@ it('validates nested public ACL composite payloads and domain-array fields in Go
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href),
+    const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)),
       runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(tsBundle.checks, runtime),
       evaluate = (row: unknown): Record<string, unknown> =>

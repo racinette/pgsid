@@ -130,5 +130,7 @@ failing as reading the server's value into that type would: a NULL where the
 value cannot be NULL, or a text its reader refuses, with the reader's own
 error as the cause. In TypeScript a value where the analysis proves it always
 NULL fails too. In Rust and Go a parameter its type cannot send fails as well,
-and in Go so does an array, parameter or value, whose number of dimensions its
-declaration does not allow, or a ragged array parameter.
+as in TypeScript does one its type allows that no driver sends, such as a
+fractional integer; and in Go so does an array, parameter or value, whose
+number of dimensions its declaration does not allow, or a ragged array
+parameter.

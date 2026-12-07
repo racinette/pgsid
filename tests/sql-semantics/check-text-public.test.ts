@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 // Types whose public TypeScript value is the server's text (JSON values as their container's text,
 // exactly as written), and the numeric identifiers and "char", whose CHECK inputs read the value
@@ -136,6 +137,7 @@ let support: {
 let checks: {
   evaluatePublicNotesChecks(row: object): { constraint: string; result: unknown }[]
 }
+let generated: { evaluatePublicNotesChecks(row: object): unknown }
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-text-checks-'))
@@ -166,7 +168,8 @@ sql:
   support = (await import(
     join(root, 'generated/runtime/notes/pgsid/queryable.ts')
   )) as typeof support
-  checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
+  generated = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof generated
+  checks = evaluating(generated) as unknown as typeof checks
   db = new PGlite()
   await db.exec(schema)
 }, 300_000)
@@ -264,7 +267,6 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
       [{ body: { kind: 'Unknown' } }, 'few_lexemes'],
       [{ cash: 150n }, 'positive_cash'],
       [{ ident: 1n }, 'large_oid'],
-      [{ ident: -1 }, 'large_oid'],
       [{ tx8: 5 }, 'past_five'],
       [{ flag: 97 }, 'not_a'],
       [{ doc: { a: 1n } }, 'has_a'],
@@ -278,5 +280,17 @@ describe('CHECKs on public TypeScript text, JSON and identifier values', () => {
         () => result(row, constraint),
         JSON.stringify(row, (_, v) => String(v)),
       ).toThrow(TypeError)
+    // An identifier is sent as its decimal text, which oid input reads wrapping a negative number
+    // around and refusing one past its range; a fraction is no number a driver sends as one.
+    expect(result({ ident: -1 }, 'large_oid')).toEqual(result({ ident: 4294967295 }, 'large_oid'))
+    expect(result({ ident: 4294967296 }, 'large_oid')).toEqual({
+      ok: false,
+      error: {
+        kind: 'sql',
+        code: '22003',
+        message: 'value "4294967296" is out of range for type oid',
+      },
+    })
+    expect(generated.evaluatePublicNotesChecks({ ident: 1.5 })).toEqual(malformedInput('ident'))
   })
 })

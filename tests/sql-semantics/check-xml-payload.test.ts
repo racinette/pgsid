@@ -14,6 +14,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { internalCheckRows } from '../support/check-entries.js'
 import { serverCheckResults } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates public XML storage/rendered profiles in Go and TypeScript without reparsing coerced constructor values', async () => {
   const pg = await PGlite.create(),
@@ -75,7 +76,8 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw Error(e.stdout + e.stderr)
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     // A public xml value is the server's text, read through its input function.
@@ -139,10 +141,14 @@ it('validates public XML storage/rendered profiles in Go and TypeScript without 
     // Text holding a NUL byte is the server's refusal, in this UTF8 session, before any check.
     for (const bypass of [false, true])
       expect(evaluate('\0', 'expected', bypass)).toEqual(await server('\0', 'expected', bypass))
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    for (const bypass of [false, true])
+      expect(
+        module.evaluatePublicXmlPayloadsChecks({ v: '\ud800', expected: 'expected', bypass }),
+      ).toEqual(malformedInput('v'))
     for (const v of [
       42,
       {},
-      '\ud800',
       { kind: 'Value', value: raw },
       { kind: 'RenderedText', value: rendered },
       { kind: 'Value' },

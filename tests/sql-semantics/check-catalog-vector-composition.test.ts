@@ -23,6 +23,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { parseConfigString } from '../../src/config/loader.js'
 import { type CheckResult, entryOutcome, resultCode } from '../support/check-server-results.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 const known = (value: Extract<Input, { kind: 'Value' }>['value'] | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -332,7 +333,7 @@ it('composes vector domains, records, arrays and catalog deferrals through nativ
       join(root, 'js'),
       join(root, 'checks.ts'),
     ])
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const unwrap = (input: Input): unknown =>
       input.kind === 'Value' ? input.value : input.kind === 'Null' ? null : input
     const publicState = (result: CheckResult): string => {

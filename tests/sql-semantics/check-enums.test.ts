@@ -24,6 +24,7 @@ import { callableIdentity } from '../../src/postgres/builtins/catalog.js'
 import { enumEqualityOperation } from '../../src/sql-semantics/expressions.js'
 import { go, printGoFile, type GoExpression, type GoStatement } from '../../src/codegen/go/ast.js'
 import { goName } from '../../src/codegen/go/names.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 type State =
@@ -140,7 +141,7 @@ describe('catalog enum CHECKs', () => {
   let pg: PGlite
   let directory: string
   let cases: GoCheckCase[]
-  let evaluate: (row: object) => GoCheckCase['results']
+  let evaluate: (row: object) => (GoCheckCase['results'][number] & { owner: string })[]
 
   beforeAll(async () => {
     pg = await PGlite.create()
@@ -264,8 +265,9 @@ describe('catalog enum CHECKs', () => {
       join(directory, 'js'),
       join(directory, 'checks.ts'),
     ])
-    evaluate = (await import(pathToFileURL(join(directory, 'js/checks.js')).href))
-      .evaluateEnumsASamplesChecks
+    evaluate = evaluating(
+      await import(pathToFileURL(join(directory, 'js/checks.js')).href),
+    ).evaluateEnumsASamplesChecks
     const operations = await import(
       pathToFileURL(join(directory, 'js/checks-rust/pg_catalog/operations.js')).href
     )
@@ -441,10 +443,17 @@ fn enum_checks() {
   for (const item of ordinary)
     it(item.name, () => {
       const test = cases.find((test) => test.name === item.name)!
-      // The row's day is already the public date text.
-      expect(evaluate(test.row).map(({ constraint, result }) => ({ constraint, result }))).toEqual(
-        test.results,
-      )
+      // The row's day is already the public date text. The domain columns' checks come first,
+      // the table's own after them.
+      const evaluated = evaluate(test.row)
+      expect(
+        evaluated
+          .filter(({ owner }) => owner !== 'enums_a.samples')
+          .map(({ owner, constraint }) => `${owner} ${constraint}`),
+      ).toEqual(['enums_a.status status_check', 'enums_a.status status_check'])
+      expect(
+        evaluated.slice(2).map(({ owner, constraint, result }) => ({ owner, constraint, result })),
+      ).toEqual(test.results.map((result) => ({ owner: 'enums_a.samples', ...result })))
     })
   it('rejects unknown labels conservatively and preserves selected errors', () => {
     expect(

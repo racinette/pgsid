@@ -14,6 +14,12 @@ export function expectUndecidedOrRejected(
     value = run()
   } catch (error) {
     if (error instanceof TypeError) return true
+    // An evaluation that ends at an input no driver sends, raised for the suite.
+    if (
+      error instanceof Error &&
+      (error.cause as { kind?: unknown } | undefined)?.kind === 'conversion'
+    )
+      return true
     throw error
   }
   const named: [string, unknown][] = Array.isArray(value)

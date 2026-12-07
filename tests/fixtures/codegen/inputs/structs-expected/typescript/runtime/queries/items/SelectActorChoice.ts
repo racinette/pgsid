@@ -8,11 +8,20 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
-function encodeInt(value: unknown, name: string): string | null {
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
+function encodeInt(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
-    if (typeof value !== "number" || !Number.isSafeInteger(value))
+    if (typeof value !== "number")
         return encodeInvalid(name, "integer");
+    if (!Number.isSafeInteger(value))
+        return encodeRefused(name, "integer");
     return String(value);
 }
 function jsonContainer(text: string, validate?: (value: unknown) => Error | null): PgsidJson<unknown> {
@@ -78,7 +87,10 @@ export function validateSelectActorChoiceActor(value: unknown): {
     return { valid, issues: _issues };
 }
 export async function selectActorChoice(db: pgsid.Queryable, params: SelectActorChoiceParams): Promise<pgsid.Result<SelectActorChoiceRow | undefined, pgsid.QueryError>> {
-    const result = await pgsid.queryResult(db, selectActorChoiceSql, [encodeInt(params["id"], "id")]);
+    const input1 = encodeInt(params["id"], "id");
+    if (input1 !== null && typeof input1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(input1.refused) };
+    const result = await pgsid.queryResult(db, selectActorChoiceSql, [input1]);
     if (!result.ok)
         return result;
     const values = result.value.rows[0];

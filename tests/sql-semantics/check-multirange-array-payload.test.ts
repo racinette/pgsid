@@ -35,6 +35,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates multirange array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -111,7 +112,8 @@ it('validates multirange array and domain-cell profiles before copying public in
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(typescript.checks, runtime)
     const mismatches: ReturnType<typeof differingChecks> = []
@@ -264,7 +266,6 @@ it('validates multirange array and domain-cell profiles before copying public in
             upperInclusive: publicRange.upper.inclusive,
           },
         ],
-        [{ ...publicRange, lower: { value: 1.5, inclusive: true } }],
         [{ ...publicRange, lower: { value: publicRange, inclusive: true } }],
         [publicHead],
         undefined,
@@ -275,6 +276,25 @@ it('validates multirange array and domain-cell profiles before copying public in
         )
         assertions++
       }
+      // A fractional bound is a type error where the subtype's value is no number, and a number
+      // no driver sends as an integer where it is one.
+      const fractional = [[{ ...publicRange, lower: { value: 1.5, inclusive: true } }]]
+      if (typeof publicRange.lower.value === 'number')
+        expect(
+          module['evaluatePublicMultirangeArrayPayload' + i + 'Checks']({
+            spans: fractional,
+            domains: publicSpans,
+            histories: null,
+            head: publicHead,
+            bypass: true,
+          }),
+          metadata.multirange,
+        ).toEqual(malformedInput('spans'))
+      else
+        expect(() => evaluate(fractional, publicSpans, null, true), metadata.multirange).toThrow(
+          TypeError,
+        )
+      assertions++
       for (const value of [
         '{empty}',
         { kind: 'Value', value: spans },

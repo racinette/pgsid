@@ -30,6 +30,7 @@ import {
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('uses portable captured profiles in public custom range and multirange adapters across independent catalogs', async () => {
   const pg = await PGlite.create(),
@@ -175,7 +176,7 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(ts.checks, runtime)
     type Result = CheckResult
@@ -184,16 +185,17 @@ CREATE TABLE custom_multi_array_payloads(windows integer_set[],head integer_set,
     const mismatches: ReturnType<typeof differingChecks> = []
     const show = (row: unknown) =>
       JSON.stringify(row, (_key, item) => (typeof item === 'bigint' ? `${item}n` : item))
-    // Each public row decides every check as the server does with the same values.
+    // Each public row decides every check of the table as the server does with the same values;
+    // its domain columns' checks, listed before them, belong to the domains and are left out.
     const compare = async (
       table: string,
-      evaluate: (row: object) => { constraint: string; result: Result }[],
+      evaluate: (row: object) => { owner: string; constraint: string; result: Result }[],
       row: object,
       text: Record<string, string | null>,
       skip: readonly string[] = [],
     ) => {
       const before = structuredClone(row)
-      const local = resultMap(evaluate(row)),
+      const local = resultMap(evaluate(row).filter(({ owner }) => owner === `public.${table}`)),
         server = await serverCheckResults(pg, table, text)
       for (const name of skip) {
         delete local[name]

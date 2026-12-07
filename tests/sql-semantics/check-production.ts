@@ -6,11 +6,12 @@ import { promisify } from 'node:util'
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import type { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescript/sql/catalog-checks.js'
 import type { renderGoSchemaCheckArtifacts } from '../../src/codegen/go/sql/catalog-checks.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 
 // Compiles generated TypeScript CHECKs beside their translated evaluator, where a project build
-// writes them, and imports the compiled module.
+// writes them, and imports the compiled module, whose evaluations give the checks' results.
 export async function importTypescriptChecks(
   directory: string,
   artifacts: ReturnType<typeof renderTypescriptSchemaCheckArtifacts>,
@@ -39,7 +40,7 @@ export async function importTypescriptChecks(
   ]).catch((error: { stdout: string; stderr: string }) => {
     throw new Error(error.stdout + error.stderr, { cause: error })
   })
-  return import(pathToFileURL(join(directory, 'js/checks.js')).href)
+  return evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
 }
 
 // Writes generated Go CHECKs and their translated evaluator into `directory`, which holds the

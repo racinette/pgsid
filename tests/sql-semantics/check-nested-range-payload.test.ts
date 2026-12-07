@@ -34,6 +34,7 @@ import { rangeArrayText, readRangeArrayFixture } from './check-range-array-fixtu
 import { internalCheckRows } from '../support/check-entries.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('injects compiled nested range contexts before public ownership validation without retaining deployment enum OIDs', async () => {
   const pg = await PGlite.create(),
@@ -129,7 +130,7 @@ it('injects compiled nested range contexts before public ownership validation wi
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     const first = '["[z,mid]","[mid,a]"]',
       last = '["[mid,a]",)',
       multi = `{${first},${last}}`,

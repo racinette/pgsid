@@ -83,7 +83,10 @@ session setting, such as hexadecimal bytea, the shortest text that reproduces a
 float, and quoted array elements. A parameter of the wrong shape throws a type
 error naming it before the server is contacted; the declared types already
 rule it out, so it signals a defect in the calling code rather than a failure
-to handle.
+to handle. A parameter its type allows that no driver sends, such as a
+fractional integer, text holding a lone surrogate, which UTF-8 has no form for,
+or a date in another spelling, is returned as a failure instead, and nothing is
+sent.
 
 Results are the server's output text, decoded by the shape of the column's
 type. Where the server offers more than one output format for a type, as for
@@ -99,22 +102,25 @@ stopped it. `sql` carries the SQLSTATE and message, and the table or domain and
 constraint where the server names them, whether the server raised it or the
 generated code raised it first by evaluating a CHECK locally; `validation`
 names the query and column whose value a JSON Schema rejected; `driver` holds
-what the driver threw without a SQLSTATE, such as a lost connection. An
-expression function's error is `sql`; `database`, when the value depends on
-the database or the session, saying why and naming the declarable settings it
-waits on; `unsupported`, when it depends on behaviour the evaluator does not
-implement, saying what; or `conversion`, when the computed value is not one of
-the value's type, such as a NULL where the value cannot be NULL. A thrown
-exception is a defect: an argument of the wrong shape, or server output a
-query's decoder cannot read.
+what the driver threw without a SQLSTATE, such as a lost connection;
+`conversion` names a parameter no driver sends, and the CHECK input that read
+it where a CHECK did. An expression function's error is `sql`; `database`, when
+the value depends on the database or the session, saying why and naming the
+declarable settings it waits on; `unsupported`, when it depends on behaviour
+the evaluator does not implement, saying what; or `conversion`, when the
+computed value is not one of the value's type, such as a NULL where the value
+cannot be NULL, or a parameter is one no driver sends. A thrown exception is a
+defect: an argument of the wrong shape, or server output a query's decoder
+cannot read.
 
 ## CHECK validation
 
-Each table's and domain's checks evaluate to one result per check, and
-validating the same input gives what the server would answer: success, or the
-first check that rejects it, as a violation naming the check's owner and
-constraint when the check is false, or as the server's SQL error when evaluating
-it raises one. True and NULL pass, and so does a check only the database
+Each table's and domain's checks evaluate to one result per check, a table's
+after its domain columns', in column order, since the server checks a value
+against its domain as it reads it. Validating the same input gives what the
+server would answer: success, or the first check that rejects it, as a
+violation naming the check's owner and constraint when the check is false, or
+as the server's SQL error when evaluating it raises one. True and NULL pass, and so does a check only the database
 decides or the evaluator does not support, since the server decides it. The
 validation result has the runtime's result shape, so it goes wherever the
 runtime takes a result. A table's validation takes the columns given, leaving an omitted one to
@@ -136,6 +142,10 @@ cannot be decided, such as an enum label the captured catalog does not list,
 leaves each check that reads it undecided for the same reason. A column left
 out stays undecided only where a check actually reaches it. A value of the
 wrong shape is a type error, also where a check only tests the value for NULL.
+A value its type allows that no driver sends, such as a fractional integer or
+text holding a lone surrogate, leaves no statement for the server to check, so
+evaluating and validating return a conversion failure naming the input instead
+of any check's result.
 
 The column's type modifier applies as it does on input: a varchar longer than
 its length fails, trailing spaces past it are dropped, and a numeric rounds to

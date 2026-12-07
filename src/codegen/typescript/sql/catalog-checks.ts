@@ -39,7 +39,10 @@ import {
   isArrayLikeType,
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
-import { catalogCheckGroups } from '../../../sql-semantics/catalog-checks.js'
+import {
+  catalogCheckGroups,
+  type CatalogCheckGroup,
+} from '../../../sql-semantics/catalog-checks.js'
 import {
   catalogTemporalType,
   catalogArrayType,
@@ -309,7 +312,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                 ? 'TimestamptzValue'
                 : null
   }
-  const groups = catalogCheckGroups(
+  const catalogGroups = catalogCheckGroups(
     tables,
     domains,
     selectedDomains,
@@ -319,6 +322,32 @@ export function renderTypescriptSchemaCheckArtifacts(
     options.executionContext,
     options.functions ?? [],
   )
+  // A table without CHECKs of its own still has its domain columns' checks to evaluate.
+  const groups = [
+    ...tables.flatMap((table): CatalogCheckGroup[] => {
+      const own = catalogGroups.find(
+        (group) =>
+          group.kind === 'table' &&
+          group.source.schema === table.schema &&
+          group.source.name === table.name,
+      )
+      if (own) return [own]
+      return table.columns.some((column) => {
+        const domain = domains.find((item) => item.oid === column.typeOid)
+        return domain !== undefined && domainChecked(domain, domains)
+      })
+        ? [
+            {
+              name: `${table.schema}_${table.name}`,
+              kind: 'table',
+              source: { schema: table.schema, name: table.name },
+              checks: [],
+            },
+          ]
+        : []
+    }),
+    ...catalogGroups.filter((group) => group.kind === 'domain'),
+  ]
   if (!groups.length) return { checks: '', rust: null, rustFiles: null }
   const publicText = new Map<(typeof groups)[number], Map<string, 'text' | 'json'>>()
   const groupColumns = (group: (typeof groups)[number]): ReadonlySet<string> =>
@@ -502,8 +531,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     ])
   }
   // The runtime adapters whose result may be a read fault in place of the value: the error the
-  // server's input raises reading it, or a reading only the database decides or the evaluator does
-  // not make. Every generated converter's result may be one too.
+  // server's input raises reading it, a reading only the database decides or the evaluator does
+  // not make, or a value its type allows that no driver sends. Every generated converter's result
+  // may be one too.
   const faultingAdapters = new Set([
     'checkRustRead',
     'checkRustNullnessOf',
@@ -513,8 +543,19 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustDate',
     'checkRustTimestamp',
     'checkRustTimestamptz',
+    'checkRustTime',
+    'checkRustTimetz',
+    'checkRustInterval',
     'checkRustLine',
     'checkRustCircle',
+    'checkRustPath',
+    'checkRustPolygon',
+    'checkRustXid',
+    'checkRustCid',
+    'checkRustXid8',
+    'checkRustOid',
+    'checkRustInternalChar',
+    'checkRustJsonText',
     'checkRustName',
     'checkRustRefcursor',
     'checkRustText',
@@ -1530,38 +1571,14 @@ export function renderTypescriptSchemaCheckArtifacts(
   const domainTypeName = (group: (typeof groups)[number]): string =>
     typeName(foreignDomain(group.source.schema) ? group.name : group.source.name)
   // A group's validators: the first check that rejects the input, in the order the server checks
-  // them, and for a table the same over a complete row. A table's checks follow those of its
-  // domain columns, which the server checks first.
+  // them, and for a table the same over a complete row.
   const validators = (name: string, kind: 'table' | 'domain'): ts.Statement[] => {
     const suffix = kind === 'domain' ? 'DomainChecks' : 'Checks'
-    const own = factory.createCallExpression(
+    const evaluations = factory.createCallExpression(
       identifier(`evaluate${typeName(name)}${suffix}`),
       undefined,
       [row],
     )
-    const columns = kind === 'table' ? (domainColumns.get(name) ?? []) : []
-    const evaluations = columns.length
-      ? factory.createArrayLiteralExpression(
-          [
-            ...columns.map(({ column, group }) =>
-              factory.createSpreadElement(
-                factory.createCallExpression(
-                  identifier(`evaluate${typeName(group.name)}DomainChecks`),
-                  undefined,
-                  [
-                    factory.createCallExpression(identifier('checkColumnValue'), undefined, [
-                      row,
-                      factory.createStringLiteral(column),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
-            factory.createSpreadElement(own),
-          ],
-          true,
-        )
-      : own
     const input = factory.createTypeReferenceNode(`${typeName(name)}CheckInput`)
     const parameter = (type: ts.TypeNode) =>
       factory.createParameterDeclaration(
@@ -1943,41 +1960,57 @@ export function renderTypescriptSchemaCheckArtifacts(
                 : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
             ),
           ],
-          factory.createTypeOperatorNode(
-            ts.SyntaxKind.ReadonlyKeyword,
-            factory.createArrayTypeNode(factory.createTypeReferenceNode('CheckEvaluation')),
-          ),
+          factory.createTypeReferenceNode('CheckEvaluations'),
           factory.createBlock(
             [
               factory.createReturnStatement(
-                factory.createArrayLiteralExpression(
-                  results.map((result, index) =>
-                    result.kind === 'supported'
-                      ? factory.createCallExpression(identifier(result.adapter), undefined, [
-                          factory.createStringLiteral(checks[index]!.owner),
-                          factory.createStringLiteral(checks[index]!.plan.name),
-                          row,
-                          factory.createArrayLiteralExpression(
-                            result.inputs.map((name) => factory.createStringLiteral(name)),
-                          ),
-                          factory.createArrowFunction(
-                            undefined,
-                            undefined,
-                            [],
-                            undefined,
-                            factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-                            result.evaluation,
-                          ),
-                          ...(result.hint ? [factory.createStringLiteral(result.hint)] : []),
-                        ])
-                      : factory.createCallExpression(identifier('checkUnsupported'), undefined, [
-                          factory.createStringLiteral(checks[index]!.owner),
-                          factory.createStringLiteral(checks[index]!.plan.name),
-                          factory.createStringLiteral(result.reason),
-                        ]),
+                factory.createCallExpression(identifier('checkEvaluations'), undefined, [
+                  factory.createArrayLiteralExpression(
+                    [
+                      // A table's domain columns first, in column order, as the server checks
+                      // a value against its domain as it reads it, before the row reaches the
+                      // table's checks.
+                      ...(kind === 'table' ? (domainColumns.get(name) ?? []) : []).map(
+                        ({ column, group }) =>
+                          factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+                            row,
+                            factory.createStringLiteral(column),
+                            identifier(`evaluate${typeName(group.name)}DomainChecks`),
+                          ]),
+                      ),
+                      ...results.map((result, index) =>
+                        result.kind === 'supported'
+                          ? factory.createCallExpression(identifier(result.adapter), undefined, [
+                              factory.createStringLiteral(checks[index]!.owner),
+                              factory.createStringLiteral(checks[index]!.plan.name),
+                              row,
+                              factory.createArrayLiteralExpression(
+                                result.inputs.map((name) => factory.createStringLiteral(name)),
+                              ),
+                              factory.createArrowFunction(
+                                undefined,
+                                undefined,
+                                [],
+                                undefined,
+                                factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+                                result.evaluation,
+                              ),
+                              ...(result.hint ? [factory.createStringLiteral(result.hint)] : []),
+                            ])
+                          : factory.createCallExpression(
+                              identifier('checkUnsupported'),
+                              undefined,
+                              [
+                                factory.createStringLiteral(checks[index]!.owner),
+                                factory.createStringLiteral(checks[index]!.plan.name),
+                                factory.createStringLiteral(result.reason),
+                              ],
+                            ),
+                      ),
+                    ],
+                    true,
                   ),
-                  true,
-                ),
+                ]),
               ),
             ],
             true,
@@ -2033,14 +2066,23 @@ const keepWithDependencies = (
 
 const typescriptRustAdapterSource = `const checkRustArrayRecords: Readonly<Record<string,Readonly<Record<string,string>>>> = {"TsqueryPayload":{"nodes":"Vec<TsqueryNode>","root":"usize","nativeBytes":"i32"},"TsqueryNode":{"kind":"i32","text":"String","weight":"i32","prefix":"bool","distance":"i32","left":"usize","right":"usize"},"TsvectorPayload":{"lexemes":"Vec<TsvectorLexeme>","nativeBytes":"i32"},"TsvectorLexeme":{"text":"String","positions":"Vec<TsvectorPosition>"},"TsvectorPosition":{"position":"i32","weight":"i32"},"AclitemPayload":{"grantee":"i64","grantor":"i64","privileges":"i64","grantOptions":"i64"},"SqlError":{"state":"u32"},"ArrayDimension":{"lower":"i32","length":"i32"},"BoxPayload":{"highX":"i64","highY":"i64","lowX":"i64","lowY":"i64","wireKnown":"bool"},"CirclePayload":{"x":"i64","y":"i64","radius":"i64","wireKnown":"bool"},"EnumPayload":{"ordinal":"i32","labelOid":"i64"},"IntervalPayload":{"months":"i32","days":"i32","time":"i64"},"JsonPayload":{"source":"String","kind":"i32","depth":"usize"},"JsonbNode":{"kind":"i32","child":"usize","next":"usize","keyStart":"usize","keyEnd":"usize","textStart":"usize","textEnd":"usize"},"JsonbPayload":{"characters":"Vec<char>","nodes":"Vec<JsonbNode>","root":"usize"},"JsonpathNode":{"kind":"i32","next":"usize","left":"usize","right":"usize","textStart":"usize","textEnd":"usize","first":"i32","last":"i32","flags":"i32"},"JsonpathPayload":{"characters":"Vec<char>","nodes":"Vec<JsonpathNode>","root":"usize","lax":"bool"},"LinePayload":{"a":"i64","b":"i64","c":"i64","wireKnown":"bool"},"LsegPayload":{"x1":"i64","y1":"i64","x2":"i64","y2":"i64","wireKnown":"bool"},"MacAddress":{"word0":"i32","word1":"i32","word2":"i32","word3":"i32"},"NetworkAddress":{"family":"usize","prefix":"i32","word0":"i32","word1":"i32","word2":"i32","word3":"i32","word4":"i32","word5":"i32","word6":"i32","word7":"i32"},"PathPayload":{"closed":"bool","points":"Vec<PointPayload>"},"PointPayload":{"x":"i64","y":"i64","wireKnown":"bool"},"PolygonPayload":{"points":"Vec<PointPayload>","bounds":"BoxValue"},"SnapshotPayload":{"xmin":"i64","xmax":"i64","xip":"Vec<SnapshotXid>"},"SnapshotXid":{"bits":"i64"},"TimetzPayload":{"time":"i64","zone":"i32"},"Uuid":{"word0":"i32","word1":"i32","word2":"i32","word3":"i32","word4":"i32","word5":"i32","word6":"i32","word7":"i32"}}
 const checkRustArrayProfiles: Readonly<Record<string,readonly [number,string]>> = {"Int2":[1,"i16"],"Int4":[2,"i32"],"Int8":[3,"i64"],"Timestamp":[4,"i64"],"Timestamptz":[5,"i64"],"Enum":[6,"EnumPayload"],"Date":[7,"i32"],"Text":[8,"String"],"Bool":[9,"bool"],"Numeric":[10,"String"],"Json":[11,"JsonPayload"],"Jsonb":[12,"JsonbPayload"],"Network":[13,"NetworkAddress"],"Bit":[14,"String"],"Bytea":[15,"String"],"Macaddr":[16,"MacAddress"],"Macaddr8":[17,"MacAddress"],"Uuid":[18,"Uuid"],"Float4":[19,"i32"],"Float8":[20,"i64"],"Time":[21,"i64"],"Timetz":[22,"TimetzPayload"],"Interval":[23,"IntervalPayload"],"Point":[24,"PointPayload"],"Line":[25,"LinePayload"],"Lseg":[26,"LsegPayload"],"Box":[27,"BoxPayload"],"Path":[28,"PathPayload"],"Polygon":[29,"PolygonPayload"],"Circle":[30,"CirclePayload"],"Money":[31,"i64"],"InternalChar":[32,"i32"],"Oid":[33,"i64"],"Xid":[34,"i64"],"Cid":[35,"i64"],"Snapshot":[36,"SnapshotPayload"],"Xid8":[37,"i64"],"PgLsn":[38,"i64"],"Tid":[39,"i64"],"Jsonpath":[40,"JsonpathPayload"],"JsonpathStoredText":[40,"String"],"Xml":[45,"String"],"XmlRenderedText":[45,"String"],"Aclitem":[46,"AclitemPayload"],"Tsvector":[47,"TsvectorPayload"],"Tsquery":[48,"TsqueryPayload"]}
-// A value the caller supplied that is not a value of the column type is a caller error, not an
-// unknown CHECK input, so it rejects instead of evaluating.
+// A value the caller supplied that its declared type rules out is a caller error, not an unknown
+// CHECK input, so it rejects instead of evaluating.
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? 'CHECK input holds a malformed value' : 'CHECK input ' + name + ' holds a malformed value') }
 // How reading a supplied value fails every check that reads it, before any check runs: with the
 // error the server's input raises, or undecided because only the database decides the reading or
-// the evaluator does not read the value. Converters return it in place of the value.
+// the evaluator does not read the value. Converters return it in place of the value. A value its
+// type allows but no driver sends, such as a fractional integer or a lone surrogate in text, fails
+// the whole evaluation instead, naming the input.
 class CheckReadFault {
-  constructor(readonly failure: CheckFailure) {}
+  constructor(readonly failure: CheckFailure | CheckInputError) {}
+}
+function checkRustMalformed(name: string): CheckReadFault {
+  return new CheckReadFault({ kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' })
+}
+// Text a driver can send holds no lone surrogate, which UTF-8 cannot encode.
+function checkRustLoneSurrogate(value: string): boolean {
+  return /[\\uD800-\\uDFFF]/u.test(value)
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
   return new CheckReadFault({ kind: 'sql', code, message })
@@ -2295,25 +2337,38 @@ function checkRustArrayField(value: unknown, shape: string): boolean {
   const fields=records[shape]
   return fields!==undefined && Object.entries(fields).every(([name,type])=>Object.hasOwn(value,name) && checkRustArrayField(Reflect.get(value,name),type))
 }
-function checkRustXid(row: object, name: string): _checkRust.XidValue {
+// The driver sends an identifier as its decimal text, which the type's input reads as
+// uint32in_subr does: a negative number down to -2^31 wraps around, and one past 2^32 - 1 or
+// below -(2^32 - 1) is out of range. Between those, strtoul wraps a negative number around where
+// it is 32 bits wide and the server refuses it where it is 64, so the platform decides. A number
+// that is no safe integer is none a driver sends as one.
+function checkRustUnsigned32(value: unknown, name: string, type: string): bigint | CheckReadFault {
+  if (typeof value !== 'number') return checkRustInvalid(name)
+  if (!Number.isSafeInteger(value)) return checkRustMalformed(name)
+  if (value < -4294967295 || value > 4294967295) return checkRustOutOfRange(BigInt(value), type)
+  if (value < -2147483648) return checkRustUndecidedFault(name, 'database')
+  return BigInt(value < 0 ? value + 4294967296 : value)
+}
+function checkRustXid(row: object, name: string): _checkRust.XidValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xidUnknown()
   if (value === null) return _checkRust.xidNull()
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4294967295) return _checkRust.makeXidValue(BigInt(value))
-  return checkRustInvalid(name)
+  const read = checkRustUnsigned32(value, name, 'xid')
+  return read instanceof CheckReadFault ? read : _checkRust.makeXidValue(read)
 }
-function checkRustCid(row: object, name: string): _checkRust.CidValue {
+function checkRustCid(row: object, name: string): _checkRust.CidValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.cidUnknown()
   if (value === null) return _checkRust.cidNull()
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4294967295) return _checkRust.makeCidValue(BigInt(value))
-  return checkRustInvalid(name)
+  const read = checkRustUnsigned32(value, name, 'cid')
+  return read instanceof CheckReadFault ? read : _checkRust.makeCidValue(read)
 }
-function checkRustInternalChar(row: object, name: string, utf8: boolean): _checkRust.InternalCharValue {
+function checkRustInternalChar(row: object, name: string, utf8: boolean): _checkRust.InternalCharValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.internalCharUnknown()
   if (value === null) return _checkRust.internalCharNull()
-  if (typeof value !== 'string' || value.includes(String.fromCharCode(0)) || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(value)) return checkRustInvalid(name)
+  if (typeof value !== 'string') return checkRustInvalid(name)
+  if (value.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(value)) return checkRustMalformed(name)
   const bytes = new TextEncoder().encode(value)
   // Another server encoding stores a non-ASCII character's first byte differently.
   if (!utf8 && bytes.some((byte) => byte > 127)) return _checkRust.internalCharUnknown()
@@ -2429,8 +2484,9 @@ function checkRustRead<T extends { kind: string }>(row: object, name: string, va
 // the one rejected; it names the input the value is read for.
 function checkRustParts(name: string) {
   let failure: CheckReadFault | undefined
+  // A part no driver sends leaves nothing to send, ahead of any part the server would read.
   const fail = (fault: CheckReadFault) => {
-    failure ??= fault
+    if (failure === undefined || (fault.failure.kind === 'conversion' && failure.failure.kind !== 'conversion')) failure = fault
   }
   return {
     fail,
@@ -2449,11 +2505,13 @@ function checkRustParts(name: string) {
     },
   }
 }
-function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => readonly CheckEvaluation[]) | null, order: readonly number[]): _checkRust.ArrayElement | CheckReadFault {
+function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, order: readonly number[]): _checkRust.ArrayElement | CheckReadFault {
   const element = base(value, name)
   if (element instanceof CheckReadFault) return element
   if (value === null && notNull) return checkRustSqlFault('23502', 'domain ' + domain + ' does not allow null values')
-  const results = evaluate?.() ?? []
+  const evaluated = evaluate?.() ?? { ok: true, value: [] }
+  if (!evaluated.ok) return checkRustMalformed(name)
+  const results = evaluated.value
   for (const index of order) {
     const { constraint, result } = results[index]!
     if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
@@ -2545,7 +2603,7 @@ function checkRustPublicDate(value: string, name: string): _checkRust.DateValue 
   if (value === 'infinity') return _checkRust.makeStoredDateValue(2147483647)
   if (value === '-infinity') return _checkRust.makeStoredDateValue(-2147483648)
   const match = /^(?:([0-9]{4})|([+-][0-9]{6,}))-([0-9]{2})-([0-9]{2})$/u.exec(value)
-  if (!match || match[2] === '-000000') return checkRustInvalid(name)
+  if (!match || match[2] === '-000000') return checkRustMalformed(name)
   const year = Number(match[1] ?? match[2]), month = Number(match[3]), day = Number(match[4])
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!)
@@ -2559,18 +2617,21 @@ function checkRustPublicInstant(value: object, field: string, name: string): big
   const micros = (value as Record<string, unknown>)[field]
   if (typeof micros !== 'bigint') return checkRustInvalid(name)
   const shifted = micros - 946684800000000n
-  if (shifted < -9223372036854775807n || shifted > 9223372036854775806n) return checkRustInvalid(name)
   // Input accepts 4714-11-24 00:00 BC up to, not including, 294277-01-01 (IS_VALID_TIMESTAMP),
   // although stored values can project below that range or round up to its end.
   if (shifted < -211813488000000000n || shifted >= 9223371331200000000n) return checkRustSqlFault('22008', 'timestamp out of range')
   return shifted
 }
-function checkRustPublicInterval(value: object, name: string): _checkRust.IntervalValue {
+function checkRustPublicInterval(value: object, name: string): _checkRust.IntervalValue | CheckReadFault {
   if ('infinity' in value && (value.infinity === 1 || value.infinity === -1))
     return value.infinity === 1 ? _checkRust.makeIntervalValue(2147483647, 2147483647, 9223372036854775807n) : _checkRust.makeIntervalValue(-2147483648, -2147483648, -9223372036854775808n)
   const months = (value as Record<string, unknown>)['months'], days = (value as Record<string, unknown>)['days'], micros = (value as Record<string, unknown>)['microseconds']
-  const int32 = (part: unknown): part is number => typeof part === 'number' && Number.isInteger(part) && part >= -2147483648 && part <= 2147483647
-  if (!int32(months) || !int32(days) || typeof micros !== 'bigint' || micros < -9223372036854775808n || micros > 9223372036854775807n) return checkRustInvalid(name)
+  if (typeof months !== 'number' || typeof days !== 'number' || typeof micros !== 'bigint') return checkRustInvalid(name)
+  const int32 = (part: number) => Number.isInteger(part) && part >= -2147483648 && part <= 2147483647
+  if (!int32(months) || !int32(days) || micros < -9223372036854775808n || micros > 9223372036854775807n) return checkRustMalformed(name)
+  // The server keeps an infinite interval as every field at its extreme, so a finite one of that
+  // encoding is refused before it is sent.
+  if ((months === 2147483647 && days === 2147483647 && micros === 9223372036854775807n) || (months === -2147483648 && days === -2147483648 && micros === -9223372036854775808n)) return checkRustMalformed(name)
   return _checkRust.makeIntervalValue(months, days, micros)
 }
 // Public coordinates are numbers; the server's geometric payloads keep each float's exact bits.
@@ -2621,16 +2682,17 @@ function checkRustPublicPoints(value: unknown, name: string): { x: bigint; y: bi
     return { x, y }
   })
 }
-function checkRustPublicPath(value: object, name: string): _checkRust.PathValue {
+// A path or polygon without points is one no input reads.
+function checkRustPublicPath(value: object, name: string): _checkRust.PathValue | CheckReadFault {
   if (!('closed' in value) || typeof value.closed !== 'boolean' || !('points' in value)) return checkRustInvalid(name)
   const points = checkRustPublicPoints(value.points, name)
-  if (points.length === 0) return checkRustInvalid(name)
+  if (points.length === 0) return checkRustMalformed(name)
   return _checkRust.makePathValue({ closed: value.closed, points: points.map(({ x, y }) => ({ x, y, wireKnown: true })) })
 }
-function checkRustPublicPolygon(value: object, name: string): _checkRust.PolygonValue {
+function checkRustPublicPolygon(value: object, name: string): _checkRust.PolygonValue | CheckReadFault {
   if (!('points' in value)) return checkRustInvalid(name)
   const points = checkRustPublicPoints(value.points, name)
-  if (points.length === 0) return checkRustInvalid(name)
+  if (points.length === 0) return checkRustMalformed(name)
   // poly_in caches the bounding box make_bound_box computes from the points in order.
   const coordinates = (value.points as { x: number; y: number }[])
   let lowX = coordinates[0]!.x, highX = lowX, lowY = coordinates[0]!.y, highY = lowY
@@ -2647,29 +2709,32 @@ function checkRustPublicPolygon(value: object, name: string): _checkRust.Polygon
 function checkRustFloat8Lt(left: number, right: number): boolean {
   return !Number.isNaN(left) && (Number.isNaN(right) || left < right)
 }
-function checkRustXid8(row: object, name: string): _checkRust.Xid8Value {
+function checkRustXid8(row: object, name: string): _checkRust.Xid8Value | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.xid8Unknown()
   if (value === null) return _checkRust.xid8Null()
-  // The runtime keeps the unsigned identifier's 64 bits as a signed integer.
-  if (typeof value === 'bigint' && value >= 0n && value <= 18446744073709551615n) return _checkRust.makeXid8Bits(BigInt.asIntN(64, value))
-  return checkRustInvalid(name)
+  if (typeof value !== 'bigint') return checkRustInvalid(name)
+  // The driver sends the decimal text, which xid8 input reads as strtou64 does: a negative number
+  // as its unsigned negation, and one whose magnitude passes 2^64 - 1 as out of range. The runtime
+  // keeps the identifier's 64 bits as a signed integer.
+  if (value < -18446744073709551615n || value > 18446744073709551615n) return checkRustOutOfRange(value, 'xid8')
+  return _checkRust.makeXid8Bits(BigInt.asIntN(64, value))
 }
-function checkRustOid(row: object, name: string): _checkRust.OidValue {
+function checkRustOid(row: object, name: string): _checkRust.OidValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.oidUnknown()
   if (value === null) return _checkRust.oidNull()
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4294967295) return _checkRust.makeOidValue(BigInt(value))
-  return checkRustInvalid(name)
+  const read = checkRustUnsigned32(value, name, 'oid')
+  return read instanceof CheckReadFault ? read : _checkRust.makeOidValue(read)
 }
-function checkRustPolygon(row: object, name: string): _checkRust.PolygonValue {
+function checkRustPolygon(row: object, name: string): _checkRust.PolygonValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.polygonUnknown()
   if (value === null) return _checkRust.polygonNull()
   if (value && typeof value === 'object') return checkRustPublicPolygon(value, name)
   return checkRustInvalid(name)
 }
-function checkRustPath(row: object, name: string): _checkRust.PathValue {
+function checkRustPath(row: object, name: string): _checkRust.PathValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.pathUnknown()
   if (value === null) return _checkRust.pathNull()
@@ -2711,32 +2776,30 @@ function checkRustPoint(row: object, name: string): _checkRust.PointValue {
   if (value && typeof value === 'object') return checkRustPublicPoint(value, name)
   return checkRustInvalid(name)
 }
-function checkRustTime(row: object, name: string): _checkRust.TimeValue {
+function checkRustTime(row: object, name: string): _checkRust.TimeValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timeUnknown()
   if (value === null) return _checkRust.timeNull()
-  if (value && typeof value === 'object' && 'microseconds' in value && typeof value.microseconds === 'number' && Number.isSafeInteger(value.microseconds) && value.microseconds >= 0) {
-    // A clock past 24:00:00 is sent as is, and time input rejects it with 22008.
-    if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
-    return _checkRust.makeTimeValue(BigInt(value.microseconds))
-  }
-  return checkRustInvalid(name)
+  if (!value || typeof value !== 'object' || !('microseconds' in value) || typeof value.microseconds !== 'number') return checkRustInvalid(name)
+  // A clock is sent as its fields, which a fraction or a negative count does not have.
+  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0) return checkRustMalformed(name)
+  // A clock past 24:00:00 is sent as is, and time input rejects it with 22008.
+  if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
+  return _checkRust.makeTimeValue(BigInt(value.microseconds))
 }
-function checkRustTimetz(row: object, name: string): _checkRust.TimetzValue {
+function checkRustTimetz(row: object, name: string): _checkRust.TimetzValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.timetzUnknown()
   if (value === null) return _checkRust.timetzNull()
-  // The server keeps a time zone as seconds west of UTC, the negated offset.
-  if (value && typeof value === 'object' && 'microseconds' in value && 'offsetSeconds' in value && typeof value.microseconds === 'number' && Number.isSafeInteger(value.microseconds) && value.microseconds >= 0 && typeof value.offsetSeconds === 'number' && Number.isSafeInteger(value.offsetSeconds)) {
-    // Both are sent as is: timetz input rejects a zone beyond 15:59:59 with 22009, then a clock
-    // past 24:00:00 with 22008.
-    if (Math.abs(value.offsetSeconds) > 57599) return { kind: 'Error', value: _checkRust.makeSqlError(3452553) }
-    if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
-    return _checkRust.makeTimetzValue(BigInt(value.microseconds), -value.offsetSeconds)
-  }
-  return checkRustInvalid(name)
+  if (!value || typeof value !== 'object' || !('microseconds' in value) || !('offsetSeconds' in value) || typeof value.microseconds !== 'number' || typeof value.offsetSeconds !== 'number') return checkRustInvalid(name)
+  if (!Number.isSafeInteger(value.microseconds) || value.microseconds < 0 || !Number.isSafeInteger(value.offsetSeconds)) return checkRustMalformed(name)
+  // Both are sent as is: timetz input rejects a zone beyond 15:59:59 with 22009, then a clock past
+  // 24:00:00 with 22008. The server keeps a time zone as seconds west of UTC, the negated offset.
+  if (Math.abs(value.offsetSeconds) > 57599) return { kind: 'Error', value: _checkRust.makeSqlError(3452553) }
+  if (value.microseconds > 86400000000) return { kind: 'Error', value: _checkRust.makeSqlError(3452552) }
+  return _checkRust.makeTimetzValue(BigInt(value.microseconds), -value.offsetSeconds)
 }
-function checkRustInterval(row: object, name: string): _checkRust.IntervalValue {
+function checkRustInterval(row: object, name: string): _checkRust.IntervalValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.intervalUnknown()
   if (value === null) return _checkRust.intervalNull()
@@ -2854,20 +2917,25 @@ function checkRustDate(row: object, name: string): _checkRust.DateValue | CheckR
   if (typeof value === 'string') return checkRustPublicDate(value, name)
   return checkRustInvalid(name)
 }
+// A number that is no safe integer is none a driver sends as an integer; another value is a type
+// error.
+function checkRustInteger(value: unknown, name: string): CheckReadFault {
+  return typeof value === 'number' ? checkRustMalformed(name) : checkRustInvalid(name)
+}
 // The driver sends an integer as its decimal text, which the type's input rejects outside its range.
 function checkRustOutOfRange(value: bigint, type: string): CheckReadFault {
   return checkRustSqlFault('22003', 'value "' + value + '" is out of range for type ' + type)
 }
 function checkRustInt2(row: object, name: string): _checkRust.Int2Value | CheckReadFault {
   const input = checkInputInteger(row, name)
-  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int2Unknown()
+  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInteger(Reflect.get(row, name), name) : _checkRust.int2Unknown()
   if (input.value === null) return _checkRust.int2Null()
   if (input.value < -32768n || input.value > 32767n) return checkRustOutOfRange(input.value, 'smallint')
   return _checkRust.makeInt2Value(Number(input.value))
 }
 function checkRustInt4(row: object, name: string): _checkRust.Int4Value | CheckReadFault {
   const input = checkInputInteger(row, name)
-  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.int4Unknown()
+  if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInteger(Reflect.get(row, name), name) : _checkRust.int4Unknown()
   if (input.value === null) return _checkRust.int4Null()
   if (input.value < -2147483648n || input.value > 2147483647n) return checkRustOutOfRange(input.value, 'integer')
   return _checkRust.makeInt4Value(Number(input.value))
@@ -2892,7 +2960,8 @@ function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
-  if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (typeof raw !== 'string') return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
   const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
   if (refusal instanceof CheckReadFault) return refusal
   if (refusal) return _checkRust.textUnknown()
@@ -2902,7 +2971,8 @@ function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serv
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
-  if (typeof raw !== 'string' || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(raw)) return checkRustInvalid(name)
+  if (typeof raw !== 'string') return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
   const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
   if (refusal instanceof CheckReadFault) return refusal
   if (refusal) return _checkRust.textUnknown()
@@ -2912,7 +2982,7 @@ function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
-  if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
   const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
   if (refusal instanceof CheckReadFault) return refusal
   if (refusal) return _checkRust.textUnknown()
@@ -2923,19 +2993,20 @@ function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serve
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
-  if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(input.value)) return checkRustInvalid(name)
+  if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
   const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
   if (refusal instanceof CheckReadFault) return refusal
   if (refusal) return _checkRust.textUnknown()
   return _checkRust.makeTextValue(input.value)
 }
 // A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
-function checkRustJsonText(row: object, name: string): _checkRust.TextValue {
+function checkRustJsonText(row: object, name: string): _checkRust.TextValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.textUnknown()
   if (value === null) return _checkRust.textNull()
   const text = typeof value === 'object' && (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true ? (value as { text?: unknown }).text : undefined
-  if (typeof text !== 'string' || text.includes(String.fromCharCode(0)) || /[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/u.test(text)) return checkRustInvalid(name)
+  if (typeof text !== 'string') return checkRustInvalid(name)
+  if (text.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(text)) return checkRustMalformed(name)
   return _checkRust.makeTextValue(text)
 }
 function checkRustBool(row: object, name: string): _checkRust.BoolValue {
@@ -3000,16 +3071,17 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
 }
 // A check's result: how reading its inputs failed it, the reading stopping there, else its
 // evaluation.
-function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluation {
+function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluation | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  return { owner, constraint, result: value instanceof CheckReadFault ? { ok: false, error: value.failure } : checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } }
+  return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
-function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluation {
+function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluation | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  if (value instanceof CheckReadFault) return { owner, constraint, result: { ok: false, error: value.failure } }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } }
   const description = _checkRust.checkRequirementMessage(value.reason)
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
   return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
@@ -3034,15 +3106,36 @@ export type CheckEvaluation = {
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
   return { owner, constraint, result: { ok: false, error: { kind: 'unsupported', message: reason } } }
 }
-// Why the server rejects a row: a check that is false, or one whose evaluation raises an error.
+// A supplied input its type allows but no driver sends, such as a fractional integer or a lone
+// surrogate in text, named: there is no statement for the server to check.
+export type CheckInputError = { readonly kind: 'conversion'; readonly input: string; readonly message: string }
+// Every check's result, in the order the server checks them, or the input that leaves nothing to
+// check.
+export type CheckEvaluations = { readonly ok: true; readonly value: readonly CheckEvaluation[] } | { readonly ok: false; readonly error: CheckInputError }
+// The results of checks and of groups of them in order, ending at the first input no driver sends.
+function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[]): CheckEvaluations {
+  const evaluations: CheckEvaluation[] = []
+  for (const item of items) {
+    if ('ok' in item) {
+      if (!item.ok) return item
+      evaluations.push(...item.value)
+    } else if ('kind' in item) return { ok: false, error: item }
+    else evaluations.push(item)
+  }
+  return { ok: true, value: evaluations }
+}
+// Why the server rejects a row: a check that is false, or one whose evaluation raises an error;
+// or why nothing reaches the server.
 export type CheckValidationFailure =
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string }
   | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }> }
+  | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
 // The first check that rejects, in the order the server checks them, as the server stops there. A
 // check undecided here passes: the server decides it.
-function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValidationResult {
-  for (const { owner, constraint, result } of evaluations) {
+function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
+  if (!evaluated.ok) return evaluated
+  for (const { owner, constraint, result } of evaluated.value) {
     if (result.ok) {
       if (result.value === false) return { ok: false, error: { kind: 'violation', owner, constraint } }
     } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error } }
@@ -3050,9 +3143,11 @@ function checkFirstFailure(evaluations: readonly CheckEvaluation[]): CheckValida
   return { ok: true, value: undefined }
 }`
 
-// A table's domain column as its domain's checks read it: omitted where the row omits it.
-const typescriptCheckColumnValueSource = `function checkColumnValue(row: object, name: string): never {
-  return (Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never
+// A table's domain column as its domain's checks read it: omitted where the row omits it, and
+// named as the column where no driver sends its value.
+const typescriptCheckColumnValueSource = `function checkColumnDomain(row: object, name: string, evaluate: (value: never) => CheckEvaluations): CheckEvaluations {
+  const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never)
+  return evaluated.ok ? evaluated : { ok: false, error: { kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' } }
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

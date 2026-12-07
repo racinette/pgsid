@@ -25,6 +25,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import { type CheckResult, resultValue } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('validates SQL-coerced ACL payloads, domains and partial inputs through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -233,7 +234,7 @@ it('validates SQL-coerced ACL payloads, domains and partial inputs through nativ
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult

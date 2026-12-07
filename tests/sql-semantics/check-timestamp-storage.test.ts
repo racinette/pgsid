@@ -26,6 +26,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { evaluating } from './check-evaluations.js'
 
 const wire = (type: string, sql: string) =>
   `encode(${type === 'float8' ? 'float8send' : type + '_send'}(${sql}),'hex')`
@@ -381,7 +382,7 @@ it('admits projected and rounded timestamp rows, containers and captured constan
       join(root, 'js'),
       join(root, 'checks.ts'),
     ])
-    const validators = await import(pathToFileURL(join(root, 'js/checks.js')).href),
+    const validators = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href)),
       runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href),
       internal = internalCheckRows(ts.checks, runtime),
       cases: GoCheckCase[] = []

@@ -23,6 +23,7 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
+import { evaluating } from './check-evaluations.js'
 
 const value = (value: number | bigint | string | boolean | null): Input =>
   value === null ? { kind: 'Null' } : { kind: 'Value', value }
@@ -470,7 +471,7 @@ describe('portable SQL floating-point values', () => {
       join(folder, 'js'),
       join(folder, 'checks.ts'),
     ])
-    const generated = await import(pathToFileURL(join(folder, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(folder, 'js/checks.js')).href))
     const runtime = await import(pathToFileURL(join(folder, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(output.checks, runtime)
     const evaluate = (a: unknown, d: unknown = 1, skip: boolean = true) =>

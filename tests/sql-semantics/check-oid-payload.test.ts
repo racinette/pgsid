@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 // PostgreSQL's own result for each CHECK of a table on one row, the values sent as a query sends
 // them: bytea as bytes, everything else as its text, and null as SQL NULL.
 async function serverResults(
@@ -92,7 +93,8 @@ describe('public OID payloads', () => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
@@ -138,13 +140,28 @@ describe('public OID payloads', () => {
           error: expect.objectContaining({ kind: 'database' }),
         })),
       )
+    // A number is sent as its decimal text, which oid input reads wrapping a negative one around
+    // and refusing one past its range; a fraction is no number a driver sends as an integer.
+    for (const amount of [4294967296, -1, -2147483648, -4294967296])
+      expect(evaluate(amount), String(amount)).toEqual(await server(amount))
+    // Further below, a 32-bit server wraps the number around and a 64-bit one refuses it.
+    for (const amount of [-2147483649, -4294967295])
+      for (const [name, result] of Object.entries(evaluate(amount)))
+        expect(result, `${amount} ${name}`).toEqual({
+          ok: false,
+          error: expect.objectContaining({ kind: 'database' }),
+        })
+    expect(
+      module.evaluatePublicOidPayloadsChecks({
+        amount: 1.25,
+        reference: 125,
+        expected: expectedWire,
+      }),
+    ).toEqual(malformedInput('amount'))
     for (const amount of [
       '$1.25',
       '125',
-      1.25,
       125n,
-      4294967296,
-      -1,
       { kind: 'Value', value: 125n },
       { kind: 'Value', value: 125 },
       { kind: 'Value', value: '125' },

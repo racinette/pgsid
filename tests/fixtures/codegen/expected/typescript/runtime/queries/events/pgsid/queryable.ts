@@ -67,7 +67,7 @@ export class DriverError extends Error {
         this.name = "DriverError";
     }
 }
-export type QueryError = QueryValidationError | SqlError | DriverError;
+export type QueryError = QueryValidationError | SqlError | DriverError | ConversionError;
 export class UndecidedDatabaseError extends Error {
     readonly kind = "database";
     constructor(reason: string, readonly waits: readonly string[] = []) {

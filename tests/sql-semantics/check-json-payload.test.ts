@@ -17,6 +17,7 @@ import {
   entryOutcome,
 } from '../support/check-server-results.js'
 import { publicValueConstructors } from './public-value-constructors.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates lossless SQL-coerced JSON wrappers through the public TypeScript API and compares real INSERT outcomes', async () => {
   const pg = await PGlite.create()
@@ -64,7 +65,8 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr, { cause: e })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
@@ -259,8 +261,15 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
       ok: false,
       error: expect.objectContaining({ kind: 'database' }),
     })
-    for (const source of ['"\ud800"', 123, {}])
-      expect(() => evaluateText(source)).toThrow(TypeError)
+    for (const source of [123, {}]) expect(() => evaluateText(source)).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(
+      module.evaluatePublicJsonTextInputsChecks({
+        source_text: '"\ud800"',
+        expected_source: '"\ud800"',
+        bypass: false,
+      }),
+    ).toEqual(malformedInput('source_text'))
     // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
     expect(evaluateText('"a\0b"')).toEqual({
       ok: false,

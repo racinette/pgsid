@@ -51,8 +51,12 @@ export interface TypescriptExpressionArtifacts {
 
 // The evaluator reads each parameter as the text a query would send for it and answers with the
 // text the server would send back, so an expression converts through the codecs its queries use.
-const evaluatorTextSource = `function expressionInput(text: string | null): _checkRust.TextValue {
-  return text === null ? _checkRust.textNull() : _checkRust.makeTextValue(text)
+const evaluatorTextSource = `// A parameter as the text a query sends for it, or why no driver sends its value, which fails as a
+// query sending it would.
+function expressionInput(text: string | null | { readonly refused: string }): pgsid.Result<_checkRust.TextValue, pgsid.ExpressionError> {
+  if (text === null) return { ok: true, value: _checkRust.textNull() }
+  if (typeof text !== 'string') return { ok: false, error: new pgsid.ConversionError(text.refused) }
+  return { ok: true, value: _checkRust.makeTextValue(text) }
 }
 function expressionText(value: _checkRust.TextValue): pgsid.Result<string | null, pgsid.ExpressionError> {
   switch (value.kind) {
@@ -215,8 +219,15 @@ export function renderTypescriptExpressionArtifacts(
     ]),
   )
 
-  // The entry takes the parameters it reads, in the order the evaluator declares them.
-  const argument = (input: string): ts.Expression => {
+  // Every parameter an entry reads is encoded first, in order, as a query sends them all; the
+  // entry takes them in the order the evaluator declares them.
+  const inputNames = [
+    ...new Set([...(reading?.inputs ?? []), ...entry.inputs].map((input) => input.name)),
+  ]
+  const inputs = new Map(
+    inputNames.map((input, position) => [input, factory.createIdentifier(`input${position + 1}`)]),
+  )
+  const encoded = (input: string): ts.Expression => {
     const number = Number(input.slice(1))
     const parameter = parameters[number - 1]
     if (!parameter) throw new Error(`Expression input ${input} names no parameter`)
@@ -230,14 +241,16 @@ export function renderTypescriptExpressionArtifacts(
       encodeExpression(parameter.codec, read, factory.createStringLiteral(parameter.key ?? input)),
     ])
   }
-  let args: ts.Expression[]
-  let bindArgs: ts.Expression[]
+  const argument = (input: string): ts.Expression =>
+    factory.createPropertyAccessExpression(inputs.get(input)!, 'value')
+  let encodings: ts.Expression[]
   try {
-    args = entry.inputs.map((input) => argument(input.name))
-    bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
+    encodings = inputNames.map(encoded)
   } catch (error) {
     return failed(error instanceof Error ? error.message : String(error))
   }
+  const args = entry.inputs.map((input) => argument(input.name))
+  const bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
   const text = factory.createIdentifier('text')
   const read = factory.createIdentifier('read')
   // The call of an entry, its text read as the server would send it.
@@ -313,6 +326,10 @@ export function renderTypescriptExpressionArtifacts(
     resultType,
     factory.createBlock(
       [
+        ...inputNames.flatMap((input, position) => [
+          constant(inputs.get(input)!, encodings[position]!),
+          failedWith(inputs.get(input)!),
+        ]),
         ...(reading ? [constant(read, textOf(reading.entryName, bindArgs)), failedWith(read)] : []),
         constant(text, textOf(entry.entryName, args)),
         failedWith(text),

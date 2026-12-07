@@ -28,6 +28,7 @@ import { internalCheckRows } from '../support/check-entries.js'
 import { publicValueConstructors } from './public-value-constructors.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('validates range array and domain-cell profiles before copying public inputs, independently of deployment OIDs', async () => {
   const pg = await PGlite.create(),
@@ -104,7 +105,8 @@ it('validates range array and domain-cell profiles before copying public inputs,
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(root, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(typescript.checks, runtime)
     const mismatches: ReturnType<typeof differingChecks> = []
@@ -265,7 +267,6 @@ it('validates range array and domain-cell profiles before copying public inputs,
           lowerInclusive: publicHead.lower.inclusive,
           upperInclusive: publicHead.upper.inclusive,
         },
-        { ...publicHead, lower: { value: 1.5, inclusive: true } },
         { ...publicHead, lower: { value: publicHead, inclusive: true } },
         undefined,
         { kind: 'Range', value: head },
@@ -275,6 +276,25 @@ it('validates range array and domain-cell profiles before copying public inputs,
         )
         assertions++
       }
+      // A fractional bound is a type error where the subtype's value is no number, and a number
+      // no driver sends as an integer where it is one.
+      const fractional = [{ ...publicHead, lower: { value: 1.5, inclusive: true } }, null]
+      if (typeof publicHead.lower.value === 'number')
+        expect(
+          module['evaluatePublicRangeArrayPayload' + i + 'Checks']({
+            spans: fractional,
+            domains: publicSpans,
+            histories: null,
+            head: publicHead,
+            bypass: true,
+          }),
+          metadata.identity,
+        ).toEqual(malformedInput('spans'))
+      else
+        expect(() => evaluate(fractional, publicSpans, null, true), metadata.identity).toThrow(
+          TypeError,
+        )
+      assertions++
       // A list where a span belongs is no span: nesting never adds a dimension.
       for (const value of [
         [publicSpans],

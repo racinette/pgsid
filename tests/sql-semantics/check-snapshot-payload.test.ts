@@ -12,6 +12,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it.each(['pg_snapshot', 'txid_snapshot'] as const)(
   'validates SQL-coerced %s payloads and their value states through the public TypeScript API',
@@ -56,7 +57,8 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
       ]).catch((e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr, { cause: e })
       })
-      const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+      const module = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+      const generated = evaluating(module)
       type Result = CheckResult
       const evaluateText = (source_text: unknown, expected_text: unknown = '1:9:'): Result =>
         generated.evaluatePublicSnapshotTextInputsChecks({ source_text, expected_text })[0].result
@@ -66,7 +68,14 @@ it.each(['pg_snapshot', 'txid_snapshot'] as const)(
         ok: false,
         error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
       })
-      for (const value of ['\ud800', '\udc00']) expect(() => evaluateText(value)).toThrow(TypeError)
+      // UTF-8, which drivers send text in, has no lone surrogate.
+      for (const value of ['\ud800', '\udc00'])
+        expect(
+          module.evaluatePublicSnapshotTextInputsChecks({
+            source_text: value,
+            expected_text: '1:9:',
+          }),
+        ).toEqual(malformedInput('source_text'))
       // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
       expect(evaluateText(String.fromCharCode(0))).toEqual({
         ok: false,

@@ -198,7 +198,6 @@ describe('TypeScript composite codecs', () => {
     for (const [column, value] of [
       ['who', '(a,b)'],
       ['who', [1]],
-      ['mail', address('Main', 1.5, null)],
       ['everyone', { name: 'x' }],
       // A numeric field takes the numeric module's value, not its text.
       ['who', { ...(send(rows[2]!.who) as object), balance: '0' }],
@@ -225,5 +224,16 @@ describe('TypeScript composite codecs', () => {
           [column]: value,
         }),
       ).rejects.toThrow(new RegExp(`Parameter ${column} holds a malformed`, 'u'))
+    // A field its type allows that no driver sends fails the query before anything is sent.
+    await expect(
+      runtime['insertPerson']!(queryable, {
+        ...(send(rows[1]) as object),
+        id: 9,
+        mail: address('Main', 1.5, null),
+      }),
+    ).rejects.toMatchObject({
+      kind: 'conversion',
+      message: 'Parameter mail holds a malformed integer value',
+    })
   })
 })

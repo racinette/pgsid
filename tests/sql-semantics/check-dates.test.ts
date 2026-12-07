@@ -22,6 +22,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const supported: Record<string, string> = {
@@ -333,7 +334,7 @@ describe('portable Rust CHECK dates', () => {
     const {
       evaluatePublicDateChecksChecks: evaluate,
       evaluatePublicValidDateDomainChecks: evaluateDomain,
-    } = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    } = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
     // Public dates are ISO text with astronomical years, read here from PostgreSQL's own fields.
     const publicDate = async (date: string | null): Promise<string | null> =>
       (

@@ -11,6 +11,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { internalCheckRows } from '../support/check-entries.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 // PostgreSQL's own result for each CHECK of a table on one row, the values sent as a query sends
 // them: bytea as bytes, everything else as its text, and null as SQL NULL.
 async function serverResults(
@@ -95,7 +96,8 @@ describe.each(['"char"'] as const)('public %s payloads', (type) => {
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+    const generated = evaluating(module)
     const runtime = await import(pathToFileURL(join(target, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(bundle.checks, runtime)
     type Result = CheckResult
@@ -157,11 +159,19 @@ describe.each(['"char"'] as const)('public %s payloads', (type) => {
           error: expect.objectContaining({ kind: 'database' }),
         })),
       )
+    // Text no driver sends: a NUL, or a lone surrogate, which UTF-8 has no form for.
+    for (const amount of [String.fromCharCode(0), '\uD800'])
+      expect(
+        module.evaluatePublicSingleBytePayloadsChecks({
+          amount,
+          reference: text(maximum),
+          expected: expectedWire,
+        }),
+        JSON.stringify(amount),
+      ).toEqual(malformedInput('amount'))
     for (const amount of [
       1.25,
       maximum,
-      String.fromCharCode(0),
-      '\uD800',
       { kind: 'Value', value: maximum },
       { kind: 'Value', value: 1.25 },
       { kind: 'Value', value: '125' },

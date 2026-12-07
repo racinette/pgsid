@@ -15,6 +15,7 @@ import { parseConfigString } from '../../src/config/loader.js'
 import { writeGoModule } from '../support/go-module.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating } from './check-evaluations.js'
 
 it('validates public int8range values in TypeScript, range payloads in Go, and lazy behavior in both', async () => {
   const pg = await PGlite.create(),
@@ -65,7 +66,7 @@ it('validates public int8range values in TypeScript, range payloads in Go, and l
     ]).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
-    const generated = await import(pathToFileURL(join(root, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(root, 'js/checks.js')).href))
     type Result = CheckResult
     const evaluate = (
       span: unknown,

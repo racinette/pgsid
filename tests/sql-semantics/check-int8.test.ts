@@ -18,6 +18,7 @@ import {
   writeGoCheckValues,
 } from '../support/go-check-results.js'
 import { checkEntryCalls } from '../support/check-entries.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -117,7 +118,7 @@ it('preserves exact int8 values through table and domain validators', async () =
     ]).catch((error: { message: string; signal: string; stdout: string; stderr: string }) => {
       throw new Error(`${error.message} (${error.signal})\n${error.stdout}${error.stderr}`)
     })
-    const generated = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+    const generated = evaluating(await import(pathToFileURL(join(directory, 'js/checks.js')).href))
     for (const [index, row] of rows.entries()) {
       const result = generated.evaluatePublicInt8ChecksChecks(row) as {
         constraint: string

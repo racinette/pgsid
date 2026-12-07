@@ -24,6 +24,7 @@ import {
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('matches owned vectors and binary-origin queries through Rust and public Go and TypeScript validators without storage or encoding context', async () => {
   const pg = await PGlite.create(),
@@ -454,13 +455,15 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       ]).catch((e: { stdout: string; stderr: string }) => {
         throw new Error(e.stdout + e.stderr)
       })
+      const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
       return {
         bundle,
-        api: await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href),
+        module,
+        api: evaluating(module),
         runtime: await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href),
       }
     }
-    const { bundle: tsBundle, api, runtime } = await compile('public-ts', context)
+    const { bundle: tsBundle, module, api, runtime } = await compile('public-ts', context)
     // Reading non-ASCII text depends on the server encoding, and whether the server refuses a NUL
     // byte on the client encoding, which the bundle above leaves undeclared; one declaring them
     // reads such text as the server does.
@@ -627,12 +630,15 @@ it('matches owned vectors and binary-origin queries through Rust and public Go a
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
-      '\ud800',
     ])
       expect(
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(module.evaluatePublicVectorRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
+      malformedInput('item'),
+    )
     // Every stored value of the matrix, including those only binary input stores, those whose
     // stored size the caller did not supply and unknown or failed operands, decides through the
     // entries as the server did.

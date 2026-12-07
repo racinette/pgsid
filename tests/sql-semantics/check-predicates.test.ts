@@ -23,6 +23,7 @@ import {
   writeGoCheckValues,
 } from '../support/go-check-results.js'
 import { checkEntryCalls } from '../support/check-entries.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const definitions = {
@@ -179,7 +180,9 @@ describe('CHECK list and range validators', () => {
         join(directory, 'js'),
         join(directory, 'checks.ts'),
       ])
-      const generated = await import(pathToFileURL(join(directory, 'js/checks.js')).href)
+      const generated = evaluating(
+        await import(pathToFileURL(join(directory, 'js/checks.js')).href),
+      )
       for (const [index, row] of rows.entries()) {
         const results = generated.evaluatePublicPredicateChecksChecks(row) as {
           constraint: string

@@ -8,6 +8,11 @@ import * as _jsonSchemas from "../../jsonschemas/index.js";
 function encodeInvalid(name: string, type: string): never {
     throw new TypeError("Parameter " + name + " holds a malformed " + type + " value");
 }
+function encodeRefused(name: string, type: string): {
+    readonly refused: string;
+} {
+    return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
+}
 function decodeBigint(value: string | null): bigint | null {
     return value === null ? null : BigInt(value);
 }
@@ -21,11 +26,15 @@ function encodeBigint(value: unknown, name: string): string | null {
 function decodeText(value: string | null): string | null {
     return value;
 }
-function encodeText(value: unknown, name: string): string | null {
+function encodeText(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     if (typeof value !== "string")
         return encodeInvalid(name, "text");
+    if (/[\uD800-\uDFFF]/u.test(value))
+        return encodeRefused(name, "text");
     return value;
 }
 function jsonContainer(text: string, validate?: (value: unknown) => Error | null): PgsidJson<unknown> {
@@ -63,11 +72,15 @@ function isJson(value: unknown): value is PgsidJson<unknown> {
 function decodeJson(value: string | null): unknown {
     return value === null ? null : jsonContainer(value);
 }
-function encodeJson(value: unknown, name: string): string | null {
+function encodeJson(value: unknown, name: string): string | null | {
+    readonly refused: string;
+} {
     if (value === null || value === undefined)
         return null;
     if (!isJson(value))
         return encodeInvalid(name, "JSON");
+    if (/[\uD800-\uDFFF]/u.test(value.text))
+        return encodeRefused(name, "JSON");
     return value.text;
 }
 function checkedJson(value: unknown, validate: (value: unknown) => Error | null): unknown {
@@ -129,12 +142,17 @@ export function validateUpdateEventParamsPayloadPublicEventsPayload(value: unkno
 }
 export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams): Promise<pgsid.Result<UpdateEventRow | undefined, pgsid.QueryError>> {
     const jsonInput1 = encodeJson(params["payload"], "payload");
+    if (jsonInput1 !== null && typeof jsonInput1 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(jsonInput1.refused) };
     const jsonInput1Value = jsonInput1 === null ? null : JSON.parse(jsonInput1);
     if (jsonInput1 !== null) {
         if (!isUpdateEventParamsPayloadPublicEventsPayload(jsonInput1Value))
             return { ok: false, error: new pgsid.QueryValidationError("UpdateEvent", "payload", validateUpdateEventParamsPayloadPublicEventsPayload(jsonInput1Value).issues) };
     }
-    const result = await pgsid.queryResult(db, updateEventSql, [jsonInput1, encodeText(params["note"], "note"), encodeBigint(params["id"], "id")]);
+    const input2 = encodeText(params["note"], "note");
+    if (input2 !== null && typeof input2 !== "string")
+        return { ok: false, error: new pgsid.ConversionError(input2.refused) };
+    const result = await pgsid.queryResult(db, updateEventSql, [jsonInput1, input2, encodeBigint(params["id"], "id")]);
     if (!result.ok)
         return result;
     const values = result.value.rows[0];

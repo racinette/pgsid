@@ -13,6 +13,7 @@ import { renderTypescriptSchemaCheckArtifacts } from '../../src/codegen/typescri
 import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-transpile.js'
 import { runCheckParity } from '../../tools/check-rust/parity.js'
 import { buildProject } from '../../src/project-runtime.js'
+import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
 const schema = `CREATE TYPE export_status AS ENUM ('draft','ready');
@@ -101,7 +102,7 @@ describe('enum OIDs without deployment catalog access', () => {
         join(target, 'js'),
         join(target, 'checks.ts'),
       ])
-      const generated = await import(pathToFileURL(join(target, 'js/checks.js')).href)
+      const generated = evaluating(await import(pathToFileURL(join(target, 'js/checks.js')).href))
       for (const answer of [a, b]) {
         const results = Object.fromEntries(
           generated

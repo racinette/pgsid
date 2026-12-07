@@ -24,6 +24,7 @@ import {
   type Row,
 } from '../../tools/check-rust/parity.js'
 import type { CheckResult } from '../support/check-server-results.js'
+import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('compares SQL-coerced query payloads and optional size through native, Rust and public Go and TypeScript validators', async () => {
   const pg = await PGlite.create(),
@@ -295,7 +296,8 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
     ]).catch((e: { stdout: string; stderr: string }) => {
       throw new Error(e.stdout + e.stderr)
     })
-    const api = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const module = await import(pathToFileURL(join(tsRoot, 'js/checks.js')).href)
+    const api = evaluating(module)
     const runtime = await import(pathToFileURL(join(tsRoot, 'js/checks-rust/checks.js')).href)
     const internal = internalCheckRows(tsBundle.checks, runtime)
     type Result = CheckResult
@@ -429,13 +431,16 @@ it('compares SQL-coerced query payloads and optional size through native, Rust a
       { kind: 'Error', value: { state: parseInt('22003', 36) } },
       { kind: 'Error', value: { state: -1 } },
       { kind: 'Error', value: { state: 1.5 } },
-      '\ud800',
     ]
     for (const bad of malformed)
       expect(
         () => evaluate({ ...publicBase, item: bad }),
         JSON.stringify(bad, (_key, item) => (typeof item === 'bigint' ? String(item) : item)),
       ).toThrow(TypeError)
+    // UTF-8, which drivers send text in, has no lone surrogate.
+    expect(module.evaluatePublicQueryRowsChecks({ ...publicBase, item: '\ud800' })).toEqual(
+      malformedInput('item'),
+    )
     // Unknown and failed items handed to the evaluator directly.
     const stored = (input: Input) =>
       input.kind === 'Value' && typeof input.value === 'object'
