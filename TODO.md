@@ -49,10 +49,14 @@ again on every run.
       translates only the project's own checks. The generated code stays byte-identical.
 - [x] Go carries only the evaluator functions the project's checks use, in one copy its packages share,
       as TypeScript and Rust already do.
-- [ ] Large projects. The test worlds as one project (51 schemas, 727 tables, 3043 CHECKs) take 181 s and
+- [x] Large projects. The test worlds as one project (51 schemas, 727 tables, 3043 CHECKs) take 181 s and
       3.7 GB for TypeScript and Go together, 120 s for TypeScript alone, 111 s for Go alone. Known waste:
       each target binds every CHECK again (about 20 s each) and parses the checks' Rust again (about 17 s
       each); finding composite types scans every definition (8 s, growing with tables times types).
+      (Now 128 s for both, 127 s TypeScript, 101 s Go, output byte-identical.)
+- [ ] Large projects, next: in a build of both, TypeScript's first pass still spends about 14 s binding
+      and planning CHECKs, 16 s parsing the checks' Rust and 18 s splitting the checks' TypeScript, of a
+      73 s schema render; Go's translation takes 11 s.
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)
