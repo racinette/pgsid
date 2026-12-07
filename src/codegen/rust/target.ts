@@ -7,7 +7,9 @@ import type { CodegenOutput, CodegenRenderResult, CodegenTarget } from '../targe
 import { normalizeQueryName } from '../../query-file.js'
 import { renderRustExpressionModule } from './expression.js'
 import { renderRustQueryModule, rustDimensionUnions } from './query.js'
+import { GeneratedRustNameCollisionError } from './names.js'
 import { renderRustSchemaArtifacts } from './schema.js'
+import { UnsupportedRustTypeError } from './type-mapping.js'
 
 export interface CreateRustCodegenTargetOptions {
   baseDirectory: string
@@ -46,14 +48,13 @@ export function createRustCodegenTarget(
     artifacts: [],
     diagnostics: [{ code: 'rust-codegen', severity: 'error', queryId, message }],
   })
-  let root: string[] | Error | undefined
-  try {
-    root = schemaOutDir
-      ? (target.schema?.module?.split('::') ?? discoverModulePath(schemaOutDir))
-      : undefined
-  } catch (cause) {
-    root = cause instanceof Error ? cause : new Error(String(cause))
-  }
+  const root: string[] | Error | undefined = schemaOutDir
+    ? (target.schema?.module?.split('::') ??
+      discoverModulePath(schemaOutDir) ??
+      new Error(
+        'Rust queries need the schema tree inside a crate source directory, or its path in sql.codegen.rust.schema.module',
+      ))
+    : undefined
   return {
     id: 'rust',
     key: JSON.stringify([options.key, schemaOutDir, root instanceof Error ? root.message : root]),
@@ -133,7 +134,12 @@ export function createRustCodegenTarget(
                 diagnostics: [],
               }
             } catch (cause) {
-              return error('<schema>', cause instanceof Error ? cause.message : String(cause))
+              if (!(
+                cause instanceof GeneratedRustNameCollisionError ||
+                cause instanceof UnsupportedRustTypeError
+              ))
+                throw cause
+              return error('<schema>', cause.message)
             }
           },
         }
@@ -174,8 +180,9 @@ const normalizePath = (path: string): string => {
   return isAbsolute(normalized) ? normalized : posix.normalize(normalized).replace(/^\.\//u, '')
 }
 
-// The schema tree's path in its crate: the directories under the crate's source directory.
-const discoverModulePath = (outputDirectory: string): string[] => {
+// The schema tree's path in its crate: the directories under the crate's source directory; null
+// where no crate's source directory holds it.
+const discoverModulePath = (outputDirectory: string): string[] | null => {
   for (let directory = outputDirectory; ; directory = dirname(directory)) {
     if (existsSync(join(directory, 'Cargo.toml'))) {
       const tail = relative(join(directory, 'src'), outputDirectory)
@@ -184,7 +191,5 @@ const discoverModulePath = (outputDirectory: string): string[] => {
     }
     if (dirname(directory) === directory) break
   }
-  throw new Error(
-    'Rust queries need the schema tree inside a crate source directory, or its path in sql.codegen.rust.schema.module',
-  )
+  return null
 }

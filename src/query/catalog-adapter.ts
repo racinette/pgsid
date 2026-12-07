@@ -1,4 +1,4 @@
-import type { Node } from 'libpg-query'
+import { SqlError, type Node } from 'libpg-query'
 import type { CatalogSnapshot } from '../catalog/types.js'
 import type {
   BuiltinFunctionSignature,
@@ -310,33 +310,30 @@ export async function buildNullabilityCatalog(
     const enforcedExprs: Node[] = []
     for (const con of t.constraints) {
       if (con.type !== 'check' || (con.validated !== true && con.enforced !== true)) continue
-      try {
-        const parsed = await parseSql(
-          `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${con.definition}`,
-        )
-        const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
-          'AlterTableStmt'
-        ] as { cmds?: { AlterTableCmd?: { def?: Node } }[] } | undefined
-        const constraint = (
-          alter?.cmds?.[0]?.AlterTableCmd?.def as
-            { Constraint?: { contype?: string; raw_expr?: Node } } | undefined
-        )?.Constraint
-        if (constraint?.contype === 'CONSTR_CHECK' && constraint.raw_expr) {
-          if (con.enforced === true) enforcedExprs.push(constraint.raw_expr)
-          if (con.validated === true) {
-            exprs.push(constraint.raw_expr)
-            // The tree reading: a NO INHERIT constraint is never copied to a
-            // child (measured), so once the relation HAS descendants no tree
-            // scan may read it — no child row ever satisfied it. Childless
-            // relations keep the full list; so do partitioned parents, where
-            // PostgreSQL refuses the construct outright.
-            if (!(con.noInherit && t.hasDescendants)) {
-              treeExprs.push(constraint.raw_expr)
-            }
+      // The server's own rendering, which parses.
+      const parsed = await parseSql(
+        `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${con.definition}`,
+      )
+      const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
+        'AlterTableStmt'
+      ] as { cmds?: { AlterTableCmd?: { def?: Node } }[] } | undefined
+      const constraint = (
+        alter?.cmds?.[0]?.AlterTableCmd?.def as
+          { Constraint?: { contype?: string; raw_expr?: Node } } | undefined
+      )?.Constraint
+      if (constraint?.contype === 'CONSTR_CHECK' && constraint.raw_expr) {
+        if (con.enforced === true) enforcedExprs.push(constraint.raw_expr)
+        if (con.validated === true) {
+          exprs.push(constraint.raw_expr)
+          // The tree reading: a NO INHERIT constraint is never copied to a
+          // child (measured), so once the relation HAS descendants no tree
+          // scan may read it — no child row ever satisfied it. Childless
+          // relations keep the full list; so do partitioned parents, where
+          // PostgreSQL refuses the construct outright.
+          if (!(con.noInherit && t.hasDescendants)) {
+            treeExprs.push(constraint.raw_expr)
           }
         }
-      } catch {
-        // Unparseable definition → the constraint contributes no facts.
       }
     }
     // Partition bounds enter HERE, at validated-CHECK grade: routing,
@@ -358,24 +355,20 @@ export async function buildNullabilityCatalog(
       !t.partitionBound.isDefault &&
       (t.partitionBound.strategy === 'range' || t.partitionBound.strategy === 'list')
     ) {
-      try {
-        const parsed = await parseSql(
-          `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check CHECK ${t.partitionBound.definition}`,
-        )
-        const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
-          'AlterTableStmt'
-        ] as { cmds?: { AlterTableCmd?: { def?: Node } }[] } | undefined
-        const constraint = (
-          alter?.cmds?.[0]?.AlterTableCmd?.def as
-            { Constraint?: { contype?: string; raw_expr?: Node } } | undefined
-        )?.Constraint
-        if (constraint?.contype === 'CONSTR_CHECK' && constraint.raw_expr) {
-          exprs.push(constraint.raw_expr)
-          treeExprs.push(constraint.raw_expr)
-          enforcedExprs.push(constraint.raw_expr)
-        }
-      } catch {
-        // Unparseable rendering → no fact, the safe direction.
+      const parsed = await parseSql(
+        `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check CHECK ${t.partitionBound.definition}`,
+      )
+      const alter = (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
+        'AlterTableStmt'
+      ] as { cmds?: { AlterTableCmd?: { def?: Node } }[] } | undefined
+      const constraint = (
+        alter?.cmds?.[0]?.AlterTableCmd?.def as
+          { Constraint?: { contype?: string; raw_expr?: Node } } | undefined
+      )?.Constraint
+      if (constraint?.contype === 'CONSTR_CHECK' && constraint.raw_expr) {
+        exprs.push(constraint.raw_expr)
+        treeExprs.push(constraint.raw_expr)
+        enforcedExprs.push(constraint.raw_expr)
       }
     }
     if (exprs.length > 0) checkExprAsts.set(`${t.schema}.${t.name}`, exprs)
@@ -405,30 +398,24 @@ export async function buildNullabilityCatalog(
     for (let hops = 0; hops < 32 && cur !== undefined; hops++) {
       notNull ||= cur.notNull
       for (const check of cur.checks) {
-        try {
-          const parsed = await parseSql(
-            `ALTER DOMAIN _pgsid_dom ADD CONSTRAINT _pgsid_c ${check.definition}`,
-          )
-          const constraint = (
-            (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.[
-              'AlterDomainStmt'
-            ] as
-              | {
-                  def?: {
-                    Constraint?: { contype?: string; raw_expr?: Node; skip_validation?: boolean }
-                  }
+        const parsed = await parseSql(
+          `ALTER DOMAIN _pgsid_dom ADD CONSTRAINT _pgsid_c ${check.definition}`,
+        )
+        const constraint = (
+          (parsed.stmts?.[0]?.stmt as Record<string, unknown> | undefined)?.['AlterDomainStmt'] as
+            | {
+                def?: {
+                  Constraint?: { contype?: string; raw_expr?: Node; skip_validation?: boolean }
                 }
-              | undefined
-          )?.def?.Constraint
-          if (
-            constraint?.contype === 'CONSTR_CHECK' &&
-            constraint.raw_expr &&
-            !constraint.skip_validation
-          )
-            checks.push(constraint.raw_expr)
-        } catch {
-          // An unparsed CHECK is no fact.
-        }
+              }
+            | undefined
+        )?.def?.Constraint
+        if (
+          constraint?.contype === 'CONSTR_CHECK' &&
+          constraint.raw_expr &&
+          !constraint.skip_validation
+        )
+          checks.push(constraint.raw_expr)
       }
       last = cur
       cur = domainsByOid.get(cur.baseTypeOid)
@@ -594,14 +581,9 @@ export async function buildNullabilityCatalog(
   const viewAsts = new Map<string, Node>()
   for (const v of [...snapshot.views, ...snapshot.materializedViews]) {
     if (!v.definition) continue
-    try {
-      const parsed = await parseSql(v.definition)
-      const stmt = parsed.stmts?.[0]?.stmt
-      if (stmt) viewAsts.set(`${v.schema}.${v.name}`, stmt)
-    } catch {
-      // An unparseable definition just means the view falls back to the
-      // catalog's (conservative) nullability.
-    }
+    const parsed = await parseSql(v.definition)
+    const stmt = parsed.stmts?.[0]?.stmt
+    if (stmt) viewAsts.set(`${v.schema}.${v.name}`, stmt)
   }
 
   const resolveTable = (schema: string | undefined, name: string): ResolvedTable | null => {
@@ -2248,18 +2230,13 @@ export async function buildNullabilityCatalog(
 /**
  * Parse a PostgreSQL-rendered EXPRESSION (a generation expression, an
  * argument default) into its bare AST node, by wrapping it in a SELECT and
- * unwrapping the target. Null when it does not parse, which leaves every
- * caller on its conservative path.
+ * unwrapping the target. The server's rendering parses.
  */
 async function parseExprAst(expr: string): Promise<Node | null> {
-  try {
-    const parsed = await parseSql(`SELECT ${expr}`)
-    const stmt = parsed.stmts?.[0]?.stmt as
-      { SelectStmt?: { targetList?: { ResTarget?: { val?: Node } }[] } } | undefined
-    return stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val ?? null
-  } catch {
-    return null
-  }
+  const parsed = await parseSql(`SELECT ${expr}`)
+  const stmt = parsed.stmts?.[0]?.stmt as
+    { SelectStmt?: { targetList?: { ResTarget?: { val?: Node } }[] } } | undefined
+  return stmt?.SelectStmt?.targetList?.[0]?.ResTarget?.val ?? null
 }
 
 // ---------------------------------------------------------------------------
@@ -2287,11 +2264,13 @@ async function parseExprAst(expr: string): Promise<Node | null> {
  * the rest becomes `fnBodyPreludeAsts`.
  */
 async function parseFnBodyStmts(body: string, definition?: string): Promise<Node[]> {
+  // The body is the user's text, kept unparsed where function bodies were not checked.
   const tryParse = async (text: string): Promise<Node[]> => {
     try {
       return (await parseSql(text)).stmts?.map((s) => s.stmt!) ?? []
-    } catch {
-      return []
+    } catch (error) {
+      if (error instanceof SqlError) return []
+      throw error
     }
   }
 
@@ -2310,24 +2289,20 @@ async function parseFnBodyStmts(body: string, definition?: string): Promise<Node
   // Case 2: prosrc is empty (BEGIN ATOMIC). Parse the definition
   // (pg_get_functiondef output) and extract the sql_body node tree.
   if (definition && definition.trim().length > 0) {
-    try {
-      const parsed = await parseSql(definition)
-      const stmts = parsed.stmts ?? []
-      if (stmts.length > 0) {
-        const cf = (stmts[0]!.stmt! as Record<string, unknown>)['CreateFunctionStmt'] as
-          { sql_body?: { List?: { items?: Node[] } } } | undefined
-        if (cf?.sql_body) {
-          const items = cf.sql_body.List?.items ?? []
-          // The statement list sits one level down, inside the last item —
-          // the nesting the single-statement reading already relied on, kept
-          // exactly so that what `fnBodyAsts` receives does not change.
-          const lastList = items[items.length - 1]
-          const innerItems = (lastList as { List?: { items?: Node[] } })?.List?.items ?? []
-          return innerItems
-        }
+    const parsed = await parseSql(definition)
+    const stmts = parsed.stmts ?? []
+    if (stmts.length > 0) {
+      const cf = (stmts[0]!.stmt! as Record<string, unknown>)['CreateFunctionStmt'] as
+        { sql_body?: { List?: { items?: Node[] } } } | undefined
+      if (cf?.sql_body) {
+        const items = cf.sql_body.List?.items ?? []
+        // The statement list sits one level down, inside the last item —
+        // the nesting the single-statement reading already relied on, kept
+        // exactly so that what `fnBodyAsts` receives does not change.
+        const lastList = items[items.length - 1]
+        const innerItems = (lastList as { List?: { items?: Node[] } })?.List?.items ?? []
+        return innerItems
       }
-    } catch {
-      // Not parseable.
     }
   }
 

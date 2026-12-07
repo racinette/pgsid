@@ -128,12 +128,7 @@ export async function bindExpressionFunction(
       kind: 'refused',
       reason: 'it calls a routine or operator the search path resolves outside pg_catalog',
     }
-  let value: ReturnType<typeof bind>
-  try {
-    value = bind(typed, names)
-  } catch (error) {
-    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const value = bind(typed, names)
   if (value.expression.kind === 'uncertain' || value.type === null)
     return { kind: 'refused', reason: 'the evaluator does not support every part of it' }
   if (!callsAreImmutable(value.expression))
@@ -149,12 +144,7 @@ export async function bindExpressionFunction(
       reason: `a ${value.type} value's cast to text runs ${castFunction}, whose text can differ from what the server sends`,
     }
   const rendered = await renderedAsText(typed, value.type === 'pg_catalog.bool')
-  let text: ReturnType<typeof bind>
-  try {
-    text = bind(rendered, names)
-  } catch (error) {
-    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const text = bind(rendered, names)
   if (text.expression.kind === 'uncertain' || text.type !== 'pg_catalog.text')
     return { kind: 'refused', reason: `its ${value.type} value cannot be rendered as text` }
   // The server reads a parameter sent as text through its type's input function.
@@ -250,34 +240,30 @@ async function parameterPlanning(
   const asParams = valueBinding(columns)
   const fromInputs = valueBinding(reading.columns)
   const tree = withParameterColumns(root, new Map())
-  try {
-    const plain = asParams.bind(tree, names)
-    const withFacts = asParams.bindWithFacts(tree, names)
-    if (plain.type !== value.type || withFacts.type !== value.type)
-      return unplanned('its value bound over its parameters has another type')
-    const rendered = asParams.bind(await render(tree), names)
-    if (rendered.type !== value.renderedType || rendered.expression.kind === 'uncertain')
-      return unplanned('its value bound over its parameters cannot be rendered')
-    const parameters: { name: string; read: EvalExpression }[] = []
-    for (const number of ordered) {
-      const name = `$${number}`
-      const param = asParams.bind({ ColumnRef: { fields: [{ String: { sval: name } }] } }, names)
-      const read = fromInputs.bind(reading.reads.get(number), names)
-      if (param.type === null || read.type !== param.type || read.expression.kind !== 'eval-scalar')
-        return unplanned(`parameter ${name} is not read as the type it binds to`)
-      parameters.push({ name, read: read.expression.expression })
-    }
-    return {
-      kind: 'planned',
-      value: plain.expression,
-      withFacts: withFacts.expression,
-      rendered: rendering(rendered.expression),
-      renderedType: value.renderedType,
-      parameters,
-      domains,
-    }
-  } catch (error) {
-    return unplanned(error instanceof Error ? error.message : String(error))
+  const plain = asParams.bind(tree, names)
+  const withFacts = asParams.bindWithFacts(tree, names)
+  if (plain.type !== value.type || withFacts.type !== value.type)
+    return unplanned('its value bound over its parameters has another type')
+  const rendered = asParams.bind(await render(tree), names)
+  if (rendered.type !== value.renderedType || rendered.expression.kind === 'uncertain')
+    return unplanned('its value bound over its parameters cannot be rendered')
+  const parameters: { name: string; read: EvalExpression }[] = []
+  for (const number of ordered) {
+    const name = `$${number}`
+    const param = asParams.bind({ ColumnRef: { fields: [{ String: { sval: name } }] } }, names)
+    const read = fromInputs.bind(reading.reads.get(number), names)
+    if (param.type === null || read.type !== param.type || read.expression.kind !== 'eval-scalar')
+      return unplanned(`parameter ${name} is not read as the type it binds to`)
+    parameters.push({ name, read: read.expression.expression })
+  }
+  return {
+    kind: 'planned',
+    value: plain.expression,
+    withFacts: withFacts.expression,
+    rendered: rendering(rendered.expression),
+    renderedType: value.renderedType,
+    parameters,
+    domains,
   }
 }
 
@@ -421,12 +407,7 @@ export async function bindBinaryExpressionFunction(
       kind: 'refused',
       reason: 'it calls a routine or operator the search path resolves outside pg_catalog',
     }
-  let value: ReturnType<typeof bind>
-  try {
-    value = bind(typed, names)
-  } catch (error) {
-    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const value = bind(typed, names)
   if (value.expression.kind === 'uncertain' || value.type === null)
     return { kind: 'refused', reason: 'the evaluator does not support every part of it' }
   if (!callsAreImmutable(value.expression))
@@ -454,12 +435,7 @@ export async function bindBinaryExpressionFunction(
       funcformat: 'COERCE_EXPLICIT_CALL',
     },
   }
-  let bytes: ReturnType<typeof bind>
-  try {
-    bytes = bind(sent, names)
-  } catch (error) {
-    return { kind: 'refused', reason: error instanceof Error ? error.message : String(error) }
-  }
+  const bytes = bind(sent, names)
   if (bytes.expression.kind === 'uncertain' || bytes.type !== 'pg_catalog.bytea')
     return { kind: 'refused', reason: `the evaluator cannot write a ${value.type} value's bytes` }
   const named = binaryTypes(described.oid, types)
@@ -523,14 +499,12 @@ const binaryTypes = (
 }
 
 // The schema and name of a callable an inventory key names.
-const callableName = (key: string): { schema: string; name: string } | null => {
-  const names = key.slice(key.indexOf(':') + 1, key.indexOf('](') + 1)
-  try {
-    const [schema, name] = JSON.parse(names) as [string, string]
-    return { schema, name }
-  } catch {
-    return null
-  }
+const callableName = (key: string): { schema: string; name: string } => {
+  const [schema, name] = JSON.parse(key.slice(key.indexOf(':') + 1, key.indexOf('](') + 1)) as [
+    string,
+    string,
+  ]
+  return { schema, name }
 }
 
 // Each parameter becomes the input its receive function fills, cast to its domain where it has

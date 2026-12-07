@@ -6,6 +6,7 @@ import {
   type RenderTypescriptJsonSchemaOptions,
 } from './json-schema.js'
 import { typeName } from './type-mapping.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface TypescriptJsonSchemaDeclaration {
   name: string
@@ -154,7 +155,8 @@ export function assertUniqueTypescriptJsonSchemaNames(
 ): void {
   const names = new Set<string>()
   for (const { name } of declarations) {
-    if (names.has(name)) throw new Error(`JSON Schema declarations collide as ${name}`)
+    if (names.has(name))
+      throw new InvalidTypeMappingError(`JSON Schema declarations collide as ${name}`)
     names.add(name)
   }
 }

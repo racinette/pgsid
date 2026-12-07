@@ -70,17 +70,13 @@ const SUBSTITUTABLE = new Set(['ColumnRef', 'ParamRef'])
 const kindOf = (node: unknown): string => Object.keys((node ?? {}) as object)[0] ?? '?'
 
 /** One expression rendered as SQL the way the walk's own audit renders it. */
-export function delegationSql(expr: unknown): string | null {
-  try {
-    return deparseSync({
-      SelectStmt: { targetList: [{ ResTarget: { val: expr as never } }], op: 'SETOP_NONE' },
-    } as never)
-      .replace(/^SELECT\s+/i, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-  } catch {
-    return null
-  }
+export function delegationSql(expr: unknown): string {
+  return deparseSync({
+    SelectStmt: { targetList: [{ ResTarget: { val: expr as never } }], op: 'SETOP_NONE' },
+  } as never)
+    .replace(/^SELECT\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /**
@@ -325,13 +321,9 @@ function probePlacements(
   return placements
 }
 
-/** A whole statement rendered back to SQL, or null when it will not render. */
-function statementSql(stmt: unknown): string | null {
-  try {
-    return deparseSync(stmt as never)
-  } catch {
-    return null
-  }
+/** A whole statement rendered back to SQL. */
+function statementSql(stmt: unknown): string {
+  return deparseSync(stmt as never)
 }
 
 /**
@@ -360,14 +352,7 @@ async function routeB(
   const placements = probePlacements(stmt, new Set(residue.map((r) => r.qualifier)))
   if (placements.length === 0) return answers
 
-  const baseSql = statementSql(stmt)
-  if (baseSql === null) return answers
-  let baseline: string[]
-  try {
-    baseline = await resolve(baseSql)
-  } catch {
-    return answers
-  }
+  const baseline = await resolve(statementSql(stmt))
   if (baseline.length === 0) return answers // the statement itself will not prepare
 
   const ask = async (
@@ -381,13 +366,7 @@ async function routeB(
         alsoGroup,
       ),
     )
-    if (sql === null) return false
-    let types: string[]
-    try {
-      types = await resolve(sql)
-    } catch {
-      return false
-    }
+    const types = await resolve(sql)
     // The unprobed count is known, so a result list that did not grow by
     // exactly the batch size is a statement we are not reading correctly —
     // discard it rather than map positions onto it.
@@ -542,14 +521,7 @@ async function routeBHoist(
         alsoGroup ? nodes : [],
       ),
     })
-    const baseSql = statementSql(build([], false))
-    if (baseSql === null) continue
-    let baseline: string[]
-    try {
-      baseline = await resolve(baseSql)
-    } catch {
-      continue
-    }
+    const baseline = await resolve(statementSql(build([], false)))
     if (baseline.length === 0) continue
 
     const ask = async (
@@ -562,13 +534,7 @@ async function routeBHoist(
           alsoGroup,
         ),
       )
-      if (sql === null) return false
-      let types: string[]
-      try {
-        types = await resolve(sql)
-      } catch {
-        return false
-      }
+      const types = await resolve(sql)
       if (types.length !== baseline.length + batch.length) return false
       batch.forEach((p, i) => answers.set(p.text, types[baseline.length + i]!))
       return true
@@ -606,8 +572,7 @@ export async function resolveDelegatedTypes(
   const pinned = new Map<string, string>()
   for (const { expr, set } of readings) {
     if (set?.length !== 1) continue
-    const key = delegationSql(expr)
-    if (key !== null) pinned.set(key, set[0]!)
+    pinned.set(delegationSql(expr), set[0]!)
   }
 
   const answers = new Map<unknown, string>()
@@ -640,7 +605,7 @@ export async function resolveDelegatedTypes(
     const qualifier = parts[parts.length - 2]!
     if (bindings.get(qualifier) !== 1) continue
     const text = delegationSql(expr)
-    if (text === null || seenText.has(text)) continue
+    if (seenText.has(text)) continue
     seenText.add(text)
     spliceable.push({ node: expr, text, qualifier })
   }
@@ -657,8 +622,7 @@ export async function resolveDelegatedTypes(
   }
   for (const { expr, set } of readings) {
     if (set !== null) continue
-    const text = delegationSql(expr)
-    const answer = text === null ? undefined : asked.get(text)
+    const answer = asked.get(delegationSql(expr))
     if (answer) answers.set(expr, answer)
   }
 
@@ -668,8 +632,6 @@ export async function resolveDelegatedTypes(
     if (answers.has(expr)) continue
 
     const text = delegationSql(expr)
-    if (text === null) continue
-
     const cached = asked.get(text)
     if (cached !== undefined) {
       if (cached !== null) answers.set(expr, cached)
@@ -689,8 +651,7 @@ export async function resolveDelegatedTypes(
     let n = 0
     let refused = false
     for (const leaf of leaves) {
-      const key = delegationSql(leaf)
-      const type = key === null ? undefined : pinned.get(key)
+      const type = pinned.get(delegationSql(leaf))
       if (type === undefined) {
         refused = true
         break
@@ -702,20 +663,8 @@ export async function resolveDelegatedTypes(
       continue
     }
 
-    const probe = delegationSql(rewrite(expr, swap))
-    if (probe === null) {
-      asked.set(text, null)
-      continue
-    }
-
-    let resolved: string[]
-    try {
-      resolved = await resolve(`SELECT ${probe}`)
-    } catch {
-      // A refusal is an ordinary outcome, not a failure of the statement.
-      asked.set(text, null)
-      continue
-    }
+    // A probe the server refuses answers no types, an ordinary outcome.
+    const resolved = await resolve(`SELECT ${delegationSql(rewrite(expr, swap))}`)
     const answer = resolved.length === 1 ? resolved[0]! : null
     asked.set(text, answer)
     if (answer !== null) answers.set(expr, answer)
@@ -726,8 +675,7 @@ export async function resolveDelegatedTypes(
   for (const { expr, set } of readings) {
     if (set !== null && set.length === 1) continue
     if (NEVER_DELEGATED.has(kindOf(expr)) || answers.has(expr)) continue
-    const text = delegationSql(expr)
-    const answer = text === null ? undefined : asked.get(text)
+    const answer = asked.get(delegationSql(expr))
     if (answer !== undefined && answer !== null) answers.set(expr, answer)
   }
 

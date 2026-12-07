@@ -1,7 +1,7 @@
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import type { DescribedType } from '../../contract-gate.js'
-import { builtinMetadata } from '../../postgres/builtins/inventory.js'
+import { builtinCallable } from '../../postgres/builtins/inventory.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
   plannedExpressionFunction,
@@ -25,16 +25,23 @@ import {
   type RustType,
 } from './ast.js'
 import { rustEvaluatorArtifacts, rustEvaluatorModules, splitRustItems } from './evaluator.js'
-import { assertUniqueRustNames, rustFieldName, rustTypeName } from './names.js'
+import {
+  assertUniqueRustNames,
+  GeneratedRustNameCollisionError,
+  rustFieldName,
+  rustTypeName,
+} from './names.js'
 import {
   nullableRustType,
   resolveRustColumnType,
   resolveRustType,
+  UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
 import { arrayElementFamily, arrayElementIdentity } from '../shared/check-array-types.js'
 import { compositeProfile } from '../../sql-semantics/composite-profiles.js'
 import { assertDeclaredDimensionTargets, declaredDimensions } from '../shared/array-dimensions.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface RustExpressionDiagnostic {
   code: 'expression-unsupported' | 'generated-name-collision' | 'invalid-type-mapping'
@@ -184,9 +191,10 @@ export function renderRustExpressionModule(
       'expression',
     )
   } catch (error) {
+    if (!(error instanceof GeneratedRustNameCollisionError)) throw error
     return failure(
       'generated-name-collision',
-      error instanceof Error ? error.message : String(error),
+      error.message,
       ordered[0]?.query.id ?? '<expressions>',
     )
   }
@@ -337,11 +345,13 @@ export function renderRustExpressionModule(
         analysis.contract.outputs[0]?.notNull ?? false,
       )
     } catch (error) {
-      return failure(
-        'invalid-type-mapping',
-        error instanceof Error ? error.message : String(error),
-        queryId,
-      )
+      if (!(
+        error instanceof InvalidTypeMappingError ||
+        error instanceof UnsupportedRustTypeError ||
+        error instanceof GeneratedRustNameCollisionError
+      ))
+        throw error
+      return failure('invalid-type-mapping', error.message, queryId)
     }
 
     const statements: RustStatement[] = []
@@ -621,13 +631,8 @@ function receiving(
     }
   }
   if (!type.receive) return `a ${type.name} parameter has no binary input`
-  let callable: ReturnType<typeof builtinMetadata>
-  try {
-    callable = builtinMetadata(type.receive)
-  } catch {
-    return `a ${type.name} parameter is read by a function outside pg_catalog`
-  }
-  if (callable.kind !== 'function' || callable.schema !== 'pg_catalog')
+  const callable = builtinCallable(type.receive)
+  if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog')
     return `a ${type.name} parameter is read by a function outside pg_catalog`
   const parameters = evaluatorParameters(callable.rustName)
   if (!parameters) return `the evaluator has no ${callable.name} to read a ${type.name} parameter`

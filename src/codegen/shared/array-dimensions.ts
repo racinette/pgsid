@@ -2,6 +2,7 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { ArrayDimensionsMapping } from '../../config/schema.js'
 import type { DatabaseColumn, ValueLineage, WriteValueLineage } from '../../query/value-lineage.js'
 import type { QueryDefinition } from '../../query-file.js'
+import { InvalidTypeMappingError } from './invalid-type-mapping.js'
 
 export const columnKey = (column: DatabaseColumn): string =>
   `${column.schema}.${column.relation}.${column.column}`
@@ -14,7 +15,7 @@ export function arrayDimensionsMapping(value: unknown): ArrayDimensionsMapping |
 
 export function assertArrayDimensions(type: string, column: string): void {
   if (!type.endsWith('[]'))
-    throw new Error(
+    throw new InvalidTypeMappingError(
       `Array dimensions mapping for ${column} requires a PostgreSQL array, received ${type}`,
     )
 }
@@ -176,12 +177,12 @@ export function assertDeclaredDimensionTargets(
 ): void {
   for (const number of definition.dimensions.parameters.keys())
     if (number > parameters)
-      throw new Error(
+      throw new InvalidTypeMappingError(
         `${JSON.stringify(definition.name)} declares dimensions for $${number}, but it takes ${parameters} parameters`,
       )
   for (const name of definition.dimensions.columns.keys())
     if (!columns.includes(name))
-      throw new Error(
+      throw new InvalidTypeMappingError(
         `${JSON.stringify(definition.name)} declares dimensions for ${JSON.stringify(name)}, which is not one of its result columns`,
       )
 }

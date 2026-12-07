@@ -9,6 +9,7 @@ import type {
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { go, goValueNames, printGoFile, type GoDeclaration, type GoField } from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
@@ -308,7 +309,10 @@ export function renderGoSchemaArtifacts(
       diagnostics,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    if (!(
+      error instanceof GeneratedGoNameCollisionError || error instanceof InvalidTypeMappingError
+    ))
+      throw error
     return {
       artifacts: [],
       diagnostics: [
@@ -318,7 +322,7 @@ export function renderGoSchemaArtifacts(
               ? 'generated-name-collision'
               : 'invalid-type-mapping',
           severity: 'error',
-          message,
+          message: error.message,
         },
       ],
     }
@@ -432,7 +436,7 @@ const assertAcyclicPackages = (dependencies: ReadonlyMap<string, readonly string
   const done = new Set<string>()
   const visit = (path: string, stack: readonly string[]): void => {
     if (stack.includes(path))
-      throw new Error(
+      throw new InvalidTypeMappingError(
         `Generated Go schema packages have an import cycle: ${[...stack, path].join(' -> ')}`,
       )
     if (done.has(path) || !dependencies.has(path)) return

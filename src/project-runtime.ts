@@ -11,7 +11,7 @@ import { createCodegenTargets } from './codegen/registry.js'
 import { loadJsonSchemaDocuments } from './codegen/shared/json-schema-loader.js'
 import { ConfigError, findConfigPath, loadConfig } from './config/loader.js'
 import type { Config } from './config/schema.js'
-import type { SqlDiagnostic } from './errors.js'
+import { DatabaseError, type SqlDiagnostic } from './errors.js'
 import { discoverMigrationFiles, type DiscoveredMigrationFile } from './migration-discovery.js'
 import { ProjectBuildCoordinator, type ProjectBuildRequest } from './project-coordinator.js'
 import {
@@ -492,19 +492,20 @@ const resolveColumnTypes = async (generation: SchemaGeneration, sql: string): Pr
   const name = `pgsid_types_${generation.delegateCounter++}`
   try {
     await generation.pg.exec(`PREPARE ${name} AS ${sql}`)
-    const result = await generation.pg.query<{ types: string[] }>(
+  } catch (error) {
+    // The server's refusal of the probe, an error with its SQLSTATE, answers no types.
+    if (error instanceof DatabaseError) return []
+    throw error
+  }
+  try {
+    // A statement that returns no rows has no result types.
+    const result = await generation.pg.query<{ types: string[] | null }>(
       `SELECT result_types::text[] AS types FROM pg_prepared_statements WHERE name = $1`,
       [name],
     )
-    return result.rows[0]?.types ?? []
-  } catch {
-    return []
+    return result.rows[0]!.types ?? []
   } finally {
-    try {
-      await generation.pg.exec(`DEALLOCATE ${name}`)
-    } catch {
-      // The preparation failed, so there is nothing to release.
-    }
+    await generation.pg.exec(`DEALLOCATE ${name}`)
   }
 }
 

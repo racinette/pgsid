@@ -354,10 +354,11 @@ async function delegatedTypes(
   probe.typeSetAuditSink = readings
   try {
     probe.run(stmt)
-  } catch {
+  } catch (e) {
     // A statement the walk refuses has no delegation to offer, and the real
     // pass is about to refuse it in the same way and report properly.
-    return undefined
+    if (e instanceof UnsupportedNodeError) return undefined
+    throw e
   }
   if (readings.length === 0) return undefined
   const answers = await resolveDelegatedTypes(stmt, readings, options.resolveColumnTypes)

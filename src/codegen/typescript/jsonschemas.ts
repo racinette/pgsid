@@ -14,6 +14,7 @@ import { typescriptModuleSpecifier } from './paths.js'
 import { importedTypescriptType } from './type-mapping.js'
 import { typeName } from './type-mapping.js'
 import { queryValidationErrorDeclarations } from './validation-diagnostics.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export const createTypescriptJsonSchemaGraphs = (
   config: Config,
@@ -36,7 +37,7 @@ export const createTypescriptJsonSchemaGraphs = (
   for (const name of graphs.keys()) {
     const file = typeName(name)
     if (file.toLowerCase() === 'index' || filenames.has(file.toLowerCase()))
-      throw new Error(`JSON Schema filenames collide as ${file}`)
+      throw new InvalidTypeMappingError(`JSON Schema filenames collide as ${file}`)
     filenames.add(file.toLowerCase())
   }
   return graphs

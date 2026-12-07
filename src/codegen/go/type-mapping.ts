@@ -25,6 +25,7 @@ import {
   resolveArrayDimensions,
 } from '../shared/array-dimensions.js'
 import { rangeSubtype } from '../shared/range-subtype.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 // A type of the value package, which a file generated without that package's import path cannot
 // name.
@@ -189,7 +190,7 @@ export function resolveGoPgType(
   const base = array ? pgType.slice(0, -2) : pgType
   const mappings = config.sql.codegen?.go?.mappings.pgType ?? {}
   if (array && dimensions !== undefined && mappings[pgType])
-    throw new Error(
+    throw new InvalidTypeMappingError(
       `Array dimensions cannot accompany a complete ${pgType} type mapping; map the element type instead`,
     )
   const unmodified = base.replace(/\([^)]*\)$/u, '')

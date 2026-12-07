@@ -4,6 +4,7 @@ import type { CatalogSnapshot, ColumnInfo, TableInfo, ViewInfo } from '../../cat
 import type { Config, JsonSchemaDocument, TypeImport } from '../../config/schema.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { renderTypescriptEvaluator } from './evaluator.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
@@ -103,15 +104,10 @@ export function renderTypescriptSchemaArtifacts(
         ),
       )
   } catch (error) {
+    if (!(error instanceof InvalidTypeMappingError)) throw error
     return {
       artifacts: [],
-      diagnostics: [
-        {
-          code: 'invalid-type-mapping',
-          severity: 'error',
-          message: error instanceof Error ? error.message : String(error),
-        },
-      ],
+      diagnostics: [{ code: 'invalid-type-mapping', severity: 'error', message: error.message }],
     }
   }
   const schemaNames = new Set([
@@ -250,13 +246,17 @@ export function renderTypescriptSchemaArtifacts(
         ),
       })
     } catch (error) {
+      if (!(
+        error instanceof GeneratedNameCollisionError || error instanceof InvalidTypeMappingError
+      ))
+        throw error
       diagnostics.push({
         code:
           error instanceof GeneratedNameCollisionError
             ? 'generated-name-collision'
             : 'invalid-type-mapping',
         severity: 'error',
-        message: error instanceof Error ? error.message : String(error),
+        message: error.message,
       })
     }
   }
