@@ -11,23 +11,50 @@ import { renderRustExpressionModule } from '../../src/codegen/rust/expression.js
 import { GeneratedRustNameCollisionError } from '../../src/codegen/rust/names.js'
 import { UnsupportedRustTypeError } from '../../src/codegen/rust/type-mapping.js'
 import { createRustCodegenTarget } from '../../src/codegen/rust/target.js'
+import { renderRustQueryModule } from '../../src/codegen/rust/query.js'
+import { createGoCodegenTarget } from '../../src/codegen/go/target.js'
+import { GeneratedGoNameCollisionError } from '../../src/codegen/go/names.js'
+import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
+import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
+import { renderGoExpressionPackage } from '../../src/codegen/go/expression.js'
+import { createTypescriptCodegenTarget } from '../../src/codegen/typescript/target.js'
+import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
+import { renderTypescriptExpressionArtifacts } from '../../src/codegen/typescript/expression.js'
+import { UnsupportedJsonSchemaError } from '../../src/codegen/typescript/json-schema-validator.js'
+import { InvalidTypeMappingError } from '../../src/codegen/shared/invalid-type-mapping.js'
 import { renderTypescriptSchemaArtifacts } from '../../src/codegen/typescript/schema.js'
 import { buildProject } from '../../src/project-runtime.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
 
-// The schema generators and the Rust expression generator report what the configuration or an
-// entry asks for that generated code cannot have (a name two sources generate, array dimensions on
-// a value that is no array, a type a target has no mapping for) as a diagnostic. Any other failure
-// on the way is a defect, which fails the generation. A defect is injected where a type is
-// resolved, for one column or type at a time.
-const injected = vi.hoisted(() => ({
-  defect: new Error('defect while resolving a column type'),
-  columns: new Set<string>(),
-  rustTypes: new Map<string, Error>(),
-  jsonSchemas: false,
-  names: null as Error | null,
-  builtins: new Set<string>(),
-}))
+// The generators and the targets routing to them report what the configuration or an entry asks
+// for that generated code cannot have (a name two sources generate, array dimensions on a value
+// that is no array, a type a target has no mapping for) as a diagnostic. Any other failure on the
+// way is a defect, which fails the generation. A defect is injected where a type is resolved, for
+// one column or type at a time, or in one named function.
+const injected = vi.hoisted(() => {
+  const state = {
+    defect: new Error('defect while resolving a column type'),
+    columns: new Set<string>(),
+    rustTypes: new Map<string, Error>(),
+    jsonSchemas: false,
+    names: null as Error | null,
+    builtins: new Set<string>(),
+    pgTypes: new Map<string, Error>(),
+    goNames: null as { kind: string; error: Error } | null,
+    functions: new Map<string, Error>(),
+  }
+  return {
+    ...state,
+    // The original function, throwing what is injected under its name.
+    failing:
+      <A extends unknown[], R>(name: string, original: (...args: A) => R) =>
+      (...args: A): R => {
+        const failure = state.functions.get(name)
+        if (failure) throw failure
+        return original(...args)
+      },
+  }
+})
 
 vi.mock('../../src/codegen/typescript/type-mapping.js', async (importOriginal) => {
   const original =
@@ -39,6 +66,11 @@ vi.mock('../../src/codegen/typescript/type-mapping.js', async (importOriginal) =
     ) => {
       if (injected.columns.has(args[2].name)) throw injected.defect
       return original.resolveTypescriptColumnType(...args)
+    },
+    resolveTypescriptPgType: (...args: Parameters<typeof original.resolveTypescriptPgType>) => {
+      const failure = injected.pgTypes.get(args[0])
+      if (failure) throw failure
+      return original.resolveTypescriptPgType(...args)
     },
   }
 })
@@ -53,6 +85,28 @@ vi.mock('../../src/codegen/typescript/jsonschemas.js', async (importOriginal) =>
       if (injected.jsonSchemas) throw injected.defect
       return original.createTypescriptJsonSchemaGraphs(...args)
     },
+    renderTypescriptJsonSchemaArtifacts: injected.failing(
+      'renderTypescriptJsonSchemaArtifacts',
+      original.renderTypescriptJsonSchemaArtifacts,
+    ),
+  }
+})
+vi.mock('../../src/codegen/typescript/json-schema-validator.js', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('../../src/codegen/typescript/json-schema-validator.js')>()
+  return {
+    ...original,
+    typescriptJsonSchemaLineageValidatorDeclaration: injected.failing(
+      'typescriptJsonSchemaLineageValidatorDeclaration',
+      original.typescriptJsonSchemaLineageValidatorDeclaration,
+    ),
+  }
+})
+vi.mock('../../src/codegen/typescript/query.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/typescript/query.js')>()
+  return {
+    ...original,
+    encodeExpression: injected.failing('encodeExpression', original.encodeExpression),
   }
 })
 vi.mock('../../src/codegen/go/type-mapping.js', async (importOriginal) => {
@@ -63,6 +117,52 @@ vi.mock('../../src/codegen/go/type-mapping.js', async (importOriginal) => {
       if (injected.columns.has(args[2].name)) throw injected.defect
       return original.resolveGoColumnType(...args)
     },
+    resolveGoPgType: (...args: Parameters<typeof original.resolveGoPgType>) => {
+      const failure = injected.pgTypes.get(args[0])
+      if (failure) throw failure
+      return original.resolveGoPgType(...args)
+    },
+  }
+})
+vi.mock('../../src/codegen/go/names.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/go/names.js')>()
+  return {
+    ...original,
+    assertUniqueGoNames: (...args: Parameters<typeof original.assertUniqueGoNames>) => {
+      if (injected.goNames?.kind === args[1]) throw injected.goNames.error
+      return original.assertUniqueGoNames(...args)
+    },
+  }
+})
+vi.mock('../../src/codegen/go/imports.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/go/imports.js')>()
+  return {
+    ...original,
+    normalizeGoImports: injected.failing('normalizeGoImports', original.normalizeGoImports),
+  }
+})
+vi.mock('../../src/codegen/go/evaluator.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/go/evaluator.js')>()
+  return {
+    ...original,
+    renderGoEvaluators: injected.failing('renderGoEvaluators', original.renderGoEvaluators),
+  }
+})
+vi.mock('../../src/codegen/go/executor.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/go/executor.js')>()
+  return {
+    ...original,
+    renderGoExecutorInterface: injected.failing(
+      'renderGoExecutorInterface',
+      original.renderGoExecutorInterface,
+    ),
+  }
+})
+vi.mock('../../src/codegen/rust/ast.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../src/codegen/rust/ast.js')>()
+  return {
+    ...original,
+    printRustFile: injected.failing('printRustFile', original.printRustFile),
   }
 })
 vi.mock('../../src/codegen/rust/type-mapping.js', async (importOriginal) => {
@@ -408,5 +508,358 @@ sql:
     } finally {
       injected.builtins.clear()
     }
+  })
+})
+
+describe('the query and expression generators and their targets', () => {
+  let root: string
+  let queries: QueryAnalysisItem[]
+  let expressions: QueryAnalysisItem[]
+  const schemas = { Payload: { type: 'object' as const } }
+  const config = parseConfigString(`schema: schema.sql
+types:
+  jsonSchemas:
+    Payload: {schema: {type: object}}
+sql:
+  paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
+  codegen:
+    typescript:
+      mappings:
+        column:
+          public.notes.payload: {jsonSchema: Payload}
+      queries: {out: {queries: {types: gen/ts/types, runtime: gen/ts/runtime}}}
+      expressions: {out: {expressions: {types: gen/ts/etypes, runtime: gen/ts/eruntime}}}
+    go:
+      driver: pgx
+      queries: {out: {queries: {outDir: gen/go/queries, importPath: example.com/app/queries}}}
+      expressions:
+        out: {expressions: {outDir: gen/go/expressions, importPath: example.com/app/expressions}}
+    rust:
+      schema: {outDir: src/db, module: crate::db}
+`)
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'pgsid-codegen-defects-'))
+    await mkdir(join(root, 'queries'))
+    await mkdir(join(root, 'expressions'))
+    await writeFile(
+      join(root, 'schema.sql'),
+      'CREATE TABLE notes (id integer, body text, payload jsonb, amount numeric);\n',
+    )
+    await writeFile(
+      join(root, 'queries/notes.sql'),
+      [
+        '-- name: NoteBody :one\nSELECT body FROM notes WHERE id = @id;',
+        '-- name: NotePayload :many\nSELECT payload FROM notes WHERE id = @id;',
+      ].join('\n\n') + '\n',
+    )
+    await writeFile(
+      join(root, 'expressions/values.sql'),
+      '-- name: Sum\nSELECT @a::integer + @b::integer AS value;\n',
+    )
+    await writeFile(
+      join(root, 'pgsid.yaml'),
+      `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
+  typecheck: { plpgsql: false }
+`,
+    )
+    const built = await buildProject({ baseDirectory: root })
+    const analyses = Object.values(built.state.queryAnalysis.analyses)
+    queries = analyses.filter((item) => item.query.path.startsWith('queries/'))
+    expressions = analyses.filter((item) => item.query.path.startsWith('expressions/'))
+  }, 120_000)
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  // Runs the generation with a failure injected and cleared after.
+  const injecting =
+    <T>(inject: () => void, generate: () => T) =>
+    (): T => {
+      inject()
+      try {
+        return generate()
+      } finally {
+        injected.pgTypes.clear()
+        injected.functions.clear()
+        injected.rustTypes.clear()
+        injected.goNames = null
+        injected.names = null
+        injected.jsonSchemas = false
+      }
+    }
+  const pgType = (error: Error) => () => injected.pgTypes.set('integer', error)
+  const fn = (name: string, error: Error) => () => injected.functions.set(name, error)
+  const errors = (result: { diagnostics: readonly { code: string; severity: string }[] }) =>
+    codes(result)
+
+  describe('TypeScript', () => {
+    const target = (overrides = config) =>
+      createTypescriptCodegenTarget(overrides, schemas, {
+        baseDirectory: root,
+        key: 'typescript',
+        catalog,
+      })!
+    const renderQueries = () => {
+      const generator = target()
+      return generator.renderQueries(queries, generator.routeQuery('queries/notes.sql')!)
+    }
+    const renderExpressions = () => {
+      const generator = target()
+      return generator.renderExpressions!(
+        expressions,
+        generator.routeExpression!('expressions/values.sql')!,
+      )
+    }
+    const renderExpression = () =>
+      renderTypescriptExpressionArtifacts(expressions[0]!, config, {
+        catalog,
+        typesModuleSpecifier: './types.js',
+        queryableModuleSpecifier: './queryable.js',
+        numericModuleSpecifier: './numeric.js',
+        checkRustModuleSpecifier: './check-rust/checks.js',
+      })
+    const shared = parseConfigString(`schema: schema.sql
+types:
+  jsonSchemas:
+    Payload: {schema: {type: object}}
+sql:
+  paths: [queries/*.sql]
+  codegen:
+    typescript:
+      mappings:
+        column:
+          public.notes.payload: {jsonSchema: Payload}
+      jsonSchemas: {types: gen/ts/jsonschemas}
+      queries: {out: {queries: {types: gen/ts/types, runtime: gen/ts/runtime}}}
+`)
+
+    it('generates the entries', () => {
+      expect(errors(renderQueries())).toEqual([])
+      expect(errors(renderExpressions())).toEqual([])
+      expect(errors(target(shared).renderSupport!())).toEqual([])
+    })
+
+    it('reports a type mapping it cannot satisfy and a JSON Schema its validators do not take', () => {
+      expect(
+        errors(injecting(pgType(new InvalidTypeMappingError('unmapped')), renderQueries)()),
+      ).toContain('invalid-type-mapping')
+      expect(
+        errors(injecting(pgType(new InvalidTypeMappingError('unmapped')), renderExpressions)()),
+      ).toEqual(['invalid-type-mapping'])
+      expect(
+        errors(
+          injecting(
+            fn(
+              'typescriptJsonSchemaLineageValidatorDeclaration',
+              new UnsupportedJsonSchemaError('pattern'),
+            ),
+            renderQueries,
+          )(),
+        ),
+      ).toEqual(['json-schema-validator'])
+      expect(
+        errors(
+          injecting(
+            fn('renderTypescriptJsonSchemaArtifacts', new UnsupportedJsonSchemaError('pattern')),
+            () => target(shared).renderSupport!(),
+          )(),
+        ),
+      ).toEqual(['invalid-type-mapping'])
+    })
+
+    it("fails on a defect met resolving a query's or an expression's parameter type", () => {
+      expect(injecting(pgType(injected.defect), renderQueries)).toThrow(injected.defect)
+      expect(
+        injecting(pgType(injected.defect), () =>
+          renderTypescriptQueryArtifacts(queries, config, schemas, { catalog }),
+        ),
+      ).toThrow(injected.defect)
+      expect(injecting(pgType(injected.defect), renderExpressions)).toThrow(injected.defect)
+    })
+
+    it('fails on a defect met building a JSON Schema validator or reading the JSON Schemas', () => {
+      expect(
+        injecting(fn('typescriptJsonSchemaLineageValidatorDeclaration', injected.defect), () =>
+          renderTypescriptQueryArtifacts(queries, config, schemas, {
+            catalog,
+            emitRuntime: true,
+          }),
+        ),
+      ).toThrow(injected.defect)
+      expect(
+        injecting(() => {
+          injected.jsonSchemas = true
+        }, renderQueries),
+      ).toThrow(injected.defect)
+      expect(
+        injecting(fn('renderTypescriptJsonSchemaArtifacts', injected.defect), () =>
+          target(shared).renderSupport!(),
+        ),
+      ).toThrow(injected.defect)
+    })
+
+    it("fails on a defect met encoding an expression's input", () => {
+      expect(renderExpression().diagnostics).toEqual([])
+      expect(injecting(fn('encodeExpression', injected.defect), renderExpression)).toThrow(
+        injected.defect,
+      )
+    })
+  })
+
+  describe('Go', () => {
+    const target = (overrides = config) =>
+      createGoCodegenTarget(overrides, schemas, { baseDirectory: root, key: 'go', catalog })!
+    const renderQueries = () => {
+      const generator = target()
+      return generator.renderQueries(queries, generator.routeQuery('queries/notes.sql')!)
+    }
+    const renderExpressions = (overrides = config) => {
+      const generator = target(overrides)
+      return generator.renderExpressions!(
+        expressions,
+        generator.routeExpression!('expressions/values.sql')!,
+      )
+    }
+    const renderPackage = () =>
+      renderGoQueryArtifacts(
+        queries,
+        config,
+        schemas,
+        catalog,
+        'queries',
+        createGoTypeContext('example.com/app/schema', config, catalog),
+      )
+    const renderExpressionPackage = () =>
+      renderGoExpressionPackage(expressions, config, catalog, {
+        packageName: 'expressions',
+        importPath: 'example.com/app/expressions',
+        valueImportPath: 'example.com/app/expressions/pgsid',
+        evaluator: { directory: '/evaluator', importPath: 'example.com/app/evaluator' },
+        context: undefined,
+      } as Parameters<typeof renderGoExpressionPackage>[3])
+    const collision = (kind: string, error: Error) => () => {
+      injected.goNames = { kind, error }
+    }
+
+    it('generates the entries', () => {
+      expect(errors(renderQueries())).toEqual([])
+      expect(errors(renderPackage())).toEqual([])
+      expect(errors(renderExpressions())).toEqual([])
+      expect(errors(target().renderSupport!())).toEqual([])
+    })
+
+    it('reports generated names that collide and a type mapping it cannot satisfy', () => {
+      const names = new GeneratedGoNameCollisionError('names collide')
+      expect(errors(injecting(collision('query', names), renderQueries)())).toEqual([
+        'generated-name-collision',
+      ])
+      expect(errors(injecting(collision('query', names), renderPackage)())).toEqual([
+        'generated-name-collision',
+      ])
+      expect(errors(injecting(collision('expression', names), renderExpressions)())).toEqual([
+        'generated-name-collision',
+      ])
+      const unmapped = new InvalidTypeMappingError('unmapped')
+      expect(errors(injecting(pgType(unmapped), renderQueries)())).toContain('invalid-type-mapping')
+      expect(errors(injecting(pgType(unmapped), renderExpressions)())).toEqual([
+        'invalid-type-mapping',
+      ])
+      expect(errors(injecting(fn('normalizeGoImports', unmapped), renderPackage)())).toEqual([
+        'invalid-type-mapping',
+      ])
+    })
+
+    it('reports an expression output in no module it can find', () => {
+      const result = renderExpressions(
+        parseConfigString(`schema: schema.sql
+sql:
+  expressions: [expressions/*.sql]
+  codegen:
+    go:
+      driver: pgx
+      expressions: {out: {expressions: gen/go/expressions}}
+`),
+      )
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({
+          code: 'invalid-type-mapping',
+          message: expect.stringContaining('enclosing go.mod'),
+        }),
+      ])
+    })
+
+    it('fails on a defect met checking its names', () => {
+      expect(injecting(collision('query', injected.defect), renderQueries)).toThrow(injected.defect)
+      expect(injecting(collision('query', injected.defect), renderPackage)).toThrow(injected.defect)
+      expect(injecting(collision('expression', injected.defect), renderExpressions)).toThrow(
+        injected.defect,
+      )
+      expect(injecting(collision('expression', injected.defect), renderExpressionPackage)).toThrow(
+        injected.defect,
+      )
+    })
+
+    it("fails on a defect met resolving a query's or an expression's parameter type", () => {
+      expect(injecting(pgType(injected.defect), renderQueries)).toThrow(injected.defect)
+      expect(injecting(pgType(injected.defect), renderPackage)).toThrow(injected.defect)
+      expect(injecting(pgType(injected.defect), renderExpressions)).toThrow(injected.defect)
+    })
+
+    it('fails on a defect met printing a file, its support or its shared evaluator', () => {
+      expect(injecting(fn('normalizeGoImports', injected.defect), renderPackage)).toThrow(
+        injected.defect,
+      )
+      expect(
+        injecting(fn('renderGoExecutorInterface', injected.defect), () =>
+          target().renderSupport!(),
+        ),
+      ).toThrow(injected.defect)
+      expect(
+        injecting(fn('renderGoEvaluators', injected.defect), () => target().renderShared!([])),
+      ).toThrow(injected.defect)
+    })
+  })
+
+  describe('Rust', () => {
+    const render = () => renderRustQueryModule(queries, catalog, config, ['crate', 'db'])
+
+    it('generates the entries', () => {
+      expect(render().diagnostics).toEqual([])
+    })
+
+    it('reports generated names that collide and a type it has no mapping for', () => {
+      expect(
+        errors(
+          injecting(() => {
+            injected.names = new GeneratedRustNameCollisionError('names collide')
+          }, render)(),
+        ),
+      ).toEqual(['generated-name-collision'])
+      expect(
+        errors(
+          injecting(
+            () => injected.rustTypes.set('integer', new UnsupportedRustTypeError('no mapping')),
+            render,
+          )(),
+        ),
+      ).toContain('invalid-type-mapping')
+    })
+
+    it('fails on a defect met checking its names, resolving a type or printing the module', () => {
+      expect(
+        injecting(() => {
+          injected.names = injected.defect
+        }, render),
+      ).toThrow(injected.defect)
+      expect(injecting(() => injected.rustTypes.set('integer', injected.defect), render)).toThrow(
+        injected.defect,
+      )
+      expect(injecting(fn('printRustFile', injected.defect), render)).toThrow(injected.defect)
+    })
   })
 })

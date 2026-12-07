@@ -40,6 +40,7 @@ export type CheckEvaluation = {
     readonly owner: string;
     readonly constraint: string;
     readonly result: CheckResult;
+    readonly domain?: string;
 };
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
     return { owner, constraint, result: { ok: false, error: { kind: "unsupported", message: reason } } };
@@ -56,7 +57,7 @@ export type CheckEvaluations = {
     readonly ok: false;
     readonly error: CheckInputError;
 };
-function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[]): CheckEvaluations {
+function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[], domain?: string): CheckEvaluations {
     const evaluations: CheckEvaluation[] = [];
     for (const item of items) {
         if ("ok" in item) {
@@ -67,7 +68,7 @@ function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | C
         else if ("kind" in item)
             return { ok: false, error: item };
         else
-            evaluations.push(item);
+            evaluations.push(domain === undefined ? item : { ...item, domain });
     }
     return { ok: true, value: evaluations };
 }
@@ -75,6 +76,7 @@ export type CheckValidationFailure = {
     readonly kind: "violation";
     readonly owner: string;
     readonly constraint: string;
+    readonly domain?: string;
 } | {
     readonly kind: "evaluation";
     readonly owner: string;
@@ -93,10 +95,10 @@ export type CheckValidationResult = {
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
-    for (const { owner, constraint, result } of evaluated.value) {
+    for (const { owner, constraint, result, domain } of evaluated.value) {
         if (result.ok) {
             if (result.value === false)
-                return { ok: false, error: { kind: "violation", owner, constraint } };
+                return { ok: false, error: { kind: "violation", owner, constraint, ...(domain === undefined ? {} : { domain }) } };
         }
         else if (result.error.kind === "sql")
             return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error } };
@@ -209,7 +211,7 @@ export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput):
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ]);
+    ], "public.event_id");
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));

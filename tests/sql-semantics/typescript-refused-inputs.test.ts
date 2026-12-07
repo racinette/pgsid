@@ -207,7 +207,12 @@ describe('the schema-level CHECK API', () => {
     ])
     expect(checks['validatePublicItemsChecks']!({ amount: 0 })).toEqual({
       ok: false,
-      error: { kind: 'violation', owner: 'public.positive', constraint: 'positive_value' },
+      error: {
+        kind: 'violation',
+        owner: 'public.positive',
+        constraint: 'positive_value',
+        domain: 'public.positive',
+      },
     })
   })
 })

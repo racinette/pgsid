@@ -1347,7 +1347,8 @@ const recordType = (): ts.TypeReferenceNode =>
 const validatePattern = (pattern: string, keyword: string): void => {
   try {
     new RegExp(pattern, 'u')
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
     throw new UnsupportedJsonSchemaError(keyword)
   }
 }

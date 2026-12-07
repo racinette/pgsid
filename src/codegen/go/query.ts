@@ -30,6 +30,7 @@ import { outputRelations, rowGroups } from '../shared/row-groups.js'
 import { renderGoRowGroups } from './row-groups.js'
 import { normalizeGoImports } from './imports.js'
 import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   addGoNullImport,
   nullableGoType,
@@ -92,11 +93,12 @@ export function renderGoQueryArtifacts(
       'query',
     )
   } catch (error) {
+    if (!(error instanceof GeneratedGoNameCollisionError)) throw error
     diagnostics.push({
       code: 'generated-name-collision',
       severity: 'error',
       queryId: ordered[0]?.query.id ?? '<queries>',
-      message: error instanceof Error ? error.message : String(error),
+      message: error.message,
     })
     return { types: null, values: new Set(), diagnostics }
   }
@@ -118,6 +120,10 @@ export function renderGoQueryArtifacts(
         'checkContext' in options ? options.checkContext : context,
       )
     } catch (error) {
+      if (!(
+        error instanceof GeneratedGoNameCollisionError || error instanceof InvalidTypeMappingError
+      ))
+        throw error
       diagnostics.push({
         code:
           error instanceof GeneratedGoNameCollisionError
@@ -125,7 +131,7 @@ export function renderGoQueryArtifacts(
             : 'invalid-type-mapping',
         severity: 'error',
         queryId: analysis.query.id,
-        message: error instanceof Error ? error.message : String(error),
+        message: error.message,
       })
     }
   }
@@ -142,6 +148,7 @@ export function renderGoQueryArtifacts(
       diagnostics,
     }
   } catch (error) {
+    if (!(error instanceof InvalidTypeMappingError)) throw error
     return {
       types: null,
       values: new Set(),
@@ -150,7 +157,7 @@ export function renderGoQueryArtifacts(
           code: 'invalid-type-mapping',
           severity: 'error',
           queryId: ordered[0]?.query.id ?? '<queries>',
-          message: error instanceof Error ? error.message : String(error),
+          message: error.message,
         },
       ],
     }
@@ -258,7 +265,9 @@ const renderQuery = (
         .filter((depth) => depths.every((allowed) => allowed.includes(depth)))
         .sort((a, b) => a - b)
       if (!common.length)
-        throw new Error(`Conflicting array dimension mappings for parameter $${index + 1}`)
+        throw new InvalidTypeMappingError(
+          `Conflicting array dimension mappings for parameter $${index + 1}`,
+        )
       resolved = resolveGoPgType(
         parameterTypes[index] ?? 'unknown',
         config,

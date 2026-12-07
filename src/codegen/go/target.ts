@@ -41,6 +41,7 @@ import { createGoTypeContext, localGoTypeContext, type GoTypeContext } from './t
 import { renderGoSchemaArtifacts } from './schema.js'
 import { renderGoSchemaCheckArtifacts } from './sql/catalog-checks.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface CreateGoCodegenTargetOptions {
   baseDirectory: string
@@ -94,12 +95,8 @@ export function createGoCodegenTarget(
 
   // Null where the module the output lies in is unknown.
   const importPathOf = (route: OutputRoute): string | null => {
-    try {
-      const root = resolve(baseDirectory, route.output)
-      return (route.importPath ?? discoverGoImportPath(root)).replace(/\/$/u, '')
-    } catch {
-      return null
-    }
+    const importPath = route.importPath ?? findGoImportPath(resolve(baseDirectory, route.output))
+    return typeof importPath === 'string' ? importPath.replace(/\/$/u, '') : null
   }
 
   // The schema's value package serves every output; without a schema each query or expression
@@ -220,6 +217,7 @@ export function createGoCodegenTarget(
             : [],
         }
       } catch (error) {
+        if (!(error instanceof InvalidTypeMappingError)) throw error
         return {
           artifacts: [],
           diagnostics: [
@@ -227,7 +225,7 @@ export function createGoCodegenTarget(
               code: 'invalid-type-mapping',
               severity: 'error' as const,
               queryId,
-              message: error instanceof Error ? error.message : String(error),
+              message: error.message,
             },
           ],
         }
@@ -355,6 +353,11 @@ export function createGoCodegenTarget(
                     : [],
               }
             } catch (error) {
+              if (!(
+                error instanceof GeneratedGoNameCollisionError ||
+                error instanceof InvalidTypeMappingError
+              ))
+                throw error
               return {
                 artifacts: [],
                 diagnostics: [
@@ -365,7 +368,7 @@ export function createGoCodegenTarget(
                         : 'invalid-type-mapping',
                     severity: 'error',
                     queryId: '<helpers>',
-                    message: error instanceof Error ? error.message : String(error),
+                    message: error.message,
                   },
                 ],
               }
@@ -412,6 +415,7 @@ export function createGoCodegenTarget(
           'query',
         )
       } catch (error) {
+        if (!(error instanceof GeneratedGoNameCollisionError)) throw error
         return {
           artifacts: [],
           diagnostics: [
@@ -419,7 +423,7 @@ export function createGoCodegenTarget(
               code: 'generated-name-collision',
               severity: 'error',
               queryId: analyses[0]?.query.id ?? '<queries>',
-              message: error instanceof Error ? error.message : String(error),
+              message: error.message,
             },
           ],
         }
@@ -514,23 +518,9 @@ export function createGoCodegenTarget(
       }
     },
     renderShared(uses) {
-      try {
-        return {
-          artifacts: renderGoEvaluators(uses).map((file) => ({ kind: 'helpers', ...file })),
-          diagnostics: [],
-        }
-      } catch (error) {
-        return {
-          artifacts: [],
-          diagnostics: [
-            {
-              code: 'invalid-type-mapping',
-              severity: 'error',
-              queryId: '<helpers>',
-              message: error instanceof Error ? error.message : String(error),
-            },
-          ],
-        }
+      return {
+        artifacts: renderGoEvaluators(uses).map((file) => ({ kind: 'helpers', ...file })),
+        diagnostics: [],
       }
     },
     ...(schemaOutDir
@@ -632,17 +622,26 @@ const goModuleDirectory = (outputDirectory: string): string | undefined => {
   return directory
 }
 
-const discoverGoImportPath = (outputDirectory: string): string => {
+// An output's import path, from the module the nearest go.mod declares; where there is none to
+// read, why.
+const findGoImportPath = (outputDirectory: string): string | { readonly missing: string } => {
   const directory = goModuleDirectory(outputDirectory)
   if (directory === undefined)
-    throw new Error(
-      'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
-    )
+    return {
+      missing:
+        'Go output needs an enclosing go.mod or an explicit importPath in its schema or query output configuration',
+    }
   const file = join(directory, 'go.mod')
   const source = readFileSync(file, 'utf8')
   const module = /^\s*module\s+(?:"([^"\n]+)"|([^\s]+))/mu.exec(source)
   const modulePath = module?.[1] ?? module?.[2]
-  if (!modulePath) throw new Error(`Cannot read a module path from ${file}`)
+  if (!modulePath) return { missing: `Cannot read a module path from ${file}` }
   const tail = relative(directory, outputDirectory).split(sep).join('/')
   return tail ? `${modulePath}/${tail}` : modulePath
+}
+
+const discoverGoImportPath = (outputDirectory: string): string => {
+  const importPath = findGoImportPath(outputDirectory)
+  if (typeof importPath !== 'string') throw new InvalidTypeMappingError(importPath.missing)
+  return importPath
 }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
+import { z } from 'zod/v4'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
 import { writeRustCrate } from '../support/rust-crate.js'
@@ -12,8 +13,15 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // A table CHECK violation in every target's text, against the server's: a plain table and
 // constraint, and a table and a constraint whose names need quoting, one holding a double quote.
+// A domain column's check that a table's evaluation meets names the column's domain, as the server
+// reads the column's value as that domain, though a base domain declares the check.
 const schema = `CREATE TABLE plain (n integer, CONSTRAINT positive CHECK (n > 0));
 CREATE TABLE "Odd Rows" (n integer, CONSTRAINT "Odd ""Bound""" CHECK (n > 0));
+CREATE SCHEMA app;
+CREATE DOMAIN app.small AS integer CONSTRAINT small CHECK (VALUE < 10);
+CREATE DOMAIN app.positive AS integer CONSTRAINT positive CHECK (VALUE > 0);
+CREATE DOMAIN app.tiny AS app.positive CONSTRAINT tiny CHECK (VALUE < 5);
+CREATE TABLE pair (a app.small, b app.tiny, CONSTRAINT ordered CHECK (a <= b));
 `
 const queries = `-- name: InsertPlain :exec
 INSERT INTO plain (n) VALUES (@n);
@@ -119,6 +127,8 @@ let root: string
 let db: PGlite
 // The server's message for each table's row of zero.
 const server: Record<string, string> = {}
+// The server's message for a pair of zeros, which the second column's domain rejects.
+let serverDomain: string
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-check-violation-messages-'))
@@ -169,6 +179,15 @@ sql:
         return error.message
       },
     )
+  serverDomain = await db.query('INSERT INTO pair (a, b) VALUES (0, 0)').then(
+    () => {
+      throw new Error('pair took a row of zeros')
+    },
+    (error: Error & { code: string }) => {
+      expect(error.code).toBe('23514')
+      return error.message
+    },
+  )
 }, 300_000)
 afterAll(async () => {
   await db?.close()
@@ -180,6 +199,37 @@ it('the server names the relation and the constraint unqualified, each in double
     plain: 'new row for relation "plain" violates check constraint "positive"',
     odd: 'new row for relation "Odd Rows" violates check constraint "Odd "Bound""',
   })
+})
+
+it('the server names a domain outside the search path qualified', () => {
+  expect(serverDomain).toBe('value for domain app.tiny violates check constraint "positive"')
+})
+
+it("validates a TypeScript row and refines a zod shape with the server's domain message", async () => {
+  const checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as Record<
+    string,
+    (row: object) => {
+      ok: boolean
+      error?: { kind: string; owner: string; constraint: string; domain?: string }
+    }
+  >
+  const validation = checks['validatePublicPairChecks']!({ a: 0, b: 0 })
+  expect(validation.error).toEqual({
+    kind: 'violation',
+    owner: 'app.positive',
+    constraint: 'positive',
+    domain: 'app.tiny',
+  })
+  expect(
+    `value for domain ${validation.error!.domain} violates check constraint "${validation.error!.constraint}"`,
+  ).toBe(serverDomain)
+  // A shape that leaves the columns' domains unchecked, so the refinement meets them.
+  const zod = (await import(join(root, 'generated/schema/public/zod.ts'))) as Zod
+  const parsed = zod['withPairChecks']!(
+    z.object({ a: z.number(), b: z.number() }) as unknown as Zod[string],
+  ).safeParse({ a: 0, b: 0 })
+  expect(parsed.success).toBe(false)
+  expect(parsed.error!.issues.map((issue) => issue.message)).toEqual([serverDomain])
 })
 
 it("rejects a TypeScript query's row and refines a zod shape with the server's message", async () => {

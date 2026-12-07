@@ -53,8 +53,10 @@ import { checkCaseRefinements, checkLiteralType } from './check-case-types.js'
 import { typescriptJsonSchemaBindings } from './json-schema-bindings.js'
 import {
   typescriptJsonSchemaLineageValidatorDeclaration,
+  UnsupportedJsonSchemaError,
   type GenerateTypescriptJsonSchemaValidatorOptions,
 } from './json-schema-validator.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import { queryValidationErrorDeclarations } from './validation-diagnostics.js'
 import {
   resolveTypescriptPgType,
@@ -240,11 +242,12 @@ export function renderTypescriptQueryArtifacts(
       )
       if (query) rendered.push(query)
     } catch (error) {
+      if (!(error instanceof InvalidTypeMappingError)) throw error
       diagnostics.push({
         code: 'invalid-type-mapping',
         severity: 'error',
         queryId: analysis.query.id,
-        message: error instanceof Error ? error.message : String(error),
+        message: error.message,
       })
     }
   }
@@ -683,11 +686,12 @@ const renderQuery = (
           if (options.jsonSchemaRuntimeModuleSpecifier) usesJsonSchemaRuntime = true
         }
       } catch (error) {
+        if (!(error instanceof UnsupportedJsonSchemaError)) throw error
         diagnostics.push({
           code: 'json-schema-validator',
           severity: 'error',
           queryId: analysis.query.id,
-          message: error instanceof Error ? error.message : String(error),
+          message: error.message,
         })
       }
     }

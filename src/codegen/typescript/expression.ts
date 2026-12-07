@@ -248,12 +248,7 @@ export function renderTypescriptExpressionArtifacts(
   }
   const argument = (input: string): ts.Expression =>
     factory.createPropertyAccessExpression(inputs.get(input)!, 'value')
-  let encodings: ts.Expression[]
-  try {
-    encodings = inputNames.map(encoded)
-  } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error))
-  }
+  const encodings = inputNames.map(encoded)
   const args = entry.inputs.map((input) => argument(input.name))
   const bindArgs = (reading?.inputs ?? []).map((input) => argument(input.name))
   const text = factory.createIdentifier('text')

@@ -1634,7 +1634,7 @@ export function renderTypescriptSchemaCheckArtifacts(
             ),
           )
         : []),
-      ...emitted.flatMap(({ name, kind, checks, results }) => [
+      ...emitted.flatMap(({ name, kind, source, checks, results }) => [
         factory.createFunctionDeclaration(
           [exportModifier],
           undefined,
@@ -1701,6 +1701,17 @@ export function renderTypescriptSchemaCheckArtifacts(
                     ],
                     true,
                   ),
+                  // A domain's checks read a value as the domain, which the server names in a
+                  // violation.
+                  ...(kind === 'domain'
+                    ? [
+                        factory.createStringLiteral(
+                          domains.find(
+                            (item) => item.schema === source.schema && item.name === source.name,
+                          )!.quotedName,
+                        ),
+                      ]
+                    : []),
                 ]),
               ),
             ],
@@ -2521,6 +2532,8 @@ export type CheckEvaluation = {
   readonly owner: string
   readonly constraint: string
   readonly result: CheckResult
+  // Where the check is a domain's, the domain the value is read as, named as a violation names it.
+  readonly domain?: string
 }
 // A check the evaluator does not support, saying why.
 function checkUnsupported(owner: string, constraint: string, reason: string): CheckEvaluation {
@@ -2532,22 +2545,23 @@ export type CheckInputError = { readonly kind: 'conversion'; readonly input: str
 // Every check's result, in the order the server checks them, or the input that leaves nothing to
 // check.
 export type CheckEvaluations = { readonly ok: true; readonly value: readonly CheckEvaluation[] } | { readonly ok: false; readonly error: CheckInputError }
-// The results of checks and of groups of them in order, ending at the first input no driver sends.
-function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[]): CheckEvaluations {
+// The results of checks and of groups of them in order, ending at the first input no driver sends;
+// a domain's own checks name the domain.
+function checkEvaluations(items: readonly (CheckEvaluation | CheckInputError | CheckEvaluations)[], domain?: string): CheckEvaluations {
   const evaluations: CheckEvaluation[] = []
   for (const item of items) {
     if ('ok' in item) {
       if (!item.ok) return item
       evaluations.push(...item.value)
     } else if ('kind' in item) return { ok: false, error: item }
-    else evaluations.push(item)
+    else evaluations.push(domain === undefined ? item : { ...item, domain })
   }
   return { ok: true, value: evaluations }
 }
 // Why the server rejects a row: a check that is false, or one whose evaluation raises an error;
 // or why nothing reaches the server.
 export type CheckValidationFailure =
-  | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string }
+  | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly domain?: string }
   | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }> }
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
@@ -2555,9 +2569,9 @@ export type CheckValidationResult = { readonly ok: true; readonly value: void } 
 // check undecided here passes: the server decides it.
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
   if (!evaluated.ok) return evaluated
-  for (const { owner, constraint, result } of evaluated.value) {
+  for (const { owner, constraint, result, domain } of evaluated.value) {
     if (result.ok) {
-      if (result.value === false) return { ok: false, error: { kind: 'violation', owner, constraint } }
+      if (result.value === false) return { ok: false, error: { kind: 'violation', owner, constraint, ...(domain === undefined ? {} : { domain }) } }
     } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error } }
   }
   return { ok: true, value: undefined }

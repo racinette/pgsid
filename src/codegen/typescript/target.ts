@@ -12,6 +12,8 @@ import { renderTypescriptExpressionArtifacts } from './expression.js'
 import { renderTypescriptSchemaArtifacts } from './schema.js'
 import { typescriptNumericArtifacts, typescriptNumericModule } from './numeric-module.js'
 import { typescriptJsonSchemaLocations } from './json-schema-validator-graph.js'
+import { UnsupportedJsonSchemaError } from './json-schema-validator.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 import {
   createTypescriptJsonSchemaGraphs,
   renderTypescriptJsonSchemaArtifacts,
@@ -92,7 +94,11 @@ export function createTypescriptCodegenTarget(
         diagnostics: [],
       }
     } catch (error) {
-      return failure(error instanceof Error ? error.message : String(error))
+      if (!(
+        error instanceof InvalidTypeMappingError || error instanceof UnsupportedJsonSchemaError
+      ))
+        throw error
+      return failure(error.message)
     }
   }
   return {
@@ -198,7 +204,8 @@ export function createTypescriptCodegenTarget(
           diagnostics: results.flatMap((result) => result.diagnostics),
         }
       } catch (error) {
-        return failure(error instanceof Error ? error.message : String(error))
+        if (!(error instanceof InvalidTypeMappingError)) throw error
+        return failure(error.message)
       }
     },
     renderQueries(analyses, route) {
@@ -417,7 +424,8 @@ export function createTypescriptCodegenTarget(
           diagnostics: results.flatMap((result) => result.diagnostics),
         }
       } catch (error) {
-        return failure(error instanceof Error ? error.message : String(error))
+        if (!(error instanceof InvalidTypeMappingError)) throw error
+        return failure(error.message)
       }
     },
     ...(sharedJsonOutput ? { renderSupport: renderShared } : {}),

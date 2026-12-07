@@ -35,8 +35,10 @@ import {
   resolveRustColumnType,
   rustDeclaredType,
   rustValues,
+  UnsupportedRustTypeError,
   type RustTypeContext,
 } from './type-mapping.js'
+import { InvalidTypeMappingError } from '../shared/invalid-type-mapping.js'
 
 export interface RustQueryDiagnostic {
   code:
@@ -74,6 +76,7 @@ export function renderRustQueryModule(
       'query',
     )
   } catch (error) {
+    if (!(error instanceof GeneratedRustNameCollisionError)) throw error
     return {
       content: null,
       diagnostics: [
@@ -81,7 +84,7 @@ export function renderRustQueryModule(
           code: 'generated-name-collision',
           severity: 'error',
           queryId: ordered[0]?.query.id ?? '<queries>',
-          message: error instanceof Error ? error.message : String(error),
+          message: error.message,
         },
       ],
     }
@@ -98,6 +101,12 @@ export function renderRustQueryModule(
     try {
       items.push(...queryItems(analysis, catalog, config, context, taken, diagnostics))
     } catch (error) {
+      if (!(
+        error instanceof GeneratedRustNameCollisionError ||
+        error instanceof InvalidTypeMappingError ||
+        error instanceof UnsupportedRustTypeError
+      ))
+        throw error
       diagnostics.push({
         code:
           error instanceof GeneratedRustNameCollisionError
@@ -105,26 +114,12 @@ export function renderRustQueryModule(
             : 'invalid-type-mapping',
         severity: 'error',
         queryId: analysis.query.id,
-        message: error instanceof Error ? error.message : String(error),
+        message: error.message,
       })
     }
   }
   if (diagnostics.length) return { content: null, diagnostics }
-  try {
-    return { content: printRustFile(items), diagnostics }
-  } catch (error) {
-    return {
-      content: null,
-      diagnostics: [
-        {
-          code: 'invalid-type-mapping',
-          severity: 'error',
-          queryId: ordered[0]?.query.id ?? '<queries>',
-          message: error instanceof Error ? error.message : String(error),
-        },
-      ],
-    }
-  }
+  return { content: printRustFile(items), diagnostics }
 }
 
 const values = (context: RustTypeContext, name: string): string[] =>
@@ -193,7 +188,9 @@ function queryItems(
         .filter((count) => counts.every((allowed) => allowed.includes(count)))
         .sort((a, b) => a - b)
       if (!common.length)
-        throw new Error(`Conflicting array dimension mappings for parameter $${index + 1}`)
+        throw new InvalidTypeMappingError(
+          `Conflicting array dimension mappings for parameter $${index + 1}`,
+        )
       dimensions = common.length > 1 ? common : common[0]!
     }
     return {

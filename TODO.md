@@ -170,17 +170,19 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] A table CHECK violation written through a partitioned table names that table, where the server
       names the partition the row is routed to; an UPDATE through an inheritance parent names the
       parent, where the server names the child holding the row (which depends on the data).
-- [ ] TypeScript's zod refinement and table evaluation give a false domain check the table's message,
+- [x] TypeScript's zod refinement and table evaluation give a false domain check the table's message,
       where the server prints the domain's.
 - [x] Catches that turn any error into a diagnostic or a fallback remain: the schema generators of all
       three targets, a built-in lookup in the Rust expression generator, the query catalog adapter
       (parsing CHECK, partition-bound, view and function definitions), type delegation (deparsing, and
       server prepares where a refusal is expected but not named), and the nullability walk. Keep a
       catch only for a named, expected error.
-- [ ] Catch-alls remain in the query and expression generators and target routing of all three
-      targets, in the query analysis (its nullability, lineage, describe and dependency steps turn any
-      error into a diagnostic), and in two test resolvers. Keep a catch only for a named, expected
-      error.
+- [ ] Catch-alls remain in the query analysis (its nullability, lineage, describe and dependency
+      steps turn any error into a diagnostic), in two test resolvers, and around a pattern in the JSON
+      Schema lineage. Keep a catch only for a named, expected error. (The query and expression
+      generators and target routing are done.)
+- [ ] Go target creation throws for conflicting query import paths and for a missing go.mod on a query
+      route, where the other configuration errors are reported as diagnostics.
 - [ ] The query walk turns a defect in evaluating a closed subtree into a warning and a less precise
       result. Decided: a defect there crashes, like everywhere else; the tests expecting the warning
       change to expect the crash.

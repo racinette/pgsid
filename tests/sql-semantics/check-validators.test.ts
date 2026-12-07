@@ -66,7 +66,7 @@ INSERT INTO odds (o) VALUES (@o);
 `
 
 type Failure =
-  | { kind: 'violation'; owner: string; constraint: string }
+  | { kind: 'violation'; owner: string; constraint: string; domain?: string }
   | {
       kind: 'evaluation'
       owner: string
@@ -193,14 +193,24 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
     row: { ...complete, amount: 0, label: '' },
     expected: {
       ok: false,
-      error: { kind: 'violation', owner: 'public.nonzero', constraint: 'z_nonzero' },
+      error: {
+        kind: 'violation',
+        owner: 'public.nonzero',
+        constraint: 'z_nonzero',
+        domain: 'public.negative',
+      },
     },
   },
   {
     row: { ...complete, amount: 5 },
     expected: {
       ok: false,
-      error: { kind: 'violation', owner: 'public.negative', constraint: 'a_negative' },
+      error: {
+        kind: 'violation',
+        owner: 'public.negative',
+        constraint: 'a_negative',
+        domain: 'public.negative',
+      },
     },
   },
   // Two domain columns: the first column's.
@@ -208,14 +218,24 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
     row: { ...complete, amount: 5, tiny: 20 },
     expected: {
       ok: false,
-      error: { kind: 'violation', owner: 'public.negative', constraint: 'a_negative' },
+      error: {
+        kind: 'violation',
+        owner: 'public.negative',
+        constraint: 'a_negative',
+        domain: 'public.negative',
+      },
     },
   },
   {
     row: { ...complete, tiny: 20 },
     expected: {
       ok: false,
-      error: { kind: 'violation', owner: 'other.tiny', constraint: 'tiny_bound' },
+      error: {
+        kind: 'violation',
+        owner: 'other.tiny',
+        constraint: 'tiny_bound',
+        domain: 'other.tiny',
+      },
     },
   },
   {
@@ -283,7 +303,12 @@ describe('generated CHECK validators', () => {
     }
     expect(checks.validatePublicNegativeDomainChecks({ value: 0 })).toEqual({
       ok: false,
-      error: { kind: 'violation', owner: 'public.nonzero', constraint: 'z_nonzero' },
+      error: {
+        kind: 'violation',
+        owner: 'public.nonzero',
+        constraint: 'z_nonzero',
+        domain: 'public.negative',
+      },
     })
   })
 
@@ -721,9 +746,12 @@ describe('generated Go CHECK validators', () => {
     string,
     { type: string; code?: string; constraint?: string; message: string; raised?: string }
   >
-  // Validation success as Go gives it, which has no value.
+  // Validation success as Go gives it, which has no value, and a violation without the domain its
+  // message names.
   const goExpected = (validation: Validation): GoValidation =>
-    JSON.parse(JSON.stringify(validation)) as GoValidation
+    JSON.parse(JSON.stringify(validation), (key, value: unknown) =>
+      key === 'domain' ? undefined : value,
+    ) as GoValidation
 
   beforeAll(async () => {
     await writeFile(

@@ -19,7 +19,7 @@ import { prepareCheckRustValueGroup } from '../shared/check-rust-source.js'
 import { go, goValueNames, printGoFile, type GoExpression, type GoStatement } from './ast.js'
 import type { GoEvaluatorLocation, GoEvaluatorUse } from './evaluator.js'
 import { normalizeGoImports } from './imports.js'
-import { assertUniqueGoNames, goName } from './names.js'
+import { assertUniqueGoNames, GeneratedGoNameCollisionError, goName } from './names.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 import {
   addGoNullImport,
@@ -233,9 +233,10 @@ export function renderGoExpressionPackage(
       'expression',
     )
   } catch (error) {
+    if (!(error instanceof GeneratedGoNameCollisionError)) throw error
     return failure(
       'generated-name-collision',
-      error instanceof Error ? error.message : String(error),
+      error.message,
       ordered[0]?.query.id ?? '<expressions>',
     )
   }
