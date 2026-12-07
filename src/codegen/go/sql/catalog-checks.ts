@@ -565,7 +565,13 @@ export function renderGoSchemaCheckArtifacts(
               item.source.schema === domain.schema &&
               item.source.name === domain.name,
           )
-          return group && { name: group.name, owners: group.checks.map((check) => check.owner) }
+          if (!group) return undefined
+          const unplanned = group.checks.findIndex((check) => !check.plan.failsPlanning)
+          return {
+            name: group.name,
+            owners: group.checks.map((check) => check.owner),
+            planned: unplanned < 0 ? group.checks.length : unplanned,
+          }
         },
       })
     : null
@@ -1317,13 +1323,16 @@ export function renderGoSchemaCheckArtifacts(
   // where only the column is NOT NULL; a column mapped to another type is not.
   const failureType = go.selector(go.ident('pgsid'), 'CheckValidationFailure')
   // One evaluation the validator walks, with the domain a value it checks is read as, which a
-  // violation names; none for a row's own checks.
+  // violation names as the server's message prints it qualified; none for a row's own checks.
   const evaluation = (
     call: GoExpression,
-    domain?: { schema: string; name: string },
-  ): GoExpression =>
-    go.composite(go.ident('checkStage'), [
-      ...(domain ? [go.keyValue('domain', go.string(`${domain.schema}.${domain.name}`))] : []),
+    source?: { schema: string; name: string },
+  ): GoExpression => {
+    const domain =
+      source && domains.find((item) => item.schema === source.schema && item.name === source.name)
+    if (source && !domain) throw new Error(`No domain ${source.schema}.${source.name}`)
+    return go.composite(go.ident('checkStage'), [
+      ...(domain ? [go.keyValue('domain', go.string(domain.quotedName))] : []),
       go.keyValue('evaluate', {
         kind: 'function-literal',
         parameters: [],
@@ -1331,6 +1340,7 @@ export function renderGoSchemaCheckArtifacts(
         body: [go.return(call)],
       }),
     ])
+  }
   const optionalType = (field: GoCheckInputField | undefined): GoExpression | undefined =>
     field?.exposed.type.kind === 'index' ? field.exposed.type.right : undefined
   let columnConversions = false

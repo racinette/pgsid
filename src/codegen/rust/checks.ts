@@ -71,7 +71,10 @@ export function planRustChecks(
             group.source.schema === domain.schema &&
             group.source.name === domain.name,
         )
-        ?.checks.map((check) => check.owner),
+        ?.group.checks.map(({ owner, plan }) => ({
+          owner,
+          failsPlanning: plan.failsPlanning === true,
+        })),
     scalar: (type, rustType, base, values) => {
       const definition = type.startsWith('enum:')
         ? (JSON.parse(type.slice('enum:'.length)) as [string, string])

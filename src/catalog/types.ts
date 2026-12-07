@@ -651,6 +651,11 @@ export interface EnumInfo {
 export interface DomainInfo {
   schema: string
   name: string
+  /**
+   * The schema and the name as the server's messages print a type it qualifies, each quoted as
+   * `quote_ident` quotes it.
+   */
+  quotedName: string
   /** The domain's own type OID (pg_type.oid). Used to match FunctionInfo.returnTypeOid. */
   oid: number
   baseTypeOid: number

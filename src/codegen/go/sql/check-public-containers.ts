@@ -81,8 +81,11 @@ export interface GoCheckPublicContainerOptions {
   regex: boolean
   boundContext: (type: string) => GoExpression
   compositeContext: (type: string) => GoExpression
-  // A domain's generated checks, in their group's order, with the constraint each declares.
-  domainGroup: (domain: DomainInfo) => { name: string; owners: readonly string[] } | undefined
+  // A domain's generated checks, in their group's order, with the domain each is declared on, and
+  // how many lead the order by failing while the server plans them.
+  domainGroup: (
+    domain: DomainInfo,
+  ) => { name: string; owners: readonly string[]; planned: number } | undefined
 }
 
 /**
@@ -354,8 +357,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           ].includes(type),
         )
   }
-  // The server reads an element, field or bound of a domain type through the domain's input: the
-  // base type's input, then the domain's NOT NULL and CHECK constraints, base domains first.
+  // The server reads an element, field or bound of a domain type through the domain's input: it
+  // plans the domain's CHECKs, then reads the base type's input, then applies the domain's NOT NULL
+  // and CHECK constraints, base domains first.
   const domainConverter = (domain: DomainInfo, base: string): string =>
     define(`domain\0${domain.oid}\0${base}`, 'checkPublicDomain', 'ArrayElement', () => {
       const chain: DomainInfo[] = []
@@ -380,10 +384,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         layers.length !== declared
       )
         return undecidedFor('ArrayElement')
-      const order = layers
-        .map((layer, index) => ({ layer, index }))
-        .sort((left, right) => right.layer - left.layer || left.index - right.index)
-        .map(({ index }) => go.number(index))
+      // The group lists its checks in the order the server meets them, those whose planning
+      // fails first.
+      const planned = group?.planned ?? 0
       helpers.add('checkPublicDomainCell')
       let evaluate: GoExpression = go.ident('nil')
       if (group && declared) {
@@ -403,7 +406,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
             literal(chain.some((layer) => layer.notNull)),
             go.ident(base),
             evaluate,
-            go.composite(go.slice(go.ident('int')), order),
+            go.number(planned),
           ]),
         ),
       ]

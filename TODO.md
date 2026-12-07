@@ -138,11 +138,15 @@ expression handled and another not; the suites mostly take one feature at a time
       ragged array or a lone surrogate in a string) as an error instead of throwing, as Go now does.
 - [x] A TypeScript table's list of check results includes its columns' domain checks first, as Rust's
       does.
-- [ ] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
+- [x] Domain values inside arrays and records order their checks as PostgreSQL does (a check that fails
       while being planned comes first).
-- [ ] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
+- [x] The domain-violation message quotes a name part that needs quoting, as PostgreSQL does.
 - [ ] Expression functions report the settings their database-dependent results wait on.
-- [ ] TypeScript checks the elements inside a returned value, not only the top level.
+- [x] TypeScript checks the elements inside a returned value, not only the top level. (No gap: every
+      nested position PostgreSQL can make NULL is typed nullable, as in Rust; a test pins it.)
+- [ ] Go and Rust report a domain violation inside an array or record with a general text, where
+      TypeScript gives the server's message; and Rust never prints the server's message for a domain
+      violation (it prints the table form, with the owner unquoted).
 - [x] Go checks a domain-column parameter before sending also when the column's Go type is mapped to
       another type, and when no schema output is generated (believed skipped there today; untested).
       Check whether TypeScript has the same gaps (it has none).
@@ -182,6 +186,8 @@ expression handled and another not; the suites mostly take one feature at a time
       cache, where its custom and generic plans may compute differently; the test of that is coarse
       (any part that does not fold before a later part that does), so some calls the two plans agree
       on are left. A generated function could declare the generic plan instead.
+- [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
+      session setting the generated code cannot declare yet.
 - [ ] A SQL function with SET clauses is refused, though one that sets only search_path names the
       schemas its body is parsed under; and a SECURITY DEFINER one is refused, though only what reads
       the current user differs.
@@ -230,6 +236,8 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Split the Rust output into items.
 - [ ] Rust matches a composite value with its type by the type's name alone, not its schema, so two
       schemas' types (or tables' row types) of one name could be mixed up.
+- [ ] For a domain whose checks read no input, the Rust output leaves its value parameter unused,
+      which the compiler warns about.
 - [ ] The config's engine pool size is read by nothing: use it or remove it.
 - [ ] Clean-ups: leftover shared state in the binder, two in-progress markers, a dead array-input path,
       the suspected defects list, old type errors.

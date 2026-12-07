@@ -828,8 +828,9 @@ export function renderTypescriptSchemaCheckArtifacts(
     }
     return null
   }
-  // The server reads an element, field or bound of a domain type through the domain's input: the
-  // base type's input, then the domain's NOT NULL and CHECK constraints, base domains first.
+  // The server reads an element, field or bound of a domain type through the domain's input: it
+  // plans the domain's CHECKs, then reads the base type's input, then applies the domain's NOT NULL
+  // and CHECK constraints, base domains first.
   const quoteIdent = (name: string): string =>
     /^[a-z_][a-z0-9_$]*$/u.test(name) ? name : `"${name.replaceAll('"', '""')}"`
   const domainNamed = (type: string): DomainInfo | undefined => {
@@ -872,14 +873,15 @@ export function renderTypescriptSchemaCheckArtifacts(
         layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
       )
         return 'checkRustUnsupportedElement'
-      const order = layers
-        .map((layer, index) => ({ layer, index }))
-        .sort((left, right) => right.layer - left.layer || left.index - right.index)
-        .map(({ index }) => numberLiteral(index))
+      // The group lists its checks in the order the server meets them, those whose planning
+      // fails first.
+      const planned = (group?.checks ?? []).findIndex((check) => !check.plan.failsPlanning)
       return helperCall('checkRustDomainCell', [
         identifier('value'),
         identifier('name'),
-        factory.createStringLiteral(`${domain.schema}.${domain.name}`),
+        // The name the server's message prints, qualified, since the name it prints unqualified
+        // depends on the session's search_path.
+        factory.createStringLiteral(domain.quotedName),
         chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
         identifier(base),
         group
@@ -899,7 +901,7 @@ export function renderTypescriptSchemaCheckArtifacts(
               ]),
             )
           : factory.createNull(),
-        factory.createArrayLiteralExpression(order),
+        numberLiteral(planned < 0 ? (group?.checks.length ?? 0) : planned),
       ])
     })
   const elementConverter = (type: string, typeMod = -1): string => {
@@ -2505,19 +2507,30 @@ function checkRustParts(name: string) {
     },
   }
 }
-function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, order: readonly number[]): _checkRust.ArrayElement | CheckReadFault {
+// The domain's checks come in the order the server meets them. The leading planned ones fail while
+// the server plans them, which it does on its first read of a value of the domain, before the base
+// type's input and the NOT NULL constraint; the rest decide the value after those.
+function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, planned: number): _checkRust.ArrayElement | CheckReadFault {
   const element = base(value, name)
+  if (element instanceof CheckReadFault && element.failure.kind === 'conversion') return element
+  let results: readonly CheckEvaluation[] | undefined
+  const first = (from: number, to: number): CheckReadFault | undefined => {
+    if (results === undefined) {
+      const evaluated = evaluate?.() ?? { ok: true, value: [] }
+      if (!evaluated.ok) return checkRustMalformed(name)
+      results = evaluated.value
+    }
+    for (const { constraint, result } of results.slice(from, to)) {
+      if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
+      if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
+    }
+    return undefined
+  }
+  const failedPlanning = planned > 0 ? first(0, planned) : undefined
+  if (failedPlanning) return failedPlanning
   if (element instanceof CheckReadFault) return element
   if (value === null && notNull) return checkRustSqlFault('23502', 'domain ' + domain + ' does not allow null values')
-  const evaluated = evaluate?.() ?? { ok: true, value: [] }
-  if (!evaluated.ok) return checkRustMalformed(name)
-  const results = evaluated.value
-  for (const index of order) {
-    const { constraint, result } = results[index]!
-    if (!result.ok) return result.error.kind === 'sql' ? new CheckReadFault(result.error) : checkRustUndecidedFault(name, result.error.kind)
-    if (result.value === false) return checkRustSqlFault('23514', 'value for domain ' + domain + ' violates check constraint "' + constraint + '"')
-  }
-  return element
+  return first(planned, Infinity) ?? element
 }
 // Values of types whose conversion is not built: a well-formed value is one the evaluator does not
 // read.

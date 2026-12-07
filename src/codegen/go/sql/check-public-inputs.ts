@@ -543,34 +543,52 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
   },
   checkPublicDomainCell: {
     dependencies: ['checkPublicCell'],
-    source: `// The server reads a part of a domain type through the domain's input: the base type's input, then
-// the domain's NOT NULL and CHECK constraints, base domains first.
-func checkPublicDomainCell(value any, notNull bool, base func(any) (checkruntime.ArrayElement, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), order []int) (checkruntime.ArrayElement, bool) {
+    source: `// The server reads a part of a domain type through the domain's input: it plans the domain's
+// CHECKs on its first read of a value of the domain, so the leading planned checks, which fail
+// there, come before the base type's input; the domain's NOT NULL and its other CHECKs follow it,
+// base domains first.
+func checkPublicDomainCell(value any, notNull bool, base func(any) (checkruntime.ArrayElement, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, bool) {
   element, ok := base(value)
   if !ok { return checkruntime.ArrayElement{}, false }
+  var results []CheckEvaluation
+  evaluated := evaluate == nil
+  // The first check in the range, which ends at the last where its end is negative, that rejects
+  // the value or leaves it undecided, if any.
+  first := func(from, to int) (checkruntime.ArrayElement, bool, bool) {
+    if !evaluated {
+      var decided, ok bool
+      results, decided, ok = evaluate(value)
+      if !ok { return checkruntime.ArrayElement{}, false, true }
+      // A domain whose checks take no public value is one the evaluator does not read.
+      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true, true }
+      evaluated = true
+    }
+    if to < 0 { to = len(results) }
+    for _, result := range results[from:to] {
+      value, failure := result.Result()
+      switch failure := failure.(type) {
+      case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true, true
+      case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, true, true
+      case *pgsid.SQLError:
+        state, ok := checkRustState(failure.SQLState())
+        if !ok { panic("invalid Rust CHECK outcome") }
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, true, true
+      }
+      if value.Valid && !value.V {
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, true, true
+      }
+    }
+    return checkruntime.ArrayElement{}, true, false
+  }
+  if planned > 0 {
+    if failed, ok, done := first(0, planned); done { return failed, ok }
+  }
   if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, true }
   if _, null := checkPublicCell(value); null && notNull {
     return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, true
   }
   if evaluate == nil { return element, true }
-  results, decided, ok := evaluate(value)
-  if !ok { return checkruntime.ArrayElement{}, false }
-  // A domain whose checks take no public value is one the evaluator does not read.
-  if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true }
-  for _, index := range order {
-    value, failure := results[index].Result()
-    switch failure := failure.(type) {
-    case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, true
-    case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, true
-    case *pgsid.SQLError:
-      state, ok := checkRustState(failure.SQLState())
-      if !ok { panic("invalid Rust CHECK outcome") }
-      return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, true
-    }
-    if value.Valid && !value.V {
-      return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, true
-    }
-  }
+  if failed, ok, done := first(planned, -1); done { return failed, ok }
   return element, true
 }`,
   },

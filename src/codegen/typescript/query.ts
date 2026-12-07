@@ -1334,7 +1334,7 @@ const renderWrapper = (
             ],
           ),
           // Qualified, since the name the server prints depends on the session's search_path.
-          `value for domain ${domain.schema}.${domain.name} violates check constraint "`,
+          `value for domain ${domain.quotedName} violates check constraint "`,
         ),
       )
     }

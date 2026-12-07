@@ -479,6 +479,7 @@ describe('diffCatalogs: domains', () => {
         {
           schema: 'public',
           name: 'posint',
+          quotedName: 'public.posint',
           oid: 90001,
           baseTypeOid: 23,
           baseTypeName: 'integer',
@@ -493,6 +494,7 @@ describe('diffCatalogs: domains', () => {
         {
           schema: 'public',
           name: 'posint',
+          quotedName: 'public.posint',
           oid: 90001,
           baseTypeOid: 20,
           baseTypeName: 'bigint',
@@ -511,6 +513,7 @@ describe('diffCatalogs: domains', () => {
         {
           schema: 'public',
           name: 'posint',
+          quotedName: 'public.posint',
           oid: 90001,
           baseTypeOid: 23,
           baseTypeName: 'integer',
@@ -525,6 +528,7 @@ describe('diffCatalogs: domains', () => {
         {
           schema: 'public',
           name: 'posint',
+          quotedName: 'public.posint',
           oid: 90001,
           baseTypeOid: 23,
           baseTypeName: 'integer',
@@ -546,6 +550,7 @@ describe('diffCatalogs: domains', () => {
           {
             schema: 'public',
             name: 'twochk',
+            quotedName: 'public.twochk',
             oid: 90002,
             baseTypeOid: 23,
             baseTypeName: 'integer',
@@ -567,6 +572,7 @@ describe('diffCatalogs: domains', () => {
     const base = {
       schema: 'public',
       name: 'posint',
+      quotedName: 'public.posint',
       oid: 90001,
       baseTypeOid: 23,
       baseTypeName: 'integer',

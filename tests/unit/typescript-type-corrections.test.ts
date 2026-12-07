@@ -38,6 +38,7 @@ describe('TypeScript type correctness', () => {
     const parent: DomainInfo = {
       schema: 'public',
       name: 'user_id',
+      quotedName: 'public.user_id',
       oid: 9000,
       baseTypeOid: 20,
       baseTypeName: 'bigint',
@@ -48,6 +49,7 @@ describe('TypeScript type correctness', () => {
     const child: DomainInfo = {
       schema: 'public',
       name: 'owner_id',
+      quotedName: 'public.owner_id',
       oid: 9001,
       baseTypeOid: 9000,
       baseTypeName: 'public.user_id',

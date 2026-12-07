@@ -529,23 +529,33 @@ pub fn multirange<T>(
 const NOT_NULL_VIOLATION: u32 = 3505682;
 const CHECK_VIOLATION: u32 = 3505720;
 
-/// A part of a domain type, read through the domain's input: the base type's input, then the
-/// domain's NOT NULL and CHECK constraints, in `order`, base domains first.
-pub fn domain_cell(base: ArrayElement, null: bool, not_null: bool, decided: Vec<Decided>, order: &[usize]) -> ArrayElement {
+/// A part of a domain type, read through the domain's input. The server plans the domain's CHECKs
+/// on its first read of a value of the domain, so the first `planned` checks, which fail there,
+/// come before the base type's input; the domain's NOT NULL and its other CHECKs follow it, base
+/// domains first.
+pub fn domain_cell(base: ArrayElement, null: bool, not_null: bool, decided: Vec<Decided>, planned: usize) -> ArrayElement {
+    if let Some(failed) = first_rejection(&decided[..planned]) {
+        return failed;
+    }
     if matches!(base, ArrayElement::Error(_) | ArrayElement::Unknown | ArrayElement::Unimplemented) {
         return base;
     }
     if null && not_null {
         return ArrayElement::Error(make_sql_error(NOT_NULL_VIOLATION));
     }
-    for index in order {
-        match &decided[*index].decision {
+    first_rejection(&decided[planned..]).unwrap_or(base)
+}
+
+/// The first of the checks that rejects the value or leaves it undecided, if any.
+fn first_rejection(decided: &[Decided]) -> Option<ArrayElement> {
+    for item in decided {
+        match &item.decision {
             Decision::True | Decision::Null => {}
-            Decision::False => return ArrayElement::Error(make_sql_error(CHECK_VIOLATION)),
-            Decision::Error(error) => return ArrayElement::Error(*error),
-            Decision::Database { .. } => return ArrayElement::Unknown,
-            Decision::Unsupported(_) => return ArrayElement::Unimplemented,
+            Decision::False => return Some(ArrayElement::Error(make_sql_error(CHECK_VIOLATION))),
+            Decision::Error(error) => return Some(ArrayElement::Error(*error)),
+            Decision::Database { .. } => return Some(ArrayElement::Unknown),
+            Decision::Unsupported(_) => return Some(ArrayElement::Unimplemented),
         }
     }
-    base
+    None
 }

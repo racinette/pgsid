@@ -205,9 +205,12 @@ function functionState(f: FunctionInfo): {
 /**
  * Build the comparable state object for a domain. `oid` and `baseTypeOid` are
  * dropped; `baseTypeName` says which type it is built on, and the domain's own
- * identity is the entity id.
+ * identity is the entity id. `quotedName` is dropped as the schema and the name
+ * spelled for a message.
  */
-function domainState(d: DomainInfo): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'collationOid'> {
+function domainState(
+  d: DomainInfo,
+): Omit<DomainInfo, 'oid' | 'baseTypeOid' | 'collationOid' | 'quotedName'> {
   return {
     schema: d.schema,
     name: d.name,

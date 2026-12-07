@@ -53,8 +53,11 @@ export interface RustCheckContainerOptions {
   context: CheckExecutionContext
   // A domain that is an enum of literals, which gives its value rather than holding it.
   literalDomain: (domain: DomainInfo) => boolean
-  // The order of a domain's generated checks, by the domain each is declared on.
-  domainChecks: (domain: DomainInfo) => readonly string[] | undefined
+  // A domain's generated checks in their group's order, each by the domain it is declared on and
+  // whether it fails while the server plans it, which those that do lead the order by.
+  domainChecks: (
+    domain: DomainInfo,
+  ) => readonly { owner: string; failsPlanning: boolean }[] | undefined
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
    * where the family is not read. `values` is the values module's path.
@@ -222,8 +225,8 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         )
           chain.push(layer)
         if (chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0)) return null
-        const owners = options.domainChecks(domain) ?? []
-        const layers = owners.map((owner) =>
+        const checks = options.domainChecks(domain) ?? []
+        const layers = checks.map(({ owner }) =>
           chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
         )
         if (
@@ -231,14 +234,18 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
         )
           return null
-        const order = layers
-          .map((layer, index) => ({ layer, index }))
-          .sort((left, right) => right.layer - left.layer || left.index - right.index)
-          .map(({ index }) => rust.number(index))
-        // The domain's own value reaches its base type through its newtype, or the literal it is.
-        const inner = options.literalDomain(domain)
-          ? rust.method(rust.ident('value'), 'value')
-          : rust.field(rust.ident('value'), '0')
+        const unplanned = checks.findIndex((check) => !check.failsPlanning)
+        const planned = unplanned < 0 ? checks.length : unplanned
+        // The domain's own value reaches its base type through each domain's newtype, down to
+        // the base type or to a domain that is the literal it gives.
+        let inner: RustExpression = rust.ident('value')
+        for (const layer of chain) {
+          if (options.literalDomain(layer)) {
+            inner = rust.method(inner, 'value')
+            break
+          }
+          inner = rust.field(inner, '0')
+        }
         const baseType = definition.base
         const baseFamily = family(baseType)
         const converted = baseFamily && value(baseType, -1, inner)
@@ -253,7 +260,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           base,
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
-          owners.length
+          checks.length
             ? rust.call(
                 rust.expressionPath(...(parameter as { path: string[] }).path, 'decide_checks'),
                 rust.call(
@@ -262,7 +269,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
                 ),
               )
             : rust.call(rust.expressionPath('Vec', 'new')),
-          rust.ref_({ kind: 'array', items: order }),
+          rust.number(planned),
         )
       } else {
         const valueFamily = family(type)

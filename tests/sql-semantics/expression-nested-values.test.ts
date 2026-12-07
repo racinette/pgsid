@@ -1,0 +1,248 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { PGlite } from '@electric-sql/pglite'
+import { buildProject } from '../../src/project-runtime.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
+import { writeGoModule } from '../support/go-module.js'
+import { writeRustCrate } from '../support/rust-crate.js'
+
+const run = promisify(execFile)
+
+// The values an expression function returns hold NULL below the top level: an array element, a
+// record's field, a record in an array and an enum label in an array inside a record. TypeScript's
+// type of each such part admits NULL, as Rust's does, so the value is read as the server answers
+// it; only Go's slices of values hold no NULL element, and reading one fails as scanning the
+// query's column would.
+const schema = `CREATE TYPE mood AS ENUM ('calm', 'loud');
+CREATE TYPE pair AS (left_side integer, right_side text);
+CREATE TYPE holder AS (pairs pair[], moods mood[]);
+`
+const expressions: Record<string, string> = {
+  Listed: 'ARRAY[@a::integer, NULL::integer]',
+  Paired: 'ARRAY[ROW(@n::integer, NULL::text)::pair]',
+  Pairs: 'ARRAY[ROW(@n::integer, NULL::text)::pair, NULL::pair]',
+  Held: "ROW(ARRAY[ROW(@n::integer, NULL::text)::pair, NULL::pair], ARRAY['calm'::mood, NULL::mood])::holder",
+  Moods: "ARRAY['loud'::mood, NULL::mood, @mood::text::mood]",
+}
+const source = (command: string) =>
+  Object.entries(expressions)
+    .map(([name, expression]) => `-- name: ${name}${command}\nSELECT ${expression} AS value;`)
+    .join('\n')
+const params: Record<string, Record<string, unknown>> = {
+  Listed: { a: 1 },
+  Paired: { n: 1 },
+  Pairs: { n: 1 },
+  Held: { n: 1 },
+  Moods: { mood: 'calm' },
+}
+const pair = { left_side: 1, right_side: null }
+// What the server answers, as the TypeScript query reads it.
+const answers: Record<string, unknown> = {
+  Listed: [1, null],
+  Paired: [pair],
+  Pairs: [pair, null],
+  Held: { pairs: [pair, null], moods: ['calm', null] },
+  Moods: ['loud', null, 'calm'],
+}
+
+let root: string
+let db: PGlite
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), 'pgsid-nested-values-'))
+  await mkdir(join(root, 'queries'))
+  await mkdir(join(root, 'expressions'))
+  await writeFile(join(root, 'schema.sql'), schema)
+  await writeFile(join(root, 'expressions/values.sql'), source(''))
+  await writeFile(join(root, 'queries/values.sql'), source(' :one'))
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  expressions: [expressions/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    checks: { serverEncoding: UTF8, arrayNulls: true }
+    typescript:
+      queries:
+        out:
+          queries: { types: generated/queries/types, runtime: generated/queries/runtime }
+      expressions:
+        out:
+          expressions: { types: generated/expressions/types, runtime: generated/expressions/runtime }
+    go:
+      schema: { outDir: generated/go/schema }
+      expressions:
+        out:
+          expressions: generated/go/expressions
+    rust:
+      schema: { outDir: src/db }
+      expressions:
+        out:
+          expressions: src/expressions
+`,
+  )
+  await writeGoModule(root, 'example.com/pgsid-nested-values')
+  await writeRustCrate(root, 'pgsid-nested-values')
+  const built = await buildProject({ baseDirectory: root })
+  expect(
+    built.state.diagnostics.filter(
+      (item) => 'severity' in item.diagnostic && item.diagnostic.severity === 'error',
+    ),
+  ).toEqual([])
+  db = new PGlite()
+  await db.exec(schema)
+}, 300_000)
+afterAll(async () => {
+  await db?.close()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+const lower = (name: string) => name[0]!.toLowerCase() + name.slice(1)
+
+it('reads the NULLs inside a returned value in TypeScript, as the server answers them', async () => {
+  const { fromPglite } = (await import(
+    join(root, 'generated/queries/runtime/values/pgsid/queryable.ts')
+  )) as { fromPglite(db: PGlite): unknown }
+  const queryable = fromPglite(db)
+  for (const name of Object.keys(expressions)) {
+    const expression = (
+      await import(join(root, `generated/expressions/runtime/values/${name}.ts`))
+    )[lower(name)] as (params: object) => { ok: boolean; value?: unknown }
+    const query = (await import(join(root, `generated/queries/runtime/values/${name}.ts`)))[
+      lower(name)
+    ] as (db: unknown, params: object) => Promise<{ ok: boolean; value?: { value: unknown } }>
+    const answer = await query(queryable, params[name]!)
+    expect(answer, name).toEqual({ ok: true, value: { value: answers[name] } })
+    expect(expression(params[name]!), name).toEqual({ ok: true, value: answers[name] })
+  }
+  await writeFile(
+    join(root, 'usage.ts'),
+    `import type { HeldValue } from './generated/expressions/types/values/Held.js'
+import type { ListedValue } from './generated/expressions/types/values/Listed.js'
+import type { MoodsValue } from './generated/expressions/types/values/Moods.js'
+import type { PairsValue } from './generated/expressions/types/values/Pairs.js'
+const held: HeldValue = { pairs: [{ left_side: null, right_side: null }, null], moods: [null] }
+const listed: ListedValue = [null]
+const moods: MoodsValue = [null]
+const pairs: PairsValue = [null]
+void [held, listed, moods, pairs]
+`,
+  )
+  await run(process.execPath, [
+    'node_modules/typescript/bin/tsc',
+    '--strict',
+    '--noEmit',
+    '--skipLibCheck',
+    '--target',
+    'es2022',
+    '--module',
+    'nodenext',
+    '--moduleResolution',
+    'nodenext',
+    join(root, 'usage.ts'),
+  ]).catch((error: { stdout: string; stderr: string }) => {
+    throw new Error(error.stdout + error.stderr, { cause: error })
+  })
+}, 120_000)
+
+it('reads them in Rust, and fails reading a NULL element into a slice of values in Go', async () => {
+  await writeFile(
+    join(root, 'generated/go/expressions/values/nested_test.go'),
+    `package values
+
+import (
+	"fmt"
+	"testing"
+
+	pgsid "example.com/pgsid-nested-values/generated/go/pgsid"
+)
+
+func ptr[T any](value T) *T { return &value }
+
+func show(label string, err pgsid.ExpressionFailure) {
+	fmt.Printf("case %s: %T\\n", label, err)
+}
+
+func TestNested(t *testing.T) {
+	_, err := Listed(ListedParams{A: ptr(int32(1))})
+	show("Listed", err)
+	paired, err := Paired(PairedParams{N: ptr(int32(1))})
+	if err != nil || len(paired) != 1 || *paired[0].LeftSide != 1 || paired[0].RightSide != nil {
+		t.Fatalf("Paired: %v %v", paired, err)
+	}
+	_, err = Pairs(PairsParams{N: ptr(int32(1))})
+	show("Pairs", err)
+	_, err = Held(HeldParams{N: ptr(int32(1))})
+	show("Held", err)
+	_, err = Moods(MoodsParams{Mood: ptr("calm")})
+	show("Moods", err)
+}
+`,
+  )
+  const go = await run(
+    'go',
+    [
+      'test',
+      '-p',
+      '1',
+      '-count=1',
+      '-run',
+      'TestNested',
+      '-v',
+      './generated/go/expressions/values/',
+    ],
+    {
+      cwd: root,
+    },
+  ).catch((error: { stdout?: string; stderr?: string }) => {
+    throw new Error(`${error.stdout}${error.stderr}`)
+  })
+  expect(go.stdout.split('\n').filter((line) => line.startsWith('case '))).toEqual([
+    'case Listed: *pgsid.ConversionError',
+    'case Pairs: *pgsid.ConversionError',
+    'case Held: *pgsid.ConversionError',
+    'case Moods: *pgsid.ConversionError',
+  ])
+  const cargo = process.env['PGSID_CARGO_BINARY'] ?? 'cargo'
+  if (spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0) return
+  await writeFile(
+    join(root, 'src/main.rs'),
+    `mod db;
+mod expressions {
+    pub mod values;
+}
+
+use expressions::values::*;
+
+fn main() {
+    println!("{:?}", listed(&ListedParams { a: Some(1) }));
+    println!("{:?}", paired(&PairedParams { n: Some(1) }));
+    println!("{:?}", pairs(&PairsParams { n: Some(1) }));
+    println!("{:?}", held(&HeldParams { n: Some(1) }));
+    println!("{:?}", moods(&MoodsParams { mood: Some("calm".to_owned()) }));
+}
+`,
+  )
+  const rust = await run(cargo, ['run', '--offline', '--quiet'], {
+    cwd: root,
+    env: { ...process.env, CARGO_TARGET_DIR: join(sharedTempDirectory, 'pgsid-cargo-target') },
+    timeout: 900_000,
+    maxBuffer: 64 * 1024 * 1024,
+  }).catch((error: { stdout?: string; stderr?: string }) => {
+    throw new Error(`Rust run failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+  })
+  const rustPair = 'Pair { left_side: Some(1), right_side: None }'
+  expect(rust.stdout.trim().split('\n')).toEqual([
+    'Ok([Some(1), None])',
+    `Ok([Some(${rustPair})])`,
+    `Ok([Some(${rustPair}), None])`,
+    `Ok(Holder { pairs: Some([Some(${rustPair}), None]), moods: Some([Some(Calm), None]) })`,
+    'Ok([Some(Loud), None, Some(Calm)])',
+  ])
+}, 1_000_000)
