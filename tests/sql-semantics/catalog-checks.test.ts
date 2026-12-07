@@ -419,7 +419,7 @@ func TestMixedChecks(t *testing.T) {
   for _, check := range knownId { if check.Constraint() == "id_positive" && (resultKind(check) != "value" || !resultValid(check) || !resultTrue(check)) { t.Fatalf("fallback CHECK: %+v", check) } }
   if _, ok := checkRustInt4(KnownCheckValue(int64(2147483648))); ok { t.Fatal("int4 range accepted") }
   if value, ok := checkRustInt4(KnownCheckValue(int64(2147483647))); !ok || value.Kind != checkruntime.Int4ValueValue { t.Fatalf("int4 maximum: %+v", value) }
-  if value, _ := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
+  if value, _, _ := checkRustText(NullCheckValue[*string](), false, false); value.Kind != checkruntime.TextValueNull { t.Fatalf("SQL null: %+v", value) }
   incoming, _ := checkRustInt4(KnownCheckValue(SqlInteger{Error: "22003"}))
   if incoming.Kind != checkruntime.Int4ValueError { t.Fatalf("input error: %+v", incoming) }
   _, outgoing := checkRustOutcome(checkruntime.CheckOutcome{Kind: checkruntime.CheckOutcomeError, Error: incoming.Error}, nil, "", "", false, nil)
