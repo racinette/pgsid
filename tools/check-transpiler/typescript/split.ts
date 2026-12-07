@@ -62,23 +62,33 @@ function declaredName(statement: ts.Statement): string | null {
   return null
 }
 
-function namesUsed(
-  statements: readonly ts.Statement[],
-  candidates: ReadonlySet<string>,
-  checker: ts.TypeChecker,
-  symbols: ReadonlyMap<ts.Symbol, string>,
-): string[] {
+// The top-level names the statements' identifiers resolve to.
+function namesUsed(statements: readonly ts.Statement[], nameOf: Resolve): Set<string> {
   const found = new Set<string>()
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) {
-      const symbol = checker.getSymbolAtLocation(node)
-      const name = symbol ? symbols.get(symbol) : undefined
-      if (name && candidates.has(name)) found.add(name)
+      const resolved = nameOf(node)
+      if (resolved) found.add(resolved)
     }
     ts.forEachChild(node, visit)
   }
   for (const statement of statements) visit(statement)
-  return [...found].sort()
+  return found
+}
+
+type Resolve = (node: ts.Identifier) => string | undefined
+
+// A group's rendering reads each identifier's top-level name both to find its imports and to
+// rewrite it, and the checker gives the same answer each time, so the first is kept.
+function resolver(checker: ts.TypeChecker, symbols: ReadonlyMap<ts.Symbol, string>): Resolve {
+  const names = new Map<ts.Identifier, string | undefined>()
+  return (node) => {
+    if (names.has(node)) return names.get(node)
+    const symbol = checker.getSymbolAtLocation(node)
+    const name = symbol ? symbols.get(symbol) : undefined
+    names.set(node, name)
+    return name
+  }
 }
 
 // What splitting a check against an already split runtime needs from it: the top-level names
@@ -191,10 +201,12 @@ type Resolved = {
 function render(resolved: Resolved, group: Group, statements: readonly ts.Statement[]): string {
   if (!statements.length) return ''
   const { source, checker, symbols, owners, names, exports } = resolved
+  const nameOf = resolver(checker, symbols)
+  const used = [...namesUsed(statements, nameOf)].sort()
   const dependencies: Group[] = []
   for (const owner of allGroups) {
     if (owner === group) continue
-    const references = namesUsed(statements, names[owner], checker, symbols)
+    const references = used.filter((candidate) => names[owner].has(candidate))
     if (references.length) dependencies.push(owner)
     for (const name of references)
       if (!exports[owner].has(name))
@@ -206,11 +218,10 @@ function render(resolved: Resolved, group: Group, statements: readonly ts.Statem
       (context) => (statement) => {
         const visit: ts.Visitor = (node) => {
           if (ts.isIdentifier(node)) {
-            const symbol = checker.getSymbolAtLocation(node)
-            const name = symbol ? symbols.get(symbol) : undefined
-            const owner = name ? (owners.get(name) ?? 'language') : undefined
-            if (name && owner) {
-              const target = owner === 'operations' ? shortName(name) : name
+            const resolved = nameOf(node)
+            const owner = resolved ? (owners.get(resolved) ?? 'language') : undefined
+            if (resolved && owner) {
+              const target = owner === 'operations' ? shortName(resolved) : resolved
               if (owner !== group) {
                 if (ts.isTypeReferenceNode(node.parent))
                   return ts.factory.createQualifiedName(
@@ -222,7 +233,7 @@ function render(resolved: Resolved, group: Group, statements: readonly ts.Statem
                   target,
                 )
               }
-              if (target !== name) return ts.factory.createIdentifier(target)
+              if (target !== resolved) return ts.factory.createIdentifier(target)
             }
           }
           return ts.visitEachChild(node, visit, context)

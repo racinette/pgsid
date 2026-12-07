@@ -17,8 +17,14 @@ export function combineCheckRustParts(parts: readonly CheckRustParts[]): CheckRu
   const declarations = new Map(
     parts.flatMap((part) => part.sharedDeclarations.map((item) => [item.name, item] as const)),
   )
+  // One group's entries are its own, already printed.
+  const printed =
+    parts.length === 1 && entries.size === parts[0]!.evaluatorItems.length
+      ? parts[0]!.evaluatorSource
+      : undefined
   return assembleCheckRust({
     items: [...entries.values()],
+    ...(printed === undefined ? {} : { printed }),
     callables: [...new Set(parts.flatMap((part) => part.callables))],
     requiresRegex: parts.some((part) => part.requiresRegex),
     sharedDeclarations: [...declarations.values()],

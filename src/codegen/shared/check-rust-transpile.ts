@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { parseRust } from '../../../tools/check-transpiler/typescript/rust-wasm.js'
-import { goReferences, transpileGo } from '../../../tools/check-transpiler/typescript/go-wasm.js'
+import {
+  goReferences,
+  transpileGo,
+  transpileGoDocument,
+} from '../../../tools/check-transpiler/typescript/go-wasm.js'
 import {
   structUnknownName,
   transpile,
@@ -413,12 +417,23 @@ export function checkRustParses(owner: object): CheckRustParses {
   return parses
 }
 
+// A runtime's parser facts as JSON, written once for every checks module parsed against them.
+const writtenFacts = new WeakMap<object, string>()
+function factsText(parserFacts: object): string {
+  let text = writtenFacts.get(parserFacts)
+  if (text === undefined) writtenFacts.set(parserFacts, (text = JSON.stringify(parserFacts)))
+  return text
+}
+
 function parseChecks(
   modules: CheckRustSource['modules'],
   parserFacts: CheckRustRuntimeTranslation['parserFacts'],
   parses?: CheckRustParses,
 ): Parameters<typeof transpile>[0] {
-  const text = JSON.stringify({ schemaVersion: 1, modules, runtimeFacts: parserFacts })
+  const text =
+    parserFacts !== null && typeof parserFacts === 'object'
+      ? `{"schemaVersion":1,"modules":${JSON.stringify(modules)},"runtimeFacts":${factsText(parserFacts)}}`
+      : JSON.stringify({ schemaVersion: 1, modules, runtimeFacts: parserFacts })
   const key = parses && createHash('sha256').update(text).digest('hex')
   let ast = key === undefined ? undefined : parses!.get(key)
   if (ast === undefined) {
@@ -540,7 +555,7 @@ function translateGoChecks(
     `{"schemaVersion":1,"modules":${JSON.stringify([...runtime.modules, ...checks.modules!])},` +
     `"items":[${items.join(',')}]}`
   const go = JSON.parse(
-    transpileGo(Buffer.from(ast, 'utf8'), checkRustAsset('check-go-transpiler.wasm'), {
+    transpileGoDocument(ast, checkRustAsset('check-go-transpiler.wasm'), {
       ...options,
       runtimeFacts: runtime.goFacts,
       ...(checksPackage ? { checksPackage } : {}),

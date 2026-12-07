@@ -48,6 +48,20 @@ export function transpileGo(
     : call(wasmBytes, ast, 'transpile')
 }
 
+// A document already written as JSON.stringify writes it reads the same embedded as it is, so it
+// is not decoded and written again.
+export function transpileGoDocument(
+  ast: string,
+  wasmBytes: Buffer,
+  options: NonNullable<Parameters<typeof transpileGo>[2]>,
+): string {
+  return call(
+    wasmBytes,
+    Buffer.from(`{"ast":${ast},"options":${JSON.stringify(options)}}`),
+    'transpile_configured',
+  )
+}
+
 function call(
   wasmBytes: Buffer,
   input: Uint8Array,

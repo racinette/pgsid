@@ -120,13 +120,15 @@ export function numericMathLibrary(item: BuiltinCallable): boolean {
 // reads only the sign, which a btree comparison does and which no library changes.
 const maintained = createCheckRustSourceCache(() => checkRustAsset('check-rust-sources.json'))
 const runtimeParameters = new Map<string, readonly string[]>()
+// A name's parameters, once read, are kept for the run, so the sources they are read from are too.
+let runtimeSource: ReturnType<typeof maintained.source> | undefined
 
 // The parameter names of the runtime function, read from its definition the way the runtime's
 // function names are.
 export function checkRustRuntimeParameters(name: string): readonly string[] {
   let known = runtimeParameters.get(name)
   if (known === undefined) {
-    known = checkRustSourceParameters(maintained.source(), name)
+    known = checkRustSourceParameters((runtimeSource ??= maintained.source()), name)
     runtimeParameters.set(name, known)
   }
   return known

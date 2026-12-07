@@ -54,9 +54,11 @@ again on every run.
       each target binds every CHECK again (about 20 s each) and parses the checks' Rust again (about 17 s
       each); finding composite types scans every definition (8 s, growing with tables times types).
       (Now 128 s for both, 127 s TypeScript, 101 s Go, output byte-identical.)
-- [ ] Large projects, next: in a build of both, TypeScript's first pass still spends about 14 s binding
-      and planning CHECKs, 16 s parsing the checks' Rust and 18 s splitting the checks' TypeScript, of a
-      73 s schema render; Go's translation takes 11 s.
+- [ ] Large projects, next: a build of both now takes 108 s (TypeScript's schema render 55 s). Left:
+      binding and planning about 14 s, half of it the binder scanning every built-in callable by name for
+      each resolution (index the pools by name); parsing the checks' Rust about 16 s (linear, once per
+      schema); Go's translation about 10 s; parsing the checks module again for pruning about 3 s; Go
+      emitting the per-CHECK evaluators TypeScript already emitted about 3 s.
 - [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
       a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
       the types once. The old map also missed user array types PGlite registers past 16383.)
@@ -312,6 +314,8 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
+- [ ] The module split suite fails: its small program leaves the language module empty, but every checks
+      module now imports the engine's length counter from it.
 - [x] The catalog features list says no code reads a foreign table and that the test server cannot make
       one; both are false now. Mark it handled and add a foreign table to the fixture schema.
 - [x] The world test finds unsupported columns by pattern-matching generated code; read the generator's

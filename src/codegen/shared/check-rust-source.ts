@@ -30,6 +30,8 @@ export type CheckRustSharedDeclaration = { name: string; items: readonly RustIte
 // What an evaluators file is assembled from, kept as items so that groups can be combined.
 export type CheckRustParts = {
   evaluatorItems: readonly RustFunction[]
+  // The items as printed into an evaluators file, where they already were.
+  evaluatorSource?: string
   sharedDeclarations: readonly CheckRustSharedDeclaration[]
   callables: readonly string[]
   requiresRegex: boolean
@@ -103,10 +105,18 @@ type CheckRustAssemblyOptions = {
 // The timezone family of the maintained sources: all of it is kept or dropped together.
 const timezoneFile = /\/timezone(?:_|\.rs$)/u
 
-const catalogFiles = (path: RegExp): CheckRustFile[] =>
-  maintained().source.modules.flatMap((module) =>
-    module.name === 'pg_catalog' ? module.files.filter((file) => path.test(file.path)) : [],
-  )
+// The maintained catalog files whose path matches, which every evaluator's assembly asks for.
+const catalogFileLists = new Map<string, CheckRustFile[]>()
+const catalogFiles = (path: RegExp): CheckRustFile[] => {
+  let files = catalogFileLists.get(path.source)
+  if (!files) {
+    files = maintained().source.modules.flatMap((module) =>
+      module.name === 'pg_catalog' ? module.files.filter((file) => path.test(file.path)) : [],
+    )
+    catalogFileLists.set(path.source, files)
+  }
+  return files
+}
 
 // Whether items call or pass, by name, a function of the timezone family, which they then need. Read
 // from the tree, so a call is found wherever the emitter placed it.
@@ -121,10 +131,11 @@ const sharedItems = (declarations: readonly CheckRustSharedDeclaration[] = []): 
 // Generated evaluators with the runtime sources they need. Which sources those are is read from the
 // items themselves, so nothing is inferred from printed text.
 export function assembleCheckRust(
-  evaluators: { items: readonly RustItem[] } & CheckRustAssemblyOptions,
+  // `printed` is the items as printed, where a caller holds them so.
+  evaluators: { items: readonly RustItem[]; printed?: string } & CheckRustAssemblyOptions,
 ): CheckRustSource {
   return assemble(
-    printCheckRustItems(evaluators.items),
+    evaluators.printed ?? printCheckRustItems(evaluators.items),
     { items: [...evaluators.items, ...sharedItems(evaluators.sharedDeclarations)], stated: false },
     evaluators,
   )
@@ -143,21 +154,87 @@ export function assembleWrittenCheckRust(
   )
 }
 
-function assemble(
-  // The evaluators file.
-  source: string,
+// What an assembly keeps of the maintained modules, by what its evaluators require, with the
+// callables those modules define. Every evaluator of a run is assembled, and only a few
+// combinations of requirements occur, so each combination is selected once.
+type CheckRustRequirements = {
+  regex: boolean
+  unicode: boolean
+  jsonpathExecution: boolean
+  timezone: boolean
+}
+const selections = new Map<
+  string,
+  { modules: CheckRustSource['modules']; callables: ReadonlySet<string> }
+>()
+function selectedModules(requires: CheckRustRequirements) {
+  const key = JSON.stringify([
+    requires.regex,
+    requires.unicode,
+    requires.jsonpathExecution,
+    requires.timezone,
+  ])
+  const known = selections.get(key)
+  if (known) return known
+  const executionFiles =
+    /\/jsonpath_(?:execute|arithmetic|conversions|keyvalue|methods|predicates|regex|timezone|abbreviations)\.rs$/u
+  const modules = maintained().source.modules.flatMap((module) => {
+    if (module.name === 'regex_engine' && !requires.regex) return []
+    return [
+      {
+        ...module,
+        dependencies: module.dependencies.filter(
+          (name) => requires.regex || name !== 'regex_engine',
+        ),
+        files: module.files.filter((file) => {
+          if (
+            module.name === 'pg_catalog' &&
+            !requires.jsonpathExecution &&
+            executionFiles.test(file.path)
+          )
+            return false
+          if (
+            module.name === 'checkruntime' &&
+            !requires.unicode &&
+            /\/unicode(?:_tables)?\.rs$/u.test(file.path)
+          )
+            return false
+          if (
+            module.name === 'pg_catalog' &&
+            !requires.unicode &&
+            /\/text_unicode\.rs$/u.test(file.path)
+          )
+            return false
+          if (
+            module.name === 'pg_catalog' &&
+            !requires.regex &&
+            (/\/regex(?:_|\.rs$)/u.test(file.path) || /\/jsonpath_input\.rs$/u.test(file.path))
+          )
+            return false
+          if (module.name === 'pg_catalog' && !requires.timezone && timezoneFile.test(file.path))
+            return false
+          return true
+        }),
+      },
+    ]
+  })
+  const selection = { modules, callables: callablesOf({ schemaVersion: 1, modules }) }
+  selections.set(key, selection)
+  return selection
+}
+
+// The maintained modules evaluators need, as kept for every assembly: a caller copies them.
+function assembledModules(
   // The items whose calls decide which sources are kept, and whether text beside them was stated
   // to call the timezone family.
   calls: { items: readonly RustItem[]; stated: boolean },
   evaluator: CheckRustAssemblyOptions,
-): CheckRustSource {
+): CheckRustSource['modules'] {
   const callsCatalog = (path: RegExp, kind: 'callables' | 'functions' = 'callables') => {
     const files = catalogFiles(path)
     return evaluator.callables.some((name) => defines(files, kind, name))
   }
   const requiresUnicode = callsCatalog(/\/text_unicode\.rs$/u)
-  const executionFiles =
-    /\/jsonpath_(?:execute|arithmetic|conversions|keyvalue|methods|predicates|regex|timezone|abbreviations)\.rs$/u
   const requiresJsonpathExecution = callsCatalog(/\/jsonpath_execute\.rs$/u)
   const requiresTimezone =
     requiresJsonpathExecution ||
@@ -168,56 +245,32 @@ function assemble(
     requiresJsonpathExecution ||
     evaluator.requiresRegex === true ||
     callsCatalog(/\/regex(?:_|\.rs$)/u)
-  const modules = maintained().source.modules.flatMap((module) => {
-    if (module.name === 'regex_engine' && !requiresRegex) return []
-    return [
-      {
-        ...module,
-        dependencies: module.dependencies.filter(
-          (name) => requiresRegex || name !== 'regex_engine',
-        ),
-        files: module.files.filter((file) => {
-          if (
-            module.name === 'pg_catalog' &&
-            !requiresJsonpathExecution &&
-            executionFiles.test(file.path)
-          )
-            return false
-          if (
-            module.name === 'checkruntime' &&
-            !requiresUnicode &&
-            /\/unicode(?:_tables)?\.rs$/u.test(file.path)
-          )
-            return false
-          if (
-            module.name === 'pg_catalog' &&
-            !requiresUnicode &&
-            /\/text_unicode\.rs$/u.test(file.path)
-          )
-            return false
-          if (
-            module.name === 'pg_catalog' &&
-            !requiresRegex &&
-            (/\/regex(?:_|\.rs$)/u.test(file.path) || /\/jsonpath_input\.rs$/u.test(file.path))
-          )
-            return false
-          if (module.name === 'pg_catalog' && !requiresTimezone && timezoneFile.test(file.path))
-            return false
-          return true
-        }),
-      },
-    ]
+  const { modules, callables } = selectedModules({
+    regex: requiresRegex,
+    unicode: requiresUnicode,
+    jsonpathExecution: requiresJsonpathExecution,
+    timezone: requiresTimezone,
   })
-  const available = filesOf({ modules })
   for (const name of evaluator.callables)
-    if (!defines(available, 'callables', name))
+    if (!callables.has(name))
       throw new UnsupportedCheckRustExpression(`Rust CHECK callable has no implementation: ${name}`)
+  return modules
+}
+
+function assemble(
+  // The evaluators file.
+  source: string,
+  calls: { items: readonly RustItem[]; stated: boolean },
+  evaluator: CheckRustAssemblyOptions,
+): CheckRustSource {
+  const modules = assembledModules(calls, evaluator)
   return {
     schemaVersion: 1,
     modules: [
       // A caller may edit what it is given.
       ...modules.map((module) => ({
         ...module,
+        dependencies: [...module.dependencies],
         files: module.files.map((file) => ({ ...file })),
       })),
       {
@@ -246,21 +299,51 @@ export function prepareCheckRust(
       source: CheckRustSource
     }
   | { kind: 'unsupported'; reason: string } {
+  const prepared = preparedCheckRust(expression, identity, executionContext)
+  return prepared.kind === 'supported'
+    ? {
+        kind: 'supported',
+        evaluator: prepared.evaluator,
+        source: assembleCheckRust({
+          items: prepared.evaluator.items,
+          callables: prepared.evaluator.callables,
+          requiresRegex: prepared.requiresRegex,
+          sharedDeclarations: prepared.evaluator.sharedDeclarations,
+        }),
+      }
+    : prepared
+}
+
+// A check's evaluator, and whether the sources it is assembled with hold the regular expression
+// engine; a group assembles its checks' evaluators together, so it never assembles one alone.
+function preparedCheckRust(
+  expression: EvalBoolExpression,
+  identity: CheckConstraintIdentity | undefined,
+  executionContext: CheckExecutionContext,
+):
+  | {
+      kind: 'supported'
+      evaluator: ReturnType<typeof emitCheckRustEvaluator>
+      requiresRegex: boolean | undefined
+    }
+  | { kind: 'unsupported'; reason: string } {
   try {
     const evaluator = emitCheckRustEvaluator(expression, identity, executionContext)
-    const source = assembleCheckRust({
-      items: evaluator.items,
-      callables: evaluator.callables,
-      requiresRegex: evaluator.requiresRegex,
-      sharedDeclarations: evaluator.sharedDeclarations,
-    })
+    const modules = assembledModules(
+      { items: [...evaluator.items, ...sharedItems(evaluator.sharedDeclarations)], stated: false },
+      {
+        callables: evaluator.callables,
+        requiresRegex: evaluator.requiresRegex,
+        sharedDeclarations: evaluator.sharedDeclarations,
+      },
+    )
     return {
       kind: 'supported',
       evaluator: {
         ...evaluator,
-        requiresRegex: source.modules.some((module) => module.name === 'regex_engine'),
+        requiresRegex: modules.some((module) => module.name === 'regex_engine'),
       },
-      source,
+      requiresRegex: evaluator.requiresRegex,
     }
   } catch (error) {
     if (error instanceof UnsupportedCheckRustExpression)
@@ -317,7 +400,7 @@ export function prepareCheckRustGroupParts(
 ): { group: CheckRustGroup; parts: CheckRustParts | null } {
   assertUniqueCheckEntryNames(constraints.map((constraint) => constraint.identity))
   const prepared = constraints.map(({ expression, identity }) =>
-    prepareCheckRust(expression, identity, executionContext),
+    preparedCheckRust(expression, identity, executionContext),
   )
   const supported = prepared.flatMap((item) => (item.kind === 'supported' ? [item.evaluator] : []))
   const declarations = new Map(
@@ -329,13 +412,16 @@ export function prepareCheckRustGroupParts(
     ...new Set([...supported.flatMap((item) => item.callables), ...inputCallables]),
   ]
   const requiresRegex = inputsRequireRegex || supported.some((item) => item.requiresRegex)
+  // The evaluators file is the one already printed.
   const source = evaluatorSource
-    ? assembleCheckRust({
-        items: evaluatorItems,
-        sharedDeclarations: [...declarations.values()],
-        callables,
-        requiresRegex,
-      })
+    ? assemble(
+        evaluatorSource,
+        {
+          items: [...evaluatorItems, ...sharedItems([...declarations.values()])],
+          stated: false,
+        },
+        { sharedDeclarations: [...declarations.values()], callables, requiresRegex },
+      )
     : null
   return {
     group: {
@@ -362,6 +448,7 @@ export function prepareCheckRustGroupParts(
       source && evaluatorSource
         ? {
             evaluatorItems,
+            evaluatorSource,
             sharedDeclarations: [...declarations.values()],
             callables,
             requiresRegex,
