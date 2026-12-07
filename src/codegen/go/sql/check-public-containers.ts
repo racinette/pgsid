@@ -28,6 +28,7 @@ import {
   checkRustValueTypeOrNull,
 } from '../../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../../shared/check-type-modifiers.js'
+import { domainMessageName } from '../../shared/check-inputs.js'
 import { goName } from '../names.js'
 import { go, type GoDeclaration, type GoExpression, type GoStatement } from '../ast.js'
 import { goCallable, goMalformableAdapter, textEncoding } from './check-public-inputs.js'
@@ -424,9 +425,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         go.return(
           go.call(go.ident('checkPublicDomainCell'), [
             value,
-            // The name the server's message prints, qualified, since the name it prints
-            // unqualified depends on the session's search_path.
-            go.string(domain.quotedName),
+            go.string(domainMessageName(domain)),
             literal(chain.some((layer) => layer.notNull)),
             go.ident(base),
             evaluate,

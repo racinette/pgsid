@@ -178,7 +178,10 @@ export class ProjectRuntime {
     const generation = this.#generation!
     validateMaterializedViewOverrides(config, generation.snapshot)
     const catalogKey = hash(stableJson([schemaKey, config.sql.searchPath]))
+    await setSearchPath(generation.pg, config.sql.searchPath)
     if (generation.catalogKey !== catalogKey) {
+      // The server's messages print a domain as the project's search path shows it.
+      await namePrintedDomains(generation)
       generation.catalog = await buildNullabilityCatalog(generation.snapshot, {
         searchPath: config.sql.searchPath,
       })
@@ -186,7 +189,6 @@ export class ProjectRuntime {
       // A type is named as the search path reaches it.
       generation.typeNames.clear()
     }
-    await setSearchPath(generation.pg, config.sql.searchPath)
     const schemas = loadJsonSchemaDocuments(config, { baseDirectory: this.baseDirectory })
     const targets = createCodegenTargets(config, schemas, {
       baseDirectory: this.baseDirectory,
@@ -511,6 +513,14 @@ const resolveColumnTypes = async (generation: SchemaGeneration, sql: string): Pr
   } finally {
     await generation.pg.exec(`DEALLOCATE ${name}`)
   }
+}
+
+const namePrintedDomains = async (generation: SchemaGeneration): Promise<void> => {
+  const result = await generation.pg.query<{ oid: number; name: string }>(
+    "SELECT t.oid::int AS oid, format_type(t.oid, NULL) AS name FROM pg_catalog.pg_type t WHERE t.typtype = 'd'",
+  )
+  const names = new Map(result.rows.map((row) => [row.oid, row.name]))
+  for (const domain of generation.snapshot.domains) domain.printedName = names.get(domain.oid)
 }
 
 const setSearchPath = async (pg: PGlite, searchPath: readonly string[]): Promise<void> => {

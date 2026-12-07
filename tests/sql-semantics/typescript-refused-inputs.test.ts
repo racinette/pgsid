@@ -211,7 +211,7 @@ describe('the schema-level CHECK API', () => {
         kind: 'violation',
         owner: 'public.positive',
         constraint: 'positive_value',
-        domain: 'public.positive',
+        domain: 'positive',
       },
     })
   })
@@ -280,9 +280,9 @@ describe('generated queries', () => {
       )) as { insertItem: Query }
       const sized = await json(directory, { size: 1 })
       for (const [params, domain, constraint] of [
-        [{ amount: 0, cells: [1], body: sized }, 'public.positive', 'positive_value'],
-        [{ amount: 1, cells: [], body: sized }, 'public.grid', 'grid_filled'],
-        [{ amount: 1, cells: [1], body: await json(directory, {}) }, 'public.doc', 'doc_sized'],
+        [{ amount: 0, cells: [1], body: sized }, 'positive', 'positive_value'],
+        [{ amount: 1, cells: [], body: sized }, 'grid', 'grid_filled'],
+        [{ amount: 1, cells: [1], body: await json(directory, {}) }, 'doc', 'doc_sized'],
       ] as const) {
         const local = counted()
         expect(

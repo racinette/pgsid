@@ -393,6 +393,207 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
 	}
 	return nil
 }
+
+type ParameterPart struct {
+	kind       byte
+	characters int
+	parts      []ParameterPart
+	fields     []string
+}
+type ParameterField struct {
+	name string
+	part ParameterPart
+}
+
+func ParameterText(characters int) ParameterPart {
+	return ParameterPart{kind: 't', characters: characters}
+}
+func ParameterFixed() ParameterPart {
+	return ParameterPart{kind: 'f'}
+}
+func ParameterOther() ParameterPart {
+	return ParameterPart{kind: 'o'}
+}
+func ParameterUnread() ParameterPart {
+	return ParameterPart{kind: 'u'}
+}
+func ParameterChecked(part ParameterPart) ParameterPart {
+	return ParameterPart{kind: 'c', parts: []ParameterPart{part}}
+}
+func ParameterArray(element ParameterPart) ParameterPart {
+	return ParameterPart{kind: 'a', parts: []ParameterPart{element}}
+}
+func ParameterRecordField(name string, part ParameterPart) ParameterField {
+	return ParameterField{name: name, part: part}
+}
+func ParameterRecord(fields ...ParameterField) ParameterPart {
+	record := ParameterPart{kind: 'r'}
+	for _, field := range fields {
+		record.fields = append(record.fields, field.name)
+		record.parts = append(record.parts, field.part)
+	}
+	return record
+}
+func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
+	if message, decided := part.read(value, binary, clientUtf8, serverUtf8); decided && message != "" {
+		return pgsid.NewSQLError("22021", message)
+	}
+	return nil
+}
+func parameterValue(value any) (reflect.Value, bool) {
+	for {
+		if value == nil {
+			return reflect.Value{}, false
+		}
+		if nullable, ok := value.(interface {
+			SQLValid() bool
+			SQLValue() any
+		}); ok {
+			if !nullable.SQLValid() {
+				return reflect.Value{}, false
+			}
+			value = nullable.SQLValue()
+			continue
+		}
+		native := reflect.ValueOf(value)
+		switch native.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if native.IsNil() {
+				return reflect.Value{}, false
+			}
+			value = native.Elem().Interface()
+			continue
+		case reflect.Slice, reflect.Map:
+			if native.IsNil() {
+				return reflect.Value{}, false
+			}
+		}
+		return native, true
+	}
+}
+func parameterPlain(native reflect.Value) bool {
+	return reflect.PointerTo(native.Type()).NumMethod() == 0
+}
+func (p ParameterPart) slices() bool {
+	switch p.kind {
+	case 't', 'r':
+		return false
+	case 'c':
+		return p.parts[0].slices()
+	}
+	return true
+}
+func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (string, bool) {
+	native, set := parameterValue(value)
+	switch p.kind {
+	case 'u':
+		return "", false
+	case 'f':
+		return "", true
+	case 'o':
+		return "", !set
+	case 'c':
+		if message, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); message != "" || !decided {
+			return message, decided
+		}
+		return "", false
+	}
+	if !set {
+		return "", true
+	}
+	switch p.kind {
+	case 't':
+		if native.Kind() != reflect.String || !parameterPlain(native) {
+			return "", false
+		}
+		text := native.String()
+		message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+		if !decided {
+			return "", false
+		}
+		if message != "" {
+			if !binary && !parameterTextWindow(text) {
+				return "", false
+			}
+			return message, true
+		}
+		for index := 0; index < len(text) && !serverUtf8; index++ {
+			if text[index] >= 0x80 {
+				return "", false
+			}
+		}
+		if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters {
+			return "", false
+		}
+		return "", true
+	case 'a':
+		element := p.parts[0]
+		lengths := []int{}
+		var walk func(items reflect.Value, depth int) (string, bool)
+		walk = func(items reflect.Value, depth int) (string, bool) {
+			if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) {
+				return "", false
+			}
+			if len(lengths) == depth {
+				lengths = append(lengths, items.Len())
+			} else if lengths[depth] != items.Len() {
+				return "", false
+			}
+			inner := items.Type().Elem().Kind()
+			for index := 0; index < items.Len(); index++ {
+				item := items.Index(index)
+				if !item.CanInterface() {
+					return "", false
+				}
+				if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
+					if message, decided := walk(item, depth+1); message != "" || !decided {
+						return message, decided
+					}
+					continue
+				}
+				if message, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided {
+					return message, decided
+				}
+			}
+			return "", true
+		}
+		return walk(native, 0)
+	case 'r':
+		if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) {
+			return "", false
+		}
+		for index, name := range p.fields {
+			field := native.Field(index)
+			if native.Type().Field(index).Name != name || !field.CanInterface() {
+				return "", false
+			}
+			if message, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided {
+				return message, decided
+			}
+		}
+		return "", true
+	}
+	return "", false
+}
+func parameterTextWindow(text string) bool {
+	for index := 0; index < len(text); {
+		character, width := utf8.DecodeRuneInString(text[index:])
+		if character == 0 || character == utf8.RuneError && width == 1 {
+			lead, size := text[index], 1
+			switch {
+			case lead&0xe0 == 0xc0:
+				size = 2
+			case lead&0xf0 == 0xe0:
+				size = 3
+			case lead&0xf8 == 0xf0:
+				size = 4
+			}
+			return index+size <= len(text) && !strings.ContainsAny(text[index:index+size], "\"\\")
+		}
+		index += width
+	}
+	return false
+}
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
 		return value, &checkReadFault{input: input, failure: value.Error}
@@ -495,12 +696,12 @@ func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]CheckEval
 	return []CheckEvaluation{check0}, nil
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "public.default_event_id", evaluate: func() ([]CheckEvaluation, error) {
+	return checkFirstFailure(checkStage{domain: "default_event_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicDefaultEventIdDomainChecks(input)
 	}})
 }
 func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "public.event_id", evaluate: func() ([]CheckEvaluation, error) {
+	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicEventIdDomainChecks(input)
 	}})
 }

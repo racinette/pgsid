@@ -92,7 +92,7 @@ import {
   type GoTypeContext,
   type ResolvedGoType,
 } from '../type-mapping.js'
-import { domainChecked } from '../../shared/check-inputs.js'
+import { domainChecked, domainMessageName } from '../../shared/check-inputs.js'
 import { goCheckInputSource } from './check-inputs.js'
 import {
   goCheckBaseOid,
@@ -1399,7 +1399,7 @@ export function renderGoSchemaCheckArtifacts(
       const { schema, name } = owner.domain
       const domain = domains.find((item) => item.schema === schema && item.name === name)
       if (!domain) throw new Error(`No domain ${schema}.${name}`)
-      named.push(go.keyValue('domain', go.string(domain.quotedName)))
+      named.push(go.keyValue('domain', go.string(domainMessageName(domain))))
     }
     return go.composite(go.ident('checkStage'), [
       ...named,
@@ -1826,7 +1826,9 @@ export function renderGoSchemaCheckArtifacts(
       package: packageName,
       imports: normalizeGoImports([
         ...imports,
-        ...(parameterReads ? [{ path: 'reflect' }, { path: 'unicode/utf8' }] : []),
+        ...(parameterReads
+          ? [{ path: 'reflect' }, { path: 'strings' }, { path: 'unicode/utf8' }]
+          : []),
         ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
         ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
         ...([
@@ -2134,6 +2136,166 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
   if text.Kind() != reflect.String { return nil }
   if message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8); decided && message != "" { return pgsid.NewSQLError("22021", message) }
   return nil
+}
+// ParameterPart is how the server reads a part of an array or composite parameter: through a
+// receive function that converts the part's text from the client's encoding, one that reads it
+// without refusing anything pgx sends, or one that may refuse it, a NULL aside; or as the parts
+// of an array or a record, in the order the server reads them.
+type ParameterPart struct {
+  kind byte
+  characters int
+  parts []ParameterPart
+  fields []string
+}
+// ParameterField is a field of a record part, as the Go struct pgx sends it from names it.
+type ParameterField struct {
+  name string
+  part ParameterPart
+}
+// ParameterText is text the server converts, which its input then refuses only beyond the
+// characters its type modifier allows, -1 for none.
+func ParameterText(characters int) ParameterPart { return ParameterPart{kind: 't', characters: characters} }
+// ParameterFixed is a part whose receive function refuses nothing pgx sends.
+func ParameterFixed() ParameterPart { return ParameterPart{kind: 'f'} }
+// ParameterOther is a part whose receive function may refuse what pgx sends, other than NULL.
+func ParameterOther() ParameterPart { return ParameterPart{kind: 'o'} }
+// ParameterUnread is a part whose reading may fail before its receive function reads it.
+func ParameterUnread() ParameterPart { return ParameterPart{kind: 'u'} }
+// ParameterChecked is a part read as part is, whose value may be refused after that, NULL too.
+func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
+// ParameterArray is an array whose elements are read as element, first to last.
+func ParameterArray(element ParameterPart) ParameterPart { return ParameterPart{kind: 'a', parts: []ParameterPart{element}} }
+// ParameterRecordField is a record's field: its Go struct field's name and how it is read.
+func ParameterRecordField(name string, part ParameterPart) ParameterField { return ParameterField{name: name, part: part} }
+// ParameterRecord is a record whose fields are read in order.
+func ParameterRecord(fields ...ParameterField) ParameterPart {
+  record := ParameterPart{kind: 'r'}
+  for _, field := range fields {
+    record.fields = append(record.fields, field.name)
+    record.parts = append(record.parts, field.part)
+  }
+  return record
+}
+// CheckParameterParts is the error the server raises converting text inside an array or
+// composite parameter from the client's encoding, which its receive functions do part by part, in
+// order, so a part read earlier that may be refused leaves it undecided. In binary, as pgx sends a
+// value whose parts all have a binary form, the message names the bytes of the part alone;
+// otherwise the text form's bytes, the same where the bytes it names lie in the part and hold no
+// quote or backslash, which the text form escapes.
+func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
+  if message, decided := part.read(value, binary, clientUtf8, serverUtf8); decided && message != "" { return pgsid.NewSQLError("22021", message) }
+  return nil
+}
+// parameterValue is the value pgx sends for a part, and false where it sends NULL.
+func parameterValue(value any) (reflect.Value, bool) {
+  for {
+    if value == nil { return reflect.Value{}, false }
+    if nullable, ok := value.(interface { SQLValid() bool; SQLValue() any }); ok {
+      if !nullable.SQLValid() { return reflect.Value{}, false }
+      value = nullable.SQLValue()
+      continue
+    }
+    native := reflect.ValueOf(value)
+    switch native.Kind() {
+    case reflect.Pointer, reflect.Interface:
+      if native.IsNil() { return reflect.Value{}, false }
+      value = native.Elem().Interface()
+      continue
+    case reflect.Slice, reflect.Map:
+      if native.IsNil() { return reflect.Value{}, false }
+    }
+    return native, true
+  }
+}
+// Whether pgx sends a value of the type as the kind it holds: a type with methods may send other
+// bytes.
+func parameterPlain(native reflect.Value) bool {
+  return reflect.PointerTo(native.Type()).NumMethod() == 0
+}
+// Whether the part is read from a Go slice, so that an array's slice of slices holds its
+// dimensions only above parts that are not.
+func (p ParameterPart) slices() bool {
+  switch p.kind {
+  case 't', 'r': return false
+  case 'c': return p.parts[0].slices()
+  }
+  return true
+}
+// The server's message refusing the part's text, true where that is decided.
+func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (string, bool) {
+  native, set := parameterValue(value)
+  switch p.kind {
+  case 'u': return "", false
+  case 'f': return "", true
+  case 'o': return "", !set
+  case 'c':
+    if message, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
+    return "", false
+  }
+  if !set { return "", true }
+  switch p.kind {
+  case 't':
+    if native.Kind() != reflect.String || !parameterPlain(native) { return "", false }
+    text := native.String()
+    message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+    if !decided { return "", false }
+    if message != "" {
+      if !binary && !parameterTextWindow(text) { return "", false }
+      return message, true
+    }
+    for index := 0; index < len(text) && !serverUtf8; index++ {
+      if text[index] >= 0x80 { return "", false }
+    }
+    if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters { return "", false }
+    return "", true
+  case 'a':
+    element := p.parts[0]
+    lengths := []int{}
+    var walk func(items reflect.Value, depth int) (string, bool)
+    walk = func(items reflect.Value, depth int) (string, bool) {
+      if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) { return "", false }
+      if len(lengths) == depth { lengths = append(lengths, items.Len()) } else if lengths[depth] != items.Len() { return "", false }
+      inner := items.Type().Elem().Kind()
+      for index := 0; index < items.Len(); index++ {
+        item := items.Index(index)
+        if !item.CanInterface() { return "", false }
+        if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
+          if message, decided := walk(item, depth+1); message != "" || !decided { return message, decided }
+          continue
+        }
+        if message, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
+      }
+      return "", true
+    }
+    return walk(native, 0)
+  case 'r':
+    if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) { return "", false }
+    for index, name := range p.fields {
+      field := native.Field(index)
+      if native.Type().Field(index).Name != name || !field.CanInterface() { return "", false }
+      if message, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
+    }
+    return "", true
+  }
+  return "", false
+}
+// Whether the bytes the server's message names from the refused byte of text lie in it and hold no
+// quote or backslash.
+func parameterTextWindow(text string) bool {
+  for index := 0; index < len(text); {
+    character, width := utf8.DecodeRuneInString(text[index:])
+    if character == 0 || character == utf8.RuneError && width == 1 {
+      lead, size := text[index], 1
+      switch {
+      case lead&0xe0 == 0xc0: size = 2
+      case lead&0xf0 == 0xe0: size = 3
+      case lead&0xf8 == 0xf0: size = 4
+      }
+      return index+size <= len(text) && !strings.ContainsAny(text[index:index+size], "\\"\\\\")
+    }
+    index += width
+  }
+  return false
 }
 `
 

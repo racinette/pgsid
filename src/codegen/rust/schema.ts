@@ -32,6 +32,7 @@ import {
   type RustTypeContext,
 } from './type-mapping.js'
 import { rustValueArtifacts } from './values.js'
+import { domainMessageName } from '../shared/check-inputs.js'
 import { planRustChecks, rustCheckItems, type RustCheckPlan } from './checks.js'
 
 type Artifact = { path: string; content: string }
@@ -566,7 +567,7 @@ function tableItems(
           domains: columns.flatMap(({ column, set }) => {
             const domain = catalog.domains.find((item) => item.oid === column.typeOid)
             return domain && checks.domainChecked(domain) && !literal.has(column.name)
-              ? [{ column: column.name, type: set, domain: domain.quotedName }]
+              ? [{ column: column.name, type: set, domain: domainMessageName(domain) }]
               : []
           }),
         },

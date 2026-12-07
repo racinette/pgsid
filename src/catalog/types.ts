@@ -718,6 +718,11 @@ export interface DomainInfo {
    * `quote_ident` quotes it.
    */
   quotedName: string
+  /**
+   * The name the server's messages print for the domain (format_type_be), as the search path of
+   * the session that read it shows it: unqualified where the domain is visible on that path.
+   */
+  printedName?: string
   /** The domain's own type OID (pg_type.oid). Used to match FunctionInfo.returnTypeOid. */
   oid: number
   baseTypeOid: number

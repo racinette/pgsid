@@ -234,7 +234,7 @@ export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput):
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], { domain: "public.event_id" });
+    ], { domain: "event_id" });
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));

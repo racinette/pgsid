@@ -14,8 +14,11 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // A table CHECK violation in every target's text, against the server's: a plain table and
 // constraint, and a table and a constraint whose names need quoting, one holding a double quote.
 // A domain column's check that a table's evaluation meets names the column's domain, as the server
-// reads the column's value as that domain, though a base domain declares the check.
+// reads the column's value as that domain, though a base domain declares the check. A domain the
+// search path shows is named unqualified.
 const schema = `CREATE TABLE plain (n integer, CONSTRAINT positive CHECK (n > 0));
+CREATE DOMAIN bounded AS integer CONSTRAINT bounded CHECK (VALUE < 10);
+CREATE TABLE limits (n bounded);
 CREATE TABLE "Odd Rows" (n integer, CONSTRAINT "Odd ""Bound""" CHECK (n > 0));
 CREATE SCHEMA app;
 CREATE DOMAIN app.small AS integer CONSTRAINT small CHECK (VALUE < 10);
@@ -103,13 +106,18 @@ use db::public::*;
 fn main() {
     let plain = PlainCheckInput { n: CheckValue::Value(0) }.validate().unwrap_err();
     let odd = OddRowsCheckInput { n: CheckValue::Value(0) }.validate().unwrap_err();
+    let bounded = Bounded(10).validate_checks().unwrap_err();
     for error in [&plain, &odd] {
         if !matches!(error, CheckError::Violation { .. }) {
             panic!("{error:?}");
         }
     }
+    if !matches!(bounded, CheckError::DomainViolation { .. }) {
+        panic!("{bounded:?}");
+    }
     println!("plain\\t{plain}");
     println!("odd\\t{odd}");
+    println!("bounded\\t{bounded}");
 }
 `
 
@@ -129,6 +137,8 @@ let db: PGlite
 const server: Record<string, string> = {}
 // The server's message for a pair of zeros, which the second column's domain rejects.
 let serverDomain: string
+// The server's message for a value its domain on the search path rejects.
+let serverBounded: string
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgsid-check-violation-messages-'))
@@ -179,6 +189,15 @@ sql:
         return error.message
       },
     )
+  serverBounded = await db.query('INSERT INTO limits (n) VALUES (10)').then(
+    () => {
+      throw new Error('limits took 10')
+    },
+    (error: Error & { code: string }) => {
+      expect(error.code).toBe('23514')
+      return error.message
+    },
+  )
   serverDomain = await db.query('INSERT INTO pair (a, b) VALUES (0, 0)').then(
     () => {
       throw new Error('pair took a row of zeros')
@@ -201,8 +220,9 @@ it('the server names the relation and the constraint unqualified, each in double
   })
 })
 
-it('the server names a domain outside the search path qualified', () => {
+it('the server names a domain outside the search path qualified, and one on it unqualified', () => {
   expect(serverDomain).toBe('value for domain app.tiny violates check constraint "positive"')
+  expect(serverBounded).toBe('value for domain bounded violates check constraint "bounded"')
 })
 
 it("validates a TypeScript row and refines a zod shape with the server's domain message", async () => {
@@ -304,7 +324,7 @@ it.skipIf(spawnSync(cargo, ['--version'], { encoding: 'utf8' }).status !== 0)(
           .split('\n')
           .map((line) => line.split('\t')),
       ),
-    ).toEqual(server)
+    ).toEqual({ ...server, bounded: serverBounded })
   },
   1_000_000,
 )

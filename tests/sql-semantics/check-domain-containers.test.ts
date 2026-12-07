@@ -334,9 +334,8 @@ sql:
   checks = (await import(join(root, 'generated/schema/public/checks.ts'))) as typeof checks
   db = new PGlite()
   await db.exec(schema)
-  // No schema is visible, so the server qualifies every type it names, as the generated messages
-  // do whatever the session's search_path.
-  await db.exec("SET search_path TO ''")
+  // The session's search path is the project's, under which the generated messages name types.
+  await db.exec('SET search_path TO public')
 }, 300_000)
 afterAll(async () => {
   await db?.close()
@@ -409,10 +408,10 @@ describe('domain values inside arrays and records', () => {
       'the CHECK whose planning fails',
     ).toBe('division by zero')
     expect((await server('odd_values', { odds: '{0}' }))?.message).toBe(
-      'value for domain public."Odd Dom" violates check constraint "Odd "C""',
+      'value for domain "Odd Dom" violates check constraint "Odd "C""',
     )
     expect((await server('odd_values', { picks: '{NULL}' }))?.message).toBe(
-      'domain public."select" does not allow null values',
+      'domain "select" does not allow null values',
     )
   })
 

@@ -47,7 +47,7 @@ import {
 } from '../../../sql-semantics/catalog-checks.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
-import { domainChecked } from '../../shared/check-inputs.js'
+import { domainChecked, domainMessageName } from '../../shared/check-inputs.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
@@ -782,9 +782,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       return helperCall('checkRustDomainCell', [
         identifier('value'),
         identifier('name'),
-        // The name the server's message prints, qualified, since the name it prints unqualified
-        // depends on the session's search_path.
-        factory.createStringLiteral(domain.quotedName),
+        factory.createStringLiteral(domainMessageName(domain)),
         chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
         identifier(base),
         group
@@ -1850,9 +1848,11 @@ export function renderTypescriptSchemaCheckArtifacts(
                   // violation; a table's are checked in the table, which routing replaces.
                   kind === 'domain'
                     ? {
-                        domain: domains.find(
-                          (item) => item.schema === source.schema && item.name === source.name,
-                        )!.quotedName,
+                        domain: domainMessageName(
+                          domains.find(
+                            (item) => item.schema === source.schema && item.name === source.name,
+                          )!,
+                        ),
                       }
                     : { relation: routing ? null : source.name },
                 ),

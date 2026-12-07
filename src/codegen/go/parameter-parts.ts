@@ -1,0 +1,166 @@
+import type { CatalogSnapshot, DomainInfo } from '../../catalog/types.js'
+import type { Config } from '../../config/schema.js'
+import type { DescribedType } from '../../contract-gate.js'
+import { catalogCheckGroups } from '../../sql-semantics/catalog-checks.js'
+import { go, type GoExpression } from './ast.js'
+import { goName } from './names.js'
+import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
+
+// pg_catalog receive functions by what they do with the bytes pgx sends: convert them from the
+// client's encoding as text (pq_getmsgtext) and refuse nothing more, or more past a type
+// modifier's length, or more whatever the text; or read them with no refusal at all.
+const textReceives: Readonly<Record<string, 'text' | 'limited' | 'refusing'>> = {
+  textrecv: 'text',
+  varcharrecv: 'limited',
+  bpcharrecv: 'limited',
+  namerecv: 'refusing',
+}
+const fixedReceives: ReadonlySet<string> = new Set([
+  'int2recv',
+  'int4recv',
+  'int8recv',
+  'float4recv',
+  'float8recv',
+  'boolrecv',
+  'bytearecv',
+  'uuid_recv',
+  'oidrecv',
+])
+// The types of pgx's default map whose codec has no binary form (TextFormatOnlyCodec). pgx sends
+// an array or a composite in binary where every type in it has one, and a type outside its map,
+// which it does not know, as text.
+const pgxTextOnly: ReadonlySet<string> = new Set(['aclitem', 'jsonpath'])
+// The varlena header a character type's modifier counts beside its length (VARHDRSZ).
+const varlenaHeader = 4
+
+// The pg_catalog function a receive identity names.
+const builtinReceive = (identity: string | null): string | null => {
+  const prefix = 'function:'
+  if (!identity?.startsWith(prefix)) return null
+  const end = identity.indexOf('](')
+  if (end < 0) return null
+  const name = JSON.parse(identity.slice(prefix.length, end + 1)) as unknown
+  return Array.isArray(name) && name.length === 2 && name[0] === 'pg_catalog'
+    ? String(name[1])
+    : null
+}
+
+const part = (name: string, args: GoExpression[] = []): GoExpression =>
+  go.call(go.selector(go.ident('pgsidpgx'), name), args)
+
+/**
+ * How the server reads the parts of an array or composite parameter, as its receive functions
+ * read the binary form pgx sends, and whether pgx sends that form; null for a parameter that is
+ * neither, or whose type was not described.
+ */
+export function goParameterParts(
+  oid: number | undefined,
+  types: readonly DescribedType[],
+  catalog: CatalogSnapshot,
+  config: Config,
+): { part: GoExpression; binary: boolean } | null {
+  const described = new Map(types.map((type) => [type.oid, type]))
+  let container = false
+  let binary = true
+  const other = () => part('ParameterOther')
+  // Whether the server may fail setting a domain's checks up, which it does before reading a
+  // value of the domain: planning a check fails, or a check is not one the evaluator plans.
+  const setupMayFail = (domain: DomainInfo, chain: readonly DomainInfo[]): boolean => {
+    const declared = chain.reduce((count, layer) => count + layer.checks.length, 0)
+    if (!declared) return false
+    const groups = catalogCheckGroups(
+      [],
+      catalog.domains,
+      [domain],
+      catalog.enums,
+      catalog.rangeTypes,
+      catalog.compositeTypeGraph,
+      config.sql.codegen?.checks,
+      catalog.functions,
+      catalog.tables,
+    )
+    const checks = groups.flatMap((group) => group.checks)
+    return checks.length !== declared || checks.some((check) => check.plan.failsPlanning)
+  }
+  // A part of the type, under the type modifier its place gives it, null where that is not known.
+  const read = (
+    typeOid: number,
+    typeMod: number | null,
+    seen: ReadonlySet<number>,
+  ): GoExpression => {
+    const type = described.get(typeOid)
+    if (!type || seen.has(typeOid)) {
+      binary = false
+      return other()
+    }
+    const inner = new Set([...seen, typeOid])
+    switch (type.kind) {
+      case 'array':
+        container = true
+        // array_recv reads each element under the array's own type modifier.
+        return part('ParameterArray', [read(type.element, typeMod, inner)])
+      case 'composite': {
+        container = true
+        const definition = catalog.compositeTypeGraph?.definitions.find(
+          (item) => item.identity === type.name,
+        )
+        // record_recv reads each field under its attribute's type modifier.
+        return part(
+          'ParameterRecord',
+          type.fields.map((field) =>
+            part('ParameterRecordField', [
+              go.string(goName(field.name)),
+              read(
+                field.type,
+                definition?.fields.find((item) => item.name === field.name)?.typeMod ?? null,
+                inner,
+              ),
+            ]),
+          ),
+        )
+      }
+      case 'domain': {
+        // domain_recv sets the domain's checks up, reads the bottom base type under the bottom
+        // domain's type modifier, then checks NOT NULL and the CHECKs of every domain of the chain.
+        const chain: DomainInfo[] = []
+        let base: DescribedType | undefined = type
+        while (base?.kind === 'domain') {
+          const oid: number = base.oid
+          const layer = catalog.domains.find((item) => item.oid === oid)
+          if (!layer || chain.includes(layer)) return other()
+          chain.push(layer)
+          base = described.get(base.base)
+        }
+        if (!base) return other()
+        const value = read(base.oid, chain.at(-1)!.baseTypeMod ?? null, inner)
+        if (!chain.some((layer) => layer.notNull || layer.checks.length)) return value
+        return setupMayFail(chain[0]!, chain)
+          ? part('ParameterUnread')
+          : part('ParameterChecked', [value])
+      }
+      case 'enum':
+        // enum_recv converts the label's text, then looks it up.
+        return part('ParameterChecked', [part('ParameterText', [go.number(-1)])])
+      case 'base': {
+        const known = PGX_DEFAULT_TYPES.get(type.oid)
+        if (known === undefined || pgxTextOnly.has(known)) binary = false
+        const receive = builtinReceive(type.receive)
+        if (receive && fixedReceives.has(receive)) return part('ParameterFixed')
+        const text = receive ? textReceives[receive] : undefined
+        if (text === 'text') return part('ParameterText', [go.number(-1)])
+        if (text === 'limited' && typeMod !== null)
+          return part('ParameterText', [
+            go.number(typeMod >= varlenaHeader ? typeMod - varlenaHeader : -1),
+          ])
+        if (text) return part('ParameterChecked', [part('ParameterText', [go.number(-1)])])
+        return other()
+      }
+    }
+    // A range's bounds are not followed, so the form pgx sends it in is not known.
+    binary = false
+    return other()
+  }
+  if (oid === undefined) return null
+  const result = read(oid, -1, new Set())
+  return container ? { part: result, binary } : null
+}

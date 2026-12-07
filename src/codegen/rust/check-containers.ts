@@ -23,6 +23,7 @@ import {
   type RangeBoundProfilePlan,
 } from '../shared/check-array-types.js'
 import { compositeNodes } from '../shared/check-composite-types.js'
+import { domainMessageName } from '../shared/check-inputs.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import { checkRustValueTypeOrNull } from '../shared/check-rust-value-types.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
@@ -275,9 +276,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body = call(
           'domain_cell',
           base,
-          // The name the server's message prints, qualified, since the name it prints unqualified
-          // depends on the session's search_path.
-          rust.string(domain.quotedName),
+          rust.string(domainMessageName(domain)),
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
           checks.length

@@ -12,10 +12,15 @@ import { writeGoModule } from '../support/go-module.js'
 // The server reads every parameter, in order, before the statement runs: exec_bind_message
 // converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
 // that are no UTF-8), then its type's input reads it, a domain's input checking the value. A
-// table's checks run after every parameter is read.
+// table's checks run after every parameter is read. An array or a composite parameter's text is
+// converted part by part, as array_recv and record_recv read each element and field through its
+// own receive function, in order.
 const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 10);
 CREATE DOMAIN small AS int2 CONSTRAINT small_pos CHECK (VALUE > 0);
+CREATE DOMAIN span AS interval CONSTRAINT span_pos CHECK (VALUE > '0');
 CREATE TYPE spanned AS (span interval, n integer);
+CREATE TYPE labelled AS (label varchar(5), n integer);
+CREATE TYPE bundle AS (items labelled[], note text, data jsonb);
 CREATE TABLE notes (
   a tag,
   b text CONSTRAINT b_not_x CHECK (b <> 'x'),
@@ -23,6 +28,15 @@ CREATE TABLE notes (
   d small,
   e int2 CONSTRAINT e_pos CHECK (e > 0),
   s spanned CONSTRAINT s_counted CHECK ((s).n > 0)
+);
+CREATE TABLE boxes (
+  a tag,
+  words text[],
+  l labelled,
+  b bundle[],
+  tags tag[],
+  i interval CONSTRAINT i_pos CHECK (i > '0'),
+  sp span
 );
 `
 const queries = `-- name: InsertAB :exec
@@ -42,6 +56,24 @@ INSERT INTO notes (s, a) VALUES (@s, @a);
 
 -- name: InsertPositional :exec
 INSERT INTO notes (c, a) VALUES ($1, $2);
+
+-- name: InsertWords :exec
+INSERT INTO boxes (words, a) VALUES (@words, @a);
+
+-- name: InsertLabelled :exec
+INSERT INTO boxes (l, a) VALUES (@l, @a);
+
+-- name: InsertBundles :exec
+INSERT INTO boxes (b, a) VALUES (@b, @a);
+
+-- name: InsertTags :exec
+INSERT INTO boxes (tags, a) VALUES (@tags, @a);
+
+-- name: InsertInterval :exec
+INSERT INTO boxes (i) VALUES (@i);
+
+-- name: InsertSpan :exec
+INSERT INTO boxes (sp) VALUES (@sp);
 `
 const statements: Record<string, string> = {
   insertAB: 'INSERT INTO notes (a, b) VALUES ($1, $2)',
@@ -53,13 +85,11 @@ const statements: Record<string, string> = {
 
 const nul = String.fromCharCode(0)
 const long = 'far too long text'
-// Each call, its parameters in order, and what the server answers sent them; the generated query
-// names a domain qualified, where the server prints it as the session's search path shows it.
+// Each call, its parameters in order, and what the server answers sent them.
 const cases: {
   query: string
   params: readonly (string | number)[]
   server: string
-  generated?: string
 }[] = [
   {
     query: 'insertAB',
@@ -70,8 +100,6 @@ const cases: {
     query: 'insertAB',
     params: [long, nul],
     server: '23514 value for domain tag violates check constraint "tag_short" [tag_short]',
-    generated:
-      '23514 value for domain public.tag violates check constraint "tag_short" [tag_short]',
   },
   {
     query: 'insertBA',
@@ -119,7 +147,8 @@ const named: Record<string, readonly string[]> = {
 }
 
 // Each value through the generated query and through pgx alone, which shows what the server and
-// pgx do with it; the generated query sends nothing where it fails.
+// pgx do with it; the generated query sends nothing where it fails, unless a part it cannot read
+// leaves the parameters to the server.
 const goTest = `package notes
 
 import (
@@ -192,6 +221,15 @@ func TestParameterReading(t *testing.T) {
 	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
 	one := int32(1)
 	spanned := public.Spanned{Span: &infinite, N: &one}
+	labelled := func(label string) public.Labelled { return public.Labelled{Label: &label, N: &one} }
+	bundle := func(items []public.Labelled, note string) public.Bundle {
+		data, err := pgsid.JSONText[any]("{}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return public.Bundle{Items: items, Note: &note, Data: &data}
+	}
+	negative := pgsid.IntervalOf(0, -1, 0)
 	for _, c := range []struct {
 		name      string
 		sql       string
@@ -202,8 +240,7 @@ func TestParameterReading(t *testing.T) {
 		{"domain NUL", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("x\\x00"), text("ok")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("x\\x00"), B: text("ok")}) }, ""},
 		{"domain first", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag(long), text("\\x00")},
-			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag(long), B: text("\\x00")}) },
-			"23514 value for domain public.tag violates check constraint \\"tag_short\\" [tag_short]"},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag(long), B: text("\\x00")}) }, ""},
 		{"table input first", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("\\xff"), tag(long)},
 			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("\\xff"), A: tag(long)}) }, ""},
 		{"unchecked first", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("a\\xe9"), tag(long)},
@@ -218,13 +255,35 @@ func TestParameterReading(t *testing.T) {
 			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: int2(0), D: small(1)}) }, ""},
 		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("ok"), text("ok")},
 			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("ok"), B: text("ok")}) }, ""},
+		{"array element", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"ok", "x\\x00"}, tag(long)},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "x\\x00"}, A: tag(long)}) }, ""},
+		{"array element's bytes", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"a\\xe9"}, tag(long)},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"a\\xe9"}, A: tag(long)}) }, ""},
+		{"array read", "INSERT INTO boxes (words, a) VALUES ($1, $2)", []any{[]string{"ok", "é"}, tag(long)},
+			func(q *Queries) error { return q.InsertWords(ctx, InsertWordsParams{Words: []string{"ok", "é"}, A: tag(long)}) }, ""},
+		{"composite field", "INSERT INTO boxes (l, a) VALUES ($1, $2)", []any{public.Labelled{Label: text("\\xff"), N: &one}, tag(long)},
+			func(q *Queries) error { l := labelled("\\xff"); return q.InsertLabelled(ctx, InsertLabelledParams{L: &l, A: tag(long)}) }, ""},
+		{"nested field", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, tag(long)},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok")}, "a\\xe9")}, A: tag(long)}) }, ""},
+		{"nested element", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, tag(long)},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("ok"), labelled("\\x00")}, "ok")}, A: tag(long)}) }, ""},
+		{"earlier field refused", "INSERT INTO boxes (b, a) VALUES ($1, $2)", []any{[]public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, tag("ok")},
+			func(q *Queries) error { return q.InsertBundles(ctx, InsertBundlesParams{B: []public.Bundle{bundle([]public.Labelled{labelled("too long")}, "\\x00")}, A: tag("ok")}) }, "sent"},
+		{"domain element", "INSERT INTO boxes (tags, a) VALUES ($1, $2)", []any{[]public.Tag{"x\\x00"}, tag(long)},
+			func(q *Queries) error { return q.InsertTags(ctx, InsertTagsParams{Tags: []public.Tag{"x\\x00"}, A: tag(long)}) }, ""},
+		{"interval check", "INSERT INTO boxes (i) VALUES ($1)", []any{&negative},
+			func(q *Queries) error { return q.InsertInterval(ctx, InsertIntervalParams{I: &negative}) }, ""},
+		{"interval domain", "INSERT INTO boxes (sp) VALUES ($1)", []any{&negative},
+			func(q *Queries) error { return q.InsertSpan(ctx, InsertSpanParams{Sp: &negative}) }, ""},
 	} {
 		_, err := conn.Exec(ctx, c.sql, c.args...)
 		server := describe(err)
 		db := &counting{DBTX: conn}
 		got := describe(c.generated(New(db)))
+		// A query that leaves the parameters to the server sends them and gives its answer.
+		sends := c.want == "sent"
 		want := server
-		if c.want != "" {
+		if c.want != "" && !sends {
 			want = c.want
 		}
 		if (c.name == "unsent") != (server == "unsent") {
@@ -233,7 +292,7 @@ func TestParameterReading(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, want)
 		}
-		if (got == "stored") != (db.sent == 1) || db.sent > 1 {
+		if (got == "stored" || sends) != (db.sent == 1) || db.sent > 1 {
 			t.Errorf("%s: sent %d", c.name, db.sent)
 		}
 		t.Logf("%s: %s", c.name, got)
@@ -305,7 +364,7 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
   }
   const describe = (error: { code?: string; message: string; constraint?: string }): string =>
     `${error.code} ${error.message} [${error.constraint ?? ''}]`
-  for (const { query, params, server: expected, generated } of cases) {
+  for (const { query, params, server: expected } of cases) {
     const answer = await db.query(statements[query]!, [...params]).then(
       () => 'stored',
       (error: { code: string; message: string; constraint?: string }) => describe(error),
@@ -321,7 +380,7 @@ it('fails a parameter the server refuses reading it as that parameter, in parame
     expect(
       [query, params, result.ok ? 'stored' : describe(result.error), sent],
       'the generated query',
-    ).toEqual([query, params, generated ?? expected, expected === 'stored' ? 1 : 0])
+    ).toEqual([query, params, expected, expected === 'stored' ? 1 : 0])
   }
   // A value no driver sends leaves nothing sent, however a later parameter fails.
   sent = 0

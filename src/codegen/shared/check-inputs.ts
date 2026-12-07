@@ -84,6 +84,12 @@ export interface CheckInputPlan {
   domainColumns: readonly { name: string; parameter: number }[]
 }
 
+// The name the server's messages print for a domain (format_type_be), as the search path the
+// catalog was read under shows it; a domain read without that name is printed qualified, as the
+// server prints one its search path does not show.
+export const domainMessageName = (domain: DomainInfo): string =>
+  domain.printedName ?? domain.quotedName
+
 // Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
 export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {
   const seen = new Set<number>()

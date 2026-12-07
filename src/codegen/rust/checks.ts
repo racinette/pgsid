@@ -17,6 +17,7 @@ import {
 import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
+import { domainMessageName } from '../shared/check-inputs.js'
 import {
   printItem,
   rust,
@@ -670,7 +671,7 @@ export function rustCheckItems(
               rust.return(
                 rust.call(
                   valueExpression('validate_domain_checks'),
-                  rust.string(owner.domain.quotedName),
+                  rust.string(domainMessageName(owner.domain)),
                   rust.method(rust.ident('self'), 'evaluate_checks'),
                 ),
               ),

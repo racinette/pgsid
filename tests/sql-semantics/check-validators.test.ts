@@ -202,7 +202,7 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
         kind: 'violation',
         owner: 'public.nonzero',
         constraint: 'z_nonzero',
-        domain: 'public.negative',
+        domain: 'negative',
       },
     },
   },
@@ -214,7 +214,7 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
         kind: 'violation',
         owner: 'public.negative',
         constraint: 'a_negative',
-        domain: 'public.negative',
+        domain: 'negative',
       },
     },
   },
@@ -227,7 +227,7 @@ const cases: { row: Record<string, unknown>; expected: Validation }[] = [
         kind: 'violation',
         owner: 'public.negative',
         constraint: 'a_negative',
-        domain: 'public.negative',
+        domain: 'negative',
       },
     },
   },
@@ -317,7 +317,7 @@ describe('generated CHECK validators', () => {
         kind: 'violation',
         owner: 'public.nonzero',
         constraint: 'z_nonzero',
-        domain: 'public.negative',
+        domain: 'negative',
       },
     })
   })
@@ -363,13 +363,13 @@ describe('generated CHECK validators', () => {
       const result = await module.insertLedger(queryable, params)
       return result.ok ? null : result.error
     }
-    // The message names the column's domain, though a base domain declares the check, and
-    // qualifies it, where the server's spelling follows the session's search_path.
+    // The message names the column's domain, though a base domain declares the check, as the
+    // project's search path shows it.
     const local = await rejected({ id: 1, amount: 0, label: 'x', divisor: 1 })
     expect(local).toMatchObject({
       code: '23514',
       constraint: 'z_nonzero',
-      message: 'value for domain public.negative violates check constraint "z_nonzero"',
+      message: 'value for domain negative violates check constraint "z_nonzero"',
     })
     expect(await server({ id: 1, amount: 0, label: 'x', divisor: 1 })).toEqual({
       code: '23514',
@@ -435,7 +435,7 @@ describe('generated CHECK validators', () => {
     expect(await rejected(insertTally, { count: 0, note: 'x' })).toMatchObject({
       code: '23514',
       constraint: 'z_nonzero',
-      message: 'value for domain public.negative violates check constraint "z_nonzero"',
+      message: 'value for domain negative violates check constraint "z_nonzero"',
     })
     expect(await server({ count: 0, note: 'x' }, 'tallies')).toEqual({
       code: '23514',
@@ -444,7 +444,7 @@ describe('generated CHECK validators', () => {
     expect(await rejected(insertOdd, { o: 0 })).toMatchObject({
       code: '23514',
       constraint: 'odd_positive',
-      message: 'value for domain public."Odd Dom" violates check constraint "odd_positive"',
+      message: 'value for domain "Odd Dom" violates check constraint "odd_positive"',
     })
     expect(await server({ o: 0 }, 'odds')).toEqual({ code: '23514', constraint: 'odd_positive' })
     expect(await rejected(insertOdd, { o: 200 })).toMatchObject({
@@ -847,14 +847,13 @@ describe('generated Go CHECK validators', () => {
 
   it("reject a domain parameter's failing check before the query is sent", async () => {
     // A violation like a table check's, owned by the domain declaring the check, whose message
-    // names the column's domain, qualified, where the server's spelling follows the session's
-    // search_path.
+    // names the column's domain as the project's search path shows it.
     expect(prevalidation.domain).toEqual({
       type: 'violation',
       code: '23514',
       owner: 'public.nonzero',
       constraint: 'z_nonzero',
-      message: 'value for domain public.negative violates check constraint "z_nonzero"',
+      message: 'value for domain negative violates check constraint "z_nonzero"',
     })
     const sent = await db.query('INSERT INTO ledger (id, amount) VALUES ($1, $2)', [1, 0]).then(
       () => null,
@@ -923,7 +922,7 @@ describe('generated Go CHECK validators', () => {
       code: '23514',
       owner: 'public.Odd Dom',
       constraint: 'odd_positive',
-      message: 'value for domain public."Odd Dom" violates check constraint "odd_positive"',
+      message: 'value for domain "Odd Dom" violates check constraint "odd_positive"',
     })
     expect(prevalidation.oddTable).toEqual({
       type: 'violation',
@@ -940,12 +939,12 @@ describe('generated Go CHECK validators', () => {
 
   it('report a violation in the text the server gives the value it reads', async () => {
     expect(validations.messages).toEqual({
-      'ledger amount': 'value for domain public.negative violates check constraint "z_nonzero"',
+      'ledger amount': 'value for domain negative violates check constraint "z_nonzero"',
       'ledger tiny': 'value for domain other.tiny violates check constraint "tiny_bound"',
       'ledger label': 'new row for relation "ledger" violates check constraint "c_label"',
-      nonzero: 'value for domain public.nonzero violates check constraint "z_nonzero"',
-      negative: 'value for domain public.negative violates check constraint "z_nonzero"',
-      debts: 'value for domain public.negative violates check constraint "z_nonzero"',
+      nonzero: 'value for domain nonzero violates check constraint "z_nonzero"',
+      negative: 'value for domain negative violates check constraint "z_nonzero"',
+      debts: 'value for domain negative violates check constraint "z_nonzero"',
     })
     const read = (sql: string) =>
       db.query(sql).then(
@@ -993,7 +992,7 @@ func TestNullStructs(t *testing.T) {
 	db := &recordingDB{}
 	queries := New(db)
 	ctx := context.Background()
-	message := "value for domain public.negative violates check constraint \\"z_nonzero\\""
+	message := "value for domain negative violates check constraint \\"z_nonzero\\""
 	var violation *pgsid.CheckViolation
 	if err := queries.InsertDebt(ctx, InsertDebtParams{Amount: 0}); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || err.Error() != message {
 		t.Fatalf("debt domain: %v", err)
@@ -1100,7 +1099,7 @@ func TestMappedDomainColumn(t *testing.T) {
 	ledger := func(amount int32, label string) error {
 		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(public.Negative(amount)), Label: ptr(label), Divisor: ptr(int32(1))})
 	}
-	message := "value for domain public.negative violates check constraint \\"z_nonzero\\""
+	message := "value for domain negative violates check constraint \\"z_nonzero\\""
 	var violation *pgsid.CheckViolation
 	if err := ledger(0, "x"); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || violation.Constraint() != "z_nonzero" || err.Error() != message {
 		t.Fatalf("ledger domain: %v", err)
@@ -1152,7 +1151,7 @@ func TestQueryOnlyDomainColumn(t *testing.T) {
 	ledger := func(amount int32) error {
 		return queries.InsertLedger(ctx, InsertLedgerParams{Id: 1, Amount: ptr(amount), Label: ptr("x"), Divisor: ptr(int32(1))})
 	}
-	message := "value for domain public.negative violates check constraint \\"z_nonzero\\""
+	message := "value for domain negative violates check constraint \\"z_nonzero\\""
 	var violation *pgsid.CheckViolation
 	var evaluation *pgsid.CheckEvaluationFailure
 	if err := ledger(0); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || violation.Constraint() != "z_nonzero" || err.Error() != message {

@@ -238,7 +238,7 @@ export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEvent
                 return read0;
             return _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read0);
         })
-    ], { domain: "public.default_event_id" });
+    ], { domain: "default_event_id" });
 }
 export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicDefaultEventIdDomainChecks(row));
@@ -251,7 +251,7 @@ export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput):
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], { domain: "public.event_id" });
+    ], { domain: "event_id" });
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
     return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));

@@ -432,12 +432,12 @@ func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]CheckEval
 	return []CheckEvaluation{check0}, nil
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "public.default_event_id", evaluate: func() ([]CheckEvaluation, error) {
+	return checkFirstFailure(checkStage{domain: "default_event_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicDefaultEventIdDomainChecks(input)
 	}})
 }
 func ValidatePublicEventIdDomainChecks(input PublicEventIdCheckInput) pgsid.CheckValidationFailure {
-	return checkFirstFailure(checkStage{domain: "public.event_id", evaluate: func() ([]CheckEvaluation, error) {
+	return checkFirstFailure(checkStage{domain: "event_id", evaluate: func() ([]CheckEvaluation, error) {
 		return EvaluatePublicEventIdDomainChecks(input)
 	}})
 }

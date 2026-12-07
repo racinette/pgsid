@@ -77,7 +77,7 @@ impl EventsCheckInput {
 
     /// The first CHECK of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        super::pgsid::validate_domain_checks("public.event_id", super::public::EventId::check_value(self.source_id.as_ref()))?;
+        super::pgsid::validate_domain_checks("event_id", super::public::EventId::check_value(self.source_id.as_ref()))?;
         Ok(())
     }
 }

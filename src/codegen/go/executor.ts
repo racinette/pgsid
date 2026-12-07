@@ -11,7 +11,7 @@ import {
 import { runtimeSource } from './nulls.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
-import { inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js'
+import { domainMessageName, inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js'
 
 // A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, as that
 // domain's checks take it, each with the name a value its type cannot read is reported by. The
@@ -182,8 +182,14 @@ export function goExecutorDeclaration(
   checkInputs: readonly GoCheckInputPlan[] = [],
   // The row's groups: each field is built from its columns, which are scanned into locals.
   groups: readonly { field: string; builder: string; columns: readonly number[] }[] = [],
-  // Whether the session's client encoding is declared UTF8, and its server encoding.
-  encodings: { readonly clientUtf8: boolean; readonly serverUtf8: boolean } = {
+  // Whether the session's client encoding is declared UTF8, and its server encoding; and, by
+  // parameter, how the server reads an array or composite parameter's parts, and whether pgx sends
+  // it in binary.
+  encodings: {
+    readonly clientUtf8: boolean
+    readonly serverUtf8: boolean
+    readonly parts?: ReadonlyMap<number, { readonly part: GoExpression; readonly binary: boolean }>
+  } = {
     clientUtf8: false,
     serverUtf8: false,
   },
@@ -425,14 +431,23 @@ export function goExecutorDeclaration(
     for (let parameter = 1; parameter <= lastChecked; parameter++) {
       const item = parameterFields[parameter - 1]
       if (!item?.names?.[0]) continue
+      const parts = encodings.parts?.get(parameter)
       reading(
         parameter,
         rejected(
-          go.call(member('pgsidpgx', 'CheckParameterText'), [
-            member('params', item.names[0]),
-            id('true'),
-            id(encodings.serverUtf8 ? 'true' : 'false'),
-          ]),
+          parts
+            ? go.call(member('pgsidpgx', 'CheckParameterParts'), [
+                member('params', item.names[0]),
+                parts.part,
+                id(parts.binary ? 'true' : 'false'),
+                id('true'),
+                id(encodings.serverUtf8 ? 'true' : 'false'),
+              ])
+            : go.call(member('pgsidpgx', 'CheckParameterText'), [
+                member('params', item.names[0]),
+                id('true'),
+                id(encodings.serverUtf8 ? 'true' : 'false'),
+              ]),
         ),
       )
     }
@@ -457,7 +472,7 @@ export function goExecutorDeclaration(
     )
     reading(
       parameter,
-      rejected(go.call(go.selector(read, 'DomainFailure'), [go.string(domain.quotedName)])),
+      rejected(go.call(go.selector(read, 'DomainFailure'), [go.string(domainMessageName(domain))])),
     )
   }
   const readStatements: GoStatement[] = [

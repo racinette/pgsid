@@ -284,6 +284,7 @@ interface DomainRow {
   schema: string
   name: string
   quoted_name: string
+  printed_name: string
   base_type_oid: number
   base_type_name: string
   base_type_mod: number
@@ -1411,6 +1412,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       schema: d.schema,
       name: d.name,
       quotedName: d.quoted_name,
+      printedName: d.printed_name,
       oid: d.oid,
       baseTypeOid: d.base_type_oid,
       baseTypeName: d.base_type_name,
@@ -2584,6 +2586,7 @@ async function queryDomains(pg: PGlite): Promise<DomainRow[]> {
     `${TYPE_SHAPES}
      SELECT t.oid, t.typarray AS array_type_oid, n.nspname AS schema, t.typname AS name,
             quote_ident(n.nspname) || '.' || quote_ident(t.typname) AS quoted_name,
+            format_type(t.oid, NULL) AS printed_name,
             t.typbasetype AS base_type_oid,
             format_type(t.typbasetype, null) AS base_type_name,
             t.typtypmod AS base_type_mod,

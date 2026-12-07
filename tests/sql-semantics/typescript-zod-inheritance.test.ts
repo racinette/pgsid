@@ -180,7 +180,7 @@ describe('zod shapes of a table with inheritance children', () => {
     expect(
       zod.withPChecks(z.object({ d: z.unknown() }), 'update').safeParse({ d: 0 }).error!.issues,
     ).toMatchObject([
-      { message: 'value for domain public.positive violates check constraint "positive_value"' },
+      { message: 'value for domain positive violates check constraint "positive_value"' },
     ])
     // A caller that does not say which write the row is gets the update's checks.
     expect(
