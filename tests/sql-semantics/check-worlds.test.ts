@@ -764,7 +764,7 @@ describe('world CHECK INSERT parity', () => {
   let executionContext: CheckExecutionContext
   let generated: Record<
     string,
-    (row: Record<string, unknown>) => { constraint: string; result: CheckResult }[]
+    (row: Record<string, unknown>) => { owner: string; constraint: string; result: CheckResult }[]
   >
   const collationNames = new Map<number, string>()
   const oracleCollation = (column: Pick<ColumnInfo, 'collationOid'>): string => {
