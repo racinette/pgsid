@@ -11,6 +11,7 @@ import type { EvalBoolExpression } from '../../sql-semantics/check-expressions.j
 import type { CheckExecutionContext } from './check-rust-evaluator.js'
 import { textCollationWait, type TextCollationWait } from './check-text-collation.js'
 import { isCatalogVectorTypeNames } from './check-callable-shapes.js'
+import { arrayElementFamily } from './check-array-types.js'
 import {
   floatMathLibrary,
   buildDependentComparator,
@@ -288,9 +289,13 @@ const jsonConversions = new Set(
     )
     .map(callableIdentity),
 )
-function rendersType(type: string, target: string, seen = new Set<string>()): boolean {
+function rendersType(
+  type: string,
+  target: string | ((type: string) => boolean),
+  seen = new Set<string>(),
+): boolean {
   type = arrayElementBaseType(type)
-  if (type === target) return true
+  if (typeof target === 'string' ? type === target : target(type)) return true
   if (seen.has(type)) return false
   seen.add(type)
   if (isArrayLikeType(type)) return rendersType(arrayLikeElementType(type)!, target, seen)
@@ -400,6 +405,43 @@ function needsByteaOutput(value: unknown): boolean {
   )
     return true
   return Object.values(value).some(needsByteaOutput)
+}
+
+// float4out, float8out and the geometric outputs over float8out_internal render by
+// extra_float_digits.
+const floatOutput = (type: string): boolean => {
+  const family = arrayElementFamily(type) ?? 0
+  return family === 19 || family === 20 || (family >= 24 && family <= 30)
+}
+
+function needsFloatOutput(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const node = value as {
+    kind?: string
+    operand?: { type?: string; expression?: { type?: string }; call?: { type?: string } }
+    elementType?: string
+    call?: { signature?: string | null }
+    operands?: { type?: string; expression?: { type?: string } }[]
+  }
+  if (['io-to-text', 'array-to-text', 'composite-to-text'].includes(node.kind ?? '')) {
+    const type =
+      node.elementType ??
+      node.operand?.type ??
+      node.operand?.expression?.type ??
+      node.operand?.call?.type
+    if (type && rendersType(type, floatOutput)) return true
+  }
+  if (
+    node.kind === 'call' &&
+    node.call?.signature &&
+    jsonConversions.has(node.call.signature) &&
+    node.operands?.some((o) => {
+      const type = o.type ?? o.expression?.type
+      return type !== undefined && rendersType(type, floatOutput)
+    })
+  )
+    return true
+  return Object.values(value).some(needsFloatOutput)
 }
 
 function needsCalendarOutput(value: unknown): boolean {
@@ -634,6 +676,9 @@ export function checkDatabaseHints(
   if (collationWaits.has('declared'))
     message +=
       ' Text functions under an explicit collation depend on its provider and locale in the deployment catalog.'
+  if (context.extraFloatDigits === undefined && needsFloatOutput(expression))
+    message +=
+      ' Float and geometric text output can require an explicit sql.codegen.checks.extraFloatDigits setting.'
   if (context.byteaOutput === undefined && needsByteaOutput(expression))
     message += ' Binary text output can require an explicit sql.codegen.checks.byteaOutput setting.'
   if (needsAclRoleCatalog(expression))

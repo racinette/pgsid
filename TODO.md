@@ -108,12 +108,12 @@ expression handled and another not; the suites mostly take one feature at a time
       well, collected from the commit history.
 - [x] Its result as a number: how many combinations are decided, undecided for a reason the database
       decides, unsupported, and wrong. Wrong ones are grouped by cause and fixed here.
-- [ ] Undecided answers that name nothing the database decides are defects. The report traces each to
-      the runtime call that first gives it. Over pairs over columns and over constants in every form,
-      and over single steps and pairs over constants in the routine-body forms, none is left in the
-      samples traced but range_union and multirange_union over ranges of float8, which name nothing
-      over columns too (rangeToText, multirangeToText). Left: those, and the pairs and single steps
-      past the samples traced (every 600th pair, every 150th step).
+- [x] Undecided answers that name nothing the database decides are defects. The report traces each to
+      the runtime call that first gives it. Over the samples traced (every 600th pair over columns and
+      over constants in every form, every 150th single step and pair over constants in the routine-body
+      forms), none is left: the last, the text of a range or multirange of float4 or float8, is
+      decided under a declared extra_float_digits, as an array's or a row's is, and names the setting
+      where it is not declared. The samples are what was traced; the pairs and steps past them are not.
 - [x] Fix the three-level findings: BETWEEN and NOT BETWEEN folded by a constant operand past a
       comparison that fails while planning, and the generator fault on a simple CASE over COLLATION FOR
       (open fixtures). Find why one batch of the three-level run (the 12th taken, every 60th from the

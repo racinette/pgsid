@@ -1295,19 +1295,23 @@ export function emitCheckRustEvaluator(
 
   const usesTypedRangeOutput = (profile: RangeProfile | null | undefined): boolean => {
     if (!profile) return false
+    // A float bound's text follows extra_float_digits, which only the typed rendering reads.
+    const families = [
+      4,
+      5,
+      7,
+      15,
+      23,
+      ...(moneyTextCLocale(executionContext) ? [31] : []),
+      ...(executionContext.extraFloatDigits === undefined ? [] : [19, 20]),
+    ]
     return (
       !!profile.subtypeCompositeGraph ||
-      [4, 5, 7, 15, 23].includes(
-        arrayElementFamily(arrayElementBaseType(profile.elementType)) ?? -1,
-      ) ||
+      families.includes(arrayElementFamily(arrayElementBaseType(profile.elementType)) ?? -1) ||
       (rangeBoundProfiles(profile, executionContext)?.some((node) =>
-        [4, 5, 7, 15, 23].includes(node.kind),
+        families.includes(node.kind),
       ) ??
-        false) ||
-      (moneyTextCLocale(executionContext) &&
-        (arrayElementFamily(arrayElementBaseType(profile.elementType)) === 31 ||
-          (rangeBoundProfiles(profile, executionContext)?.some((node) => node.kind === 31) ??
-            false)))
+        false)
     )
   }
 

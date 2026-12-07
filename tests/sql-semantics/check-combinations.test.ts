@@ -5,6 +5,7 @@ import { runQuestions, type Observed } from '../../tools/check-combinations/batc
 import {
   complaints,
   fixtureQuestion,
+  settingsKey,
   type CombinationFixture,
 } from '../../tools/check-combinations/fixtures.js'
 import { openServer, readContext, sessionSettings } from '../../tools/check-combinations/server.js'
@@ -46,7 +47,7 @@ describe('expressions that were answered wrongly', () => {
     const others = new Map<string, CombinationFixture[]>()
     for (const fixture of combinationFixtures)
       if (fixture.settings !== undefined) {
-        const key = JSON.stringify(fixture.settings)
+        const key = settingsKey(fixture.settings)
         others.set(key, [...(others.get(key) ?? []), fixture])
       }
     expect(others.size).toBeGreaterThan(0)
@@ -62,7 +63,7 @@ describe('expressions that were answered wrongly', () => {
 
   it('are each one entry', () => {
     const keys = combinationFixtures.map((fixture) =>
-      JSON.stringify([fixture.expression, fixture.operands, fixture.settings ?? null]),
+      JSON.stringify([fixture.expression, fixture.operands, settingsKey(fixture.settings)]),
     )
     expect(keys.filter((key, at) => keys.indexOf(key) !== at)).toEqual([])
   })

@@ -98,3 +98,10 @@ export function complaints(
   })
   return found
 }
+
+// What tells one fixture's settings from another's. A context key set to undefined takes back a
+// setting the base context declares, so it differs from a key left out.
+export const settingsKey = (settings: CombinationFixture['settings']): string =>
+  JSON.stringify(settings ?? null, (_, value: unknown) =>
+    value === undefined ? { undeclared: true } : value,
+  )

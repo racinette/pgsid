@@ -686,6 +686,43 @@ const mended: readonly CombinationFixture[] = [
     server: 'value 2001-02-03 04:05:06+00',
     forms: over('atomic bodies', 'immutable strict atomic bodies'),
   },
+  {
+    cause:
+      'The text of a range of float8 whose bound is not a whole number from 1 to 9 was left to the database naming nothing, under a declared extra_float_digits: range_out calls float8out for each bound, which renders by that setting, and only the text of an array or a row of floats read it. A range’s does now.',
+    setup: 'CREATE TYPE combination_float8_range AS RANGE (subtype = float8)',
+    expression: 'range_union($1, $2)',
+    operands: [
+      ['combination_float8_range', '[1,2.5]'],
+      ['combination_float8_range', 'empty'],
+    ],
+    server: 'value [1,2.5]',
+    forms: first,
+  },
+  {
+    cause: 'The same for a multirange of float4, whose multirange_out calls range_out.',
+    setup: 'CREATE TYPE combination_float4_range AS RANGE (subtype = float4)',
+    expression: 'multirange_union($1, $2)',
+    operands: [
+      ['combination_float4_multirange', '{[1,2.5]}'],
+      ['combination_float4_multirange', '{}'],
+    ],
+    server: 'value {[1,2.5]}',
+    forms: first,
+  },
+  {
+    cause:
+      'The same where extra_float_digits is not declared, here a session’s 0: the text is the database’s, and the setting is named.',
+    expression: 'range_union($1, $2)',
+    operands: [
+      ['combination_float8_range', '[1,2.5]'],
+      ['combination_float8_range', 'empty'],
+    ],
+    server: 'value [1,2.5]',
+    settings: { sql: 'SET extra_float_digits = 0', context: { extraFloatDigits: undefined } },
+    forms: first,
+    open: wrong('unknown', first),
+    named: 'sql.codegen.checks.extraFloatDigits',
+  },
 ]
 
 // Expressions that are answered wrongly today, each with what is answered.

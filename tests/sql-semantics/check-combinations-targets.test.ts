@@ -23,6 +23,7 @@ import {
 import {
   everyForm,
   fixtureQuestion,
+  settingsKey,
   type CombinationFixture,
 } from '../../tools/check-combinations/fixtures.js'
 import {
@@ -374,7 +375,7 @@ describe('expressions that were answered wrongly, compiled in every target', () 
   it('have the server’s answer as CHECKs in Rust, Go and TypeScript, but for those marked as open', async () => {
     const bySettings = new Map<string, (readonly [CombinationFixture, number])[]>()
     combinationFixtures.forEach((fixture, id) => {
-      const key = JSON.stringify(fixture.settings ?? null)
+      const key = settingsKey(fixture.settings)
       bySettings.set(key, [...(bySettings.get(key) ?? []), [fixture, id]])
     })
     const found: string[] = []
