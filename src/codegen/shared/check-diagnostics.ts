@@ -152,6 +152,7 @@ const sessionNames: ReadonlySet<unknown> = new Set([
   'system_user',
   'current_catalog',
   'current_schema',
+  'current_schemas',
 ])
 // Whether the expression reads the transaction's date or time.
 function readsSessionValue(value: unknown): boolean {
@@ -575,6 +576,12 @@ export function checkDatabaseHints(
   if (waitsOnSession(expression, 'search-path'))
     message +=
       " A SQL function body kept as text is parsed under the session's search path when the function is called, which a generated check does not have."
+  if (waitsOnSession(expression, 'temporary-schema'))
+    message +=
+      " A type name in a SQL function body kept as text is looked up first in the session's temporary schema, unless the function's search path places pg_temp later, which a generated check does not have."
+  if (waitsOnSession(expression, 'schema-privilege'))
+    message +=
+      " A schema a SQL function body kept as text names, or its search path lists, is searched only where the session's current user may use it, which a generated check does not have."
   if (waitsOnSession(expression, 'plan-cache'))
     message +=
       " A SQL function's query runs a custom plan or its generic plan as the session's plan cache chooses by the function's earlier calls, and the two may compute its value differently."

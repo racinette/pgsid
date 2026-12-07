@@ -9,6 +9,7 @@ import {
 } from '../sql-semantics/expressions.js'
 import {
   irType,
+  pgCatalogTypeName,
   simplifiedNodes,
   type IrNode,
   type NotComputedReason,
@@ -828,42 +829,9 @@ export class Lowering {
       value = unknown([...(planned.waits ?? []), ...(divergent === true ? [planCache] : [])])
     } else if (divergent !== false) value = unknown([planCache])
     else if (planned.kind === 'raises') {
-      // The failure is the call's, computed where the call runs: a constant of the failing part
-      // is read through a choice over an argument, so the generated function does not compute
-      // the part while it prepares, as it does the constants of the expression the server plans.
-      const part = planned.failing
-      const at =
-        part?.kind === 'call' ? part.operands.findIndex((item) => item.kind === 'certain') : -1
-      const failing =
-        part?.kind === 'call' && at >= 0 && args[0] !== undefined
-          ? raising(
-              {
-                ...part,
-                operands: part.operands.map((item, index) =>
-                  index !== at
-                    ? item
-                    : {
-                        kind: 'case',
-                        type: irType(item),
-                        branches: [
-                          {
-                            when: {
-                              kind: 'null-test',
-                              type: bool,
-                              negated: false,
-                              datum: true,
-                              operand: args[0]!,
-                            },
-                            then: item,
-                          },
-                        ],
-                        otherwise: item,
-                      },
-                ),
-              } as IrNode,
-              node.type,
-            )
-          : null
+      // The failure is the call's, computed where the call runs.
+      const part = planned.failing === null ? null : deferredFailure(planned.failing, args[0])
+      const failing = part === null ? null : raising(part, node.type)
       if (failing === null)
         throw new Unlowerable(`the failure planning the body of ${node.call.signature}`)
       value = (failing.kind === 'eval-scalar' ? failing.expression : failing) as EvalExpression
@@ -1462,6 +1430,70 @@ function partFails(part: PlanPart): boolean {
 const keyOf = (node: unknown): string =>
   JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))
 
+// The failing part of a kept call's body with one constant it reads chosen over the call's first
+// argument, so that the generated function computes the part where the call runs, not while it
+// prepares, as it does the constants of the expression the server plans: a call's first constant
+// argument, or a conversion's constant operand. A conversion the parser computed from a literal,
+// or a literal whose input fails, then converts the same text where the call runs, with the
+// input function that fails.
+function deferredFailure(part: IrNode, arg: EvalExpression | undefined): IrNode | null {
+  if (arg === undefined) return null
+  const chosen = (item: IrNode): IrNode =>
+    ({
+      kind: 'case',
+      type: irType(item),
+      branches: [
+        {
+          when: { kind: 'null-test', type: bool, negated: false, datum: true, operand: arg },
+          then: item,
+        },
+      ],
+      otherwise: item,
+    }) as IrNode
+  const text =
+    part.kind === 'array-text-literal'
+      ? part.value
+      : part.kind === 'certain' && part.expression.kind === 'temporal'
+        ? part.expression.value
+        : null
+  if (text !== null) {
+    const type = irType(part)
+    const name =
+      type === null ? null : pgCatalogTypeName(type.startsWith('array:') ? type.slice(6) : type)
+    if (type === null || name === null || typeof name !== 'object') return null
+    const typeName = type.startsWith('array:')
+      ? { ...name, arrayBounds: [{ Integer: { ival: -1 } }] }
+      : name
+    const column = 'pgsid_literal'
+    const converted = bindCatalogValue(
+      { TypeCast: { arg: { ColumnRef: { fields: [{ String: { sval: column } }] } }, typeName } },
+      [{ name: column, typeName: 'text', collationIsC: false, isRowType: false }],
+    )
+    if (converted.expression.kind !== 'eval-scalar' || converted.type !== type) return null
+    const literal = {
+      kind: 'certain',
+      expression: { kind: 'text', type: 'pg_catalog.text', value: text },
+    } as IrNode
+    return withArguments(
+      converted.expression.expression,
+      new Map([[column, chosen(literal) as EvalExpression]]),
+    )
+  }
+  if (part.kind === 'call') {
+    const at = part.operands.findIndex((item) => item.kind === 'certain')
+    if (at < 0) return null
+    return {
+      ...part,
+      operands: part.operands.map((item, index) => (index === at ? chosen(item) : item)),
+    } as IrNode
+  }
+  if (!('operand' in part) || part.operand === null || typeof part.operand !== 'object') return null
+  const operand = part.operand as IrNode
+  if (operand.kind !== 'certain' && operand.kind !== 'array-text-literal') return null
+  const { literal: _literal, ...rest } = part as IrNode & { readonly literal?: unknown }
+  return { ...rest, operand: chosen(operand) } as IrNode
+}
+
 // An expression of the given type whose evaluation fails as the given one does, before it reads
 // anything: it computes the failing expression first, and nothing else.
 function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
@@ -1594,7 +1626,12 @@ export function plannedExpression(
 function ownWaits(node: Simplified): readonly Wait[] | null {
   if (node.kind !== 'unknown') return null
   if (sessionStateReasons.has(node.reason))
-    return [{ kind: 'session-state', state: node.reason as 'search-path' }]
+    return [
+      {
+        kind: 'session-state',
+        state: node.reason as 'search-path' | 'temporary-schema' | 'schema-privilege',
+      },
+    ]
   return node.named ?? null
 }
 

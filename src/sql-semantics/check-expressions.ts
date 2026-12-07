@@ -54,7 +54,13 @@ export type Wait =
         | 'system_user'
         | 'current_catalog'
         | 'current_schema'
+        | 'current_schemas'
     }
   // What the session holds when a routine of the deployment's runs: the search path a body kept
-  // as text is parsed under, or which of its plans the plan cache runs the body's query with.
-  | { kind: 'session-state'; state: 'search-path' | 'plan-cache' }
+  // as text is parsed under, its temporary schema, which a type name there is looked up in first,
+  // whether its current user may use a schema such a body names, or which of its plans the plan
+  // cache runs the body's query with.
+  | {
+      kind: 'session-state'
+      state: 'search-path' | 'temporary-schema' | 'schema-privilege' | 'plan-cache'
+    }

@@ -671,6 +671,11 @@ export interface FunctionInfo {
   config: string[] | null
   /** pg_proc.proacl as text, null for the default privileges. */
   acl: string[] | null
+  /**
+   * For a SQL function, every schema of the database but the temporary ones, as a search path
+   * its body is parsed or run under may name them; null for another language.
+   */
+  namespaces: NamespaceUsage[] | null
   /** The routine as the builtin inventory names one: schema, name and input type identities. */
   identity: string
   /** pg_proc.prosupport: the planner support function's identity, null for none. */
@@ -846,6 +851,17 @@ export interface ExtensionInfo {
   version: string
   /** Schema the extension is installed in. */
   schema: string
+}
+
+/**
+ * Who may use a schema (USAGE): every role, where PUBLIC holds the privilege, and otherwise the
+ * roles, among the owners of SECURITY DEFINER SQL functions, that hold it as
+ * has_schema_privilege tells.
+ */
+export interface NamespaceUsage {
+  name: string
+  everyone: boolean
+  roles: string[]
 }
 
 export interface SchemaInfo {

@@ -233,6 +233,7 @@ it('runs a SQL function under its search path and as its owner', async () => {
   try {
     await pg.exec(`
       CREATE SCHEMA tools;
+      GRANT USAGE ON SCHEMA tools TO PUBLIC;
       CREATE FUNCTION tools.add_one(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE RETURN x + 1;
       CREATE FUNCTION path_set(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
         SET search_path = tools AS 'SELECT add_one(x) * 2';

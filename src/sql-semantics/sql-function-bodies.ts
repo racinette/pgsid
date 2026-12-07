@@ -1,5 +1,5 @@
 import { parseIfSql, parseSync } from '../sql-parser.js'
-import type { FunctionInfo } from '../catalog/types.js'
+import type { FunctionInfo, NamespaceUsage } from '../catalog/types.js'
 import {
   builtinCallables,
   builtinCast,
@@ -47,6 +47,8 @@ export type SqlRoutine = {
   readonly owner: string | null
   readonly config: readonly string[] | null
   readonly acl: readonly string[] | null
+  // The schemas of the database and who may use them; null where they are not read.
+  readonly namespaces: readonly NamespaceUsage[] | null
 }
 
 // A routine of pg_catalog as the inventory holds it; null for one it does not hold. Its ACL is
@@ -77,6 +79,7 @@ export function builtinRoutineFacts(identity: string): RoutineFacts | null {
             owner: null,
             config: body.config,
             acl: body.acl,
+            namespaces: null,
           },
   }
 }
@@ -125,6 +128,7 @@ export function userRoutineFacts(routine: FunctionInfo): RoutineFacts | null {
             owner: routine.owner,
             config: routine.config,
             acl: routine.acl,
+            namespaces: routine.namespaces,
           },
   }
 }
@@ -252,10 +256,17 @@ export type BodyQuery =
   | { readonly kind: 'kept'; readonly detail: string }
   | {
       readonly kind: 'undecided'
-      readonly reason: 'search-path' | 'unbound'
+      readonly reason: PathState | 'unbound'
       readonly detail: string
     }
-  | { readonly kind: 'select'; readonly target: unknown; readonly text: boolean }
+  | {
+      readonly kind: 'select'
+      readonly target: unknown
+      readonly text: boolean
+      // For a body parsed from text whose names a search path resolves, the schemas that path
+      // keeps; null where it resolves none.
+      readonly path: readonly string[] | null
+    }
 
 // The SELECT clauses whose presence keeps the call: each fills a Query field inline_function
 // rejects.
@@ -350,18 +361,149 @@ function identifierList(text: string): string[] | null {
   }
 }
 
-// The search path as recomputeNamespacePath reads it for the role a body runs as: $user names the
-// schema of that role's name; null where the role is the session's current user, which the session
-// decides, or where the path is.
-export function searchPathAs(
-  schemas: readonly string[] | null,
-  user: string | null,
-): readonly string[] | null {
-  if (schemas === null || !schemas.includes('$user')) return schemas
-  return user === null ? null : schemas.map((schema) => (schema === '$user' ? user : schema))
+// A state of the session that what a search path names turns on: the path itself, the session's
+// temporary schema, which may not exist and may hold any type, or which schemas the session's
+// current user may use.
+export type PathState = 'search-path' | 'temporary-schema' | 'schema-privilege'
+
+// The schemas a search path makes active for the role a body runs as, as recomputeNamespacePath
+// makes them, or why that is not known.
+export type ActivePath =
+  | {
+      readonly kind: 'path'
+      // What preprocessNamespacePath keeps, in order, each once: a schema that exists and that the
+      // role may use, $user naming the schema called as the role, under the same tests, and
+      // pg_temp for the session's temporary schema, which it keeps where that exists, or where
+      // nothing precedes it, as the schema the session creates when it is needed.
+      readonly explicit: readonly string[]
+    }
+  | { readonly kind: 'session'; readonly state: PathState; readonly detail: string }
+  | { readonly kind: 'unbound'; readonly detail: string }
+
+const temporaryPrefixes = ['pg_temp_', 'pg_toast_temp_']
+
+// Whether the role may use the schema (object_aclcheck for USAGE): every role may where PUBLIC
+// holds the privilege; null where the role is the session's current user and PUBLIC does not.
+function usable(schema: NamespaceUsage, role: string | null): boolean | null {
+  if (schema.everyone) return true
+  return role === null ? null : schema.roles.includes(role)
 }
 
-export function bodyQuery(sql: SqlRoutine, searchPath: readonly string[] | null = null): BodyQuery {
+// preprocessNamespacePath over a search path's names for the role a body runs as, null for the
+// session's current user; the names null for the session's own search path.
+export function activePath(
+  names: readonly string[] | null,
+  role: string | null,
+  namespaces: readonly NamespaceUsage[] | null,
+): ActivePath {
+  if (names === null)
+    return { kind: 'session', state: 'search-path', detail: "the session's search path" }
+  if (namespaces === null) return { kind: 'unbound', detail: 'the schemas of the database' }
+  const explicit: string[] = []
+  const keep = (name: string) => {
+    if (!explicit.includes(name)) explicit.push(name)
+  }
+  for (const name of names) {
+    if (name === 'pg_temp') {
+      keep(name)
+      continue
+    }
+    if (name === '$user' && role === null)
+      return {
+        kind: 'session',
+        state: 'search-path',
+        detail: "a search path's $user entry, the session's current user's schema",
+      }
+    const schema = name === '$user' ? role! : name
+    if (temporaryPrefixes.some((prefix) => schema.startsWith(prefix)))
+      return { kind: 'session', state: 'temporary-schema', detail: `the schema ${schema}` }
+    const found = namespaces.find((item) => item.name === schema)
+    // A schema that does not exist is left out.
+    if (found === undefined) continue
+    const may = usable(found, role)
+    if (may === null)
+      return {
+        kind: 'session',
+        state: 'schema-privilege',
+        detail: `whether the session's current user may use the schema ${schema}`,
+      }
+    if (may) keep(schema)
+  }
+  return { kind: 'path', explicit }
+}
+
+// The schemas the path searches for a function or an operator, which never look in the temporary
+// schema: pg_catalog first where finalNamespacePath puts it first, then the others; null where
+// pg_catalog is searched after another.
+export function routinePath(path: readonly string[]): readonly string[] | null {
+  const searched = path.filter((schema) => schema !== 'pg_temp')
+  const at = searched.indexOf('pg_catalog')
+  return at > 0 ? null : searched.filter((schema) => schema !== 'pg_catalog')
+}
+
+// The schemas the path searches for a type, in order, as finalNamespacePath gives them: the
+// session's temporary schema first where the path does not name it, then pg_catalog where it does
+// not name that.
+export function typePath(path: readonly string[]): readonly string[] {
+  return [
+    ...(path.includes('pg_temp') ? [] : ['pg_temp']),
+    ...(path.includes('pg_catalog') ? [] : ['pg_catalog']),
+    ...path,
+  ]
+}
+
+// What current_schema gives under the path: the first schema it keeps, NULL for none, null where
+// that is the session's temporary schema, whose name the session gives.
+export function pathSchema(path: readonly string[]): { readonly name: string | null } | null {
+  const first = path[0]
+  return first === 'pg_temp' ? null : { name: first ?? null }
+}
+
+// The type names a statement spells: those of one name, which the search path resolves, and the
+// schemas those of two names are qualified by.
+export function spelledTypeNames(statement: unknown): {
+  readonly unqualified: readonly string[]
+} {
+  const unqualified: string[] = []
+  for (const node of rawNodes(statement)) {
+    for (const type of [
+      fieldsOf(node['TypeName']),
+      fieldsOf(fieldsOf(node['TypeCast'])?.['typeName']),
+    ]) {
+      const names = type === null ? null : stringsOf(type['names'])
+      if (names?.length === 1 && !unqualified.includes(names[0]!)) unqualified.push(names[0]!)
+    }
+  }
+  return { unqualified }
+}
+
+// The schemas a statement names explicitly, each of which LookupExplicitNamespace finds and
+// checks USAGE on as it parses: those qualifying a function, an operator, a type or a relation.
+function qualifyingSchemas(statement: unknown): readonly string[] {
+  const schemas = new Set<string>()
+  const qualified = (names: readonly string[] | null) => {
+    if (names !== null && names.length >= 2) schemas.add(names.at(-2)!)
+  }
+  for (const node of rawNodes(statement)) {
+    qualified(stringsOf(fieldsOf(node['FuncCall'])?.['funcname']))
+    qualified(stringsOf(fieldsOf(node['A_Expr'])?.['name']))
+    const sublink = fieldsOf(node['SubLink'])
+    if (sublink && present(sublink['operName'])) qualified(stringsOf(sublink['operName']))
+    qualified(stringsOf(fieldsOf(node['TypeName'])?.['names']))
+    qualified(stringsOf(fieldsOf(fieldsOf(node['TypeCast'])?.['typeName'])?.['names']))
+    const range = fieldsOf(node['RangeVar'])
+    if (range && typeof range['schemaname'] === 'string') schemas.add(range['schemaname'])
+  }
+  return [...schemas]
+}
+
+// The body's query, parsed as the role given runs it, null for the session's current user, under
+// the search path's names, null for the session's search path.
+export function bodyQuery(
+  sql: SqlRoutine,
+  searchPath: readonly string[] | null = null,
+  user: string | null = null,
+): BodyQuery {
   const text = sql.source !== ''
   let statements: unknown[]
   if (text) {
@@ -386,22 +528,54 @@ export function bodyQuery(sql: SqlRoutine, searchPath: readonly string[] | null 
     else if (inner) statements = Array.isArray(inner['items']) ? inner['items'] : []
     else return { kind: 'undecided', reason: 'unbound', detail: 'a rendered SQL body not read' }
   }
-  // A body parsed at each use resolves its names through the search path then: the session's,
-  // or the one the function's SET clause gives.
+  // A body parsed at each use looks up each schema a name is qualified by, which must exist and
+  // which the role must be allowed to use (LookupExplicitNamespace); pg_temp is the session's
+  // temporary schema.
+  if (text && sql.namespaces !== null)
+    for (const schema of statements.flatMap(qualifyingSchemas)) {
+      if (schema === 'pg_temp' || temporaryPrefixes.some((prefix) => schema.startsWith(prefix)))
+        return {
+          kind: 'undecided',
+          reason: 'temporary-schema',
+          detail: 'a SQL body that names a temporary schema',
+        }
+      const found = sql.namespaces.find((item) => item.name === schema)
+      const may = found === undefined ? false : usable(found, user)
+      if (may === null)
+        return {
+          kind: 'undecided',
+          reason: 'schema-privilege',
+          detail: `whether the session's current user may use the schema ${schema}`,
+        }
+      // The parser fails on a schema that is missing or that the role may not use.
+      if (!may)
+        return {
+          kind: 'undecided',
+          reason: 'unbound',
+          detail: 'a SQL body naming a schema it may not use',
+        }
+    }
+  // It resolves its other names through the search path then: the session's, or the one the
+  // function's SET clause gives.
+  let path: readonly string[] | null = null
   if (text && statements.some((statement) => searchedName(statement))) {
-    if (searchPath === null)
+    const active = activePath(searchPath, user, sql.namespaces)
+    if (active.kind === 'session')
       return {
         kind: 'undecided',
-        reason: 'search-path',
-        detail: 'a SQL body whose names the search path resolves',
+        reason: active.state,
+        detail: `a SQL body whose names the search path resolves: ${active.detail}`,
       }
+    if (active.kind === 'unbound')
+      return { kind: 'undecided', reason: 'unbound', detail: active.detail }
     // The binder resolves a name as the parser does where pg_catalog is searched first.
-    if (searchPath.indexOf('pg_catalog') > 0)
+    if (routinePath(active.explicit) === null)
       return {
         kind: 'undecided',
         reason: 'unbound',
         detail: 'a SQL body whose search path puts a schema before pg_catalog',
       }
+    path = active.explicit
   }
   const kept = (detail: string): BodyQuery =>
     !text || statements.every(namesOnlyPgCatalog)
@@ -421,7 +595,7 @@ export function bodyQuery(sql: SqlRoutine, searchPath: readonly string[] | null 
   if (targets.length !== 1) return kept('a SQL body of other than one target')
   const target = fieldsOf(fieldsOf(targets[0])?.['ResTarget'])?.['val']
   const rejected = rejectedTarget(target)
-  return rejected === null ? { kind: 'select', target, text } : kept(rejected)
+  return rejected === null ? { kind: 'select', target, text, path } : kept(rejected)
 }
 
 // Whether the statement spells a name the search path resolves: an unqualified function,

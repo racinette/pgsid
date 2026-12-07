@@ -627,6 +627,20 @@ const runningUserName = (): Bound | null =>
         },
       }
 
+// current_schema where the search path a body runs under and the role it runs as are known: the
+// first schema the path keeps, or NULL for none, computed where the node runs.
+const runningSchemaName = (): Bound | null =>
+  runningSchema === null
+    ? null
+    : {
+        type: 'pg_catalog.name',
+        value: {
+          kind: 'certain',
+          expression: { kind: 'name', type: 'pg_catalog.name', value: runningSchema.name },
+          executed: true,
+        },
+      }
+
 const unbound = (): Bound => {
   if (!unboundChild) unboundObstacles.other = true
   return unboundBinding
@@ -652,6 +666,9 @@ let parseRoutines: RoutineResolver | undefined
 // The role a SQL function body runs as where the catalog names it, as fmgr_security_definer runs a
 // SECURITY DEFINER function as its owner; null for the session's current user.
 let runningUser: string | null = null
+// What current_schema gives where a SQL function body runs, where its search path and role tell
+// it; null for the session's.
+let runningSchema: { readonly name: string | null } | null = null
 
 // The collation a type gives its values (typcollation), where that is known. An array type has its
 // element's; ranges, multiranges, enums and composites have none. A domain may declare its own.
@@ -2532,6 +2549,14 @@ const arrayElementCollation = (
   return collation === 'pg_catalog."C"' ? { kind: 'C', identity: 'C' } : defaultCollation
 }
 
+// A NULL literal, as written or cast.
+const nullConstant = (node: unknown): boolean => {
+  const wrapper = fields(node)
+  const cast = fields(wrapper?.['TypeCast'])
+  if (cast) return nullConstant(cast['arg'])
+  return fields(wrapper?.['A_Const'])?.['isnull'] === true
+}
+
 const containsSubLink = (node: unknown): boolean => {
   if (Array.isArray(node)) return node.some(containsSubLink)
   const wrapper = fields(node)
@@ -2562,21 +2587,30 @@ export function bindCatalogValue(
     compositeGraph?: CompositeTypeGraph
   } = {},
   // `routines` names the deployment's routines a call may resolve to, read only with parse facts;
-  // `user` the role the value is computed as, where the catalog names it.
-  options: { parseFacts?: boolean; routines?: RoutineResolver; user?: string | null } = {},
+  // `user` the role the value is computed as, where the catalog names it; `schema` what
+  // current_schema gives where it is computed, where that is known.
+  options: {
+    parseFacts?: boolean
+    routines?: RoutineResolver
+    user?: string | null
+    schema?: { readonly name: string | null } | null
+  } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type: ScalarType | null } {
   const outerParseFacts = parseFacts
   const outerRoutines = parseRoutines
   const outerUser = runningUser
+  const outerSchema = runningSchema
   parseFacts = options.parseFacts === true
   parseRoutines = parseFacts ? options.routines : undefined
   runningUser = options.user ?? null
+  runningSchema = options.schema ?? null
   try {
     return bindCatalogValueTree(root, columns, catalog)
   } finally {
     parseFacts = outerParseFacts
     parseRoutines = outerRoutines
     runningUser = outerUser
+    runningSchema = outerSchema
   }
 }
 
@@ -5230,7 +5264,10 @@ function bindCatalogCheckTree(
   // The modifier input of the type a cast names, as the parser resolves the name: a type of
   // pg_catalog, which the search path reaches first, or else one of the deployment's, none of
   // which takes modifiers; an array type has its element type's. Undefined where the name
-  // resolves to none of them.
+  // resolves to none of them. The stored text, which format_type renders under the empty search
+  // path the capture runs with, qualifies every type of the deployment's; text written by hand
+  // names one by its name alone where it is the only type of that name, as a SQL body's does
+  // once its search path has found it.
   const castModifierInput = (typeName: Fields): string | null | undefined => {
     const names = strings(typeName['names'])
     const name = names?.at(-1)
@@ -5248,20 +5285,28 @@ function bindCatalogCheckTree(
           : builtin.modifierInput
       if (names.length === 2) return undefined
     }
-    // An unqualified name of the deployment's resolves through the search path, taken to be the
-    // default one, which reaches public.
-    const schema = names.length === 2 ? names[0] : 'public'
-    const named = (item: { schema: string; name: string }) =>
-      item.schema === schema && item.name === name
-    return domains.some(named) ||
-      enums.some(named) ||
-      rangeTypes.some(
-        (range) =>
-          named(range) || (range.multirangeSchema === schema && range.multirangeName === name),
-      ) ||
-      compositeGraph?.definitions.some(named)
-      ? null
-      : undefined
+    if (names.length === 1 && literalOrigin === 'stored') return undefined
+    const schemas = new Set(
+      [
+        ...domains,
+        ...enums,
+        ...rangeTypes,
+        ...rangeTypes.map((range) => ({
+          schema: range.multirangeSchema,
+          name: range.multirangeName,
+        })),
+        ...(compositeGraph?.definitions ?? []),
+      ]
+        .filter((item) => item.name === name)
+        .map((item) => item.schema),
+    )
+    return names.length === 2
+      ? schemas.has(names[0]!)
+        ? null
+        : undefined
+      : schemas.size === 1
+        ? null
+        : undefined
   }
   const bindNode = (
     node: unknown,
@@ -5302,10 +5347,13 @@ function bindCatalogCheckTree(
             SVFOP_CURRENT_SCHEMA: 'current_schema',
           } as const
         )[String(sessionValue['op']) as 'SVFOP_USER']
-        // ExecEvalSQLValueFunction reads these three through current_user().
+        // ExecEvalSQLValueFunction reads these three through current_user(), and CURRENT_SCHEMA
+        // through current_schema().
         const running = ['current_role', 'current_user', 'user'].includes(operation ?? '')
           ? runningUserName()
-          : null
+          : String(sessionValue['op']) === 'SVFOP_CURRENT_SCHEMA'
+            ? runningSchemaName()
+            : null
         if (running !== null) return running
         return unboundContext(
           operation === undefined ? undefined : { kind: 'session-read', operation },
@@ -10556,8 +10604,28 @@ function bindCatalogCheckTree(
       if (sessionName !== undefined)
         return (
           (sessionName === 'current_user' ? runningUserName() : null) ??
+          (sessionName === 'current_schema' ? runningSchemaName() : null) ??
           unboundContext({ kind: 'session-read', operation: sessionName })
         )
+      // current_schemas reads the session's search path as current_schema does, and with its
+      // argument true the session's temporary schema, where it has one; a NULL constant
+      // argument makes the strict call NULL while it is planned.
+      if (
+        names !== null &&
+        (names.length === 1 || (names.length === 2 && names[0] === 'pg_catalog')) &&
+        names.at(-1) === 'current_schemas' &&
+        Array.isArray(args0) &&
+        args0.length === 1 &&
+        !nullConstant(args0[0]) &&
+        !call['func_variadic'] &&
+        !call['agg_order'] &&
+        !call['agg_filter'] &&
+        !call['agg_star'] &&
+        !call['agg_distinct'] &&
+        !call['over'] &&
+        !call['agg_within_group']
+      )
+        return unboundContext({ kind: 'session-read', operation: 'current_schemas' })
       if (parseRoutines && !selected && names) {
         const user = bindUserCall(call, names, parseRoutines)
         if (user) return user

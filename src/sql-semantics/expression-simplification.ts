@@ -35,8 +35,12 @@ import {
   builtinRoutineFacts,
   executableByEveryone,
   routineSettings,
-  searchPathAs,
+  activePath,
+  pathSchema,
+  routinePath,
   snapshotRoutineResolver,
+  spelledTypeNames,
+  typePath,
   textOutputs,
   typeIo,
   userRoutineFacts,
@@ -115,6 +119,12 @@ export type UnknownReason =
   | 'execute-privilege'
   // A SQL function's body is parsed when the call is planned, under the session's search path.
   | 'search-path'
+  // A type name in a SQL function's body is looked up in the session's temporary schema, which
+  // the session may not have, first.
+  | 'temporary-schema'
+  // A schema a SQL function's body names is searched only where the session's current user may
+  // use it.
+  | 'schema-privilege'
   // The decision reads the value of a constant whose value is not computed.
   | 'constant-value'
   // The decision reads whether a child that cannot be told is a constant or which node it is.
@@ -414,16 +424,24 @@ export type SimplificationFacts = {
   readonly support: (identity: string) => string | null | undefined
   // The pg_proc facts of a routine, undefined where they are not known.
   readonly routine: (identity: string) => RoutineFacts | undefined
-  // A SQL function body's target bound with parse facts, its parameters the given columns, its
-  // names resolved through the given search path or, for null, as the catalog's own routines
-  // resolve; null where the binder does not bind it.
+  // A SQL function body's target bound with parse facts, its parameters the given columns; null
+  // where the binder does not bind it.
   readonly bindBody: (
     target: unknown,
     columns: readonly CheckColumn[],
-    searchPath?: readonly string[] | null,
-    // The role the body runs as, null for the session's current user.
-    user?: string | null,
+    context?: BodyContext,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
+}
+
+// Where a SQL function body is bound.
+export type BodyContext = {
+  // The schemas the search path keeps for a body parsed from text, which its names resolve
+  // through; null where its names are resolved as the catalog's own routines resolve.
+  readonly path?: readonly string[] | null
+  // The role the body runs as, null for the session's current user.
+  readonly user?: string | null
+  // What current_schema gives where the body runs, null where the session decides it.
+  readonly schema?: { readonly name: string | null } | null
 }
 
 // The facts the builtin inventory holds, and a user catalog's routines by identity. A body binds
@@ -446,7 +464,7 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(target, parameters, searchPath = null, user = null) {
+    bindBody(target, parameters, { path = null, user = null, schema = null } = {}) {
       // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
       const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
       const columns = parameters.map((column) => {
@@ -459,13 +477,27 @@ export function catalogSimplificationFacts(
       })
       // The parser searches pg_catalog first, where the path does not put it later; the routines
       // a name resolves to are then the deployment's in the path's schemas.
+      const routines = path === null ? null : routinePath(path)
       const resolve =
-        searchPath === null
+        routines === null
           ? catalog.resolve
-          : snapshotRoutineResolver(
-              catalog.functions ?? [],
-              searchPath.filter((schema) => schema !== 'pg_catalog'),
-            )
+          : snapshotRoutineResolver(catalog.functions ?? [], routines)
+      // A type name the path resolves is looked up in the session's temporary schema first, and
+      // in pg_catalog, where the path does not place them later.
+      if (path !== null)
+        for (const name of spelledTypeNames(target).unqualified) {
+          const found = typeSchema(name, typePath(path), catalog)
+          if (found === null) return null
+          if (found === 'pg_temp')
+            return {
+              expression: {
+                kind: 'uncertain',
+                reason: 'context',
+                waits: [{ kind: 'session-state', state: 'temporary-schema' }],
+              },
+              type: null,
+            }
+        }
       const bindTarget = (node: unknown) =>
         bindCatalogValue(
           node,
@@ -476,7 +508,7 @@ export function catalogSimplificationFacts(
             rangeTypes: catalog.rangeTypes ?? [],
             ...(catalog.compositeGraph ? { compositeGraph: catalog.compositeGraph } : {}),
           },
-          { parseFacts: true, user, ...(resolve ? { routines: resolve } : {}) },
+          { parseFacts: true, user, schema, ...(resolve ? { routines: resolve } : {}) },
         )
       let bound = bindTarget(target)
       // The binder leaves a typed literal alone unbound; cast to its own type, the parser builds
@@ -509,6 +541,36 @@ export function catalogSimplificationFacts(
       return expression === null ? null : { expression, type: bound.type }
     },
   }
+}
+
+// The schema TypenameGetTypidExtended finds a type name of one name in along the path: pg_temp
+// where the session's temporary schema comes first, which may hold any type; null where no schema
+// holds it, or where the binder, which takes a type of the deployment's by its name alone, would
+// take another.
+function typeSchema(
+  name: string,
+  path: readonly string[],
+  catalog: PlanningCatalog,
+): string | null {
+  const builtin =
+    builtinTypeIO(`pg_catalog.${name}`) ??
+    builtinTypeIO(`pg_catalog."${name.replaceAll('"', '""')}"`)
+  const named = (item: { readonly schema: string; readonly name: string }) => item.name === name
+  const holders = new Set([
+    ...(catalog.domains ?? []).filter(named).map((item) => item.schema),
+    ...(catalog.enums ?? []).filter(named).map((item) => item.schema),
+    ...(catalog.rangeTypes ?? []).filter(named).map((item) => item.schema),
+    ...(catalog.rangeTypes ?? [])
+      .filter((item) => item.multirangeName === name)
+      .map((item) => item.multirangeSchema),
+    ...(catalog.compositeGraph?.definitions ?? []).filter(named).map((item) => item.schema),
+  ])
+  for (const schema of path) {
+    if (schema === 'pg_temp') return schema
+    if (schema === 'pg_catalog' && builtin) return schema
+    if (holders.has(schema)) return builtin || holders.size > 1 ? null : schema
+  }
+  return null
 }
 
 // The collation a parameter of the type has: its type's, through arrays; a domain over a type
@@ -629,7 +691,7 @@ function literalType(node: unknown): string | null {
 }
 
 // A scalar pg_catalog type as the parser's type name.
-function pgCatalogTypeName(type: string): unknown {
+export function pgCatalogTypeName(type: string): unknown {
   const match = /^pg_catalog\.(?:"([^"]+)"|([a-z_0-9]+))$/u.exec(type)
   if (match === null) return null
   return {
@@ -979,11 +1041,17 @@ const sessionReasons: ReadonlySet<UnknownReason> = new Set([
   'deployment',
   'execute-privilege',
   'search-path',
+  'temporary-schema',
+  'schema-privilege',
   'planner-setting',
 ])
 const inheritedReasons: ReadonlySet<UnknownReason> = new Set(['constant-value', 'undecided-child'])
 // The reasons that are a state of the session the node waits on, which the node itself names.
-export const sessionStateReasons: ReadonlySet<UnknownReason> = new Set(['search-path'])
+export const sessionStateReasons: ReadonlySet<UnknownReason> = new Set([
+  'search-path',
+  'temporary-schema',
+  'schema-privilege',
+])
 
 // Why a node is not told or a constant not computed; the executions whose values, not computed
 // for the database's reason, it comes down to, null where it comes down to anything else; and
@@ -3338,8 +3406,11 @@ class Simplifier {
     if (!('body' in bound)) return bound
     const { body, columns } = bound
     // A body whose value the database decides gives the call that value, expanded in place or
-    // run: what it names decides it.
+    // run: what it names decides it. A strict function's call is NULL for a NULL argument either
+    // way, since an expanded strict body is strict in every node and reads every parameter, so
+    // the call is taken as kept, which computes that NULL without the body.
     const decided = databaseBody(body.expression)
+    if (decided !== null && metadata.strict && builtinRoutineFacts(identity) === null) return kept
     if (decided !== null)
       return {
         kind: 'undecided',
@@ -3506,7 +3577,7 @@ class Simplifier {
         readonly text: boolean
       }
     | CallOutcome {
-    const query = bodyQuery(sql, searchPathAs(searchPath, user))
+    const query = bodyQuery(sql, searchPath, user)
     if (query.kind === 'kept') return { kind: 'kept' }
     if (query.kind === 'undecided')
       return { kind: 'undecided', reason: query.reason, detail: query.detail }
@@ -3516,19 +3587,25 @@ class Simplifier {
     const columns = this.parameterColumns(metadata, args, type, facts, query.text)
     if (!Array.isArray(columns)) return columns as CallOutcome
     // A body kept as text resolves its names through the search path; a stored one holds them.
-    const path = query.text ? searchPathAs(searchPath, user) : null
-    let body = this.facts.bindBody(target, columns, path, user)
+    // current_schema reads the path where the body runs, either way.
+    const active = activePath(searchPath, user, sql.namespaces)
+    const context = {
+      path: query.path,
+      user,
+      schema: active.kind === 'path' ? pathSchema(active.explicit) : null,
+    }
+    let body = this.facts.bindBody(target, columns, context)
     // check_sql_fn_retval coerces the expression to the declared type where they differ, in
     // assignment context: an untyped literal becomes a constant of that type, and a type with an
     // implicit or assignment cast takes the cast an explicit one would pick.
     const literal = target !== null && typeof target === 'object' && 'A_Const' in target
-    const context =
+    const coercion =
       body === null || body.type === null || body.type === type
         ? null
         : builtinCast(body.type, type)?.context
     const typeName = pgCatalogTypeName(type)
-    if (typeName !== null && ((body === null && literal) || context === 'i' || context === 'a'))
-      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns, path, user)
+    if (typeName !== null && ((body === null && literal) || coercion === 'i' || coercion === 'a'))
+      body = this.facts.bindBody({ TypeCast: { arg: target, typeName } }, columns, context)
     if (body === null)
       return { kind: 'undecided', reason: 'unbound', detail: 'a SQL body the binder does not bind' }
     // check_sql_fn_retval makes the value one of the declared type, which the database decides

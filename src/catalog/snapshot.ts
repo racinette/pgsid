@@ -53,6 +53,7 @@ import type {
   IndexInfo,
   PartitionBoundInfo,
   PartitionKeyInfo,
+  NamespaceUsage,
   SchemaInfo,
   SequenceInfo,
   TableInfo,
@@ -223,6 +224,7 @@ interface FunctionRow {
   prorows: number
   proconfig: string[] | null
   acl: string[] | null
+  namespaces: NamespaceUsage[] | null
   support_schema: string | null
   support_name: string | null
   support_args: string[] | null
@@ -1358,6 +1360,7 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       rows: f.prorows,
       config: f.proconfig,
       acl: f.acl,
+      namespaces: f.namespaces,
       identity: `function:${JSON.stringify([f.schema, f.name])}(${(f.identity_args ?? []).join(',')})`,
       support:
         f.support_name === null
@@ -1932,6 +1935,23 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
             p.prorows,
             p.proconfig,
             p.proacl::text[] AS acl,
+            CASE WHEN l.lanname = 'sql' THEN (
+              SELECT coalesce(json_agg(json_build_object(
+                       'name', ns.nspname,
+                       'everyone', has_schema_privilege('public', ns.oid, 'USAGE'),
+                       'roles', ARRAY(
+                         SELECT DISTINCT r.rolname::text
+                         FROM pg_proc dp
+                         JOIN pg_language dl ON dl.oid = dp.prolang
+                         JOIN pg_roles r ON r.oid = dp.proowner
+                         WHERE dp.prosecdef AND dl.lanname = 'sql'
+                           AND has_schema_privilege(dp.proowner, ns.oid, 'USAGE')
+                         ORDER BY 1))
+                     ORDER BY ns.nspname), '[]'::json)
+              FROM pg_namespace ns
+              WHERE ns.nspname NOT LIKE 'pg\\_temp\\_%'
+                AND ns.nspname NOT LIKE 'pg\\_toast\\_temp\\_%')
+            END AS namespaces,
             sn.nspname AS support_schema, sp.proname AS support_name,
             (SELECT array_agg(${catalogIdentifierSql('stn.nspname')} || '.' || ${catalogIdentifierSql('st.typname')} ORDER BY u.ord)
                FROM unnest(sp.proargtypes) WITH ORDINALITY AS u(t, ord)

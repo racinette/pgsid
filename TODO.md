@@ -274,19 +274,23 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Session names (current_user and the like) read inside a larger expression or a function body give
       an Unknown that names nothing; under SECURITY DEFINER they are the owner's, and so is a $user
       entry in the function's search path.
-- [ ] current_schemas(bool) is refused as unsupported; it reads the session's search path. Inside a
+- [x] current_schemas(bool) is refused as unsupported; it reads the session's search path. Inside a
       SECURITY DEFINER body with a known SET search_path, current_schema is still left to the session.
-- [ ] A body whose whole value the database decides is Unknown even for a STRICT call with a NULL
+- [x] A body whose whole value the database decides is Unknown even for a STRICT call with a NULL
       argument, which the server answers NULL when it keeps the call.
-- [ ] An unqualified type of the deployment in a cast is resolved through the default search path; a
+- [x] An unqualified type of the deployment in a cast is resolved through the default search path; a
       type modifier spelled with a byte beyond ASCII is left undecided (isspace follows the server's
       locale); a $user schema is taken to exist and be usable, and a missing one placed before
-      pg_catalog is refused instead of skipped.
-- [ ] A function body parsed from text resolves type names through the session's temporary schema
+      pg_catalog is refused instead of skipped. (The modifier byte stays a platform fact.)
+- [ ] A type name in a function body that also names another type in the database (a row type of the
+      same name in another schema) is refused: the binder picks the deployment's types by name alone.
+- [x] A function body parsed from text resolves type names through the session's temporary schema
       first, even under the function's own search path, and through schemas the current user needs
       USAGE on: name both as session state (or let them be declared), instead of assuming neither.
-- [ ] A kept call whose body fails while parsing or planning, at a part other than a call, is refused
-      instead of decided.
+- [ ] A kept call whose body fails while it is parsed with an error no part computes (a type modifier
+      the parser refuses) is refused: it needs a node raising a given SQLSTATE where the call runs. A
+      CHECK whose planning fails that way over constants plans to the error but is lowered as
+      unsupported instead of the server's error.
 
 ## 6. Project rule violations in tests
 
