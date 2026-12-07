@@ -313,6 +313,8 @@ export function renderGoSchemaCheckArtifacts(
   // The import path of an evaluator the caller writes for several packages. The checks are then
   // returned as parts for it; without one the package holds its own whole evaluator.
   evaluatorImportPath?: string,
+  // Whether statements read their parameters' text before running them.
+  parameterReads = false,
 ): {
   checks: string
   // The pgsid value package's types the checks name.
@@ -466,6 +468,7 @@ export function renderGoSchemaCheckArtifacts(
       callables,
       valueImportPath,
       evaluatorImportPath,
+      parameterReads,
     )
   const { group: rustGroup, parts } = prepareCheckRustGroupParts(
     groups.flatMap((group) =>
@@ -1304,6 +1307,7 @@ export function renderGoSchemaCheckArtifacts(
         [...callables, ...new Set(missing)],
         valueImportPath,
         evaluatorImportPath,
+        parameterReads,
       )
   }
   const containerDeclarations =
@@ -1822,6 +1826,7 @@ export function renderGoSchemaCheckArtifacts(
       package: packageName,
       imports: normalizeGoImports([
         ...imports,
+        ...(parameterReads ? [{ path: 'reflect' }, { path: 'unicode/utf8' }] : []),
         ...(rustGroup.source ? [{ path: 'strconv' }, { path: 'strings' }] : []),
         ...(rustInputAdapters.has('checkRustEvaluation') ? [{ path: 'unicode' }] : []),
         ...([
@@ -1878,6 +1883,8 @@ ${
 
 ${rustGroup.source ? goCheckInputErrorSource : ''}
 ${goCheckValidationSource}
+${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusalSource : ''}
+${parameterReads ? goParameterTextSource : ''}
 ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
       declarations: checkDeclarations,
     }),
@@ -1947,6 +1954,8 @@ const checkResultDeclarations = (): GoDeclaration[] => {
         { names: ['failure'], type: failure },
         { names: ['relation'], type: go.ident('string') },
         { names: ['named'], type: go.ident('bool') },
+        // Whether reading an input gave the result, before the check ran.
+        { names: ['read'], type: go.ident('bool') },
       ]),
     ),
     go.function(
@@ -2041,6 +2050,91 @@ func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) erro
   if _, ok := failure.(*pgsid.ConversionError); ok { return pgsid.NewConversionError(&ParameterError{Parameter: parameter}) }
   return failure
 }
+// CheckReading is a statement's parameter read through a table's or a domain's checks, as the
+// server reads every parameter before the statement runs.
+type CheckReading struct {
+  parameter string
+  checks []CheckEvaluation
+  err error
+}
+// ReadCheckParameter reads a parameter through the checks given it as their input.
+func ReadCheckParameter[I any](parameter string, evaluate func(I) ([]CheckEvaluation, error), input I) CheckReading {
+  checks, err := evaluate(input)
+  return CheckReading{parameter: parameter, checks: checks, err: err}
+}
+// CheckUnsent is the error a statement fails with before anything is sent where a parameter holds
+// a value of its Go type that the server cannot read, whichever parameter holds it.
+func CheckUnsent(readings ...CheckReading) error {
+  for _, reading := range readings {
+    if _, ok := reading.err.(*pgsid.ConversionError); ok { return pgsid.NewConversionError(&ParameterError{Parameter: reading.parameter}) }
+  }
+  return nil
+}
+// Failure is the error the server's input raises reading the parameter, before any check runs.
+func (r CheckReading) Failure() error {
+  if r.err != nil { return nil }
+  for _, check := range r.checks {
+    if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read { return sql }
+  }
+  return nil
+}
+// DomainFailure is the first of the domain's checks that rejects the parameter read as that
+// domain, named as its validation names it.
+func (r CheckReading) DomainFailure(domain string) error {
+  return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) { return r.checks, r.err }}))
+}
+`
+
+// Where the server refuses a parameter's text as it converts it from the client's encoding.
+const goTextRefusalSource = `// checkTextRefusal is where the server refuses text it converts from the client's encoding before
+// any input function reads it: at a NUL byte or bytes that are no UTF-8, with the server's
+// message, which names the bytes from the refused one that its lead byte says the character takes,
+// as many as remain. Under a UTF8 client, characters beyond ASCII ahead of the refused byte convert
+// to the server encoding first, which may refuse one of them instead unless it is UTF8 too; then,
+// and under a client encoding not declared UTF8, the session decides the text.
+func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string, decided bool) {
+  refused := -1
+  for index := 0; index < len(value); {
+    character, width := utf8.DecodeRuneInString(value[index:])
+    if character == 0 || character == utf8.RuneError && width == 1 { refused = index; break }
+    index += width
+  }
+  if refused < 0 { return "", true }
+  if !clientUtf8 { return "", false }
+  for index := 0; index < refused && !serverUtf8; index++ {
+    if value[index] >= 0x80 { return "", false }
+  }
+  lead, width := value[refused], 1
+  switch {
+  case lead&0xe0 == 0xc0: width = 2
+  case lead&0xf0 == 0xe0: width = 3
+  case lead&0xf8 == 0xf0: width = 4
+  }
+  message = "invalid byte sequence for encoding \\"UTF8\\":"
+  for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
+    message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
+  }
+  return message, true
+}
+`
+
+// A statement's parameter pgx sends as a string, read the way the server converts its text.
+const goParameterTextSource = `// CheckParameterText is the error the server raises converting a parameter pgx sends as a string
+// from the client's encoding, before the parameter's input reads it.
+func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
+  if nullable, ok := value.(interface { SQLValid() bool; SQLValue() any }); ok {
+    if !nullable.SQLValid() { return nil }
+    value = nullable.SQLValue()
+  }
+  text := reflect.ValueOf(value)
+  for text.Kind() == reflect.Pointer {
+    if text.IsNil() { return nil }
+    text = text.Elem()
+  }
+  if text.Kind() != reflect.String { return nil }
+  if message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8); decided && message != "" { return pgsid.NewSQLError("22021", message) }
+  return nil
+}
 `
 
 // Tuple routing through a partitioned table: at each level the first partition whose test of its
@@ -2102,7 +2196,7 @@ const goRustResultSource = `type checkReadFault struct {
 // malformed input ends the evaluation with.
 func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEvaluation, error) {
   if fault.malformed { return CheckEvaluation{}, checkMalformed(fault.input) }
-  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault)}, nil
+  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
   if read.database {

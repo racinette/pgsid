@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type EvalValue[T any] struct {
@@ -122,7 +123,7 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEva
 	if fault.malformed {
 		return CheckEvaluation{}, checkMalformed(fault.input)
 	}
-	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault)}, nil
+	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.database {
@@ -296,6 +297,102 @@ func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) erro
 	}
 	return failure
 }
+
+type CheckReading struct {
+	parameter string
+	checks    []CheckEvaluation
+	err       error
+}
+
+func ReadCheckParameter[I any](parameter string, evaluate func(I) ([]CheckEvaluation, error), input I) CheckReading {
+	checks, err := evaluate(input)
+	return CheckReading{parameter: parameter, checks: checks, err: err}
+}
+func CheckUnsent(readings ...CheckReading) error {
+	for _, reading := range readings {
+		if _, ok := reading.err.(*pgsid.ConversionError); ok {
+			return pgsid.NewConversionError(&ParameterError{Parameter: reading.parameter})
+		}
+	}
+	return nil
+}
+func (r CheckReading) Failure() error {
+	if r.err != nil {
+		return nil
+	}
+	for _, check := range r.checks {
+		if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read {
+			return sql
+		}
+	}
+	return nil
+}
+func (r CheckReading) DomainFailure(domain string) error {
+	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) {
+		return r.checks, r.err
+	}}))
+}
+func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string, decided bool) {
+	refused := -1
+	for index := 0; index < len(value); {
+		character, width := utf8.DecodeRuneInString(value[index:])
+		if character == 0 || character == utf8.RuneError && width == 1 {
+			refused = index
+			break
+		}
+		index += width
+	}
+	if refused < 0 {
+		return "", true
+	}
+	if !clientUtf8 {
+		return "", false
+	}
+	for index := 0; index < refused && !serverUtf8; index++ {
+		if value[index] >= 0x80 {
+			return "", false
+		}
+	}
+	lead, width := value[refused], 1
+	switch {
+	case lead&0xe0 == 0xc0:
+		width = 2
+	case lead&0xf0 == 0xe0:
+		width = 3
+	case lead&0xf8 == 0xf0:
+		width = 4
+	}
+	message = "invalid byte sequence for encoding \"UTF8\":"
+	for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
+		message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
+	}
+	return message, true
+}
+func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
+	if nullable, ok := value.(interface {
+		SQLValid() bool
+		SQLValue() any
+	}); ok {
+		if !nullable.SQLValid() {
+			return nil
+		}
+		value = nullable.SQLValue()
+	}
+	text := reflect.ValueOf(value)
+	for text.Kind() == reflect.Pointer {
+		if text.IsNil() {
+			return nil
+		}
+		text = text.Elem()
+	}
+	if text.Kind() != reflect.String {
+		return nil
+	}
+	if message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8); decided && message != "" {
+		return pgsid.NewSQLError("22021", message)
+	}
+	return nil
+}
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
 		return value, &checkReadFault{input: input, failure: value.Error}
@@ -342,6 +439,7 @@ type CheckEvaluation struct {
 	failure           pgsid.CheckFailure
 	relation          string
 	named             bool
+	read              bool
 }
 
 func (e CheckEvaluation) Owner() string {

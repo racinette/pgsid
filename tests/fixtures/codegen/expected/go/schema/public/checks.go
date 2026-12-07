@@ -121,7 +121,7 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEva
 	if fault.malformed {
 		return CheckEvaluation{}, checkMalformed(fault.input)
 	}
-	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault)}, nil
+	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.database {
@@ -295,6 +295,41 @@ func CheckParameter(parameter string, failure pgsid.CheckValidationFailure) erro
 	}
 	return failure
 }
+
+type CheckReading struct {
+	parameter string
+	checks    []CheckEvaluation
+	err       error
+}
+
+func ReadCheckParameter[I any](parameter string, evaluate func(I) ([]CheckEvaluation, error), input I) CheckReading {
+	checks, err := evaluate(input)
+	return CheckReading{parameter: parameter, checks: checks, err: err}
+}
+func CheckUnsent(readings ...CheckReading) error {
+	for _, reading := range readings {
+		if _, ok := reading.err.(*pgsid.ConversionError); ok {
+			return pgsid.NewConversionError(&ParameterError{Parameter: reading.parameter})
+		}
+	}
+	return nil
+}
+func (r CheckReading) Failure() error {
+	if r.err != nil {
+		return nil
+	}
+	for _, check := range r.checks {
+		if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read {
+			return sql
+		}
+	}
+	return nil
+}
+func (r CheckReading) DomainFailure(domain string) error {
+	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) {
+		return r.checks, r.err
+	}}))
+}
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {
 		return value, &checkReadFault{input: input, failure: value.Error}
@@ -341,6 +376,7 @@ type CheckEvaluation struct {
 	failure           pgsid.CheckFailure
 	relation          string
 	named             bool
+	read              bool
 }
 
 func (e CheckEvaluation) Owner() string {

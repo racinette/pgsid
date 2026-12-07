@@ -40,6 +40,7 @@ type CheckEvaluated = {
     readonly owner: string;
     readonly constraint: string;
     readonly result: CheckResult;
+    readonly read?: string;
 };
 export type CheckEvaluation = CheckEvaluated & ({
     readonly domain: string;
@@ -102,6 +103,7 @@ export type CheckValidationFailure = {
     readonly error: Extract<CheckFailure, {
         readonly kind: "sql";
     }>;
+    readonly read?: string;
 } | CheckPartitionFailure | CheckInputError;
 export type CheckValidationResult = {
     readonly ok: true;
@@ -114,23 +116,25 @@ function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
     for (const evaluation of evaluated.value) {
-        const { owner, constraint, result } = evaluation;
+        const { owner, constraint, result, read } = evaluation;
         if (result.ok) {
             if (result.value === false)
                 return { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } };
         }
         else if (result.error.kind === "sql")
-            return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error } };
+            return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } };
     }
     return { ok: true, value: undefined };
 }
 function checkColumnDomain(row: object, name: string, evaluate: (value: never) => CheckEvaluations): CheckEvaluations {
     const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never);
-    return evaluated.ok ? evaluated : { ok: false, error: { kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" } };
+    if (!evaluated.ok)
+        return { ok: false, error: { kind: "conversion", input: name, message: "CHECK input " + name + " holds a malformed value" } };
+    return { ok: true, value: evaluated.value.map(evaluation => (evaluation.read === undefined ? evaluation : { ...evaluation, read: name })) };
 }
 function checkRustInvalid(name?: string): never { throw new TypeError(name === undefined ? "CHECK input holds a malformed value" : "CHECK input " + name + " holds a malformed value"); }
 class CheckReadFault {
-    constructor(readonly failure: CheckFailure | CheckInputError) { }
+    constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) { }
 }
 function checkRustSqlFault(code: string, message: string): CheckReadFault {
     return new CheckReadFault({ kind: "sql", code, message });
@@ -145,13 +149,13 @@ function checkRustRead<T extends {
     kind: string;
 }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
     if (value instanceof CheckReadFault)
-        return value;
+        return value.input === undefined ? new CheckReadFault(value.failure, name) : value;
     if (value.kind === "Error")
-        return checkRustErrorFault((value as unknown as {
+        return new CheckReadFault(checkRustErrorFault((value as unknown as {
             value: _checkRust.SqlError;
-        }).value);
+        }).value).failure, name);
     if ((value.kind === "Unknown" || value.kind === "Unimplemented") && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined)
-        return checkRustUndecidedFault(name, value.kind === "Unknown" ? "database" : "unsupported");
+        return new CheckReadFault(checkRustUndecidedFault(name, value.kind === "Unknown" ? "database" : "unsupported").failure, name);
     return value;
 }
 function checkRustOutOfRange(value: bigint, type: string): CheckReadFault {
@@ -199,7 +203,7 @@ function checkRustEvaluate(owner: string, constraint: string, row: object, input
     const refused = _checkRust.engineLengthRefused();
     const value = evaluate();
     if (value instanceof CheckReadFault)
-        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } };
+        return value.failure.kind === "conversion" ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) };
     return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) };
 }
 export type BillingEventsCheckInput = {

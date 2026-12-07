@@ -182,6 +182,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     domainTypesModules?: ReadonlyMap<string, string>
     // Every table of the catalog, where a partitioned table's partitions are found.
     catalogTables?: readonly TableInfo[]
+    // Whether statements read their parameters through the checks before running them.
+    parameterReads?: boolean
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -1789,6 +1791,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       ...([...domainColumns.values()].some((columns) => columns.length)
         ? synthesizedStatements(typescriptCheckColumnValueSource)
         : []),
+      ...(options.parameterReads ? synthesizedStatements(typescriptCheckReadingSource) : []),
       ...rustStatements,
       ...(typedInputs
         ? groups.map((group) =>
@@ -1914,9 +1917,9 @@ function checkRustInvalid(name?: string): never { throw new TypeError(name === u
 // error the server's input raises, or undecided because only the database decides the reading or
 // the evaluator does not read the value. Converters return it in place of the value. A value its
 // type allows but no driver sends, such as a fractional integer or a lone surrogate in text, fails
-// the whole evaluation instead, naming the input.
+// the whole evaluation instead, naming the input. The input whose reading it is, where known.
 class CheckReadFault {
-  constructor(readonly failure: CheckFailure | CheckInputError) {}
+  constructor(readonly failure: CheckFailure | CheckInputError, readonly input?: string) {}
 }
 function checkRustMalformed(name: string): CheckReadFault {
   return new CheckReadFault({ kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' })
@@ -2033,9 +2036,9 @@ function checkRustPublicMultirange(value: unknown, name: string, typeName: strin
 // The server reads a supplied value before any check runs: a value its input rejects fails every
 // check that reads it, and one whose reading is undecided leaves each of them undecided.
 function checkRustRead<T extends { kind: string }>(row: object, name: string, value: T | CheckReadFault): T | CheckReadFault {
-  if (value instanceof CheckReadFault) return value
-  if (value.kind === 'Error') return checkRustErrorFault((value as unknown as { value: _checkRust.SqlError }).value)
-  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) return checkRustUndecidedFault(name, value.kind === 'Unknown' ? 'database' : 'unsupported')
+  if (value instanceof CheckReadFault) return value.input === undefined ? new CheckReadFault(value.failure, name) : value
+  if (value.kind === 'Error') return new CheckReadFault(checkRustErrorFault((value as unknown as { value: _checkRust.SqlError }).value).failure, name)
+  if ((value.kind === 'Unknown' || value.kind === 'Unimplemented') && Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined) return new CheckReadFault(checkRustUndecidedFault(name, value.kind === 'Unknown' ? 'database' : 'unsupported').failure, name)
   return value
 }
 // A part of the wrong shape is a type error before anything is sent, so every part is converted
@@ -2646,14 +2649,14 @@ function checkRustLengthReason(outcome: _checkRust.CheckOutcome, refused: number
 function checkRustEvaluate(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckOutcome | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) }
   return { owner, constraint, result: checkRustOutcome(value, row, inputs, hint, checkRustLengthReason(value, refused)) }
 }
 // A check whose evaluation diagnoses why it is undecided and names the settings it waits on.
 function checkRustEvaluation(owner: string, constraint: string, row: object, inputs: readonly string[], evaluate: () => _checkRust.CheckEvaluationResult | CheckReadFault, hint = ''): CheckEvaluated | CheckInputError {
   const refused = _checkRust.engineLengthRefused()
   const value = evaluate()
-  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure } }
+  if (value instanceof CheckReadFault) return value.failure.kind === 'conversion' ? value.failure : { owner, constraint, result: { ok: false, error: value.failure }, ...(value.input === undefined ? {} : { read: value.input }) }
   const description = _checkRust.checkRequirementMessage(value.reason)
   const waits = _checkRust.checkRequirementWaits(value.reason).flatMap((wait) => (wait.kind === 'Value' ? [wait.value] : []))
   return { owner, constraint, result: checkRustOutcome(value.outcome, row, inputs, hint, checkRustLengthReason(value.outcome, refused) ?? (description.kind === 'Value' ? description.value.trimEnd() : undefined), waits) }
@@ -2668,8 +2671,10 @@ export type CheckFailure =
   | { readonly kind: 'unsupported'; readonly message: string }
 type CheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: CheckFailure }
 // One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL as
-// the server evaluates it, or why it has no value here.
-type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult }
+// the server evaluates it, or why it has no value here. \`read\` names the input whose reading
+// gave the result instead: the server reads every value before any check runs, and reading this
+// one fails, or is undecided here.
+type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult; readonly read?: string }
 // A check's result with what its violation names: for a domain's check, the domain the value is
 // read as; for a table's, the relation the row is checked in, unqualified, or null where that is
 // not decided here, as a row written through a partitioned table lands in the partition its key
@@ -2701,12 +2706,13 @@ function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | Ch
   }
   return { ok: true, value: evaluations }
 }
-// Why the server rejects a row: a check that is false, or one whose evaluation raises an error;
-// a row no partition takes; or why nothing reaches the server.
+// Why the server rejects a row: a check that is false, or one whose evaluation raises an error,
+// naming the input where reading it raised the error; a row no partition takes; or why nothing
+// reaches the server.
 export type CheckValidationFailure =
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly domain: string }
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly relation: string | null }
-  | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }> }
+  | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }>; readonly read?: string }
   | CheckPartitionFailure
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
@@ -2715,10 +2721,10 @@ export type CheckValidationResult = { readonly ok: true; readonly value: void } 
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
   if (!evaluated.ok) return evaluated
   for (const evaluation of evaluated.value) {
-    const { owner, constraint, result } = evaluation
+    const { owner, constraint, result, read } = evaluation
     if (result.ok) {
       if (result.value === false) return { ok: false, error: 'domain' in evaluation ? { kind: 'violation', owner, constraint, domain: evaluation.domain } : { kind: 'violation', owner, constraint, relation: evaluation.relation } }
-    } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error } }
+    } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } }
   }
   return { ok: true, value: undefined }
 }`
@@ -2748,10 +2754,24 @@ function checkRoute(route: CheckRoute): CheckEvaluations {
 }`
 
 // A table's domain column as its domain's checks read it: omitted where the row omits it, and
-// named as the column where no driver sends its value.
+// named as the column where no driver sends its value or reading it gives a result.
 const typescriptCheckColumnValueSource = `function checkColumnDomain(row: object, name: string, evaluate: (value: never) => CheckEvaluations): CheckEvaluations {
   const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never)
-  return evaluated.ok ? evaluated : { ok: false, error: { kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' } }
+  if (!evaluated.ok) return { ok: false, error: { kind: 'conversion', input: name, message: 'CHECK input ' + name + ' holds a malformed value' } }
+  return { ok: true, value: evaluated.value.map((evaluation) => (evaluation.read === undefined ? evaluation : { ...evaluation, read: name })) }
+}`
+
+// What reading the supplied values meets before any check runs: a value no driver sends, which
+// leaves nothing sent; or the error the server's input raises reading a value. A check's own
+// result is not read.
+const typescriptCheckReadingSource = `function checkUnsent(evaluated: CheckEvaluations): CheckInputError | undefined {
+  return !evaluated.ok && evaluated.error.kind === 'conversion' ? evaluated.error : undefined
+}
+function checkReading(evaluated: CheckEvaluations): Extract<CheckFailure, { readonly kind: 'sql' }> | undefined {
+  if (evaluated.ok)
+    for (const { result, read } of evaluated.value)
+      if (read !== undefined && !result.ok && result.error.kind === 'sql') return result.error
+  return undefined
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
+import { citext } from '@electric-sql/pglite/contrib/citext'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -276,3 +277,73 @@ it('names the session state a body parsed from text reads', async () => {
     await pg.close()
   }
 }, 240_000)
+
+// TypenameGetTypidExtended searches pg_type in each schema of the path in order, so a type an
+// extension installs shadows a same-named domain of the deployment's in a later schema. The
+// binder takes no base type of an extension's, so a body that finds one is refused; one that
+// finds the domain first binds it.
+it('finds an extension type before a same-named domain in a later schema', async () => {
+  const pg = await PGlite.create({ extensions: { citext } }),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-extension-types-'))
+  try {
+    await pg.exec(`
+      CREATE SCHEMA ext;
+      GRANT USAGE ON SCHEMA ext TO PUBLIC;
+      CREATE EXTENSION citext SCHEMA ext;
+      CREATE SCHEMA shadowed;
+      GRANT USAGE ON SCHEMA shadowed TO PUBLIC;
+      CREATE DOMAIN shadowed.citext AS int4 CHECK (VALUE > 0);
+      CREATE FUNCTION extension_first(x int4) RETURNS bool LANGUAGE sql IMMUTABLE
+        SET search_path = pg_catalog, ext, shadowed, pg_temp AS 'SELECT x::citext IS NOT NULL';
+      CREATE FUNCTION domain_first(x int4) RETURNS bool LANGUAGE sql IMMUTABLE
+        SET search_path = pg_catalog, shadowed, ext, pg_temp AS 'SELECT x::citext IS NOT NULL';
+      CREATE TABLE extension_first(a int4, CHECK(extension_first(a)));
+      CREATE TABLE domain_first(a int4, CHECK(domain_first(a)));`)
+    // The SQLSTATE an INSERT fails with, the domain's check told apart from the table's.
+    const told = (name: string, value: number | null) =>
+      pg.query(`INSERT INTO ${name} VALUES($1)`, [value]).then(
+        () => 'accepted',
+        (error: { code: string; message: string }) =>
+          error.code === '23514' && error.message.includes('for domain') ? 'domain' : error.code,
+      )
+    // The extension's citext takes -1, which the domain refuses.
+    expect(await Promise.all(values.map((value) => told('extension_first', value)))).toEqual([
+      'accepted',
+      'accepted',
+      '23514',
+    ])
+    const answers = await Promise.all(values.map((value) => told('domain_first', value)))
+    expect(answers).toEqual(['accepted', 'domain', '23514'])
+    const catalog = await snapshotCatalog(pg)
+    const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
+      names: string[] = [],
+      fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    for (const origin of ['source', 'stored'] as const) {
+      expect(lower(catalog, 'extension_first', 'extension_first(a)', origin), origin).toEqual({
+        kind: 'uncertain',
+      })
+      names.push(`domain_first_${origin}`)
+      plans.push({
+        identity: { schema: 'public', kind: 'table', owner: 'domain_first', constraint: origin },
+        expression: lower(catalog, 'domain_first', 'domain_first(a)', origin),
+      })
+      values.forEach((value, at) =>
+        fixtures.push({
+          name: `domain_first_${origin}`,
+          row: { a: value === null ? { kind: 'Null' } : { kind: 'Value', value } },
+          expected:
+            answers[at] === 'domain'
+              ? { kind: 'Error', value: { state: parseInt('23514', 36) } }
+              : expected(answers[at] === 'accepted' ? 'true' : answers[at]!),
+        }),
+      )
+    }
+    const group = prepareCheckRustGroup(plans)
+    for (const [index, check] of group.checks.entries())
+      expect(check.kind, names[index]).toBe('supported')
+    await runCheckParity(root, 'sql_function_extension_types', group, names, fixtures)
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 480_000)

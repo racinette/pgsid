@@ -22,6 +22,7 @@ import type {
   DomainInfo,
   EnumInfo,
   FunctionInfo,
+  NamespaceUsage,
   RangeCallInfo,
   RangeTypeInfo,
 } from '../catalog/types.js'
@@ -443,6 +444,9 @@ export type BodyContext = {
   readonly user?: string | null
   // What current_schema gives where the body runs, null where the session decides it.
   readonly schema?: { readonly name: string | null } | null
+  // The schemas of the database with the types each holds, which a type name the path resolves
+  // is looked up in.
+  readonly namespaces?: readonly NamespaceUsage[] | null
 }
 
 // The facts the builtin inventory holds, and a user catalog's routines by identity. A body binds
@@ -465,7 +469,11 @@ export function catalogSimplificationFacts(
       if (routine === undefined) return builtinRoutineFacts(identity) ?? undefined
       return 'definition' in routine ? (userRoutineFacts(routine) ?? undefined) : undefined
     },
-    bindBody(given, parameters, { path = null, user = null, schema = null } = {}) {
+    bindBody(
+      given,
+      parameters,
+      { path = null, user = null, schema = null, namespaces = null } = {},
+    ) {
       // A parameter of a domain or an enum of the deployment's is told by its catalog identity.
       const named = (schema: string, name: string) => `${quotedName(schema)}.${quotedName(name)}`
       const columns = parameters.map((column) => {
@@ -489,7 +497,8 @@ export function catalogSimplificationFacts(
       const schemas = new Map<string, string>()
       if (path !== null)
         for (const name of spelledTypeNames(given).unqualified) {
-          const found = typeSchema(name, typePath(path), catalog)
+          const found =
+            namespaces === null ? null : typeSchema(name, typePath(path), namespaces, catalog)
           if (found === null) return null
           if (found === 'pg_temp')
             return {
@@ -551,10 +560,13 @@ export function catalogSimplificationFacts(
 
 // The schema TypenameGetTypidExtended finds a type name of one name in along the path: the first
 // that holds a type of that name, pg_temp where the session's temporary schema comes first, which
-// may hold any type; null where no schema holds it.
+// may hold any type; null where no schema holds it, or where the type it finds is not one the
+// binder takes: a builtin type pg_catalog holds, or a domain, an enum, a range, a multirange or a
+// composite of the deployment's.
 function typeSchema(
   name: string,
   path: readonly string[],
+  namespaces: readonly NamespaceUsage[],
   catalog: PlanningCatalog,
 ): string | null {
   const builtin =
@@ -572,8 +584,9 @@ function typeSchema(
   ])
   for (const schema of path) {
     if (schema === 'pg_temp') return schema
-    if (schema === 'pg_catalog' && builtin) return schema
-    if (holders.has(schema)) return schema
+    if (!namespaces.some((item) => item.name === schema && item.types.includes(name))) continue
+    if (schema === 'pg_catalog') return builtin ? schema : null
+    return holders.has(schema) ? schema : null
   }
   return null
 }
@@ -3598,6 +3611,7 @@ class Simplifier {
       path: query.path,
       user,
       schema: active.kind === 'path' ? pathSchema(active.explicit) : null,
+      namespaces: sql.namespaces,
     }
     let body = this.facts.bindBody(target, columns, context)
     // check_sql_fn_retval coerces the expression to the declared type where they differ, in

@@ -382,6 +382,15 @@ export const typescriptCodecSource = `function encodeInvalid(name: string, type:
 function encodeRefused(name: string, type: string): { readonly refused: string } {
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
+// The server converts a parameter's text from the client's encoding before its type's input reads
+// it, and refuses a NUL byte there: under a UTF8 client, the UTF-8 a driver makes of the string.
+// Characters beyond ASCII ahead of the NUL convert to the server encoding first, which may refuse
+// one of them instead unless it is UTF8 too, so the session decides that text.
+function encodedBytesRefusal(text: string | null, serverUtf8: boolean): string | null {
+  const nul = text === null ? -1 : text.indexOf(String.fromCharCode(0))
+  if (nul < 0 || (!serverUtf8 && /[^\\u0000-\\u007f]/u.test(text!.slice(0, nul)))) return null
+  return 'invalid byte sequence for encoding "UTF8": 0x00'
+}
 function decodeBool(value: string | null): boolean | null {
   return value === null ? null : value === 't'
 }

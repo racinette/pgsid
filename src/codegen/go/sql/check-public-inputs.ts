@@ -127,34 +127,12 @@ func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, 
   },
   checkPublicTextValue: {
     dependencies: [],
-    source: `// Raw bytes reach the server as sent. It validates them in the session's client encoding before
-// any input function reads them, and refuses a NUL byte or bytes that are no UTF-8 there. Under a
-// UTF8 client, characters beyond ASCII ahead of the refused byte convert to the server encoding
-// first, which may refuse one of them instead unless it is UTF8 too. A refusal comes with the
-// server's message, which names the bytes from the refused one that its lead byte says the
-// character takes, as many as remain.
+    source: `// Raw bytes reach the server as sent, which converts them from the client's encoding before any
+// input function reads them, refusing some there.
 func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string) {
-  refused := -1
-  for index := 0; index < len(value); {
-    character, width := utf8.DecodeRuneInString(value[index:])
-    if character == 0 || character == utf8.RuneError && width == 1 { refused = index; break }
-    index += width
-  }
-  if refused < 0 { return checkruntime.MakeTextValue(value), "" }
-  if !clientUtf8 { return checkruntime.TextUnknown(), "" }
-  for index := 0; index < refused && !serverUtf8; index++ {
-    if value[index] >= 0x80 { return checkruntime.TextUnknown(), "" }
-  }
-  lead, width := value[refused], 1
-  switch {
-  case lead&0xe0 == 0xc0: width = 2
-  case lead&0xf0 == 0xe0: width = 3
-  case lead&0xf8 == 0xf0: width = 4
-  }
-  message := "invalid byte sequence for encoding \\"UTF8\\":"
-  for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
-    message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
-  }
+  message, decided := checkTextRefusal(value, clientUtf8, serverUtf8)
+  if !decided { return checkruntime.TextUnknown(), "" }
+  if message == "" { return checkruntime.MakeTextValue(value), "" }
   return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}, message
 }`,
   },

@@ -1,0 +1,354 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { PGlite } from '@electric-sql/pglite'
+import { buildProject } from '../../src/project-runtime.js'
+import { servePglite } from '../support/pglite-server.js'
+import { writeGoModule } from '../support/go-module.js'
+
+// The server reads every parameter, in order, before the statement runs: exec_bind_message
+// converts its text from the client's encoding (pg_client_to_server, refusing a NUL byte or bytes
+// that are no UTF-8), then its type's input reads it, a domain's input checking the value. A
+// table's checks run after every parameter is read.
+const schema = `CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 10);
+CREATE DOMAIN small AS int2 CONSTRAINT small_pos CHECK (VALUE > 0);
+CREATE TYPE spanned AS (span interval, n integer);
+CREATE TABLE notes (
+  a tag,
+  b text CONSTRAINT b_not_x CHECK (b <> 'x'),
+  c text,
+  d small,
+  e int2 CONSTRAINT e_pos CHECK (e > 0),
+  s spanned CONSTRAINT s_counted CHECK ((s).n > 0)
+);
+`
+const queries = `-- name: InsertAB :exec
+INSERT INTO notes (a, b) VALUES (@a, @b);
+
+-- name: InsertBA :exec
+INSERT INTO notes (b, a) VALUES (@b, @a);
+
+-- name: InsertCA :exec
+INSERT INTO notes (c, a) VALUES (@c, @a);
+
+-- name: InsertED :exec
+INSERT INTO notes (e, d) VALUES (@e, @d);
+
+-- name: InsertSA :exec
+INSERT INTO notes (s, a) VALUES (@s, @a);
+
+-- name: InsertPositional :exec
+INSERT INTO notes (c, a) VALUES ($1, $2);
+`
+const statements: Record<string, string> = {
+  insertAB: 'INSERT INTO notes (a, b) VALUES ($1, $2)',
+  insertBA: 'INSERT INTO notes (b, a) VALUES ($1, $2)',
+  insertCA: 'INSERT INTO notes (c, a) VALUES ($1, $2)',
+  insertED: 'INSERT INTO notes (e, d) VALUES ($1, $2)',
+  insertPositional: 'INSERT INTO notes (c, a) VALUES ($1, $2)',
+}
+
+const nul = String.fromCharCode(0)
+const long = 'far too long text'
+// Each call, its parameters in order, and what the server answers sent them; the generated query
+// names a domain qualified, where the server prints it as the session's search path shows it.
+const cases: {
+  query: string
+  params: readonly (string | number)[]
+  server: string
+  generated?: string
+}[] = [
+  {
+    query: 'insertAB',
+    params: ['x' + nul, 'ok'],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+  },
+  {
+    query: 'insertAB',
+    params: [long, nul],
+    server: '23514 value for domain tag violates check constraint "tag_short" [tag_short]',
+    generated:
+      '23514 value for domain public.tag violates check constraint "tag_short" [tag_short]',
+  },
+  {
+    query: 'insertBA',
+    params: [nul, long],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+  },
+  {
+    query: 'insertCA',
+    params: ['é' + nul, long],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+  },
+  {
+    query: 'insertBA',
+    params: ['x', nul],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+  },
+  {
+    query: 'insertED',
+    params: [40000, 0],
+    server: '22003 value "40000" is out of range for type smallint []',
+  },
+  {
+    query: 'insertED',
+    params: [1, 40000],
+    server: '22003 value "40000" is out of range for type smallint []',
+  },
+  {
+    query: 'insertED',
+    params: [0, 1],
+    server: '23514 new row for relation "notes" violates check constraint "e_pos" [e_pos]',
+  },
+  {
+    query: 'insertPositional',
+    params: [nul, long],
+    server: '22021 invalid byte sequence for encoding "UTF8": 0x00 []',
+  },
+  { query: 'insertAB', params: ['ok', 'ok'], server: 'stored' },
+]
+
+const named: Record<string, readonly string[]> = {
+  insertAB: ['a', 'b'],
+  insertBA: ['b', 'a'],
+  insertCA: ['c', 'a'],
+  insertED: ['e', 'd'],
+}
+
+// Each value through the generated query and through pgx alone, which shows what the server and
+// pgx do with it; the generated query sends nothing where it fails.
+const goTest = `package notes
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"testing"
+
+	pgsid "example.com/pgsid-parameter-reading/generated/go/pgsid"
+	pgsidpgx "example.com/pgsid-parameter-reading/generated/go/queries/pgsid/pgx"
+	public "example.com/pgsid-parameter-reading/generated/go/schema/public"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type counting struct {
+	pgsidpgx.DBTX
+	sent int
+}
+
+func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.sent++
+	return c.DBTX.Exec(ctx, sql, args...)
+}
+
+func describe(err error) string {
+	var server *pgconn.PgError
+	var evaluation *pgsid.CheckEvaluationFailure
+	var violation *pgsid.CheckViolation
+	var refused *pgsid.SQLError
+	var parameter *pgsidpgx.ParameterError
+	switch {
+	case err == nil:
+		return "stored"
+	case errors.As(err, &server):
+		return server.Code + " " + server.Message + " [" + server.ConstraintName + "]"
+	case errors.As(err, &evaluation):
+		return evaluation.SQLState() + " " + evaluation.Error() + " [" + evaluation.Constraint() + "]"
+	case errors.As(err, &violation):
+		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
+	case errors.As(err, &refused):
+		return refused.SQLState() + " " + refused.Message() + " []"
+	case errors.As(err, &parameter):
+		return "malformed " + parameter.Parameter
+	}
+	return "unsent"
+}
+
+func text(value string) *string { return &value }
+func tag(value string) *public.Tag { item := public.Tag(value); return &item }
+func small(value int16) *public.Small { item := public.Small(value); return &item }
+func int2(value int16) *int16 { return &value }
+
+func TestParameterReading(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	if _, err := conn.Exec(ctx, "DEALLOCATE ALL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgsidpgx.RegisterTypes(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	long := "${long}"
+	// A finite interval of the infinity's own fields, which pgx refuses to send.
+	infinite := pgsid.IntervalOf(math.MaxInt32, math.MaxInt32, math.MaxInt64)
+	one := int32(1)
+	spanned := public.Spanned{Span: &infinite, N: &one}
+	for _, c := range []struct {
+		name      string
+		sql       string
+		args      []any
+		generated func(q *Queries) error
+		want      string
+	}{
+		{"domain NUL", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("x\\x00"), text("ok")},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("x\\x00"), B: text("ok")}) }, ""},
+		{"domain first", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag(long), text("\\x00")},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag(long), B: text("\\x00")}) },
+			"23514 value for domain public.tag violates check constraint \\"tag_short\\" [tag_short]"},
+		{"table input first", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("\\xff"), tag(long)},
+			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("\\xff"), A: tag(long)}) }, ""},
+		{"unchecked first", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("a\\xe9"), tag(long)},
+			func(q *Queries) error { return q.InsertCA(ctx, InsertCAParams{C: text("a\\xe9"), A: tag(long)}) }, ""},
+		{"domain before the table", "INSERT INTO notes (b, a) VALUES ($1, $2)", []any{text("x"), tag("\\x00")},
+			func(q *Queries) error { return q.InsertBA(ctx, InsertBAParams{B: text("x"), A: tag("\\x00")}) }, ""},
+		{"positional", "INSERT INTO notes (c, a) VALUES ($1, $2)", []any{text("\\x00"), tag(long)},
+			func(q *Queries) error { return q.InsertPositional(ctx, InsertPositionalParams{Param1: text("\\x00"), Param2: tag(long)}) }, ""},
+		{"unsent", "INSERT INTO notes (s, a) VALUES ($1, $2)", []any{&spanned, tag(long)},
+			func(q *Queries) error { return q.InsertSA(ctx, InsertSAParams{S: &spanned, A: tag(long)}) }, "malformed s"},
+		{"table check", "INSERT INTO notes (e, d) VALUES ($1, $2)", []any{int2(0), small(1)},
+			func(q *Queries) error { return q.InsertED(ctx, InsertEDParams{E: int2(0), D: small(1)}) }, ""},
+		{"stored", "INSERT INTO notes (a, b) VALUES ($1, $2)", []any{tag("ok"), text("ok")},
+			func(q *Queries) error { return q.InsertAB(ctx, InsertABParams{A: tag("ok"), B: text("ok")}) }, ""},
+	} {
+		_, err := conn.Exec(ctx, c.sql, c.args...)
+		server := describe(err)
+		db := &counting{DBTX: conn}
+		got := describe(c.generated(New(db)))
+		want := server
+		if c.want != "" {
+			want = c.want
+		}
+		if (c.name == "unsent") != (server == "unsent") {
+			t.Errorf("%s: pgx gives %s", c.name, server)
+		}
+		if got != want {
+			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, want)
+		}
+		if (got == "stored") != (db.sent == 1) || db.sent > 1 {
+			t.Errorf("%s: sent %d", c.name, db.sent)
+		}
+		t.Logf("%s: %s", c.name, got)
+	}
+}
+`
+
+const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
+
+let root: string
+let db: PGlite
+let server: Awaited<ReturnType<typeof servePglite>>
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), 'pgsid-parameter-reading-'))
+  await mkdir(join(root, 'queries'))
+  await writeFile(join(root, 'schema.sql'), schema)
+  await writeFile(join(root, 'queries/notes.sql'), queries)
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }
+    typescript:
+      queries:
+        out:
+          queries:
+            types: generated/types
+            runtime: generated/runtime
+    go:
+      driver: pgx
+      schema: { outDir: generated/go/schema }
+      queries:
+        out:
+          queries: generated/go/queries
+`,
+  )
+  await writeGoModule(root, 'example.com/pgsid-parameter-reading')
+  db = await PGlite.create()
+  await db.exec(schema)
+  server = await servePglite(db)
+}, 120_000)
+
+afterAll(async () => {
+  await server?.close()
+  await db?.close()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+it('fails a parameter the server refuses reading it as that parameter, in parameter order, in TypeScript and Go', async () => {
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+  for (const name of ['InsertAB', 'InsertBA', 'InsertCA', 'InsertED', 'InsertPositional'])
+    Object.assign(runtime, await import(join(root, `generated/runtime/notes/${name}.ts`)))
+  const helpers = (await import(join(root, 'generated/runtime/notes/pgsid/queryable.ts'))) as {
+    fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
+  }
+  const queryable = helpers.fromPglite(db)
+  let sent = 0
+  const counting = {
+    queryText: (...args: unknown[]) => {
+      sent++
+      return queryable.queryText(...args)
+    },
+  }
+  const describe = (error: { code?: string; message: string; constraint?: string }): string =>
+    `${error.code} ${error.message} [${error.constraint ?? ''}]`
+  for (const { query, params, server: expected, generated } of cases) {
+    const answer = await db.query(statements[query]!, [...params]).then(
+      () => 'stored',
+      (error: { code: string; message: string; constraint?: string }) => describe(error),
+    )
+    expect(answer, `${query} ${JSON.stringify(params)}`).toBe(expected)
+    sent = 0
+    const names = named[query]
+    const result = (await runtime[query]!(
+      counting,
+      ...(names ? [Object.fromEntries(names.map((name, at) => [name, params[at]]))] : params),
+    )) as
+      { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
+    expect(
+      [query, params, result.ok ? 'stored' : describe(result.error), sent],
+      'the generated query',
+    ).toEqual([query, params, generated ?? expected, expected === 'stored' ? 1 : 0])
+  }
+  // A value no driver sends leaves nothing sent, however a later parameter fails.
+  sent = 0
+  const unsent = (await runtime['insertAB']!(counting, { a: long, b: '\uD800' })) as {
+    ok: boolean
+    error?: { kind: string; message: string }
+  }
+  expect([unsent.error?.kind, unsent.error?.message, sent]).toEqual([
+    'conversion',
+    'Parameter b holds a malformed text value',
+    0,
+  ])
+  await writeFile(join(root, 'generated/go/queries/notes/parameter_reading_test.go'), goTest)
+  const result = await promisify(execFile)(
+    goBinary,
+    ['test', '-count=1', '-v', '-mod=readonly', './generated/go/queries/notes/'],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GOTOOLCHAIN: 'local',
+        PGSID_GO_TEST_DATABASE_URL: `postgres://postgres@127.0.0.1:${server.port}/postgres?sslmode=disable`,
+      },
+      timeout: 240_000,
+    },
+  ).catch((error: { stdout?: string; stderr?: string }) => {
+    throw new Error(`Go tests failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+  })
+  expect(result.stdout).toContain('ok')
+}, 300_000)

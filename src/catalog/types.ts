@@ -860,14 +860,16 @@ export interface ExtensionInfo {
 }
 
 /**
- * Who may use a schema (USAGE): every role, where PUBLIC holds the privilege, and otherwise the
- * roles, among the owners of SECURITY DEFINER SQL functions, that hold it as
- * has_schema_privilege tells.
+ * A schema as a search path reaches it: who may use it (USAGE), every role, where PUBLIC holds the
+ * privilege, and otherwise the roles, among the owners of SECURITY DEFINER SQL functions, that
+ * hold it as has_schema_privilege tells; and the names of the types it holds.
  */
 export interface NamespaceUsage {
   name: string
   everyone: boolean
   roles: string[]
+  /** pg_type.typname of every type the schema holds. */
+  types: string[]
 }
 
 export interface SchemaInfo {

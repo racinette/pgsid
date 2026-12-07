@@ -306,6 +306,7 @@ export function createGoCodegenTarget(
                         [],
                         valueImportPath,
                         evaluator.importPath,
+                        true,
                       )
                     : { checks: '', parts: null, values: new Set<string>() }
                   if (checkSupport.parts)

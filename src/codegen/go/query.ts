@@ -360,12 +360,20 @@ const renderQuery = (
         config,
       )
       const parameterValue = go.selector(go.ident('params'), target.name)
+      const parameterName = named.get(parameter) ?? `$${parameter}`
       if (JSON.stringify(inputType) === JSON.stringify(target.type))
-        return [{ name, parameter, value: parameterValue }]
+        return [{ name, parameter, parameterName, value: parameterValue }]
       if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(inputType))
         return []
       addGoNullImport(imports, config, context, inputType)
-      return [{ name, parameter, value: nullableGoValue(parameterValue, target.type, config) }]
+      return [
+        {
+          name,
+          parameter,
+          parameterName,
+          value: nullableGoValue(parameterValue, target.type, config),
+        },
+      ]
     })
     // Each parameter of a column whose domain has CHECKs, as the domain's checks take it: the
     // parameter's own type, or that made nullable where only the column is NOT NULL.
@@ -431,6 +439,11 @@ const renderQuery = (
           [],
           config.sql.codegen?.go?.nulls === 'structs',
           checkPlans,
+          [],
+          {
+            clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
+            serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
+          },
         ),
       )
     return

@@ -99,12 +99,15 @@ again on every run.
 - [x] Check: Go's query reads a domain parameter's base type before the domain's checks, as the server
       does (TypeScript did not since the commit that checks every domain parameter, and gave a CHECK
       input's error instead of the parameter's). (Go had the order; its error now names the parameter.)
-- [ ] A function body's type lookup reads only the deployment's own types, so a base type an extension
+- [x] A function body's type lookup reads only the deployment's own types, so a base type an extension
       puts in a schema earlier on the path is missed and a same-named type in a later schema is taken.
-- [ ] A domain parameter whose bytes the server refuses (invalid UTF-8 or a NUL, with the encodings
+- [x] A domain parameter whose bytes the server refuses (invalid UTF-8 or a NUL, with the encodings
       declared) fails as the domain check, naming the check, where the server raises 22021 while
       reading the parameter; and a table CHECK reading a malformed parameter that is no domain reports
       the CHECK input, where the server fails the parameter itself.
+- [ ] In Go, a parameter that is an array or composite holding bytes the server refuses is not read
+      before a later domain parameter's checks, so that domain's violation is reported instead of the
+      server's 22021.
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
@@ -283,6 +286,10 @@ expression handled and another not; the suites mostly take one feature at a time
       fails it with that error before any check: give that error (a new failure kind in every target's
       routing).
 - [ ] The binder refuses a COLLATE inside a variadic "any" argument (num_nulls(x COLLATE "C")).
+- [ ] Check: a Go query writing a plain interval column with a table CHECK seemed to call no table
+      validation (the check input's type differs from the parameter's Go type); the server then decides.
+- [ ] The domain violation message names the domain qualified, where the server qualifies it only when
+      the session's search path does not show it: name the search path, or take a declared one.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

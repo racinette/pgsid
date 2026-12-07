@@ -1990,7 +1990,10 @@ async function queryFunctions(pg: PGlite): Promise<FunctionRow[]> {
                          JOIN pg_roles r ON r.oid = dp.proowner
                          WHERE dp.prosecdef AND dl.lanname = 'sql'
                            AND has_schema_privilege(dp.proowner, ns.oid, 'USAGE')
-                         ORDER BY 1))
+                         ORDER BY 1),
+                       'types', ARRAY(
+                         SELECT t.typname::text FROM pg_type t
+                         WHERE t.typnamespace = ns.oid ORDER BY 1))
                      ORDER BY ns.nspname), '[]'::json)
               FROM pg_namespace ns
               WHERE ns.nspname NOT LIKE 'pg\\_temp\\_%'
