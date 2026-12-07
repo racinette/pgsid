@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
+import ts from 'typescript'
 import { PGlite } from '@electric-sql/pglite'
 import { snapshotCatalog } from '../../../src/catalog/snapshot.js'
-import type { CatalogSnapshot } from '../../../src/catalog/types.js'
+import type { CatalogSnapshot, ConstraintInfo, DomainInfo } from '../../../src/catalog/types.js'
 import { FEATURES, type Category, type CensusEnv } from './catalog-features.js'
 import { buildNullabilityCatalog } from '../../../src/query/catalog-adapter.js'
 import { inferNullability, inferQueryContract } from '../../../src/query/nullability-walk.js'
@@ -224,15 +225,191 @@ const ENUMERATED_COLUMNS: Record<string, EnumeratedColumn> = {
   },
 }
 
-/** Every walk source, for the "nothing reads this" half of the census. */
-function walkSources(): string[] {
-  const dir = join(__dirname, '..', '..', '..', 'src', 'query')
-  return readdirSync(dir)
-    .filter((f) => f.endsWith('.ts'))
-    .map((f) => readFileSync(join(dir, f), 'utf8'))
+const FIXTURES_DIR = join(__dirname, 'fixtures')
+const ROOT = join(__dirname, '..', '..', '..')
+
+// ---------------------------------------------------------------------------
+// Where the query sources read a captured catalog field, found by the type
+// checker.
+//
+// A `conservative` feature writes the read nothing may make as an arrow in its
+// `unread` entry: `(f: FunctionInfo) => f.securityDefiner`, or a field
+// compared with one value, `(c: ConstraintInfo) => c.type === 'unique'`. The
+// arrow is resolved, never called, and every read in the query sources that
+// resolves to the same field answers for it. A field compared with a value is
+// read when that value's literal is tested against a type drawn from the
+// field's values: the other side of an equality, the switch of a case, or the
+// element type of a list of values. A literal that builds a value, such as an
+// object's property, tests nothing. Comments and prose never resolve to a
+// field, and a field of another type with the same name is a different field.
+// ---------------------------------------------------------------------------
+
+interface CapturedReads {
+  /** Entry key → the `file:line` of each read in the query sources. */
+  reads: Map<string, string[]>
+  /** Entry keys whose `unread` arrow is neither shape. */
+  unshaped: string[]
 }
 
-const FIXTURES_DIR = join(__dirname, 'fixtures')
+interface Unread {
+  key: string
+  property: string
+  field: Set<ts.Declaration>
+  /** The field's possible string values and the one compared, for the second shape. */
+  value?: { compared: string; possible: Set<string> }
+}
+
+const equalities = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+])
+
+const nameText = (name: ts.PropertyName): string | undefined =>
+  ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined
+
+const stringValues = (type: ts.Type): string[] | undefined => {
+  const values: string[] = []
+  for (const part of type.isUnion() ? type.types : [type]) {
+    if (part.isStringLiteral()) values.push(part.value)
+    else if (!(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined))) return undefined
+  }
+  return values
+}
+
+/** The reads of every `unread` arrow written in `files`, keyed by the entry that holds it. */
+function findCapturedReads(files: readonly string[]): CapturedReads {
+  const config = ts.getParsedCommandLineOfConfigFile(
+    join(ROOT, 'tsconfig.json'),
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+        throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+      },
+    },
+  )
+  if (config === undefined) throw new Error('tsconfig.json did not parse')
+  const sourceDir = join(ROOT, 'src', 'query')
+  const sources = readdirSync(sourceDir)
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => join(sourceDir, f))
+  const program = ts.createProgram({
+    rootNames: [...sources, ...files],
+    options: { ...config.options, noEmit: true },
+  })
+  const checker = program.getTypeChecker()
+
+  const unreads: Unread[] = []
+  const unshaped: string[] = []
+  const collect = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      nameText(node.name) === 'unread' &&
+      ts.isArrowFunction(node.initializer) &&
+      ts.isObjectLiteralExpression(node.parent) &&
+      ts.isPropertyAssignment(node.parent.parent)
+    ) {
+      const key = nameText(node.parent.parent.name)
+      const body = node.initializer.body
+      const compared =
+        ts.isBinaryExpression(body) &&
+        body.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        ts.isPropertyAccessExpression(body.left) &&
+        ts.isStringLiteral(body.right)
+          ? { access: body.left, value: body.right.text }
+          : undefined
+      const access = ts.isPropertyAccessExpression(body) ? body : compared?.access
+      const symbol = access && checker.getSymbolAtLocation(access.name)
+      const possible = symbol && stringValues(checker.getTypeOfSymbol(symbol))
+      if (key === undefined || access === undefined || !symbol?.declarations)
+        unshaped.push(key ?? node.getText())
+      else if (compared === undefined)
+        unreads.push({ key, property: access.name.text, field: new Set(symbol.declarations) })
+      else if (possible?.includes(compared.value))
+        unreads.push({
+          key,
+          property: access.name.text,
+          field: new Set(symbol.declarations),
+          value: { compared: compared.value, possible: new Set(possible) },
+        })
+      else unshaped.push(key)
+    }
+    ts.forEachChild(node, collect)
+  }
+  for (const path of files) {
+    const file = program.getSourceFile(path)
+    if (file === undefined) throw new Error(`${path} is not in the program`)
+    collect(file)
+  }
+
+  const isField = (symbol: ts.Symbol | undefined, field: Set<ts.Declaration>): boolean =>
+    symbol?.declarations?.some((d) => field.has(d)) ?? false
+  const propertyOf = (holder: ts.Node, name: string): ts.Symbol | undefined =>
+    checker.getPropertyOfType(checker.getNonNullableType(checker.getTypeAtLocation(holder)), name)
+  // The type a literal is tested against, where it is tested.
+  const partner = (literal: ts.StringLiteralLike): ts.Type | undefined => {
+    const parent = literal.parent
+    if (ts.isBinaryExpression(parent) && equalities.has(parent.operatorToken.kind))
+      return checker.getTypeAtLocation(parent.left === literal ? parent.right : parent.left)
+    if (ts.isCaseClause(parent) && parent.expression === literal)
+      return checker.getTypeAtLocation(parent.parent.parent.expression)
+    if (ts.isArrayLiteralExpression(parent)) return checker.getContextualType(literal)
+    return undefined
+  }
+  const reads = (unread: Unread, node: ts.Node): boolean => {
+    if (unread.value !== undefined) {
+      if (!ts.isStringLiteralLike(node) || node.text !== unread.value.compared) return false
+      const type = partner(node)
+      const values = type && stringValues(type)
+      return (
+        values !== undefined &&
+        values.includes(unread.value.compared) &&
+        values.every((v) => unread.value!.possible.has(v))
+      )
+    }
+    const property = unread.property
+    if (ts.isPropertyAccessExpression(node) && node.name.text === property)
+      return isField(checker.getSymbolAtLocation(node.name), unread.field)
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      node.argumentExpression.text === property
+    )
+      return isField(propertyOf(node.expression, property), unread.field)
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const bound = node.propertyName ?? node.name
+      if (ts.isIdentifier(bound) && bound.text === property)
+        return isField(propertyOf(node.parent, property), unread.field)
+    }
+    return false
+  }
+
+  const found = new Map(unreads.map((u) => [u.key, [] as string[]]))
+  for (const path of sources) {
+    const file = program.getSourceFile(path)!
+    const visit = (node: ts.Node): void => {
+      for (const unread of unreads)
+        if (reads(unread, node))
+          found
+            .get(unread.key)!
+            .push(
+              `${relative(ROOT, path)}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}`,
+            )
+      ts.forEachChild(node, visit)
+    }
+    visit(file)
+  }
+  return { reads: found, unshaped }
+}
+
+// Reads the query sources make, one of each shape: a reader that found nothing
+// would pass every `conservative` entry.
+const CONTROLS = {
+  'domain-checks': { unread: (d: DomainInfo) => d.checks },
+  'check-constraints': { unread: (c: ConstraintInfo) => c.type === 'check' },
+}
 
 describe('catalog-feature census', () => {
   let pg: PGlite
@@ -448,6 +625,9 @@ describe('catalog-feature census', () => {
     // catalog spy exists: `handled` claims a branch keys on this fact, and
     // nothing verified that the branch is still there. Accessor granularity —
     // see `Feature.reads` for what that does and does not prove.
+    // An accessor only CHECK case derivation or the evaluator asks is reached
+    // by the evaluator-on pass alone, and the walk-only pass may not ask it.
+    const evaluatorFaces = new Set<string>([...CHECK_CASE_CATALOG_ONLY, ...EVALUATION_CATALOG_ONLY])
     const unannotated: string[] = []
     const cold: string[] = []
     for (const [key, f] of Object.entries(FEATURES)) {
@@ -456,7 +636,8 @@ describe('catalog-feature census', () => {
         unannotated.push(`${key} — add \`reads\`, the accessor the walk asks this through`)
         continue
       }
-      if (!touched.has(f.reads)) cold.push(`${key} — \`${f.reads}\` was never called`)
+      const asked = evaluatorFaces.has(f.reads) ? evaluationTouched : touched
+      if (!asked.has(f.reads)) cold.push(`${key} — \`${f.reads}\` was never called`)
     }
     expect(
       unannotated,
@@ -477,20 +658,28 @@ describe('catalog-feature census', () => {
     // open work that is already done. Ten node-census entries drifted exactly
     // that way before its own converse assertion landed (2026-08-07).
     //
-    // Comments are stripped before the search, because prose is not a read:
-    // the word "identity" appears twelve times under src/query and every one
-    // is English, not `ColumnInfo.identity`.
-    const stripped = walkSources()
-      .map((src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''))
-      .join('\n')
+    // The reads are resolved by the type checker, so prose is never a read and
+    // a same-named field of another type is a different field.
+    const { reads, unshaped } = findCapturedReads([
+      join(__dirname, 'catalog-features.ts'),
+      __filename,
+    ])
+    const controls = Object.keys(CONTROLS)
+    expect(
+      controls.filter((key) => !reads.get(key)?.length),
+      'a read the query sources make, in either shape, went unfound',
+    ).toEqual([])
+    for (const key of controls) reads.delete(key)
 
-    const unannotated: string[] = []
+    const unannotated: string[] = unshaped.map(
+      (key) => `${key} — \`unread\` must read a field, or compare a field with one of its values`,
+    )
     const nowRead: string[] = []
     for (const [key, f] of Object.entries(FEATURES)) {
       if (f.category !== 'conservative') continue
       if (f.unread === undefined) {
         unannotated.push(
-          `${key} — add \`unread\` (the token nothing may read) or \`unread: null\` with a note`,
+          `${key} — add \`unread\` (the read nothing may make) or \`unread: null\` with a note`,
         )
         continue
       }
@@ -498,9 +687,18 @@ describe('catalog-feature census', () => {
         if (!f.unreadNote) unannotated.push(`${key} — \`unread: null\` needs \`unreadNote\``)
         continue
       }
-      if (stripped.includes(f.unread))
-        nowRead.push(`${key} — \`${f.unread}\` now appears under src/query`)
+      const at = reads.get(key)
+      if (at === undefined)
+        unannotated.push(`${key} — \`unread\` must be an arrow written in the entry itself`)
+      else if (at.length > 0) nowRead.push(`${key} — read at ${at.join(', ')}`)
     }
+    // Every arrow found belongs to a conservative entry that declares one.
+    expect([...reads.keys()].filter((key) => typeof FEATURES[key]?.unread !== 'function')).toEqual(
+      [],
+    )
+    expect([...reads.keys()].filter((key) => FEATURES[key]?.category !== 'conservative')).toEqual(
+      [],
+    )
 
     expect(
       unannotated,
@@ -508,7 +706,7 @@ describe('catalog-feature census', () => {
     ).toEqual([])
     expect(
       nowRead,
-      `These features are classified 'conservative' but the walk now reads ` +
+      `These features are classified 'conservative' but the query sources now read ` +
         `them. Reclassify as 'handled' (or 'gated') and say what the branch ` +
         `concludes — an entry claiming an imprecision that is closed reads as ` +
         `work nobody needs to do:\n  ${nowRead.join('\n  ')}`,

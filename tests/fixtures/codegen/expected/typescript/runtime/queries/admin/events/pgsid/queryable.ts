@@ -137,10 +137,32 @@ export function fromPg(client: {
         },
     };
 }
-const pgliteText: Record<number, (value: string) => string> = {};
-for (let oid = 1; oid < 16384; oid++)
-    pgliteText[oid] = textParser;
+function pgliteText(converted: object): Record<string, (value: string) => string> {
+    const text: Record<string, (value: string) => string> = {};
+    for (const type of Object.keys(converted))
+        text[type] = textParser;
+    return text;
+}
+type PgliteText = {
+    parsers: Record<string, (value: string) => string>;
+    serializers: Record<string, (value: string) => string>;
+};
+const pgliteTransactionText = new WeakMap<object, PgliteText>();
+async function pgliteTypesText(db: Parameters<typeof fromPglite>[0]): Promise<PgliteText> {
+    const known = pgliteTransactionText.get(db);
+    if (known !== undefined)
+        return known;
+    const types = await db.query("SELECT oid FROM pg_catalog.pg_type", [], { rowMode: "array", parsers: { 26: textParser }, serializers: {} });
+    const text: Record<string, (value: string) => string> = {};
+    for (const row of types.rows as (string | null)[][])
+        text[row[0]!] = textParser;
+    const read = { parsers: text, serializers: text };
+    pgliteTransactionText.set(db, read);
+    return read;
+}
 export function fromPglite(db: {
+    readonly parsers?: object;
+    readonly serializers?: object;
     query(sql: string, params: unknown[], options: {
         rowMode: "array";
         parsers: Record<number, (value: string) => string>;
@@ -152,7 +174,8 @@ export function fromPglite(db: {
 }): Queryable {
     return {
         async queryText(sql, values) {
-            const result = await db.query(sql, [...values], { rowMode: "array", parsers: pgliteText, serializers: pgliteText as Record<number, (value: unknown) => string> });
+            const { parsers, serializers } = db.parsers !== undefined && db.serializers !== undefined ? { parsers: pgliteText(db.parsers), serializers: pgliteText(db.serializers) } : await pgliteTypesText(db);
+            const result = await db.query(sql, [...values], { rowMode: "array", parsers, serializers: serializers as Record<number, (value: unknown) => string> });
             return { rows: result.rows as (string | null)[][], rowCount: result.affectedRows ?? null };
         },
     };

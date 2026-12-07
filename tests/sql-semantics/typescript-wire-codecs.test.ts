@@ -367,4 +367,70 @@ export async function usage(pool: pg.Pool, client: pg.PoolClient, db: PGlite) {
         runtime['insertWire']!(queryable, { ...values()[1], id: 10, [column]: value }),
       ).rejects.toThrow(new RegExp(`Parameter ${column} holds a malformed`))
   })
+
+  it('asks PGlite for the text of exactly the types it converts', async () => {
+    type TextQueryable = {
+      queryText(
+        sql: string,
+        values: readonly (string | null)[],
+      ): Promise<{ rows: (string | null)[][]; rowCount: number | null }>
+    }
+    const own = new PGlite()
+    try {
+      await own.exec(schema)
+      // PGlite converts the arrays of types created after it started once it refreshes them.
+      await own.refreshArrayTypes()
+      const moods = (await own.query<{ oid: number }>("SELECT 'mood[]'::regtype::oid AS oid"))
+        .rows[0]!.oid
+      expect(moods).toBeGreaterThanOrEqual(16384)
+      expect(own.parsers[moods]).toBeTypeOf('function')
+      expect((await own.query("SELECT '{calm}'::mood[] AS m")).rows).toEqual([{ m: ['calm'] }])
+      const sql =
+        "SELECT '{calm,loud}'::mood[], $1::mood[], ARRAY[1, 2], '1 day'::interval, $2::bytea, $3::boolean"
+      const params = ['{loud}', '\\x01ff', ' yes ']
+      const text = [['{calm,loud}', '{loud}', '{1,2}', '1 day', '\\x01ff', 't']]
+      expect(
+        (await (helpers.fromPglite(own) as TextQueryable).queryText(sql, params)).rows,
+      ).toEqual(text)
+      // A transaction does not show PGlite's maps; the adapter reads the database's types in it.
+      expect(
+        await own.transaction(async (tx) => {
+          const queryable = helpers.fromPglite(tx) as TextQueryable
+          return [
+            (await queryable.queryText(sql, params)).rows,
+            (await queryable.queryText('SELECT ARRAY[1, 2]', [])).rows,
+          ]
+        }),
+      ).toEqual([text, [['{1,2}']]])
+      // A transaction that refuses the read of its types refuses the query with the same error.
+      await own.transaction(async (tx) => {
+        await tx.query('SELECT 1/0').catch(() => undefined)
+        await expect(
+          (helpers.fromPglite(tx) as TextQueryable).queryText('SELECT 1', []),
+        ).rejects.toMatchObject({ code: '25P02' })
+        await tx.rollback()
+      })
+      const asked: { parsers: object; serializers: object }[] = []
+      const spy = helpers.fromPglite({
+        parsers: own.parsers,
+        serializers: own.serializers,
+        query: (
+          _sql: string,
+          _params: unknown[],
+          options: { parsers: object; serializers: object },
+        ) => {
+          asked.push(options)
+          return Promise.resolve({ rows: [] })
+        },
+      }) as TextQueryable
+      await spy.queryText('SELECT 1', [])
+      expect(Object.keys(asked[0]!.parsers)).toEqual(Object.keys(own.parsers))
+      expect(Object.keys(asked[0]!.serializers)).toEqual(Object.keys(own.serializers))
+      for (const map of [asked[0]!.parsers, asked[0]!.serializers])
+        for (const identity of Object.values(map))
+          expect((identity as (value: string) => string)('x')).toBe('x')
+    } finally {
+      await own.close()
+    }
+  })
 })

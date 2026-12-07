@@ -15,8 +15,13 @@
 // catches a feature nobody wrote down, stay in `catalog-census.test.ts`.
 // ---------------------------------------------------------------------------
 
-import type { CatalogSnapshot } from '../../../src/catalog/types.js'
-import type { NullabilityCatalog } from '../../../src/query/types.js'
+import type {
+  CatalogSnapshot,
+  ColumnInfo,
+  ConstraintInfo,
+  FunctionInfo,
+} from '../../../src/catalog/types.js'
+import type { CheckCaseCatalog, NullabilityCatalog } from '../../../src/query/types.js'
 
 export type Category =
   /** A walk branch keys on this catalog fact. */
@@ -75,24 +80,29 @@ export interface Feature {
    * An adapter-consumed fact names the accessor whose ANSWER the adapter's
    * narrowing changes — `domain-not-null` is `resolveColumnNotNull`, because
    * that is where a NOT NULL domain stops being invisible.
+   *
+   * A member only CHECK case derivation asks is reached by the census's
+   * evaluator-on pass alone, and is asserted there.
    */
-  reads?: keyof NullabilityCatalog
+  reads?: keyof NullabilityCatalog | keyof CheckCaseCatalog
   /**
-   * The source token that makes a `conservative` label FALSIFIABLE: the
-   * snapshot field, or the value test, that nothing under `src/query` may
-   * read. The census asserts it does not occur there (comments stripped, so
-   * the English word "identity" in prose does not answer for
-   * `ColumnInfo.identity`), which fails the moment a branch starts reading
-   * the fact and the label stops being true.
+   * The read that makes a `conservative` label FALSIFIABLE, written as that
+   * read: an arrow from the captured type to the field nothing in the query
+   * sources may read, or to the field compared with the one value nothing
+   * may test for. The census never calls it; it resolves the arrow with the
+   * type checker and fails on any read in the query sources that resolves to
+   * the same field (compared, for the second shape, against a
+   * type drawn from the field's values and holding that value), the moment
+   * a branch starts reading the fact and the label stops being true.
    *
    * Without it the label is unfalsifiable in the direction that actually
    * drifts — a fact that BECOMES handled leaves the entry reading as open
    * work, which is how ten node-census entries went stale (2026-08-07).
    *
    * `null` opts out and requires `unreadNote`: a feature whose "nothing
-   * reads it" is not about a captured field has no token to look for.
+   * reads it" is not about a captured field has no read to look for.
    */
-  unread?: string | null
+  unread?: ((capture: never) => unknown) | null
   /** Why `unread` is null — required when it is. */
   unreadNote?: string
   /**
@@ -180,9 +190,9 @@ export const FEATURES: Record<string, Feature> = {
     detect: (s) => s.domains.some((d) => !d.notNull),
   },
   'domain-with-check': {
-    category: 'conservative',
-    unread: 'd.checks',
-    why: 'domain CHECKs are a different mechanism from table CHECKs and the entailment kernel does not read them (resolveCheckConstraints)',
+    category: 'handled',
+    reads: 'resolveDomainCheckFacts',
+    why: "CHECK case derivation reads a domain's validated CHECKs and those of the domains it is based on, to derive the literals a value of the domain can take; the entailment kernel still reads table CHECKs only (resolveCheckConstraints)",
     detect: (s) => s.domains.some((d) => d.checks.length > 0),
   },
   'domain-over-composite': {
@@ -529,7 +539,7 @@ export const FEATURES: Record<string, Feature> = {
   },
   'security-definer-function': {
     category: 'conservative',
-    unread: 'securityDefiner',
+    unread: (f: FunctionInfo) => f.securityDefiner,
     why: "captured and unread — a body's nullability does not depend on whose privileges run it",
     detect: (s) => s.functions.some((f) => f.securityDefiner),
   },
@@ -641,18 +651,13 @@ export const FEATURES: Record<string, Feature> = {
   },
   'identity-column': {
     category: 'conservative',
-    unread: null,
-    unreadNote:
-      'the token `identity` stopped discriminating: the walk now keys routines and CHECK ' +
-      'constraints by their identity, while no branch reads ColumnInfo.identity; an identity ' +
-      'column is an ordinary NOT NULL column to the walk',
+    unread: (c: ColumnInfo) => c.identity,
     why: "ColumnInfo.identity is captured and nothing under src/query reads it; an identity column's non-nullness reaches the walk through attnotnull like any other",
     detect: (s) => anyColumn(s, (c) => c.identity !== null),
   },
   'identity-always': {
     category: 'conservative',
-    unread: null,
-    unreadNote: "the 'a' spelling of the field identity-column records as unread",
+    unread: (c: ColumnInfo) => c.identity === 'always',
     why: "the 'a' spelling of the same unread field",
     detect: (s) => anyColumn(s, (c) => c.identity === 'always'),
   },
@@ -785,19 +790,19 @@ export const FEATURES: Record<string, Feature> = {
   },
   'primary-key': {
     category: 'conservative',
-    unread: '"primaryKey"',
+    unread: (c: ConstraintInfo) => c.type === 'primaryKey',
     why: "captured and unread — a PK's columns are NOT NULL, which reaches the walk through attnotnull; the key itself licenses nothing the walk asks for",
     detect: (s) => anyConstraint(s, (c) => c.type === 'primaryKey'),
   },
   'unique-constraint': {
     category: 'conservative',
-    unread: '"unique"',
+    unread: (c: ConstraintInfo) => c.type === 'unique',
     why: "captured and unread. Recorded because it is the obvious candidate for a future at-most-one-row rule, and because a foreign key's referenced side must carry one",
     detect: (s) => anyConstraint(s, (c) => c.type === 'unique'),
   },
   'exclusion-constraint': {
     category: 'conservative',
-    unread: '"exclusion"',
+    unread: (c: ConstraintInfo) => c.type === 'exclusion',
     why: "ConstraintType admits 'exclusion' and nothing reads it",
     detect: (s) => anyConstraint(s, (c) => c.type === 'exclusion'),
   },

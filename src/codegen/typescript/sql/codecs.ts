@@ -1050,12 +1050,34 @@ export function fromPg(client: { query(config: { text: string; values: (string |
     },
   }
 }
-const pgliteText: Record<number, (value: string) => string> = {}
-for (let oid = 1; oid < 16384; oid++) pgliteText[oid] = textParser
-export function fromPglite(db: { query(sql: string, params: unknown[], options: { rowMode: 'array'; parsers: Record<number, (value: string) => string>; serializers: Record<number, (value: unknown) => string> }): Promise<{ rows: unknown[]; affectedRows?: number }> }): Queryable {
+// PGlite copies the parsers a query is given into a new map every time, so the identities name only
+// the types it converts: those the instance holds a parser or serializer for.
+function pgliteText(converted: object): Record<string, (value: string) => string> {
+  const text: Record<string, (value: string) => string> = {}
+  for (const type of Object.keys(converted)) text[type] = textParser
+  return text
+}
+// A transaction does not show the instance's maps. PGlite keys them by type and reads array types
+// only outside a transaction, so a transaction's identities name every type the database holds
+// when the adapter first queries in it, read in that transaction. A transaction that refuses the
+// read refuses the query too, and the read's error is the query's.
+type PgliteText = { parsers: Record<string, (value: string) => string>; serializers: Record<string, (value: string) => string> }
+const pgliteTransactionText = new WeakMap<object, PgliteText>()
+async function pgliteTypesText(db: Parameters<typeof fromPglite>[0]): Promise<PgliteText> {
+  const known = pgliteTransactionText.get(db)
+  if (known !== undefined) return known
+  const types = await db.query('SELECT oid FROM pg_catalog.pg_type', [], { rowMode: 'array', parsers: { 26: textParser }, serializers: {} })
+  const text: Record<string, (value: string) => string> = {}
+  for (const row of types.rows as (string | null)[][]) text[row[0]!] = textParser
+  const read = { parsers: text, serializers: text }
+  pgliteTransactionText.set(db, read)
+  return read
+}
+export function fromPglite(db: { readonly parsers?: object; readonly serializers?: object; query(sql: string, params: unknown[], options: { rowMode: 'array'; parsers: Record<number, (value: string) => string>; serializers: Record<number, (value: unknown) => string> }): Promise<{ rows: unknown[]; affectedRows?: number }> }): Queryable {
   return {
     async queryText(sql, values) {
-      const result = await db.query(sql, [...values], { rowMode: 'array', parsers: pgliteText, serializers: pgliteText as Record<number, (value: unknown) => string> })
+      const { parsers, serializers } = db.parsers !== undefined && db.serializers !== undefined ? { parsers: pgliteText(db.parsers), serializers: pgliteText(db.serializers) } : await pgliteTypesText(db)
+      const result = await db.query(sql, [...values], { rowMode: 'array', parsers, serializers: serializers as Record<number, (value: unknown) => string> })
       return { rows: result.rows as (string | null)[][], rowCount: result.affectedRows ?? null }
     },
   }

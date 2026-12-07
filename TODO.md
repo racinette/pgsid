@@ -53,8 +53,9 @@ again on every run.
       3.7 GB for TypeScript and Go together, 120 s for TypeScript alone, 111 s for Go alone. Known waste:
       each target binds every CHECK again (about 20 s each) and parses the checks' Rust again (about 17 s
       each); finding composite types scans every definition (8 s, growing with tables times types).
-- [ ] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
-      a query instead of 0.2 ms. Pass only the types PGlite converts.
+- [x] A generated PGlite adapter passes a map of 16383 entries with every query, which PGlite copies: 2.2 ms
+      a query instead of 0.2 ms. Pass only the types PGlite converts. (0.47 ms now; a transaction reads
+      the types once. The old map also missed user array types PGlite registers past 16383.)
 - [ ] Re-measure time and memory on an idle machine. Most of what is left is the embedded PostgreSQL:
       creating its database alone takes about three quarters of a Rust-only project's 0.9 GB.
 
@@ -89,6 +90,9 @@ again on every run.
       server; review the bound check the CHECK routing makes for that case. (Matched already; an UPDATE
       through the partitioned table, which may change a row the foreign partition stores in place, is
       now left to the server.)
+- [ ] Check: Go's query reads a domain parameter's base type before the domain's checks, as the server
+      does (TypeScript did not since the commit that checks every domain parameter, and gave a CHECK
+      input's error instead of the parameter's).
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
@@ -306,7 +310,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] One of the evaluator crate's own Rust tests (the numeric ownership one) no longer compiles: the
       numeric types it compares lost their equality and debug output. Bring it back and keep it built.
       (The crate's tests now run in every vitest run; a second rotten one was found and fixed.)
-- [ ] The query census still finds catalog facts nothing reads by matching text in the query sources;
+- [x] The query census still finds catalog facts nothing reads by matching text in the query sources;
       read them structurally.
 
 ## 7. Subquery planning step

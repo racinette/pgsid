@@ -1350,9 +1350,34 @@ const renderWrapper = (
       true,
     )
   }
+  // Each parameter is encoded in order, and one whose encoder may refuse its value is bound so a
+  // refusal fails the query: a domain parameter's before its domain's checks, the others once the
+  // checks and JSON Schema pass.
+  const refusable = new Map<number, ts.Statement[]>()
+  const values = factory.createArrayLiteralExpression(
+    analysis.contract.params.map((_, index) => {
+      const name = named.find((item) => item.index === index + 1)?.name
+      const value = factory.createElementAccessExpression(
+        factory.createIdentifier('params'),
+        name ? factory.createStringLiteral(name) : factory.createNumericLiteral(index),
+      )
+      if (jsonParameters.includes(index + 1)) return jsonEncoded(index + 1)
+      const encoded = encodeExpression(
+        parameterCodecs[index]!,
+        value,
+        factory.createStringLiteral(name ?? `$${index + 1}`),
+      )
+      if (!encodeRefuses(parameterCodecs[index]!)) return encoded
+      const input = factory.createIdentifier(`input${index + 1}`)
+      refusable.set(index + 1, [constant(input, encoded), refusal(input)])
+      return input
+    }),
+  )
   // A parameter of a domain column meets the domain's checks first, as the server reads it
   // through the domain's input, whose message names the column's domain however deep the
-  // domain declaring the check lies. The tables' validations then find those passed.
+  // domain declaring the check lies. That input converts the value to the base type before any
+  // check reads it, so a value the encoder refuses fails as the parameter first. The tables'
+  // validations then find those passed.
   for (const { table, name, parameter } of inParameterOrder(
     checkInputs.flatMap((plan) =>
       plan.domainColumns.map((column) => ({ ...column, table: plan.table })),
@@ -1361,6 +1386,8 @@ const renderWrapper = (
     const typeOid = table.columns.find((column) => column.name === name)?.typeOid
     const domain = domains.find((item) => item.oid === typeOid)
     if (!domain) continue
+    inputStatements.push(...(refusable.get(parameter) ?? []))
+    refusable.delete(parameter)
     inputStatements.push(
       rejection(
         factory.createCallExpression(
@@ -1399,28 +1426,6 @@ const renderWrapper = (
       ),
     )
   }
-  // Each parameter is encoded in order, once its checks and JSON Schema pass, and one whose encoder
-  // may refuse its value is bound so a refusal fails the query.
-  const encodings: ts.Statement[] = []
-  const values = factory.createArrayLiteralExpression(
-    analysis.contract.params.map((_, index) => {
-      const name = named.find((item) => item.index === index + 1)?.name
-      const value = factory.createElementAccessExpression(
-        factory.createIdentifier('params'),
-        name ? factory.createStringLiteral(name) : factory.createNumericLiteral(index),
-      )
-      if (jsonParameters.includes(index + 1)) return jsonEncoded(index + 1)
-      const encoded = encodeExpression(
-        parameterCodecs[index]!,
-        value,
-        factory.createStringLiteral(name ?? `$${index + 1}`),
-      )
-      if (!encodeRefuses(parameterCodecs[index]!)) return encoded
-      const input = factory.createIdentifier(`input${index + 1}`)
-      encodings.push(constant(input, encoded), refusal(input))
-      return input
-    }),
-  )
   const decodedRow = (values: ts.Expression) =>
     factory.createObjectLiteralExpression(
       outputCodecs.map(({ name, codec }, index) =>
@@ -1574,7 +1579,7 @@ const renderWrapper = (
             ),
           ),
         ]),
-        ...encodings,
+        ...[...refusable.values()].flat(),
         ...statements,
       ],
       true,
