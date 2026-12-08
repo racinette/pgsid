@@ -7,6 +7,9 @@ import { snapshotCatalog } from '../../src/catalog/snapshot.js'
 import { lowerTableCheck } from '../../src/sql-semantics/catalog-checks.js'
 import { prepareCheckRustGroup } from '../../src/codegen/shared/check-rust-source.js'
 import { runCheckParity, type Row } from '../../tools/check-rust/parity.js'
+import { parseSql } from '../../src/ast.js'
+import { bindCatalogValue } from '../../src/sql-semantics/catalog-check-binder.js'
+import { evaluateBound, evaluatorError } from '../../src/query/expression-evaluation.js'
 
 // typenameTypeMod reads a cast's type modifiers while the server parses, before it computes
 // anything: a type that takes none (42601), a modifier that is no constant or bare identifier
@@ -137,4 +140,138 @@ it('fails as the server parses type modifiers it does not take, in Rust and both
     await pg.close()
     await rm(directory, { recursive: true, force: true })
   }
+}, 300_000)
+
+// transformExpr reads a decimal or bit string where it meets it, and a string literal where the
+// node it is an operand of is built, once all its operands are analysed, so a literal can fail
+// before a failing modifier that stands after it or inside a later operand, and not before one in
+// an operand of the same node. A literal the parser reads without failing leaves the modifier's
+// error.
+it('reads the literals before a failing modifier in the order the parser reads them', async () => {
+  const pg = await PGlite.create(),
+    directory = await mkdtemp(join(tmpdir(), 'pgsid-modifier-parse-order-'))
+  try {
+    await pg.exec('CREATE TABLE modifier_order(width int4, source text)')
+    const forms = [
+      "'1x'::int4 + (width::numeric(2000))::int4 IS NULL",
+      "(width::numeric(2000))::int4 + '1x'::int4 IS NULL",
+      "(width = '1x') OR (width::numeric(2000) IS NULL)",
+      "int4pl('1x', (width::numeric(2000))::int4) IS NULL",
+      "CASE WHEN true THEN 1 ELSE '1x' END + (width::numeric(2000))::int4 IS NULL",
+      "CASE width WHEN '1x' THEN true END OR width::numeric(2000) IS NULL",
+      "CASE WHEN width > 0 THEN '1x' ELSE 2 END + (width::numeric(2000))::int4 IS NULL",
+      '1e2000000 + width::numeric(2000) IS NULL',
+      "B'12' || (width::numeric(2000))::text::bit IS NULL",
+      "width BETWEEN '1x' AND width::numeric(2000)",
+      "width BETWEEN width::numeric(2000) AND '1x'",
+      "width NOT BETWEEN SYMMETRIC '1x' AND width::numeric(2000)",
+      "coalesce('1x', width::numeric(2000)::int4) IS NULL",
+      "coalesce(width, '1x') + width::numeric(2000) IS NULL",
+      "ARRAY['1x']::int4[] || (width::numeric(2000))::int4 IS NULL",
+      "'5' = width AND width::numeric(2000) IS NULL",
+      "'2y' = '1x'::int4 OR width::numeric(2000) IS NULL",
+      "'99999999999'::int4 = '1x' OR width::numeric(2000) IS NULL",
+      "'1x' IS NULL OR width::numeric(2000) IS NULL",
+      "width IS DISTINCT FROM '1x' OR width::numeric(2000) IS NULL",
+      "width = ANY('{1,x}') OR width::numeric(2000) IS NULL",
+      "source LIKE 'a%' OR width::numeric(2000) IS NULL",
+      // Failures of differing messages: the first the parser meets.
+      'width::int4(1) IS NULL OR width::numeric(2000) IS NULL',
+      'width::numeric(2000) IS NULL OR width::int4(1) IS NULL',
+      'CASE WHEN width > 0 THEN width::numeric(2000) ELSE width::numeric(1, 1001) END IS NULL',
+    ]
+    const catalog = await snapshotCatalog(pg)
+    const table = catalog.tables.find((item) => item.name === 'modifier_order')!
+    const lower = (name: string, sql: string) =>
+      lowerTableCheck(
+        table,
+        { name, type: 'check', definition: `CHECK (${sql})` },
+        catalog.enums,
+        catalog.domains,
+        'source',
+        catalog.rangeTypes,
+        catalog.compositeTypeGraph,
+      )!.expression
+    const states: string[] = []
+    for (const [index, sql] of forms.entries()) {
+      let failure: { code: string; message: string } | null = null
+      try {
+        await pg.query(`PREPARE order_form AS SELECT (${sql}) FROM modifier_order`)
+        await pg.exec('DEALLOCATE order_form')
+      } catch (cause) {
+        failure = cause as { code: string; message: string }
+      }
+      expect([sql, failure]).not.toEqual([sql, null])
+      const expression = lower(`order_${index}`, sql)
+      expect([sql, expression.kind]).toEqual([sql, 'parse-error'])
+      if (expression.kind !== 'parse-error') continue
+      // A failure other than the modifier's is a literal's the parser reads before it.
+      if (expression.state !== failure!.code || expression.message !== failure!.message)
+        expect([sql, (expression.literals?.length ?? 0) > 0]).toEqual([sql, true])
+      states.push(failure!.code)
+    }
+    const group = prepareCheckRustGroup(
+      forms.map((sql, index) => ({
+        expression: lower(`order_${index}`, sql),
+        identity: {
+          schema: 'public',
+          kind: 'table' as const,
+          owner: table.name,
+          constraint: `order_${index}`,
+        },
+      })),
+    )
+    for (const [index, check] of group.checks.entries())
+      expect(
+        check.kind,
+        forms[index]! + (check.kind === 'unsupported' ? ': ' + check.reason : ''),
+      ).toBe('supported')
+    const row: Row = {
+      width: { kind: 'Value', value: 3 },
+      source: { kind: 'Value', value: '1' },
+    }
+    await runCheckParity(
+      directory,
+      'modifierorder',
+      group,
+      forms.map((_, index) => `order_${index}`),
+      forms.map((sql, index) => ({
+        name: `order_${index}`,
+        row,
+        // The evaluator does not read a decimal constant past numeric's range as numeric_in does.
+        expected: sql.startsWith('1e2000000')
+          ? { kind: 'Unimplemented' }
+          : { kind: 'Error', value: { state: parseInt(states[index]!, 36) } },
+      })),
+    )
+  } finally {
+    await pg.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+}, 300_000)
+
+// A closed value the server fails to parse computes to that failure, after the literals the
+// parser reads before it, whatever its type.
+it('evaluates a closed value the server fails to parse to its error', async () => {
+  const forms = [
+    { sql: "(1::numeric(2000))::int4 + '1x'::int4", code: '22023' },
+    { sql: "'1x'::int4 + (1::numeric(2000))::int4", code: '22P02' },
+    { sql: "'1'::int4 + (1::numeric(2000))::int4", code: '22023' },
+    { sql: "(1::int4(3))::text || 'a'", code: '42601' },
+  ]
+  const values = []
+  for (const { sql } of forms) {
+    const parsed = await parseSql(`SELECT ${sql}`)
+    const root = (
+      parsed.stmts![0]!.stmt as { SelectStmt: { targetList: { ResTarget: { val: unknown } }[] } }
+    ).SelectStmt.targetList[0]!.ResTarget.val
+    const bound = bindCatalogValue(root)
+    expect([sql, bound.expression.kind]).toEqual([sql, 'parse-error'])
+    values.push({ expression: bound.expression, type: bound.type! })
+  }
+  const results = evaluateBound(values)!
+  forms.forEach(({ sql, code }, index) => {
+    const result = results[index]
+    expect([sql, result?.kind, evaluatorError(result?.value)?.code]).toEqual([sql, 'Error', code])
+  })
 }, 300_000)

@@ -14,7 +14,9 @@ import {
   simplifiedNodes,
   type IrNode,
   type NotComputedReason,
+  type CalledBody,
   type PlanHazard,
+  type PlanPass,
   type PlanningError,
   type PlanPart,
   type Simplification,
@@ -828,7 +830,14 @@ export class Lowering {
         : called.custom === 'maybe'
           ? null
           : called.custom.some(diverges)
-    if (called.planCacheMode === 'force_custom_plan' && divergent !== false)
+    // Forced to custom plans that may compute otherwise, each call computes what its custom plan
+    // computes while it is planned, then runs the generic plan's tree, which that plan's run
+    // computes alike.
+    const customFirst =
+      called.planCacheMode === 'force_custom_plan' && divergent !== false
+        ? customPlanFirst(called)
+        : null
+    if (called.planCacheMode === 'force_custom_plan' && divergent !== false && customFirst === null)
       throw new Unlowerable(`the custom plans of ${node.call.signature}`)
     // The body is computed under the function's SET clause entries, and each argument in it under
     // the caller's settings.
@@ -850,8 +859,11 @@ export class Lowering {
     if (planned.kind === 'undecided') {
       if (planned.reason !== 'database')
         throw new Unlowerable(`the body of ${node.call.signature}: ${planned.detail}`)
-      value = unknown([...(planned.waits ?? []), ...(divergent === true ? [planCache] : [])])
-    } else if (divergent !== false) value = unknown([planCache])
+      value = unknown([
+        ...(planned.waits ?? []),
+        ...(divergent === true && customFirst === null ? [planCache] : []),
+      ])
+    } else if (divergent !== false && customFirst === null) value = unknown([planCache])
     else if (planned.kind === 'raises') {
       // The failure is the call's, computed where the call runs; an error the server raises
       // while it parses the body is raised there as it is.
@@ -867,7 +879,8 @@ export class Lowering {
         throw new Unlowerable(`the failure planning the body of ${node.call.signature}`)
       value = (failing.kind === 'eval-scalar' ? failing.expression : failing) as EvalExpression
     } else {
-      const body = fit(planned.expression, 'scalar') as EvalExpression
+      const body =
+        customFirst === null ? (fit(planned.expression, 'scalar') as EvalExpression) : customFirst
       value = relabelled(
         underSettings(
           withArguments(
@@ -1466,6 +1479,120 @@ function partFails(part: PlanPart): boolean {
 const keyOf = (node: unknown): string =>
   JSON.stringify(node, (_, item: unknown) => (typeof item === 'bigint' ? `${item}n` : item))
 
+// The body of a call forced to custom plans as each call computes it: what the custom plan
+// computes while it is planned, in its order, and then the generic plan's tree, whose parts the
+// pass computed it computes again without failing. A strict call the pass finds a NULL argument
+// of is NULL in the custom plan without the rest of its arguments, which the generic plan's tree
+// computes: that is not modelled. Null where the pass is not modelled or a part does not lower.
+function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpression | null {
+  const pass = called.customPass
+  if (pass === null || called.plan.outcome !== 'simplified' || !('tree' in called.plan)) return null
+  const lowering = new Lowering()
+  const done: EvalExpression = {
+    kind: 'certain',
+    expression: { kind: 'boolean', type: bool, value: true },
+  }
+  const notNull = (operand: EvalExpression): EvalExpression => ({
+    kind: 'null-test',
+    type: bool,
+    negated: false,
+    operand: { kind: 'null-test', type: bool, negated: false, datum: true, operand },
+  })
+  const isNull = (operand: EvalExpression): EvalExpression => ({
+    kind: 'null-test',
+    type: bool,
+    negated: false,
+    operand,
+  })
+  const boolNull: EvalExpression = {
+    kind: 'certain',
+    expression: { kind: 'boolean', type: bool, value: null },
+  }
+  // The first computed for its failure alone, then the second.
+  const then = (first: EvalExpression, second: EvalExpression): EvalExpression =>
+    first === done
+      ? second
+      : second === done
+        ? {
+            kind: 'case',
+            type: bool,
+            branches: [{ when: notNull(first), then: boolNull }],
+            otherwise: done,
+          }
+        : {
+            kind: 'case',
+            type: bool,
+            branches: [{ when: notNull(first), then: boolNull }],
+            otherwise: second,
+          }
+  const part = (node: Simplified): EvalExpression =>
+    fit(lowering.lower(node, undefined, 'scalar'), 'scalar') as EvalExpression
+  const lower = (item: PlanPass): EvalExpression => {
+    switch (item.kind) {
+      case 'fold':
+        return then(part(item.node), done)
+      case 'each':
+        return item.passes.reduceRight<EvalExpression>(
+          (rest, next) => then(lower(next), rest),
+          done,
+        )
+      case 'when':
+        return {
+          kind: 'case',
+          type: bool,
+          branches: [{ when: part(item.test), then: lower(item.result) }],
+          otherwise: lower(item.otherwise),
+        }
+      case 'until': {
+        const value = part(item.node)
+        const decided: EvalExpression =
+          item.decides === 'value'
+            ? { kind: 'boolean-logic', type: bool, operation: 'not', operands: [isNull(value)] }
+            : item.decides === 'true'
+              ? value
+              : { kind: 'boolean-logic', type: bool, operation: 'not', operands: [value] }
+        return {
+          kind: 'case',
+          type: bool,
+          branches: [{ when: decided, then: done }],
+          otherwise: lower(item.rest),
+        }
+      }
+      case 'strict':
+        return {
+          kind: 'case',
+          type: bool,
+          branches: item.operands.map((operand) => ({
+            when: isNull(part(operand)),
+            then: { kind: 'uncertain', type: bool },
+          })),
+          otherwise: done,
+        }
+    }
+  }
+  try {
+    const first = lower(pass)
+    const tree = fit(
+      lowering.lower(called.plan.tree, called.body as EvalBoolExpression, 'bool'),
+      'scalar',
+    ) as EvalExpression
+    const type = irType(tree)
+    const none = type === null ? null : typedNull(baseOf(type))
+    if (none === null) return null
+    return first === done
+      ? tree
+      : ({
+          kind: 'case',
+          type: baseOf(type!),
+          branches: [{ when: notNull(first), then: none }],
+          otherwise: tree,
+        } as EvalExpression)
+  } catch (error) {
+    if (error instanceof Unlowerable) return null
+    throw error
+  }
+}
+
 // The failing part of a kept call's body with one constant it reads chosen over the call's first
 // argument, so that the generated function computes the part where the call runs, not while it
 // prepares, as it does the constants of the expression the server plans: a call's first constant
@@ -1541,7 +1668,7 @@ function parseFailure(error: PlanningError): EvalExpression {
 
 // An expression of the given type whose evaluation fails as the given one does, before it reads
 // anything: it computes the failing expression first, and nothing else.
-function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
+export function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
   const test: EvalExpression = {
     kind: 'null-test',
     type: bool,

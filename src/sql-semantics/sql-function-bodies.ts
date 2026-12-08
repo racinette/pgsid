@@ -300,7 +300,7 @@ const gucName = (name: string): string => name.replace(/[A-Z]/gu, (letter) => le
 // its schemas null where a bare name's case turns on the server's encoding, and $user standing
 // for the schema named as the current user; the plan cache mode, null where none is set; the
 // entries the evaluator applies over the settings the call is computed under; and the first
-// other setting, null where there is none.
+// other setting with why the evaluator does not apply it, null where there is none.
 export function routineSettings(config: readonly string[] | null): {
   readonly searchPath: { readonly schemas: readonly string[] | null } | null
   readonly planCacheMode: PlanCacheMode | null
@@ -324,11 +324,11 @@ export function routineSettings(config: readonly string[] | null): {
     if (lowered === 'plan_cache_mode') {
       const mode = enumOption(value, planCacheModes)
       if (mode !== null) planCacheMode = mode
-      else other ??= name
+      else other ??= `${name} to ${JSON.stringify(value)}, which names no plan cache mode`
       continue
     }
     if (settingApplies(lowered, value)) evaluated.push(item)
-    else other ??= name
+    else other ??= settingRefusal(lowered, name, value)
   }
   return { searchPath, planCacheMode, evaluated, other }
 }
@@ -387,10 +387,17 @@ const settingParsers: Readonly<
     const binary = enumOption(value, ['base64', 'hex'] as const)
     return binary === null ? null : { xmlBinary: binary }
   },
+  // Within the setting's bounds, -15 to 3.
   extra_float_digits: (value) => {
     const digits = parsedInteger(value)
     return digits === null || digits < -15 || digits > 3 ? null : { extraFloatDigits: digits }
   },
+  // check_client_encoding: the encoding pg_char_to_encoding names, which PrepareClientEncoding
+  // needs no conversion for where it is the server's. The evaluator converts to UTF8 alone.
+  client_encoding: (value, current) =>
+    utf8EncodingNames.has(cleanEncodingName(value)) && current.serverEncoding === 'UTF8'
+      ? { clientEncoding: 'UTF8' }
+      : null,
   quote_all_identifiers: (value) => {
     const quote = parsedBool(value)
     return quote === null ? null : { quoteAllIdentifiers: quote }
@@ -409,8 +416,43 @@ const settingParsers: Readonly<
 
 const cLocale = (value: string): boolean => value === 'C' || value === 'POSIX'
 
+// clean_encoding_name: the name's ASCII letters and digits, the letters in lower case.
+const cleanEncodingName = (value: string): string =>
+  [...value]
+    .filter((char) => /^[A-Za-z0-9]$/u.test(char))
+    .join('')
+    .toLowerCase()
+
+// The names pg_encname_tbl gives PG_UTF8.
+const utf8EncodingNames: ReadonlySet<string> = new Set(['unicode', 'utf8'])
+
+// Whether the evaluator applies an entry under some settings in force: one whose reading turns on
+// those, as client_encoding's does on the server's encoding, is applied only under them.
 function settingApplies(name: string, value: string): boolean {
-  return Object.hasOwn(settingParsers, name) && settingParsers[name]!(value, {}) !== null
+  return (
+    Object.hasOwn(settingParsers, name) &&
+    settingParsers[name]!(value, { serverEncoding: 'UTF8' }) !== null
+  )
+}
+
+// Why the evaluator does not apply a SET clause entry.
+function settingRefusal(name: string, written: string, value: string): string {
+  const quoted = JSON.stringify(value)
+  switch (name) {
+    case 'lc_time':
+    case 'lc_monetary':
+    case 'lc_numeric':
+      return `${written} to ${quoted}, a locale of the platform's other than C`
+    case 'timezone_abbreviations':
+      return `${written} to ${quoted}, an abbreviation file the evaluator does not hold`
+    case 'client_encoding':
+      return `${written} to ${quoted}, which names no encoding the evaluator converts text to`
+    case 'extra_float_digits':
+      return `${written} to ${quoted}, which parse_int does not read within -15 to 3 alike on every platform`
+  }
+  return Object.hasOwn(settingParsers, name)
+    ? `${written} to ${quoted}, a value the evaluator does not model`
+    : written
 }
 
 // The settings a call is computed under once its SET clause entries are applied, in order, over
@@ -510,19 +552,18 @@ function parsedBool(value: string): boolean | null {
   }
 }
 
+// isspace in the C locale.
+const cSpace = (char: string | undefined): boolean =>
+  char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f' || char === '\v'
+
 // parse_int for a setting without units: strtol in base 0 (leading space, a sign, then hex after
-// 0x, octal after 0, or decimal), then only spaces. A value strtol stops at a decimal point or an
-// exponent in, or overflows, is read again as a float, which is not modelled.
+// 0x, octal after 0, or decimal); where it stops at a decimal point or an exponent, or overflows,
+// strtod over the whole value instead; then only spaces, and the number rounded half to even
+// (rint) within int's range. Null for a value it refuses, and for one strtod underflows in, where
+// whether the platform's libc reports the underflow decides.
 function parsedInteger(value: string): number | null {
-  const space = (char: string | undefined) =>
-    char === ' ' ||
-    char === '\t' ||
-    char === '\n' ||
-    char === '\r' ||
-    char === '\f' ||
-    char === '\v'
   let at = 0
-  while (space(value[at])) at++
+  while (cSpace(value[at])) at++
   let negative = false
   if (value[at] === '+' || value[at] === '-') negative = value[at++] === '-'
   let base = 10
@@ -541,14 +582,100 @@ function parsedInteger(value: string): number | null {
     if (Number.isNaN(digit)) break
     digits = digits * BigInt(base) + BigInt(digit)
   }
-  if (at === start) return null
-  if (value[at] === '.' || value[at] === 'e' || value[at] === 'E') return null
+  // strtol leaves the end at the value's start where it reads no digit.
+  const end = at === start ? 0 : at
   const signed = negative ? -digits : digits
-  if (signed > 0x7fffffffffffffffn || signed < -0x8000000000000000n) return null
-  while (space(value[at])) at++
-  if (at !== value.length) return null
-  if (signed > 0x7fffffffn || signed < -0x80000000n) return null
-  return Number(signed)
+  const overflow = signed > 0x7fffffffffffffffn || signed < -0x8000000000000000n
+  let number: number
+  let rest: number
+  if (overflow || value[end] === '.' || value[end] === 'e' || value[end] === 'E') {
+    const read = parsedDouble(value)
+    if (read === null) return null
+    ;[number, rest] = read
+  } else {
+    if (end === 0) return null
+    number = Number(signed)
+    rest = end
+  }
+  while (cSpace(value[rest])) rest++
+  if (rest !== value.length) return null
+  const rounded = roundHalfEven(number)
+  return rounded > 2147483647 || rounded < -2147483648 ? null : rounded
+}
+
+// rint under the default rounding mode: to the nearest integer, a half to the even one.
+function roundHalfEven(value: number): number {
+  const floor = Math.floor(value)
+  const fraction = value - floor
+  if (fraction < 0.5) return floor
+  if (fraction > 0.5) return floor + 1
+  return floor % 2 === 0 ? floor : floor + 1
+}
+
+// The smallest normal double: a value below it in magnitude underflows.
+const minimumNormal = 2.2250738585072014e-308
+
+// strtod over a value in the C locale, as far as it reads: leading space, a sign, then a decimal
+// with an optional exponent or a hexadecimal with an optional binary exponent (a value strtol
+// stopped at a point or an exponent in reads no infinity or NaN), and where it stops. Null where
+// it reads nothing, overflows, underflows, or reads a hexadecimal mantissa of more bits than a
+// double holds, whose rounding this does not port.
+function parsedDouble(value: string): [number, number] | null {
+  let at = 0
+  while (cSpace(value[at])) at++
+  let negative = false
+  if (value[at] === '+' || value[at] === '-') negative = value[at++] === '-'
+  const digitsFrom = (from: number, pattern: RegExp): number => {
+    let index = from
+    while (index < value.length && pattern.test(value[index]!)) index++
+    return index
+  }
+  const hex =
+    value[at] === '0' &&
+    (value[at + 1] === 'x' || value[at + 1] === 'X') &&
+    (/[0-9a-fA-F]/u.test(value[at + 2] ?? '') ||
+      (value[at + 2] === '.' && /[0-9a-fA-F]/u.test(value[at + 3] ?? '')))
+  const digit = hex ? /[0-9a-fA-F]/u : /[0-9]/u
+  const mantissaStart = hex ? at + 2 : at
+  const whole = digitsFrom(mantissaStart, digit)
+  let end = whole
+  let fraction = ''
+  if (value[end] === '.') {
+    const after = digitsFrom(end + 1, digit)
+    fraction = value.slice(end + 1, after)
+    end = after
+  }
+  const integer = value.slice(mantissaStart, whole)
+  if (integer.length === 0 && fraction.length === 0) return null
+  // An exponent is read only where digits follow its letter and sign.
+  let exponent = 0
+  const letter = value[end]
+  if (hex ? letter === 'p' || letter === 'P' : letter === 'e' || letter === 'E') {
+    let index = end + 1
+    let exponentNegative = false
+    if (value[index] === '+' || value[index] === '-') exponentNegative = value[index++] === '-'
+    const after = digitsFrom(index, /[0-9]/u)
+    if (after > index) {
+      // An exponent past any double's range saturates; the mantissa decides what it comes to.
+      const magnitude = Math.min(Number(value.slice(index, after)), 1e6)
+      exponent = exponentNegative ? -magnitude : magnitude
+      end = after
+    }
+  }
+  let number: number
+  if (hex) {
+    const mantissa = BigInt('0x' + (integer + fraction || '0'))
+    if (mantissa >= 2n ** 53n) return null
+    const power = exponent - 4 * fraction.length
+    number = mantissa === 0n ? 0 : Number(mantissa) * 2 ** power
+    if (mantissa !== 0n && (number === 0 || !Number.isFinite(number))) return null
+  } else {
+    number = Number(`${integer || '0'}.${fraction || '0'}e${exponent}`)
+    const zero = /^0*$/u.test(integer + fraction)
+    if (!zero && number === 0) return null
+  }
+  if (!Number.isFinite(number) || (number !== 0 && Math.abs(number) < minimumNormal)) return null
+  return [negative ? -number : number, end]
 }
 
 // SplitIdentifierString over a comma-separated list: each name quoted, with doubled quotes

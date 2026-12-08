@@ -11,6 +11,12 @@ import {
 } from './expressions.js'
 import { bindCatalogValue, typeCollation, type CheckColumn } from './catalog-check-binder.js'
 import {
+  literalNullness,
+  parsedLiteral,
+  parsedLiterals,
+  templateFields,
+} from './parsed-literals.js'
+import {
   builtinBtreeComparisonRows,
   builtinCallable,
   builtinCast,
@@ -59,6 +65,8 @@ import {
 // engine; where a decision needs something this tree or engine cannot supply, the node says so.
 
 export type IrNode = EvalExpression | EvalBoolExpression
+
+export { parsedLiteral }
 
 // The bound nodes a simplified node stands for: its own, and those of every node the pass
 // replaced by it.
@@ -373,6 +381,9 @@ export type CalledBody =
       // Where a custom plan, which folds the body over the arguments' values, may compute what
       // the generic plan's run does not, or in another order; 'maybe' where that is not told.
       readonly custom: readonly PlanHazard[] | 'maybe'
+      // Under force_custom_plan, the pass each call's custom plan makes over the generic plan's
+      // tree before its run; null where it is not modelled.
+      readonly customPass: PlanPass | null
     }
   | { readonly kind: 'refused'; readonly detail: string }
 
@@ -856,58 +867,6 @@ const asWrittenPolymorphic: ReadonlySet<string> = new Set(
   ].map((name) => `pg_catalog.${name}`),
 )
 
-// The bound fields that hold a conversion the evaluator runs over each element or field of a
-// value, a domain's constraints, or a parse fact's other form of a node: none is an expression
-// the parser analysed in this place.
-const templateFields: ReadonlySet<string> = new Set([
-  'inputConversion',
-  'storedInputConversion',
-  'conversion',
-  'conversions',
-  'checks',
-  'parsedCall',
-  'comparison',
-  'equality',
-])
-
-// The constants of a bound tree the parser computes from an untyped literal, in the order it
-// meets them.
-function parsedLiterals(root: unknown, found: IrNode[] = []): IrNode[] {
-  if (root === null || typeof root !== 'object') return found
-  if (Array.isArray(root)) {
-    for (const item of root) parsedLiterals(item, found)
-    return found
-  }
-  const node = root as IrNode
-  if (
-    typeof (node as { kind?: unknown }).kind === 'string' &&
-    parsedLiteral(node) &&
-    !found.includes(node)
-  ) {
-    found.push(node)
-    return found
-  }
-  for (const [key, value] of Object.entries(root))
-    if (!templateFields.has(key)) parsedLiterals(value, found)
-  return found
-}
-
-// Whether a bound node is a constant the parser computes from an untyped literal.
-export function parsedLiteral(node: IrNode): boolean {
-  if (node.kind === 'array-text-literal' || node.kind === 'interval-literal') return true
-  // A literal held as the text its type's input reads; a boolean, a string and an integer the
-  // binder reads itself.
-  if (node.kind === 'certain')
-    return (
-      !('untyped' in node && node.untyped) &&
-      !['boolean', 'text', 'integer'].includes(node.expression.kind) &&
-      literalNullness(node.expression) === false
-    )
-  if (!node.kind.startsWith('text-to-')) return false
-  const fields = node as { readonly parsed?: unknown; readonly literal?: unknown }
-  return fields.parsed === 'constant' || (fields.parsed === undefined && fields.literal === true)
-}
-
 // The distinct column inputs a bound element conversion reads, which stand for the element.
 function elementInputs(node: unknown, found: IrNode[] = []): IrNode[] {
   if (node === null || typeof node !== 'object') return found
@@ -1171,15 +1130,6 @@ const literalKinds = new Set<SqlExpression['kind']>([
   'system-storage',
   'snapshot-storage',
 ])
-
-function literalNullness(expression: SqlExpression): boolean | null {
-  // A stored constant's bytes, which a NULL has none of.
-  if (expression.kind === 'geometry-storage' || expression.kind === 'snapshot-storage') return false
-  if (expression.kind === 'float') return expression.bits === null
-  if (expression.kind === 'array') return expression.elements === null
-  if ('value' in expression) return expression.value === null
-  return null
-}
 
 export function constantKnown(
   constant: SimplifiedConstant,
@@ -1539,6 +1489,127 @@ function planHazards(
   if (failing !== undefined) return walk.found ? walk.hazards : 'maybe'
   walk.run(tree, 'plan', [], false)
   return walk.maybe ? 'maybe' : walk.hazards
+}
+
+// What a custom plan of a SQL function's query computes while it is planned, as
+// eval_const_expressions simplifies the query with the arguments as constants, in its order: a
+// part it computes whole (`fold`); parts in turn (`each`); a WHEN whose test it computes, going on
+// to its result where the test holds and to the next WHEN (or the ELSE) otherwise (`when`); an
+// argument of AND, OR or COALESCE it computes, past which it goes on only where the argument does
+// not decide the node (`until`: false for AND, true for OR, a value for COALESCE); and the
+// arguments it computes of a strict call that keeps others for the query's run, any of which NULL
+// makes the call NULL without that run (`strict`).
+export type PlanPass =
+  | { readonly kind: 'fold'; readonly node: Simplified }
+  | { readonly kind: 'each'; readonly passes: readonly PlanPass[] }
+  | {
+      readonly kind: 'when'
+      readonly test: Simplified
+      readonly result: PlanPass
+      readonly otherwise: PlanPass
+    }
+  | {
+      readonly kind: 'until'
+      readonly node: Simplified
+      readonly decides: 'false' | 'true' | 'value'
+      readonly rest: PlanPass
+    }
+  | { readonly kind: 'strict'; readonly operands: readonly Simplified[] }
+
+// The pass a custom plan makes over a SQL function's generic plan, whose parameters it takes for
+// constants; the query's run then computes the rest of the generic plan's tree. Null where that
+// rest differs from what the generic plan runs other than as the pass decides: the generic
+// planner left out or rewrote a part a custom plan computes, a node's stage is not told, a CASE
+// tests a value the run computes, or AND or OR has an argument the pass computes after one the
+// run computes, which the custom plan drops with the node the pass decides.
+export function customPlanPass(
+  tree: Simplified,
+  parameters: ReadonlySet<string>,
+  facts: SimplificationFacts,
+): PlanPass | null {
+  for (const node of simplifiedNodes(tree))
+    if (droppedParts.has(node) || rowTestExpansions.has(node) || expandedCalls.has(node))
+      return null
+  const walk = new HazardWalk(parameters, facts)
+  const none: PlanPass = { kind: 'each', passes: [] }
+  let refused = false
+  const stage = (node: Simplified): Stage => {
+    const found = walk.stage(node, 'plan')
+    if (found === 'maybe') refused = true
+    return found
+  }
+  const pass = (node: Simplified): PlanPass => {
+    if (refused) return none
+    const own = stage(node)
+    if (own === 'plan')
+      return failingConstant(node) || computes(node) ? { kind: 'fold', node } : none
+    if (own === 'maybe') return none
+    // The arguments in turn, each that the pass computes deciding whether it goes on.
+    const chain = (
+      operands: readonly Simplified[],
+      decides: 'false' | 'true' | 'value',
+    ): PlanPass =>
+      operands.reduceRight<PlanPass>(
+        (rest, operand) =>
+          stage(operand) === 'plan'
+            ? { kind: 'until', node: operand, decides, rest }
+            : { kind: 'each', passes: [pass(operand), rest] },
+        none,
+      )
+    switch (node.kind) {
+      case 'case': {
+        if (node.arg !== null) {
+          refused = true
+          return none
+        }
+        const arms = (index: number): PlanPass => {
+          const branch = node.branches[index]
+          if (branch === undefined) return pass(node.otherwise)
+          return stage(branch.condition) === 'plan'
+            ? {
+                kind: 'when',
+                test: branch.condition,
+                result: pass(branch.result),
+                otherwise: arms(index + 1),
+              }
+            : {
+                kind: 'each',
+                passes: [pass(branch.condition), pass(branch.result), arms(index + 1)],
+              }
+        }
+        return arms(0)
+      }
+      case 'bool': {
+        if (node.operation === 'not') break
+        const stages = node.operands.map(stage)
+        if (stages.some((item, at) => item === 'plan' && stages.slice(0, at).includes('run'))) {
+          refused = true
+          return none
+        }
+        return chain(node.operands, node.operation === 'and' ? 'false' : 'true')
+      }
+      case 'coalesce':
+        return chain(node.operands, 'value')
+      case 'call': {
+        const passes = node.operands.map(pass)
+        const constant = node.operands.filter((operand) => stage(operand) === 'plan')
+        const strict = routineOf(node.call.signature, facts)?.metadata.strict
+        if (strict === undefined) {
+          refused = true
+          return none
+        }
+        return strict && constant.length > 0 && constant.length < node.operands.length
+          ? { kind: 'each', passes: [...passes, { kind: 'strict', operands: constant }] }
+          : { kind: 'each', passes }
+      }
+    }
+    return {
+      kind: 'each',
+      passes: simplifiedChildren(node).flatMap((child) => (child === null ? [] : [pass(child)])),
+    }
+  }
+  const result = pass(tree)
+  return refused ? null : result
 }
 
 class HazardWalk {
@@ -2704,9 +2775,21 @@ class Simplifier {
         )
       case 'eval-test':
         return this.booleanTest(node, node.test, node.negated, node.operand)
-      // The server fails before it plans.
-      case 'parse-error':
-        throw new PlanningFailed({ code: node.state, message: node.message })
+      // The server fails before it plans, once it has read the literals before the failure;
+      // where one of them is not told, whether the parser reaches the failure is not told either.
+      case 'parse-error': {
+        const error = { code: node.state, message: node.message }
+        if (this.reached === 'certain') throw new PlanningFailed(error)
+        const failing: Simplified = {
+          kind: 'constant',
+          type: bool,
+          value: { kind: 'literal', literal: node, isNull: null },
+          origins: [node],
+          facts: plainFacts,
+        }
+        this.evaluations.push(this.reachedEvaluation(failing, { kind: 'raises', error }))
+        return this.pending(bool, 'unsupported', [node], plainFacts, failing, this.throughFailures)
+      }
       case 'null-test':
         return this.nullTest(
           node,
@@ -3396,16 +3479,21 @@ class Simplifier {
     settings: readonly string[],
     planCacheMode: PlanCacheMode | null,
   ): CallOutcome {
+    const parameters = columns.map((column) => column.name)
     return {
       kind: 'kept',
       called: {
         kind: 'run',
         body,
         plan,
-        parameters: columns.map((column) => column.name),
+        parameters,
         custom,
         settings,
         planCacheMode,
+        customPass:
+          planCacheMode === 'force_custom_plan' && plan.outcome === 'simplified'
+            ? customPlanPass(plan.tree, new Set(parameters), this.facts)
+            : null,
       },
     }
   }

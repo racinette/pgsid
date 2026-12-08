@@ -31,8 +31,15 @@ export type EvalBoolExpression =
       operand: EvalBoolExpression
     }
   // An error the server raises while it parses and analyses the expression, before it computes
-  // any part of it: the whole expression's outcome, wherever the failing part stands.
-  | { kind: 'parse-error'; state: string; message: string }
+  // any part of it: the whole expression's outcome, wherever the failing part stands. `literals`
+  // are the constants the parser computes from literals before it, in that order; the first of
+  // them that fails raises its own error instead.
+  | {
+      kind: 'parse-error'
+      state: string
+      message: string
+      literals?: readonly EvalExpression[]
+    }
 
 // What leaves a result to the database: a closed expression the server computes while it plans,
 // a value of the session the expression reads, a user, role, catalog or schema name or the

@@ -111,6 +111,8 @@ again on every run.
 - [x] When reading an earlier parameter is undecided (a constrained domain element before refused bytes,
       a database-dependent read), TypeScript and Go still run the later checks before sending, so a later
       domain violation can be reported where the server raises reading that parameter. Send instead.
+- [ ] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
+      not transformExpr's: int4pl('1x', '99999999999'::int4) gives 22P02 where the server gives 22003.
 - [ ] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
 - [ ] A parameter no check reads is taken as read even where its type's input may refuse what the driver
@@ -286,11 +288,17 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] More errors the server raises while it parses are refused by the binder instead of decided:
       interval type modifiers (22023), a modifier on a type that takes none (42601), a modifier that is
       no integer constant (22P02, 42601).
-- [ ] An error the server raises while parsing is left undecided where a literal stands outside the
+- [x] An error the server raises while parsing is left undecided where a literal stands outside the
       failing cast (the parser may read it first), or where failures with different messages stand in
       separate branches; deciding these needs the parser's order of reading literals. Query folding
-      does not take such an error yet. The targets give it with the evaluator's general message, not
-      the server's text.
+      does not take such an error yet.
+- [ ] The targets give an error the server raises while parsing with the evaluator's general message, not
+      the server's text: the crate's error value carries only the SQLSTATE.
+- [ ] A literal the parser reads in a construct the order walk does not cover (IN, ROW, a subquery,
+      subscripts, named or VARIADIC arguments, nested ARRAY, a CASE reading both its ELSE and a WHEN
+      result) still leaves a type modifier failure undecided.
+- [ ] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
+      decimal constant as numeric_in does.
 - [x] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
       only for the units that are a calendar position; year, epoch and the others are still taken as
       able to fail.
@@ -321,10 +329,13 @@ expression handled and another not; the suites mostly take one feature at a time
       json.Marshal writes it), carry the server's message and a domain element's constraint, then enable.
 - [ ] TypeScript reads a container parameter holding a constrained domain value only through a table's
       checks, and otherwise sends; read it through the domain's checks, as Go does.
-- [ ] A SQL function with SET plan_cache_mode = force_custom_plan is refused where the custom plans may
+- [x] A SQL function with SET plan_cache_mode = force_custom_plan is refused where the custom plans may
       compute otherwise than the generic plan (their order of computing is not modelled); one that SETs
       client_encoding, a non-C lc_* locale, a timezone_abbreviations file other than Default, or an
       extra_float_digits value read as a float is still refused.
+- [ ] Under force_custom_plan, a strict call whose argument folds to NULL while the call keeps other
+      arguments for the run is unimplemented; a simple CASE whose test value the run computes, and AND or
+      OR with a folding argument after one the run computes, are still refused.
 - [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
       over very long texts cost about half a microsecond a character.

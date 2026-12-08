@@ -39,6 +39,7 @@ import {
   computedByPart,
   evaluatedExpression,
   plannedExpression,
+  raising,
   type PlannedExpression,
 } from './planned-expression.js'
 import type { EvalResult } from './subtree-evaluator.js'
@@ -397,6 +398,13 @@ export type EvaluatedResult = {
   readonly engineLength?: true
 }
 
+// An expression as a value of its type: one the server fails to parse fails so, whatever its
+// type, as a boolean CHECK's outcome does.
+const valueExpression = (expression: EvalBoolExpression, type: string): EvalBoolExpression =>
+  expression.kind === 'parse-error' && type !== 'pg_catalog.bool'
+    ? (raising({ kind: 'check', type: 'pg_catalog.bool', expression }, type) ?? expression)
+    : expression
+
 // Every expression computed by one generated module, in one generate-translate-run cycle; null
 // where the module itself cannot be built, which says nothing of any one expression.
 export function evaluateBound(
@@ -406,7 +414,7 @@ export function evaluateBound(
   const results: (EvaluatedResult | undefined)[] = []
   const group = prepareCheckRustValueGroup(
     expressions.map((item, index) => ({
-      expression: item.expression,
+      expression: valueExpression(item.expression, item.type),
       type: item.type,
       ...checkRustValueEntryNames('fold', String(index)),
     })),

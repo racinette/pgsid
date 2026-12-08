@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { snapshotCatalog } from '../../src/catalog/snapshot.js'
@@ -19,6 +19,7 @@ const context: CheckExecutionContext = {
   extraFloatDigits: 1,
   byteaOutput: 'hex',
   quoteAllIdentifiers: false,
+  serverEncoding: 'UTF8',
 }
 
 // The SQLSTATE an INSERT fails with, a domain's check told apart from the table's.
@@ -110,7 +111,15 @@ const functions = `
   CREATE FUNCTION echo_standard(t text) RETURNS text LANGUAGE sql STABLE
     SET IntervalStyle = sql_standard RETURN t;
   CREATE FUNCTION german_inner(d date) RETURNS text LANGUAGE sql STABLE
-    SET DateStyle = German RETURN echo_standard(d::text);`
+    SET DateStyle = German RETURN echo_standard(d::text);
+  CREATE FUNCTION float_digits(f float8) RETURNS text LANGUAGE sql STABLE
+    SET extra_float_digits = '0.4' RETURN f::text;
+  CREATE FUNCTION hex_digits(f float8) RETURNS text LANGUAGE sql STABLE
+    SET extra_float_digits = ' -0x0.8 ' RETURN f::text;
+  CREATE FUNCTION rounded_digits(f float8) RETURNS text LANGUAGE sql STABLE
+    SET extra_float_digits = '-0.5e1' RETURN f::text;
+  CREATE FUNCTION unicode_send(t text) RETURNS bytea LANGUAGE sql STABLE
+    SET client_encoding = 'Unicode' RETURN textsend(t);`
 
 const cases: Readonly<Record<string, Case>> = {
   dmy_input: {
@@ -172,6 +181,28 @@ const cases: Readonly<Record<string, Case>> = {
     check: "german_inner(t::date) = '01.02.2020'",
     rows: ['2020-02-01', '2020-01-02', null],
   },
+  // parse_int reads a value strtol stops at a point or an exponent in with strtod, rounding it
+  // half to even: 0.4 is 0, -0x0.8 is -0.5 and so 0, -0.5e1 is -5.
+  float_digits: {
+    check: "float_digits(t::float8) = '0.333333333333333'",
+    rows: ['0.3333333333333333', '0.1', null],
+    answers: ['true', '23514', 'null'],
+  },
+  hex_digits: {
+    check: "hex_digits(t::float8) = '0.333333333333333'",
+    rows: ['0.3333333333333333', '0.1', null],
+    answers: ['true', '23514', 'null'],
+  },
+  rounded_digits: {
+    check: "rounded_digits(t::float8) = '0.3333333333'",
+    rows: ['0.3333333333333333', '0.1', null],
+    answers: ['true', '23514', 'null'],
+  },
+  // A client encoding pg_char_to_encoding reads as UTF8, the server's.
+  unicode_send: {
+    check: "unicode_send(t) = '\\x41'::bytea",
+    rows: ['A', 'B', null],
+  },
 }
 
 // fmgr_security_definer applies a function's SET clause entries around each call, parsing each
@@ -232,7 +263,7 @@ it('computes a SQL function body under the settings its SET clauses give', async
 
 // Where the session's DateStyle is not declared, a SET clause naming only the style leaves the
 // order to the session, and one naming both decides it; a setting the evaluator does not model is
-// refused.
+// refused, as is a client encoding whose conversion turns on the server's encoding.
 it('leaves to the session what a SET clause takes from the settings in force', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-set-session-'))
@@ -248,7 +279,16 @@ it('leaves to the session what a SET clause takes from the settings in force', a
       CREATE TABLE null_sql_style(t text, CHECK(sql_style(t::date) IS NULL));
       CREATE TABLE sql_dmy(t text, CHECK(sql_dmy(t::date) = '01/02/2020'));
       CREATE TABLE null_sql_dmy(t text, CHECK(sql_dmy(t::date) IS NULL));
-      CREATE TABLE no_seqscan(t text, CHECK(no_seqscan(t::date) <> ''));`)
+      CREATE TABLE no_seqscan(t text, CHECK(no_seqscan(t::date) <> ''));
+      CREATE FUNCTION australian(t timestamptz) RETURNS text LANGUAGE sql STABLE
+        SET timezone_abbreviations = 'Australia' RETURN t::text;
+      CREATE TABLE australian(t text, CHECK(australian(t::timestamptz) <> ''));
+      CREATE FUNCTION latin_send(t text) RETURNS bytea LANGUAGE sql STABLE
+        SET client_encoding = 'LATIN1' RETURN textsend(t);
+      CREATE TABLE latin_send(t text, CHECK(latin_send(t) <> ''));
+      CREATE FUNCTION unicode_send(t text) RETURNS bytea LANGUAGE sql STABLE
+        SET client_encoding = 'UTF8' RETURN textsend(t);
+      CREATE TABLE unicode_send(t text, CHECK(unicode_send(t) <> ''));`)
     const catalog = await snapshotCatalog(pg)
     const undeclared = (name: string) => {
       const table = catalog.tables.find((t) => t.name === name)!
@@ -266,6 +306,19 @@ it('leaves to the session what a SET clause takes from the settings in force', a
       )!.expression
     }
     expect(undeclared('no_seqscan')).toEqual({ kind: 'uncertain' })
+    // An abbreviation file the evaluator does not hold, and a client encoding other than UTF8.
+    expect(undeclared('australian')).toEqual({ kind: 'uncertain' })
+    expect(undeclared('latin_send')).toEqual({ kind: 'uncertain' })
+    // UTF8 as the client encoding needs no conversion only where the server's is UTF8 too, which
+    // is not declared here.
+    expect(
+      prepareCheckRustGroup([
+        {
+          identity: { schema: 'public', kind: 'table', owner: 'unicode_send', constraint: 'c' },
+          expression: undeclared('unicode_send'),
+        },
+      ]).checks[0]!.kind,
+    ).toBe('unsupported')
     // In ISO form, which every date order reads alike.
     const rows = ['2020-02-01', '2020-01-02', null]
     const names = ['sql_style', 'sql_dmy'],
@@ -315,7 +368,8 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
         RETURN CASE WHEN true THEN (x::above_ten)::int4 + 100 / y END;
       CREATE TABLE generic_first(a int4, b int4, CHECK(generic_first(a, b) > 0));
       CREATE TABLE null_generic_first(a int4, b int4, CHECK(generic_first(a, b) IS NULL));
-      CREATE TABLE custom_first(a int4, b int4, CHECK(custom_first(a, b) > 0));`)
+      CREATE TABLE custom_first(a int4, b int4, CHECK(custom_first(a, b) > 0));
+      CREATE TABLE null_custom_first(a int4, b int4, CHECK(custom_first(a, b) IS NULL));`)
     const rows: readonly (readonly (number | null)[])[] = [
       [5, 0],
       [20, 0],
@@ -333,6 +387,8 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
       ['domain', '22012', 'true', 'null'],
       ['domain', '22012', 'true', 'null'],
     ])
+    const custom = await Promise.all(rows.map((row) => answer(pg, 'custom_first', row)))
+    expect(custom).toEqual(['22012', '22012', 'true', 'null'])
     const catalog = await snapshotCatalog(pg)
     const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
       names: string[] = [],
@@ -354,9 +410,21 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
           expected: expected(runs[0]![at]!),
         })
       })
-      // The custom plans' computing order is not modelled where they and the generic plan differ.
-      expect(lower(catalog, 'custom_first', 'custom_first(a, b) > 0', origin)).toEqual({
-        kind: 'uncertain',
+      // Each call's custom plan computes 100 / y while it is planned, before the run checks the
+      // domain.
+      names.push(`custom_first_${origin}`)
+      plans.push({
+        identity: { schema: 'public', kind: 'table', owner: 'custom_first', constraint: origin },
+        expression: lower(catalog, 'custom_first', 'custom_first(a, b) > 0', origin),
+      })
+      rows.forEach(([a, b], at) => {
+        const value = (item: number | null): Row[string] =>
+          item === null ? { kind: 'Null' } : { kind: 'Value', value: item }
+        fixtures.push({
+          name: `custom_first_${origin}`,
+          row: { a: value(a!), b: value(b!) },
+          expected: expected(custom[at]!),
+        })
       })
     }
     const group = prepareCheckRustGroup(plans, context)
@@ -369,9 +437,85 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
   }
 }, 480_000)
 
+// Forced to custom plans, each call folds the body over its arguments while it is planned, then
+// runs what is left: a WHEN whose test folds false drops its result unfolded, COALESCE folds an
+// argument after one the run computes, and a strict call folds a constant argument before the run
+// checks the domain of another. AND folding a deciding argument after one the run computes drops
+// that one, which is not modelled.
+it('computes what each forced custom plan folds before its run', async () => {
+  const pg = await PGlite.create(),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-custom-plans-'))
+  try {
+    const bodies: Readonly<Record<string, string>> = {
+      custom_case: 'CASE WHEN x > 100 THEN 1 ELSE (x::above_ten)::int4 + 100 / y END',
+      custom_coalesce: 'coalesce((x::above_ten)::int4, 100 / y)',
+      custom_nested:
+        'CASE WHEN y = 0 THEN 7 ELSE coalesce((x::above_ten)::int4 - 100, 100 / y) END',
+      custom_late: '((x::above_ten)::int4 > 0 AND 100 / y > 0)::int4 + 1',
+    }
+    await pg.exec('CREATE DOMAIN above_ten AS int4 CHECK (VALUE > 10)')
+    for (const [name, body] of Object.entries(bodies))
+      await pg.exec(`
+        CREATE FUNCTION ${name}(x int4, y int4) RETURNS int4 LANGUAGE sql IMMUTABLE STRICT
+          SET plan_cache_mode = force_custom_plan RETURN ${body};
+        CREATE TABLE ${name}(a int4, b int4, CHECK(${name}(a, b) > 0));
+        CREATE TABLE null_${name}(a int4, b int4, CHECK(${name}(a, b) IS NULL));`)
+    const rows: readonly (readonly (number | null)[])[] = [
+      [5, 0],
+      [20, 0],
+      [20, 4],
+      [200, 0],
+      [5, 4],
+      [null, 4],
+    ]
+    const known: Readonly<Record<string, readonly string[]>> = {
+      custom_case: ['22012', '22012', 'true', 'true', 'domain', 'null'],
+      custom_coalesce: ['22012', '22012', 'true', '22012', 'domain', 'null'],
+      custom_nested: ['true', 'true', '23514', 'true', 'domain', 'null'],
+    }
+    const catalog = await snapshotCatalog(pg)
+    const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
+      names: string[] = [],
+      fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    for (const [name, answers] of Object.entries(known)) {
+      expect(await Promise.all(rows.map((row) => answer(pg, name, row))), name).toEqual(answers)
+      for (const origin of ['source', 'stored'] as const) {
+        names.push(`${name}_${origin}`)
+        plans.push({
+          identity: { schema: 'public', kind: 'table', owner: name, constraint: origin },
+          expression: lower(catalog, name, `${name}(a, b) > 0`, origin),
+        })
+        rows.forEach(([a, b], at) => {
+          const value = (item: number | null): Row[string] =>
+            item === null ? { kind: 'Null' } : { kind: 'Value', value: item }
+          fixtures.push({
+            name: `${name}_${origin}`,
+            row: { a: value(a!), b: value(b!) },
+            expected: expected(answers[at]!),
+          })
+        })
+      }
+    }
+    for (const origin of ['source', 'stored'] as const)
+      expect(lower(catalog, 'custom_late', 'custom_late(a, b) > 0', origin)).toEqual({
+        kind: 'uncertain',
+      })
+    const group = prepareCheckRustGroup(plans, context)
+    for (const [index, check] of group.checks.entries())
+      expect(check.kind, names[index] + ('reason' in check ? ': ' + check.reason : '')).toBe(
+        'supported',
+      )
+    await runCheckParity(root, 'sql_function_custom_plans', group, names, fixtures)
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 480_000)
+
 // A body kept as text that the parser refuses, a type modifier on a type that takes none, fails
 // where the call runs: not for a NULL argument of a STRICT function, nor in a branch not taken.
-// Planning a call over a constant argument runs it, so every row fails there.
+// Planning a call over a constant argument runs it, so every row fails there. A literal the
+// parser reads before the failing cast fails first where it fails.
 it('raises where a kept call runs the error parsing its body raises', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-parse-errors-'))
@@ -383,12 +527,27 @@ it('raises where a kept call runs the error parsing its body raises', async () =
         SET search_path = pg_catalog, public, pg_temp AS 'SELECT (x::counted(3))::pg_catalog.int4';
       CREATE FUNCTION modifier_strict(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE STRICT
         SET search_path = pg_catalog, public, pg_temp AS 'SELECT (x::counted(3))::pg_catalog.int4';
+      CREATE FUNCTION literal_first(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
+        SET search_path = pg_catalog, public, pg_temp
+        AS 'SELECT ''1x''::pg_catalog.int4 + (x::counted(3))::pg_catalog.int4';
+      CREATE FUNCTION modifier_first(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
+        SET search_path = pg_catalog, public, pg_temp
+        AS 'SELECT (x::counted(3))::pg_catalog.int4 + ''1x''::pg_catalog.int4';
+      CREATE FUNCTION date_first(x int4) RETURNS int4 LANGUAGE sql IMMUTABLE
+        SET search_path = pg_catalog, public, pg_temp
+        AS 'SELECT x + (CURRENT_DATE = ''13/01/2020'')::pg_catalog.int4
+          + (x::counted(3))::pg_catalog.int4';
       RESET check_function_bodies;`)
     const checks: Readonly<Record<string, string>> = {
       kept: 'modifier_fails(a) > 0',
       kept_strict: 'modifier_strict(a) > 0',
       kept_branch: 'CASE WHEN a > 0 THEN modifier_fails(a) ELSE 1 END > 0',
       planned: 'a > modifier_fails(1)',
+      // The parser reads a literal standing before the failing cast first, under the declared
+      // date style.
+      literal_first: 'literal_first(a) > 0',
+      modifier_first: 'modifier_first(a) > 0',
+      date_first: 'date_first(a) > 0',
     }
     const values = [5, -1, null]
     const known: Readonly<Record<string, readonly string[]>> = {
@@ -396,6 +555,9 @@ it('raises where a kept call runs the error parsing its body raises', async () =
       kept_strict: ['42601', '42601', 'null'],
       kept_branch: ['42601', 'true', 'true'],
       planned: ['42601', '42601', '42601'],
+      literal_first: ['22P02', '22P02', '22P02'],
+      modifier_first: ['42601', '42601', '42601'],
+      date_first: ['22008', '22008', '22008'],
     }
     for (const [name, check] of Object.entries(checks)) {
       await pg.exec(`CREATE TABLE ${name}(a int4, CHECK(${check}))`)
@@ -436,6 +598,41 @@ it('raises where a kept call runs the error parsing its body raises', async () =
         'supported',
       )
     await runCheckParity(root, 'sql_function_parse_errors', group, names, fixtures)
+    // Without a declared date style, whether the literal the parser reads first fails is the
+    // session's.
+    const table = catalog.tables.find((t) => t.name === 'date_first')!
+    const undeclared = lowerTableCheck(
+      table,
+      table.constraints[0]!,
+      catalog.enums,
+      catalog.domains,
+      'stored',
+      catalog.rangeTypes,
+      catalog.compositeTypeGraph,
+      undefined,
+      {},
+      catalog.functions,
+    )!.expression
+    const session = prepareCheckRustGroup([
+      {
+        identity: { schema: 'public', kind: 'table', owner: 'date_first', constraint: 'session' },
+        expression: undeclared,
+      },
+    ])
+    expect(session.checks[0]!.kind).toBe('supported')
+    const sessionRoot = join(root, 'session')
+    await mkdir(sessionRoot)
+    await runCheckParity(
+      sessionRoot,
+      'sql_function_parse_session',
+      session,
+      ['date_first_session'],
+      values.map((value) => ({
+        name: 'date_first_session',
+        row: { a: value === null ? { kind: 'Null' } : { kind: 'Value', value } },
+        expected: { kind: 'Unknown' },
+      })),
+    )
   } finally {
     await pg.close()
     await rm(root, { recursive: true, force: true })

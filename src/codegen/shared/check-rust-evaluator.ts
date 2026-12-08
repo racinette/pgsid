@@ -12439,6 +12439,36 @@ export function emitCheckRustEvaluator(
       return { block: lines, name, inputs: used }
     }
     if (node.kind === 'parse-error') {
+      const { literals, ...failure } = node
+      // The parser computes the literals first, each to a value whose NULL-ness is never NULL,
+      // so only a failure among them stops it before the error.
+      if (literals?.length)
+        return emit(scope, {
+          kind: 'eval-scalar',
+          expression: {
+            kind: 'case',
+            type: 'pg_catalog.bool',
+            branches: literals.map((literal) => ({
+              when: {
+                kind: 'null-test',
+                type: 'pg_catalog.bool',
+                negated: false,
+                operand: {
+                  kind: 'null-test',
+                  type: 'pg_catalog.bool',
+                  negated: false,
+                  datum: true,
+                  operand: literal,
+                },
+              },
+              then: {
+                kind: 'certain',
+                expression: { kind: 'boolean', type: 'pg_catalog.bool', value: null },
+              },
+            })),
+            otherwise: { kind: 'check', type: 'pg_catalog.bool', expression: failure },
+          },
+        })
       const name = fresh('parse_error_result')
       const lines = block()
       lines.let(name, invoke('check_sql_error', int(parseInt(node.state, 36))))

@@ -1,4 +1,5 @@
 import { isTextFormatCallable } from './text-format-callables.js'
+import { parsedLiterals } from './parsed-literals.js'
 import {
   catalogArrayType,
   catalogBaseScalarType,
@@ -2661,11 +2662,13 @@ function bindCatalogValueTree(
 }
 
 // A tree whose binding met errors the server raises while it parses: the one it raises first,
-// where every other part binds and the parse tells which is first; otherwise not bound.
+// after the literals the parser reads before it, where every other part binds and the order is
+// told; otherwise not bound.
 function parseFailed<T extends { expression: EvalBoolExpression; inputs: readonly string[] }>(
   root: unknown,
   failures: ReadonlyMap<unknown, ParseFailure>,
   bound: T,
+  bindPart: (part: unknown) => EvalBoolExpression | null,
 ): T {
   const unbound = (node: unknown): boolean => {
     if (Array.isArray(node)) return node.some(unbound)
@@ -2674,23 +2677,295 @@ function parseFailed<T extends { expression: EvalBoolExpression; inputs: readonl
       record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(unbound))
     )
   }
-  const failure = unbound(bound.expression) ? null : firstParseFailure(root, failures)
+  const first = unbound(bound.expression)
+    ? null
+    : (orderedParseFailure(root, failures, bound.expression, bindPart) ??
+      firstParseFailure(root, failures))
   return {
     ...bound,
-    expression: failure ? { kind: 'parse-error', ...failure } : { kind: 'uncertain' },
+    expression: first
+      ? {
+          kind: 'parse-error',
+          ...first.failure,
+          ...(first.literals.length ? { literals: first.literals } : {}),
+        }
+      : { kind: 'uncertain' },
     inputs: [],
   }
 }
 
-// The parse failure the server raises first. A cast resolves its target type, running the type's
-// modifier input, before it analyses its operand, so a failure outside every failing cast's operand
-// comes first. Null where the parser may fail before on a literal it reads as a value of a type,
-// outside every failing cast's operand, or where failures that differ stand apart, in an order
-// this does not read.
+// The literal fields of an A_Const the parser reads as a value of a type: a string, which the
+// node it is an operand of coerces, and a decimal or bit string, which make_const reads.
+const readLiteral = (constant: Fields): 'coerced' | 'made' | null =>
+  'sval' in constant ? 'coerced' : 'fval' in constant || 'bsval' in constant ? 'made' : null
+
+const items = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : (strictList(value) ?? [])
+const strictList = (value: unknown): unknown[] | null => {
+  const list = fields(fields(value)?.['List'])?.['items']
+  return Array.isArray(list) ? list : null
+}
+
+const present = (value: unknown): boolean =>
+  value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)
+
+const operatorNode = (name: string, lexpr: unknown, rexpr: unknown): Fields => ({
+  A_Expr: { kind: 'AEXPR_OP', name: [{ String: { sval: name } }], lexpr, rexpr },
+})
+const booleanCast = (arg: unknown): Fields => ({
+  TypeCast: {
+    arg,
+    typeName: {
+      names: [{ String: { sval: 'pg_catalog' } }, { String: { sval: 'bool' } }],
+      typemod: -1,
+    },
+  },
+})
+
+// transformAExprBetween's rewriting of a range test into comparisons, each over the operand as
+// written.
+function betweenComparisons(kind: string, operand: unknown, bounds: unknown[]): Fields | null {
+  if (bounds.length !== 2) return null
+  const [low, high] = bounds as [unknown, unknown]
+  const bool = (boolop: string, args: unknown[]): Fields => ({ BoolExpr: { boolop, args } })
+  switch (kind) {
+    case 'AEXPR_BETWEEN':
+      return bool('AND_EXPR', [operatorNode('>=', operand, low), operatorNode('<=', operand, high)])
+    case 'AEXPR_NOT_BETWEEN':
+      return bool('OR_EXPR', [operatorNode('<', operand, low), operatorNode('>', operand, high)])
+    case 'AEXPR_BETWEEN_SYM':
+      return bool('OR_EXPR', [
+        bool('AND_EXPR', [operatorNode('>=', operand, low), operatorNode('<=', operand, high)]),
+        bool('AND_EXPR', [operatorNode('>=', operand, high), operatorNode('<=', operand, low)]),
+      ])
+    case 'AEXPR_NOT_BETWEEN_SYM':
+      return bool('AND_EXPR', [
+        bool('OR_EXPR', [operatorNode('<', operand, low), operatorNode('>', operand, high)]),
+        bool('OR_EXPR', [operatorNode('<', operand, high), operatorNode('>', operand, low)]),
+      ])
+  }
+  return null
+}
+
+// The operator forms transformExpr builds through make_op, or make_scalar_array_op and
+// make_distinct_op, which coerce both operands once both are analysed.
+const operatorKinds: ReadonlySet<string> = new Set([
+  'AEXPR_OP',
+  'AEXPR_OP_ANY',
+  'AEXPR_OP_ALL',
+  'AEXPR_DISTINCT',
+  'AEXPR_NOT_DISTINCT',
+  'AEXPR_NULLIF',
+  'AEXPR_LIKE',
+  'AEXPR_ILIKE',
+  'AEXPR_SIMILAR',
+])
+
+// The parse failure the server raises first, in the order transformExpr analyses the tree, and
+// the literals it reads before it, in the order it reads them: make_const reads a decimal or a
+// bit string where it meets one; a string literal is read where the node it is an operand of is
+// built, after all its operands (make_fn_arguments, coerce_to_common_type, coerce_to_boolean),
+// and a cast's target type, with its modifiers, is resolved before its operand is analysed. Each
+// point that reads literals is a part of the tree that binds on its own, whose literals are all
+// read by then; a literal read before is not read again. Null where the tree holds a node this
+// does not order that holds a literal the parser reads or a failure, where more than one result
+// of a CASE is read at once (the default first), or where a part's literals do not stand in the
+// binding of the whole.
+function orderedParseFailure(
+  root: unknown,
+  failures: ReadonlyMap<unknown, ParseFailure>,
+  whole: EvalBoolExpression,
+  bindPart: (part: unknown) => EvalBoolExpression | null,
+): { failure: ParseFailure; literals: EvalExpression[] } | null {
+  const failing = (node: unknown): ParseFailure | undefined => {
+    const cast = fields(fields(node)?.['TypeCast'])
+    return cast ? failures.get(fields(cast['typeName'])?.['typmods']) : undefined
+  }
+  // Whether a part holds a literal the parser reads or a failing modifier; a cast's type name is
+  // no part of the expression.
+  const holdsEvent = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(holdsEvent)
+    const record = fields(node)
+    if (!record) return false
+    if (failing(node)) return true
+    const constant = fields(record['A_Const'])
+    if (constant) return readLiteral(constant) !== null
+    return Object.entries(record).some(([key, value]) => key !== 'typeName' && holdsEvent(value))
+  }
+  // Every failure the binding met stands in the tree as written.
+  const found = new Set<unknown>()
+  const find = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(find)
+    const record = fields(node)
+    if (!record) return
+    const modifiers = fields(fields(record['TypeCast'])?.['typeName'])?.['typmods']
+    if (failures.has(modifiers)) found.add(modifiers)
+    Object.values(record).forEach(find)
+  }
+  find(root)
+  if (found.size !== failures.size) return null
+  const points: unknown[] = []
+  let failure: ParseFailure | null = null
+  let refused = false
+  const unordered = (node: unknown): boolean => {
+    if (holdsEvent(node)) refused = true
+    return false
+  }
+  const stopped = () => failure !== null || refused
+  // Analyses the node, giving whether its value is a string literal its parent coerces.
+  const walk = (node: unknown): boolean => {
+    if (stopped()) return false
+    const wrapper = fields(node)
+    if (!wrapper) return false
+    const constant = fields(wrapper['A_Const'])
+    if (constant) {
+      const read = readLiteral(constant)
+      if (read === 'made') points.push(node)
+      return read === 'coerced'
+    }
+    if (wrapper['ColumnRef'] || wrapper['ParamRef'] || wrapper['SQLValueFunction']) return false
+    const collate = fields(wrapper['CollateClause'])
+    if (collate) return walk(collate['arg'])
+    const cast = fields(wrapper['TypeCast'])
+    if (cast) {
+      const failed = failing(node)
+      if (failed) {
+        failure = failed
+        return false
+      }
+      const array = fields(fields(cast['arg'])?.['A_ArrayExpr'])
+      // transformArrayExpr coerces an ARRAY's elements as it completes, to the cast's element
+      // type where the cast gives one.
+      const coerced = array ? walkArray(array) : walk(cast['arg'])
+      if (coerced && !stopped()) points.push(node)
+      return false
+    }
+    const array = fields(wrapper['A_ArrayExpr'])
+    if (array) {
+      if (walkArray(array) && !stopped()) points.push(node)
+      return false
+    }
+    const expression = fields(wrapper['A_Expr'])
+    if (expression) {
+      const kind = String(expression['kind'])
+      const between = betweenComparisons(kind, expression['lexpr'], items(expression['rexpr']))
+      if (between) return walk(between)
+      const row = (side: unknown) => fields(side)?.['RowExpr'] !== undefined
+      if (!operatorKinds.has(kind) || row(expression['lexpr'])) return unordered(node)
+      const left = expression['lexpr'] === undefined ? false : walk(expression['lexpr'])
+      const right = walk(expression['rexpr'])
+      if ((left || right) && !stopped()) points.push(node)
+      return false
+    }
+    const logic = fields(wrapper['BoolExpr'])
+    if (logic) {
+      for (const arg of items(logic['args']))
+        if (walk(arg) && !stopped()) points.push(booleanCast(arg))
+      return false
+    }
+    const test = fields(wrapper['BooleanTest'])
+    if (test) {
+      if (walk(test['arg']) && !stopped()) points.push(booleanCast(test['arg']))
+      return false
+    }
+    const nullTest = fields(wrapper['NullTest'])
+    if (nullTest) {
+      // The operand may be of any type, so a string literal stays unknown.
+      walk(nullTest['arg'])
+      return false
+    }
+    const call = fields(wrapper['FuncCall'])
+    if (call) {
+      const args = items(call['args'])
+      if (
+        ['agg_order', 'agg_filter', 'over', 'agg_within_group', 'agg_star', 'agg_distinct'].some(
+          (key) => present(call[key]),
+        ) ||
+        call['func_variadic'] === true ||
+        args.some((arg) => fields(arg)?.['NamedArgExpr'] !== undefined)
+      )
+        return unordered(node)
+      let coerced = false
+      for (const arg of args) coerced = walk(arg) || coerced
+      if (coerced && !stopped()) points.push(node)
+      return false
+    }
+    const list = fields(wrapper['CoalesceExpr']) ?? fields(wrapper['MinMaxExpr'])
+    if (list) {
+      let coerced = false
+      for (const arg of items(list['args'])) coerced = walk(arg) || coerced
+      if (coerced && !stopped()) points.push(node)
+      return false
+    }
+    const conditional = fields(wrapper['CaseExpr'])
+    if (conditional) {
+      const subject = conditional['arg']
+      // An untyped subject is coerced to text, which reads every string.
+      if (subject !== undefined) walk(subject)
+      const results: boolean[] = []
+      for (const item of items(conditional['args'])) {
+        const when = fields(fields(item)?.['CaseWhen'])
+        if (!when) return unordered(node)
+        // A simple CASE compares its subject with each value through make_op.
+        if (walk(when['expr']) && !stopped())
+          points.push(
+            subject === undefined
+              ? booleanCast(when['expr'])
+              : operatorNode('=', subject, when['expr']),
+          )
+        results.push(walk(when['result']))
+      }
+      const otherwise =
+        conditional['defresult'] === undefined ? false : walk(conditional['defresult'])
+      if (stopped()) return false
+      if (otherwise && results.some(Boolean)) refused = true
+      else if (otherwise || results.some(Boolean)) points.push(node)
+      return false
+    }
+    return unordered(node)
+  }
+  // The elements of an ARRAY, giving whether one is a string literal the ARRAY coerces. A nested
+  // ARRAY coerces its own elements, to a type the outer one may give it.
+  const walkArray = (array: Fields): boolean => {
+    let coerced = false
+    for (const element of items(array['elements'])) {
+      if (fields(element)?.['A_ArrayExpr'] !== undefined) {
+        unordered(element)
+        continue
+      }
+      coerced = walk(element) || coerced
+    }
+    return coerced
+  }
+  walk(root)
+  if (refused || failure === null) return null
+  const key = (node: unknown) =>
+    JSON.stringify(node, (_, value: unknown) => (typeof value === 'bigint' ? `${value}n` : value))
+  const literals: EvalExpression[] = [],
+    read = new Set<string>()
+  for (const point of points) {
+    const part = bindPart(point)
+    if (part === null) return null
+    for (const literal of parsedLiterals(part)) {
+      const text = key(literal)
+      if (read.has(text)) continue
+      read.add(text)
+      literals.push(literal as EvalExpression)
+    }
+  }
+  const bound = new Set(parsedLiterals(whole).map(key))
+  return literals.every((literal) => bound.has(key(literal))) ? { failure, literals } : null
+}
+
+// The parse failure the server raises first where the parser reads no literal outside every
+// failing cast's operand: a cast resolves its target type, running the type's modifier input,
+// before it analyses its operand, so a failure outside every failing cast's operand comes first.
+// Null where the parser may fail before on such a literal, or where failures that differ stand
+// apart.
 function firstParseFailure(
   root: unknown,
   failures: ReadonlyMap<unknown, ParseFailure>,
-): ParseFailure | null {
+): { failure: ParseFailure; literals: EvalExpression[] } | null {
   const outermost: ParseFailure[] = [],
     found = new Set<unknown>()
   let literal = false
@@ -2716,8 +2991,7 @@ function firstParseFailure(
       return
     }
     const constant = fields(record['A_Const'])
-    if (constant && !within && ['sval', 'fval', 'bsval'].some((key) => key in constant))
-      literal = true
+    if (constant && !within && readLiteral(constant) !== null) literal = true
     for (const value of Object.values(record)) visit(value, within)
   }
   visit(root, false)
@@ -2726,7 +3000,7 @@ function firstParseFailure(
     first !== undefined &&
     found.size === failures.size &&
     outermost.every((item) => item.state === first.state && item.message === first.message)
-    ? first
+    ? { failure: first, literals: [] }
     : null
 }
 
@@ -2767,10 +3041,14 @@ export function bindCatalogCheck(
   // `routines` names the deployment's routines a call may resolve to, read only with parse facts.
   options: { parseFacts?: boolean; routines?: RoutineResolver } = {},
 ): { expression: EvalBoolExpression; inputs: readonly string[]; type?: ScalarType | null } {
-  const bindTree = () =>
+  const bindTree = (
+    tree: unknown = root,
+    captured: typeof capturedExpressions = capturedExpressions,
+    form: typeof result = result,
+  ) =>
     bindCatalogCheckTree(
       columns,
-      root,
+      tree,
       specialForms,
       enums,
       domains,
@@ -2789,15 +3067,26 @@ export function bindCatalogCheck(
       arrayConstructorBindings,
       xmlConstantBindings,
       rowConstructorBindings,
-      capturedExpressions,
-      result,
+      captured,
+      form,
     )
+  // A part of the tree that binds without a parse failure, as a value of its own.
+  const bindPart = (part: unknown): EvalBoolExpression | null => {
+    const outerFailures = parseFailures
+    parseFailures = new Map()
+    try {
+      const bound = bindTree(part, undefined, 'value')
+      return parseFailures.size || bound.expression.kind === 'uncertain' ? null : bound.expression
+    } finally {
+      parseFailures = outerFailures
+    }
+  }
   const bind = () => {
     const outerFailures = parseFailures
     parseFailures = new Map()
     try {
       const bound = bindTree()
-      return parseFailures.size ? parseFailed(root, parseFailures, bound) : bound
+      return parseFailures.size ? parseFailed(root, parseFailures, bound, bindPart) : bound
     } finally {
       parseFailures = outerFailures
     }
