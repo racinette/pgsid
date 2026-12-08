@@ -439,6 +439,7 @@ const settings: Change[] = [
   setting([...checks, 'xpathRecursionLimit'], 5000),
   setting([...checks, 'xpathPowerOfTenBits'], powersOfTen),
   setting([...checks, 'clientEncoding'], 'UTF8'),
+  setting([...checks, 'role'], 'writer'),
   setting([...typescript, 'brands'], ['__kind']),
   setting([...typescript, 'mappings', 'column', 'public.items.tags'], { dimensions: 2 }),
   setting([...typescript, 'jsonSchemas', 'types'], 'ts/schemas'),
