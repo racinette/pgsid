@@ -65,6 +65,8 @@ export function parsedLiterals(root: unknown, found: BoundNode[] = []): BoundNod
   }
   for (const [key, value] of Object.entries(root))
     if (!templateFields.has(key)) parsedLiterals(value, found)
+  // A subquery's combining comparison reads its operand as written, where the parser coerces it.
+  if (node.kind === 'sublink' && node.combine) parsedLiterals(node.combine.comparison, found)
   return found
 }
 

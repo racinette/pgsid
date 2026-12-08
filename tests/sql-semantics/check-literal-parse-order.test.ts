@@ -16,8 +16,11 @@ import { evaluateBound, evaluatorError } from '../../src/query/expression-evalua
 // CASE before its other results, so the first literal that fails is the server's error whatever
 // order the bound tree holds the literals in. A subscript is coerced as it is analysed, a nested
 // ARRAY coerces its elements as it completes, two rows compare pair by pair, an IN coerces the
-// items it puts in an array before its operand, and the parts of a subquery that read its
-// columns are read in its clauses' order. Each form is computed as planned, where the planner's
+// items it puts in an array before its operand and compares a string operand with each other item
+// as that item's type, and the parts of a subquery are read in its clauses' order: a WITH clause's
+// queries first, VALUES row by row and then column by column, window definitions last, a string
+// output of a set operation's query once both queries are read. A literal of a part left to the
+// database is still read in its place. Each form is computed as planned, where the planner's
 // parse step reads the literals, and as bound, where the evaluator reads them first.
 it('reads the literals of an expression in the order the parser reads them', async () => {
   const pg = await PGlite.create(),
@@ -65,6 +68,30 @@ it('reads the literals of an expression in the order the parser reads them', asy
       // An IN puts the items without a column in an array coerced before its operand.
       "'1x' IN ('2', '99999999999'::int4)",
       "'99999999999' IN ('1x', 2, 3)",
+      // An IN compares a string operand with the items without a column as text, in one array,
+      // and with each other item as that item's type.
+      "'1x' IN (width, '99999999999')",
+      "'1x' IN ('a', 'b', width) OR '99999999999'::int4 IS NULL",
+      "'99999999999' IN ('1x', 'b', width)",
+      "(width, '1x') IN ((1, '99999999999'::int8), (3, 4))",
+      // A row compared with a subquery's output, field by field.
+      "(width, '1x') IN (SELECT 1, 2) OR '99999999999'::int4 IS NULL",
+      "'99999999999'::int4 IS NULL OR (width, '1x') IN (SELECT 1, 2)",
+      // A WITH clause's queries, VALUES, window definitions, grouping sets, a LATERAL item, a
+      // join's USING, a locking clause, a set operation's string output, a point's subscript.
+      "EXISTS (WITH a AS (SELECT '1x'::int4), b AS (SELECT '99999999999'::int4) SELECT 1) OR width > 0",
+      "EXISTS (VALUES ('1x', 1), (2, '99999999999')) OR width > 0",
+      "EXISTS (VALUES ('99999999999', 1), (2, '1x')) OR width > 0",
+      "EXISTS (SELECT sum(1) OVER (ORDER BY '1x'::int4) LIMIT '99999999999'::int4) OR width > 0",
+      "EXISTS (SELECT sum(width) OVER (ROWS BETWEEN '1x' PRECEDING AND '99999999999'::int4 FOLLOWING)) OR width > 0",
+      "EXISTS (SELECT 1 FROM (SELECT 1) s GROUP BY ROLLUP (('1x'::int4, 1), '99999999999'::int4)) OR width > 0",
+      "EXISTS (SELECT 1 FROM generate_series(1, width) g, LATERAL generate_series(g, '1x') h) OR '99999999999'::int4 IS NULL",
+      "EXISTS (SELECT 1 FROM (SELECT 2) s(x) JOIN (SELECT 2) t(x) USING (x) WHERE '99999999999'::int4 > width) OR '1x'::int4 IS NULL",
+      "EXISTS (SELECT 1 FOR UPDATE) OR '99999999999'::int4 IS NULL",
+      "(SELECT 1 UNION SELECT '1x') IS NULL OR '99999999999'::int4 IS NULL",
+      "EXISTS (SELECT '99999999999', 1 UNION SELECT 2, '1x') OR width > 0",
+      "('(1,2)'::point)['1x'] IS NULL OR '99999999999'::int4 IS NULL",
+      "'99999999999'::int4 IS NULL OR ('(1,2)'::point)['1x'] IS NULL",
       // A subquery's parts that read its columns, in its clauses' order.
       "EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x') OR '99999999999'::int4 IS NULL",
       "'99999999999'::int4 IS NULL OR EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x')",
@@ -81,6 +108,13 @@ it('reads the literals of an expression in the order the parser reads them', asy
       "(ARRAY[10,20])['2'] = 20",
       "ARRAY[ARRAY[width, '4'], ARRAY['5'::int4, 6]] = '{{3,4},{5,6}}'",
       "'5' IN ('4', '5', '6')",
+      // Compared as text with a string item, as an integer with a column.
+      "'05' IN (width, '5')",
+      "'3' IN ('a', 'b', width)",
+      '(width, 1) IN ((1, 2), (3::int8, 1))',
+      '(width, 1) IN (SELECT x, x - 2 FROM unnest(ARRAY[1, 3]) x)',
+      '(NULL::int4, width) IN ((NULL::int4, 3), (5, 6))',
+      'width::int2 IN (1, 70000, 3)',
     ]
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'literal_order')!
@@ -151,10 +185,9 @@ it('reads the literals of an expression in the order the parser reads them', asy
   }
 }, 300_000)
 
-// An IN comparing a string operand with a string item as text and with an item with a column as
-// that item's type, which its binding as one comparison does not tell, leaves an expression
-// undecided where the parser reads another literal beside it; so does a part the binding leaves
-// unbound that holds one, even beside a single literal the binding tells.
+// A recursive WITH, whose queries transformWithClause reads in the order their references sort
+// them, and a RANGE frame offset, whose type turns on the in_range functions of the ORDER BY key's
+// type, leave an expression undecided where the parser reads another literal beside them.
 it('leaves an expression undecided where the order of its literals is not told', async () => {
   const pg = await PGlite.create()
   try {
@@ -172,9 +205,8 @@ it('leaves an expression undecided where the order of its literals is not told',
         catalog.compositeTypeGraph,
       )!.expression
     for (const sql of [
-      "'1x' IN (width, '99999999999')",
-      "(width, '1x') IN (SELECT 1, 2) OR '99999999999'::int4 IS NULL",
-      "(width, '1x') IN (SELECT 1, 2) OR width > 0",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r) SELECT 1) OR '99999999999'::int4 IS NULL",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
     ]) {
       await expect(
         pg.query(`PREPARE unordered AS SELECT (${sql}) FROM literal_unordered`),

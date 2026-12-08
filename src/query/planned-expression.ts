@@ -301,6 +301,8 @@ export class Lowering {
   private readonly fresh = new Set<IrNode>()
   // The test value a CASE placeholder reads, innermost CASE last.
   private readonly tested: IrNode[] = []
+  // Simple CASEs lowered as the searched CASEs they run as, each WHEN comparing the test value.
+  readonly searchedCases = new Set<Simplified>()
 
   constructor(
     private readonly counterparts: ReadonlyMap<object, object> = new Map(),
@@ -1194,7 +1196,12 @@ export class Lowering {
         this.tested.pop()
       }
     }
-    if (scrutinee !== undefined && plain.kind === 'case' && bound.kind === 'case' && !compared)
+    if (
+      scrutinee !== undefined &&
+      plain.kind === 'case' &&
+      bound.kind === 'case' &&
+      (!compared || this.searchedCases.has(node))
+    )
       return this.searched(node, bound, plain, results, otherwise)
     let changed = false
     const branches = node.branches.map((branch, index) => {
@@ -1236,6 +1243,16 @@ export class Lowering {
       branches,
       otherwise,
     } as IrNode
+  }
+
+  // What the run builds with a CASE placeholder reading the given test value.
+  withTested<T>(value: IrNode, run: () => T): T {
+    this.tested.push(value)
+    try {
+      return run()
+    } finally {
+      this.tested.pop()
+    }
   }
 
   // The test value of a simple CASE as the pass left it, lowered at the bound node it stands for:
@@ -1588,10 +1605,13 @@ function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpr
           branches: [{ when: nullFolded(item.node), then: done }],
           otherwise: lower(item.rest),
         }
+      case 'tested':
+        return lowering.withTested(part(item.subject), () => lower(item.pass))
     }
   }
   try {
     const first = lower(plan.pass)
+    for (const node of plan.searched) lowering.searchedCases.add(node)
     for (const [node] of plan.nulls) {
       const type = node.type === null ? null : baseOf(node.type)
       const none = type === null ? null : typedNull(type)

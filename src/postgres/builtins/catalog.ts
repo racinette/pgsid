@@ -111,6 +111,8 @@ export interface BuiltinTypeResolution {
   // the alignment's bytes.
   length: number
   alignment: 'c' | 's' | 'i' | 'd'
+  // typsubscript: the function that analyses a subscript of the type, null where it takes none.
+  subscript: string | null
 }
 
 export interface BuiltinCastMetadata {
@@ -280,7 +282,8 @@ export async function readBuiltinCatalog(pg: PGlite): Promise<BuiltinCatalog> {
       ORDER BY 1, 2`),
       pg.query<BuiltinTypeResolution>(`SELECT quote_ident(n.nspname) || '.' || quote_ident(t.typname) AS identity,
       t.oid::integer AS oid, t.typcategory AS category, t.typispreferred AS preferred,
-      t.typlen::integer AS length, t.typalign AS alignment
+      t.typlen::integer AS length, t.typalign AS alignment,
+      (SELECT p.proname FROM pg_proc p WHERE p.oid = t.typsubscript) AS subscript
       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       WHERE n.nspname = 'pg_catalog' ORDER BY 1`),
       pg.query<BtreeComparisonRow>(

@@ -304,13 +304,18 @@ expression handled and another not; the suites mostly take one feature at a time
       the server's text: the crate's error value carries only the SQLSTATE.
 - [x] An expression with more than one literal is left unbound where a node holding one is not put in the
       parser's order (subscripts, nested ARRAY, rows, IN of bare strings, subquery parts are now ordered).
-- [ ] Literal order is still not told inside WITH, VALUES, window and locking clauses, GROUPING SETS, a
+- [x] Literal order is still not told inside WITH, VALUES, window and locking clauses, GROUPING SETS, a
       lateral FROM item, JOIN USING, a string output of a set operation's arm, and subscripts of
       containers other than arrays and jsonb; two literals alike in kind and text but of different types
       are refused rather than told apart.
-- [ ] IN is bound with one comparison type, where the server compares a string operand with string items
+- [ ] Literal order inside a recursive WITH (queries read in dependency order) and of a RANGE frame offset
+      (its type from the ORDER BY key's in_range functions) is not told.
+- [x] IN is bound with one comparison type, where the server compares a string operand with string items
       as text and with column items as their own type: such an IN with more than one literal is refused.
       A row IN whose items' field types differ, and a row compared with a subquery's output, are not bound.
+- [ ] A row compared with a subquery's output through an operator ((a, b) = (SELECT ...)) is not bound: it
+      needs a sublink whose first row is compared, a second row raising 21000, and an uncorrelated
+      subquery's rows read first.
 - [x] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
       decimal constant as numeric_in does.
 - [x] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
@@ -350,7 +355,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Under force_custom_plan, a strict call whose argument folds to NULL while the call keeps other
       arguments for the run is unimplemented; a simple CASE whose test value the run computes, and AND or
       OR with a folding argument after one the run computes, are still refused.
-- [ ] Under force_custom_plan, a simple CASE whose test value the plan computes while a result is the run's
+- [x] Under force_custom_plan, a simple CASE whose test value the plan computes while a result is the run's
       is refused.
 - [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length

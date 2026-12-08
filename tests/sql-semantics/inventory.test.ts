@@ -113,12 +113,16 @@ describe('PostgreSQL builtin inventory', () => {
     expect(Object.fromEntries(catalog.types.map((type) => [type.identity, type]))).toEqual(
       PG18_TYPE_RESOLUTION,
     )
-    for (const [identity, oid, category, preferred, length, alignment] of [
-      ['pg_catalog.text', 25, 'S', true, -1, 'i'],
-      ['pg_catalog.bpchar', 1042, 'S', false, -1, 'i'],
-      ['pg_catalog.name', 19, 'S', false, 64, 'c'],
-      ['pg_catalog.float8', 701, 'N', true, 8, 'd'],
-      ['pg_catalog."numeric"', 1700, 'N', false, -1, 'i'],
+    for (const [identity, oid, category, preferred, length, alignment, subscript] of [
+      ['pg_catalog.text', 25, 'S', true, -1, 'i', null],
+      ['pg_catalog.bpchar', 1042, 'S', false, -1, 'i', null],
+      ['pg_catalog.name', 19, 'S', false, 64, 'c', 'raw_array_subscript_handler'],
+      ['pg_catalog.float8', 701, 'N', true, 8, 'd', null],
+      ['pg_catalog."numeric"', 1700, 'N', false, -1, 'i', null],
+      ['pg_catalog.point', 600, 'G', false, 16, 'd', 'raw_array_subscript_handler'],
+      ['pg_catalog.int2vector', 22, 'A', false, -1, 'i', 'array_subscript_handler'],
+      ['pg_catalog._int4', 1007, 'A', false, -1, 'i', 'array_subscript_handler'],
+      ['pg_catalog.jsonb', 3802, 'U', false, -1, 'i', 'jsonb_subscript_handler'],
     ] as const)
       expect(catalog.types.find((type) => type.identity === identity)).toEqual({
         identity,
@@ -127,6 +131,7 @@ describe('PostgreSQL builtin inventory', () => {
         preferred,
         length,
         alignment,
+        subscript,
       })
   })
 

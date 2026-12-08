@@ -267,6 +267,15 @@ const typeHashedEqualities = new Set([
 // Whether an uncorrelated ANY over this comparison may be run as a hashed subplan: only a single
 // operator that hashes and is strict qualifies (testexpr_is_hashable).
 const anyHashing = (comparison: EvalExpression): 'plan' | 'unmodelled' | undefined => {
+  // testexpr_is_hashable: an AND of comparisons hashes where each of them does.
+  if (comparison.kind === 'boolean-logic' && comparison.operation === 'and') {
+    const each = comparison.operands.map(anyHashing)
+    return each.includes(undefined)
+      ? undefined
+      : each.includes('unmodelled')
+        ? 'unmodelled'
+        : 'plan'
+  }
   if (comparison.kind !== 'call' || comparison.call.kind !== 'operator') return 'unmodelled'
   if (typeHashedEqualities.has(comparison.call.signature)) return 'unmodelled'
   const operator = builtinMetadata(comparison.call.signature)
@@ -2837,6 +2846,10 @@ function betweenComparisons(kind: string, operand: unknown, bounds: unknown[]): 
   return null
 }
 
+// FRAMEOPTION_ROWS and FRAMEOPTION_GROUPS among a window definition's frame options.
+const frameRows = 0x4,
+  frameGroups = 0x8
+
 // The operator forms transformExpr builds through make_op, or make_scalar_array_op and
 // make_distinct_op, which coerce both operands once both are analysed.
 const operatorKinds: ReadonlySet<string> = new Set([
@@ -2902,8 +2915,11 @@ function parseOrder(
   }
   const points: Point[] = []
   let scope: readonly unknown[][] = []
-  const point = (node: unknown, first?: Point['first']) =>
-    points.push({ node, ...(first ? { first } : {}), scope })
+  const point = (node: unknown, first?: Point['first'], within = scope) =>
+    points.push({ node, ...(first ? { first } : {}), scope: within })
+  // The window definitions of each query the walk stands in, innermost last, which
+  // transformWindowDefinitions analyses once the rest of its query is.
+  const windows: unknown[][] = []
   let failure: ParseFailure | null = null
   let refused = false
   // The literals the parser computes in a part, in the order its binding holds them: the part
@@ -3071,9 +3087,6 @@ function parseOrder(
         const list = items(expression['rexpr'])
         const strings = list.map(walk)
         if (stopped()) return false
-        // A string operand is compared with a string item as text and with an item with a column
-        // as that item's type, which the binding of the whole as one comparison does not tell.
-        if (left && strings.some(Boolean) && list.some(containsColumn)) return unordered(node)
         if (left || strings.some(Boolean)) point(node, arrayItems)
         return false
       }
@@ -3119,11 +3132,22 @@ function parseOrder(
     if (call) {
       const args = items(call['args'])
       if (
-        ['agg_order', 'agg_filter', 'over', 'agg_within_group', 'agg_star', 'agg_distinct'].some(
-          (key) => present(call[key]),
+        ['agg_order', 'agg_filter', 'agg_within_group', 'agg_star', 'agg_distinct'].some((key) =>
+          present(call[key]),
         )
       )
         return unordered(node)
+      const over = fields(call['over'])
+      if (call['over'] !== undefined) {
+        // transformWindowFuncCall leaves a window of its own for transformWindowDefinitions; one
+        // naming a window of the query adds nothing.
+        if (!over || windows.length === 0) return unordered(node)
+        if (windowParts(over)) windows.at(-1)!.push(over)
+        let coerced = false
+        for (const arg of args) coerced = walk(arg) || coerced
+        if (coerced && !stopped()) point({ FuncCall: { ...call, over: undefined } })
+        return false
+      }
       // make_fn_arguments coerces the arguments as written, a named one's value in its place and
       // a VARIADIC array as the last.
       let coerced = false
@@ -3187,9 +3211,10 @@ function parseOrder(
     const indirection = fields(wrapper['A_Indirection'])
     if (indirection) {
       // transformIndirection analyses the value it subscripts, then each subscript in turn, the
-      // lower bound first: array_subscript_transform coerces each to int4 as it analyses it, and
-      // jsonb_subscript_transform a string to text, which reads it without failing. A string has
-      // no type to subscript, and a field selection reads nothing.
+      // lower bound first, as the subscript handler of the container's type transforms it:
+      // array_subscript_transform, an array's and a fixed-length type's, coerces each to int4 as
+      // it analyses it, and jsonb_subscript_transform a string to text, which reads it without
+      // failing. A string has no type to subscript, and a field selection reads nothing.
       if (walk(indirection['arg'])) return unordered(node)
       const steps = items(indirection['indirection'])
       for (const [at, step] of steps.entries()) {
@@ -3202,8 +3227,14 @@ function parseOrder(
               ? indirection['arg']
               : { A_Indirection: { arg: indirection['arg'], indirection: steps.slice(0, at) } },
           )
-          if (container?.startsWith('array:')) point(castTo('int4', bound))
-          else if (container !== 'pg_catalog.jsonb') return unordered(node)
+          const handler = container?.startsWith('array:')
+            ? 'array_subscript_handler'
+            : container
+              ? builtinTypeResolution(container)?.subscript
+              : null
+          if (handler === 'array_subscript_handler' || handler === 'raw_array_subscript_handler')
+            point(castTo('int4', bound))
+          else if (handler !== 'jsonb_subscript_handler') return unordered(node)
         }
       }
       return false
@@ -3223,38 +3254,59 @@ function parseOrder(
     for (const field of items(row['args'])) coerced = walk(field) || coerced
     return coerced
   }
-  // transformSelectStmt's clauses in its order: the FROM items, the output list, WHERE, HAVING,
-  // ORDER BY, GROUP BY, DISTINCT ON, and OFFSET and LIMIT, a qualification and a count coerced as
-  // each is analysed. A set operation analyses its queries in turn, then its ORDER BY and counts;
-  // a string output of one of them is coerced only once all are analysed. A clause this does not
-  // order makes the query one it does not order.
+  // transformSelectStmt's clauses in its order: a WITH clause's queries, the FROM items, the
+  // output list, WHERE, HAVING, ORDER BY, GROUP BY, DISTINCT ON, OFFSET and LIMIT, then the
+  // window definitions; a qualification and a count coerced as each is analysed. A set operation
+  // analyses its queries in turn, coercing a string output of one of them to the type it shares
+  // with the other once both are, then its ORDER BY and counts. VALUES analyses its lists row by
+  // row, then coerces each column in turn. A clause this does not order makes the query one it
+  // does not order.
   const walkSelect = (node: unknown, setArm = false): void => {
     // A set operation's queries are held without their node's name.
     const select = setArm ? fields(node) : fields(fields(node)?.['SelectStmt'])
     const distinct = items(select?.['distinctClause'])
-    if (
-      !select ||
-      ['withClause', 'valuesLists', 'windowClause', 'lockingClause', 'intoClause'].some((key) =>
-        present(select[key]),
-      ) ||
-      items(select['groupClause']).some((item) => fields(item)?.['GroupingSet'] !== undefined)
-    ) {
+    if (!select || present(select['intoClause'])) {
       unordered(node)
       return
     }
     const outer = scope
-    if (select['op'] !== 'SETOP_NONE') {
-      walkSelect(select['larg'], true)
-      walkSelect(select['rarg'], true)
-    } else {
-      for (const item of items(select['fromClause'])) walkFrom(item)
-      // The rest of the query reads the columns of its FROM items.
-      const from = items(select['fromClause'])
-      if (from.length > 0) scope = [...outer, from]
-      for (const target of items(select['targetList'])) {
-        const value = fields(fields(target)?.['ResTarget'])?.['val']
-        if (walk(value) && setArm && !stopped()) unordered(value)
+    const withClause = fields(select['withClause'])
+    if (withClause) {
+      // transformWithClause analyses a recursive WITH's queries in the order their references
+      // sort them, which this does not port.
+      if (present(withClause['recursive'])) {
+        unordered(node)
+        return
       }
+      for (const cte of items(withClause['ctes'])) {
+        const query = fields(fields(cte)?.['CommonTableExpr'])?.['ctequery']
+        if (fields(query)?.['SelectStmt'] === undefined) unordered(query)
+        else walkSelect(query)
+      }
+    }
+    windows.push([])
+    if (select['op'] !== 'SETOP_NONE') walkSetOperation(select)
+    else if (present(select['valuesLists'])) {
+      // The lists' values, row by row, then each column coerced to its common type, as an ARRAY
+      // of the column's values coerces them.
+      const rows = items(select['valuesLists']).map(items)
+      const strings = rows.map((row) => row.map(walk))
+      const width = rows[0]?.length ?? 0
+      for (let column = 0; column < width && !stopped(); column++)
+        if (strings.some((row) => row[column]))
+          point({ A_ArrayExpr: { elements: rows.map((row) => row[column]) } })
+    } else {
+      const from = items(select['fromClause'])
+      from.forEach((item, at) => walkFrom(item, from.slice(0, at)))
+      // The rest of the query reads the columns of its FROM items.
+      if (from.length > 0) scope = [...outer, from]
+      for (const item of items(select['windowClause'])) {
+        const definition = fields(fields(item)?.['WindowDef'])
+        if (definition) windows.at(-1)!.push(definition)
+      }
+      // An arm of a set operation leaves a string output unknown for the operation to coerce.
+      for (const target of items(select['targetList']))
+        walk(fields(fields(target)?.['ResTarget'])?.['val'])
       for (const key of ['whereClause', 'havingClause']) {
         const qualification = select[key]
         if (qualification !== undefined && walk(qualification) && !stopped())
@@ -3262,27 +3314,111 @@ function parseOrder(
       }
     }
     for (const sort of items(select['sortClause'])) walk(fields(fields(sort)?.['SortBy'])?.['node'])
-    for (const group of items(select['groupClause'])) walk(group)
+    for (const group of items(select['groupClause'])) walkGroup(group)
     for (const item of distinct) if (fields(item) && Object.keys(item as object).length) walk(item)
     for (const key of ['limitOffset', 'limitCount']) {
       const count = select[key]
       if (count !== undefined && walk(count) && !stopped()) point(castTo('int8', count))
     }
+    for (const definition of windows.pop()!) walkWindow(definition as Fields)
+    // transformLockingClause reads no expression.
     scope = outer
   }
-  // A FROM item, as transformFromClauseItem analyses it.
-  const walkFrom = (node: unknown): void => {
+  // A GROUP BY item: flatten_grouping_sets spreads a grouping set's rows into their fields, and
+  // transformGroupClause analyses each expression in turn.
+  const walkGroup = (node: unknown): void => {
+    const set = fields(fields(node)?.['GroupingSet'])
+    if (!set) return void walk(node)
+    for (const item of items(set['content'])) {
+      const row = fields(fields(item)?.['RowExpr'])
+      if (row) for (const field of items(row['args'])) walkGroup(field)
+      else walkGroup(item)
+    }
+  }
+  // Whether a window definition holds anything to analyse, beyond the name of another.
+  const windowParts = (definition: Fields): boolean =>
+    ['partitionClause', 'orderClause', 'startOffset', 'endOffset'].some((key) =>
+      present(definition[key]),
+    )
+  // transformWindowDefinitions: the ORDER BY, then PARTITION BY, then the frame's offsets, a
+  // ROWS or GROUPS offset coerced to int8 as it is analysed. A RANGE offset's type turns on the
+  // in_range functions of the ORDER BY key's type, which this does not port.
+  const walkWindow = (definition: Fields): void => {
+    for (const sort of items(definition['orderClause']))
+      walk(fields(fields(sort)?.['SortBy'])?.['node'])
+    for (const item of items(definition['partitionClause'])) walk(item)
+    const options = Number(definition['frameOptions'] ?? 0)
+    for (const key of ['startOffset', 'endOffset']) {
+      const offset = definition[key]
+      if (offset === undefined || !walk(offset) || stopped()) continue
+      if (options & (frameRows | frameGroups)) point(castTo('int8', offset))
+      else unordered(offset)
+    }
+  }
+  // transformSetOperationTree: each query in turn, then each output column whose value in one of
+  // them is a string, coerced to the type select_common_type gives the two, the left first.
+  const walkSetOperation = (select: Fields): void => {
+    const arms = [fields(select['larg']), fields(select['rarg'])]
+    for (const arm of arms) walkSelect(arm, true)
+    if (stopped()) return
+    // An arm's output as written, where it is a query of its own; null for a set operation's.
+    const outputs = arms.map((arm) =>
+      arm && arm['op'] === 'SETOP_NONE' && !present(arm['valuesLists'])
+        ? items(arm['targetList']).map((target) => fields(fields(target)?.['ResTarget'])?.['val'])
+        : null,
+    )
+    const unknown = (value: unknown): boolean => {
+      const constant = fields(fields(value)?.['A_Const'])
+      return (
+        constant !== null && (readLiteral(constant) === 'coerced' || constant['isnull'] === true)
+      )
+    }
+    const width = Math.max(...outputs.map((list) => list?.length ?? 0))
+    for (let column = 0; column < width && !stopped(); column++) {
+      const values = outputs.map((list) => list?.[column])
+      const strings = values.map(
+        (value) => fields(fields(value)?.['A_Const'])?.['sval'] !== undefined,
+      )
+      if (!strings.some(Boolean)) continue
+      // A string comes to text beside another unknown, otherwise to the other's type, as
+      // COALESCE of the two coerces it, the other read over its own query's FROM items.
+      const at = strings.indexOf(true)
+      const other = 1 - at
+      if (strings[other] || unknown(values[other])) continue
+      const arm = arms[other]
+      if (outputs[other] === null || !arm) return void unordered(values[at])
+      point({ CoalesceExpr: { args: [values[at], values[other]] } }, undefined, [
+        ...scope,
+        ...(present(arm['fromClause']) ? [items(arm['fromClause'])] : []),
+      ])
+    }
+  }
+  // A FROM item, as transformFromClauseItem analyses it, in its place. A function, and a LATERAL
+  // subquery, reads the columns of the items before it; a join's USING compares its columns,
+  // which reads no literal.
+  const walkFrom = (node: unknown, before: readonly unknown[] = []): void => {
     const item = fields(node)
     if (!item || item['RangeVar']) return
+    const outer = scope
+    const lateral = (): void => {
+      if (before.length > 0) scope = [...outer, [...before]]
+    }
     const range = fields(item['RangeFunction'])
-    if (range && !present(range['lateral']) && !present(range['ordinality'])) {
+    if (range) {
+      lateral()
       for (const pair of items(range['functions'])) walk(items(pair)[0])
+      scope = outer
       return
     }
     const subquery = fields(item['RangeSubselect'])
-    if (subquery && !present(subquery['lateral'])) return walkSelect(subquery['subquery'])
+    if (subquery) {
+      if (present(subquery['lateral'])) lateral()
+      walkSelect(subquery['subquery'])
+      scope = outer
+      return
+    }
     const join = fields(item['JoinExpr'])
-    if (join && !present(join['usingClause'])) {
+    if (join) {
       walkFrom(join['larg'])
       walkFrom(join['rarg'])
       const quals = join['quals']
@@ -3310,6 +3446,15 @@ function parseOrder(
   }
   // The items of an IN the binding puts in one array, which transformAExprIn coerces first.
   const arrayItems = (part: EvalBoolExpression): unknown[] => {
+    // An IN bound as the server's comparisons in turn has the array's comparison first.
+    const top = part.kind === 'eval-scalar' ? part.expression : null
+    const quantified =
+      top?.kind === 'boolean-logic' && top.operands[0]?.kind === 'array-quantifier'
+        ? top.operands[0]
+        : top?.kind === 'array-quantifier'
+          ? top
+          : null
+    if (quantified !== null) return [quantified.operands[1]]
     const visit = (value: unknown): readonly unknown[] | null => {
       if (Array.isArray(value)) {
         for (const item of value) {
@@ -3348,8 +3493,22 @@ function parseOrder(
   const inWhole = (literal: unknown): EvalExpression | null => {
     const same = strict.get(literalKey(literal))
     if (same) return same
-    const alike = loose.get(looseLiteralKey(literal))
-    return alike?.size === 1 ? [...alike][0]! : null
+    const alike = [...(loose.get(looseLiteralKey(literal)) ?? [])]
+    if (alike.length === 1) return alike[0]!
+    // Alike in kind and text, told apart by the type each is read as.
+    const typed = alike.filter((other) => literalType(other) === literalType(literal))
+    return typed.length === 1 ? typed[0]! : null
+  }
+  // A literal of a part the whole leaves unbound stands only in the order, which reads it for
+  // its failure.
+  const partial = holdsUnbound(whole)
+  const hiddenLiterals = new Map<string, EvalExpression>()
+  const hiddenLiteral = (literal: unknown): EvalExpression => {
+    const key = literalKey(literal)
+    const known = hiddenLiterals.get(key)
+    if (known) return known
+    hiddenLiterals.set(key, literal as EvalExpression)
+    return literal as EvalExpression
   }
   const literals: EvalExpression[] = [],
     read = new Set<EvalExpression>()
@@ -3357,7 +3516,7 @@ function parseOrder(
     const found = partLiterals(point.node, point.scope, point.first)
     if (found === null) return null
     for (const literal of found) {
-      const own = inWhole(literal)
+      const own = inWhole(literal) ?? (partial ? hiddenLiteral(literal) : null)
       if (own === null) return null
       if (read.has(own)) continue
       read.add(own)
@@ -3373,6 +3532,21 @@ function parseOrder(
       literals.push(literal)
     }
   return { failure, literals }
+}
+
+// The type a literal is read as.
+const literalType = (node: unknown): unknown => {
+  const record = fields(node)
+  return record?.['type'] ?? fields(record?.['expression'])?.['type']
+}
+
+// Whether a bound tree leaves a part unbound.
+const holdsUnbound = (node: unknown): boolean => {
+  if (Array.isArray(node)) return node.some(holdsUnbound)
+  const record = fields(node)
+  return (
+    record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(holdsUnbound))
+  )
 }
 
 // A literal's kind and the texts it holds, outside the conversions it carries for its parts.
@@ -5864,6 +6038,11 @@ function bindCatalogCheckTree(
         },
       }
     }
+    // A row operand of ANY or ALL is compared with the subquery's columns pair by pair, through
+    // make_row_comparison_op.
+    const operandRow = fields(fields(subLink['testexpr'])?.['RowExpr'])
+    if ((sublink === 'any' || sublink === 'all') && operandRow)
+      return rowSubLink(subLink, sublink, rows, items(operandRow['args']), outputs)
     // Every other form reads exactly one column, which PostgreSQL requires of it.
     if (outputs.length !== 1) return unbound()
     const output = outputs[0]!.bound
@@ -5910,6 +6089,248 @@ function bindCatalogCheckTree(
       },
     }
   }
+  // An ANY or ALL whose operand is a row: transformSubLink compares its fields with the
+  // subquery's columns, which must be as many, through make_row_comparison_op.
+  const rowSubLink = (
+    subLink: Fields,
+    sublink: 'any' | 'all',
+    rows: RowSet,
+    fieldNodes: readonly unknown[],
+    outputs: readonly { bound: Bound }[],
+  ): Bound => {
+    if (fieldNodes.length !== outputs.length || outputs.some((output) => !output.bound.type))
+      return unbound()
+    const columns = outputs.map((output) => rowColumn(output.bound, output.bound.type!))
+    const names = columns.map((column) => (column.value as { name: string }).name)
+    const comparison = withRowScope(
+      null,
+      new Map(names.map((name, index) => [name, columns[index]!])),
+      () =>
+        bind({
+          A_Expr: {
+            kind: 'AEXPR_OP',
+            name: subLink['operName'] ?? [{ String: { sval: '=' } }],
+            lexpr: subLink['testexpr'],
+            rexpr: {
+              RowExpr: {
+                args: names.map((name) => ({
+                  ColumnRef: { fields: [{ String: { sval: name } }] },
+                })),
+              },
+            },
+          },
+        }),
+    )
+    if (comparison.type !== 'pg_catalog.bool' || !comparison.value) return unbound()
+    const hashed = sublink === 'any' ? anyHashing(comparison.value) : undefined
+    return {
+      type: 'pg_catalog.bool',
+      value: {
+        kind: 'sublink',
+        type: 'pg_catalog.bool',
+        sublink,
+        rows,
+        combine: { inputs: names, comparison: comparison.value, ...(hashed ? { hashed } : {}) },
+      },
+    }
+  }
+  // The binding of an IN as one comparison of its operand with every item under one type: the
+  // items without a column in one group where there are more than one, each other in its own.
+  const bindMembership = (
+    operator: Fields,
+    list: readonly unknown[],
+    name: string,
+    operation: 'or' | 'and',
+  ): {
+    bound: Bound
+    type: ScalarType
+    signature: string
+    collation: string | undefined
+    grouped: boolean
+    conflicted: boolean
+  } | null => {
+    const subject = bind(operator['lexpr'])
+    const members = list.map((member) => bind(member))
+    const type =
+      subject.type ??
+      members.find((member) => member.type)?.type ??
+      ([subject, ...members].some((member) => member.literal?.kind === 'integer')
+        ? 'pg_catalog.int4'
+        : 'pg_catalog.text')
+    const definition = subject.enum ?? members.find((member) => member.enum)?.enum
+    const value = materialize(subject, type, definition)
+    if (!value) return null
+    const collation = type.startsWith('array:')
+      ? arrayCollations([subject, ...members].map((member) => member.collation))
+      : combineCollations([subject, ...members].map((member) => member.collation))
+    const resolved = members.map((member) =>
+      candidate('operator', name!, [
+        { ...subject, type, value, literal: undefined, collation },
+        {
+          ...member,
+          type,
+          value: materialize(member, type, definition),
+          literal: undefined,
+          collation,
+          enum: member.enum ?? definition,
+        },
+      ]),
+    )
+    if (resolved.some((member) => !member)) return null
+    const first = resolved[0]!
+    if (resolved.some((member) => member!.signature !== first.signature)) return null
+    const withColumns = list.map(containsColumn)
+    const constants = resolved.flatMap((member, index) =>
+      !withColumns[index] ? [member!.operands[1]!] : [],
+    )
+    const groups =
+      constants.length > 1
+        ? [
+            constants,
+            ...resolved.flatMap((member, index) =>
+              withColumns[index] ? [[member!.operands[1]!]] : [],
+            ),
+          ]
+        : resolved.map((member) => [member!.operands[1]!])
+    // The server compares each column member, and the constants together, under their own
+    // collations in that order and stops at the first match, so a combined conflict may never
+    // be reached.
+    const groupMembers =
+      constants.length > 1
+        ? [
+            members.filter((_, index) => !withColumns[index]),
+            ...members.flatMap((member, index) => (withColumns[index] ? [[member]] : [])),
+          ]
+        : members.map((member) => [member])
+    const groupComparisons =
+      collation?.identity === 'conflict' && !collation.explicit
+        ? groupMembers.map((group) => {
+            const own = combineCollations([subject, ...group].map((member) => member.collation))
+            return {
+              kind: 'operator' as const,
+              signature: first.signature,
+              type: 'pg_catalog.bool' as const,
+              collation: own?.kind,
+              ...callDefaultCollation(first.signature, own),
+            }
+          })
+        : undefined
+    const bound: Bound = {
+      type: 'pg_catalog.bool',
+      value: {
+        kind: 'membership',
+        type: 'pg_catalog.bool',
+        subject: first.operands[0]!,
+        groups,
+        ...(groupComparisons ? { groupComparisons } : {}),
+        operation,
+        comparison: {
+          kind: 'operator',
+          signature: first.signature,
+          type: 'pg_catalog.bool',
+          collation: collation?.kind,
+          ...callDefaultCollation(first.signature, collation),
+        },
+      },
+    }
+    return {
+      bound,
+      type,
+      signature: first.signature,
+      collation: collation?.kind,
+      grouped: constants.length > 1,
+      conflicted: groupComparisons !== undefined,
+    }
+  }
+  // transformAExprIn: the operand and each item analysed; the items without a column, where there
+  // are more than one and their common type with the operand has an array type, coerced to that
+  // type in one array compared through make_scalar_array_op; each other item compared through
+  // make_op, a row item with a row operand through make_row_comparison_op, in turn; and the
+  // comparisons ORed for IN, ANDed for NOT IN.
+  const bindInComparisons = (
+    operator: Fields,
+    list: readonly unknown[],
+    operation: 'or' | 'and',
+  ): {
+    bound: Bound
+    array: Extract<EvalExpression, { kind: 'array-quantifier' }> | null
+    elementType: ScalarType | null
+    comparisons: readonly EvalExpression[]
+  } | null => {
+    const operand = operator['lexpr']
+    const constants = list.filter((item) => !containsColumn(item))
+    let compared: readonly unknown[] = list
+    let array: Extract<EvalExpression, { kind: 'array-quantifier' }> | null = null
+    let elementType: ScalarType | null = null
+    if (constants.length > 1) {
+      const analysed = [bind(operand), ...constants.map((item) => bind(item))]
+      if (analysed.some((item) => item.unknownField)) return null
+      const common = commonType(analysed)
+      // A record has no array type, nor does an array.
+      if (common !== null && !common.startsWith('array:') && !anonymousRecordProfile(common)) {
+        const quantified = bind({
+          A_Expr: {
+            kind: 'AEXPR_OP_ANY',
+            name: operator['name'],
+            lexpr: operand,
+            rexpr: {
+              TypeCast: {
+                arg: { A_ArrayExpr: { elements: constants } },
+                typeName: elementTypeName(arrayType(common as ArrayElementType)),
+              },
+            },
+          },
+        })
+        if (quantified.type !== 'pg_catalog.bool' || quantified.value?.kind !== 'array-quantifier')
+          return null
+        array = quantified.value
+        elementType = common
+        compared = list.filter(containsColumn)
+      }
+    }
+    const comparisons: EvalExpression[] = []
+    for (const item of compared) {
+      const comparison = bind({
+        A_Expr: { kind: 'AEXPR_OP', name: operator['name'], lexpr: operand, rexpr: item },
+      })
+      // coerce_to_boolean refuses a comparison of another type.
+      if (comparison.type !== 'pg_catalog.bool' || !comparison.value) return null
+      comparisons.push(comparison.value)
+    }
+    const operands = [...(array ? [array] : []), ...comparisons]
+    return {
+      bound: {
+        type: 'pg_catalog.bool',
+        value:
+          operands.length === 1
+            ? operands[0]!
+            : { kind: 'boolean-logic', type: 'pg_catalog.bool', operation, operands },
+      },
+      array,
+      elementType,
+      comparisons,
+    }
+  }
+  // Whether the binding as one comparison compares as the server does: the same groups, each
+  // under the same operator and collation, the items in one array of the same type.
+  const sameComparisons = (
+    single: NonNullable<ReturnType<typeof bindMembership>>,
+    server: NonNullable<ReturnType<typeof bindInComparisons>>,
+  ): boolean =>
+    !single.conflicted &&
+    single.grouped === (server.array !== null) &&
+    (server.array === null ||
+      (server.elementType === single.type &&
+        server.array.comparison.kind === 'operator' &&
+        server.array.comparison.signature === single.signature &&
+        server.array.comparison.collation === single.collation)) &&
+    server.comparisons.every(
+      (comparison) =>
+        comparison.kind === 'call' &&
+        comparison.call.kind === 'operator' &&
+        comparison.call.signature === single.signature &&
+        comparison.call.collation === single.collation,
+    )
   const bind = (
     node: unknown,
     expectedType?: ScalarType,
@@ -11243,91 +11664,10 @@ function bindCatalogCheckTree(
       if (!operation) return unbound()
       const list = fields(fields(operator['rexpr'])?.['List'])?.['items']
       if (!Array.isArray(list) || list.length === 0) return unbound()
-      const array = { members: list }
-      const subject = bind(operator['lexpr'])
-      const members = array.members.map((member) => bind(member))
-      const type =
-        subject.type ??
-        members.find((member) => member.type)?.type ??
-        ([subject, ...members].some((member) => member.literal?.kind === 'integer')
-          ? 'pg_catalog.int4'
-          : 'pg_catalog.text')
-      const definition = subject.enum ?? members.find((member) => member.enum)?.enum
-      const value = materialize(subject, type, definition)
-      if (!value) return unbound()
-      const collation = type.startsWith('array:')
-        ? arrayCollations([subject, ...members].map((member) => member.collation))
-        : combineCollations([subject, ...members].map((member) => member.collation))
-      const resolved = members.map((member) =>
-        candidate('operator', name!, [
-          { ...subject, type, value, literal: undefined, collation },
-          {
-            ...member,
-            type,
-            value: materialize(member, type, definition),
-            literal: undefined,
-            collation,
-            enum: member.enum ?? definition,
-          },
-        ]),
-      )
-      if (resolved.some((member) => !member)) return unbound()
-      const first = resolved[0]!
-      if (resolved.some((member) => member!.signature !== first.signature)) return unbound()
-      const withColumns = array.members.map(containsColumn)
-      const constants = resolved.flatMap((member, index) =>
-        !withColumns[index] ? [member!.operands[1]!] : [],
-      )
-      const groups =
-        constants.length > 1
-          ? [
-              constants,
-              ...resolved.flatMap((member, index) =>
-                withColumns[index] ? [[member!.operands[1]!]] : [],
-              ),
-            ]
-          : resolved.map((member) => [member!.operands[1]!])
-      // The server compares each column member, and the constants together, under their own
-      // collations in that order and stops at the first match, so a combined conflict may never
-      // be reached.
-      const groupMembers =
-        constants.length > 1
-          ? [
-              members.filter((_, index) => !withColumns[index]),
-              ...members.flatMap((member, index) => (withColumns[index] ? [[member]] : [])),
-            ]
-          : members.map((member) => [member])
-      const groupComparisons =
-        collation?.identity === 'conflict' && !collation.explicit
-          ? groupMembers.map((group) => {
-              const own = combineCollations([subject, ...group].map((member) => member.collation))
-              return {
-                kind: 'operator' as const,
-                signature: first.signature,
-                type: 'pg_catalog.bool' as const,
-                collation: own?.kind,
-                ...callDefaultCollation(first.signature, own),
-              }
-            })
-          : undefined
-      return {
-        type: 'pg_catalog.bool',
-        value: {
-          kind: 'membership',
-          type: 'pg_catalog.bool',
-          subject: first.operands[0]!,
-          groups,
-          ...(groupComparisons ? { groupComparisons } : {}),
-          operation,
-          comparison: {
-            kind: 'operator',
-            signature: first.signature,
-            type: 'pg_catalog.bool',
-            collation: collation?.kind,
-            ...callDefaultCollation(first.signature, collation),
-          },
-        },
-      }
+      const server = bindInComparisons(operator, list, operation)
+      if (server === null) return unbound()
+      const single = bindMembership(operator, list, name!, operation)
+      return single !== null && sameComparisons(single, server) ? single.bound : server.bound
     }
     if (
       operator &&

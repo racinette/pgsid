@@ -443,7 +443,10 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
 // checks the domain of another. AND or OR folding a deciding argument after one the run computes
 // drops that one with the node; a strict call over a NULL the plan folds is NULL without the
 // arguments the run computes, a call it is an argument of too; a WHEN of a simple CASE whose test
-// value the run computes is dropped without its result where it compares with a NULL.
+// value the run computes is dropped without its result where it compares with a NULL. A simple
+// CASE whose test value the plan folds while a result is the run's folds each WHEN comparing it
+// with a constant, going on to that WHEN's result where it holds, and drops a WHEN the run
+// compares where the test value is NULL.
 it('computes what each forced custom plan folds before its run', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-custom-plans-'))
@@ -460,6 +463,10 @@ it('computes what each forced custom plan folds before its run', async () => {
       custom_simple_case: 'CASE (x::above_ten)::int4 WHEN y THEN 100 / coalesce(y, 0) ELSE 7 END',
       custom_searched_null:
         'CASE WHEN (x::above_ten)::int4 = y THEN 100 / coalesce(y, 0) ELSE 7 END',
+      custom_plan_case:
+        'CASE x + 0 WHEN 5 THEN (x::above_ten)::int4 + 100 / y WHEN 20 THEN 100 / y ELSE (y::above_ten)::int4 END',
+      custom_plan_case_kept:
+        'CASE x + 0 WHEN (y::above_ten)::int4 THEN 1 WHEN 20 THEN 100 / y ELSE 7 END',
     }
     // A function that is not strict runs its body for a NULL argument.
     const nullable = new Set([
@@ -467,6 +474,8 @@ it('computes what each forced custom plan folds before its run', async () => {
       'custom_strict_nested',
       'custom_simple_case',
       'custom_searched_null',
+      'custom_plan_case',
+      'custom_plan_case_kept',
     ])
     await pg.exec('CREATE DOMAIN above_ten AS int4 CHECK (VALUE > 10)')
     for (const [name, body] of Object.entries(bodies))
@@ -595,6 +604,30 @@ it('computes what each forced custom plan folds before its run', async () => {
         'domain',
         'true',
         'true',
+        'true',
+      ],
+      custom_plan_case: [
+        '22012',
+        '22012',
+        'true',
+        'domain',
+        'domain',
+        'domain',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_plan_case_kept: [
+        'domain',
+        '22012',
+        'domain',
+        'domain',
+        'domain',
+        'true',
+        'domain',
+        'true',
+        'null',
         'true',
       ],
     }
