@@ -92,6 +92,21 @@ it('reads the literals of an expression in the order the parser reads them', asy
       "EXISTS (SELECT '99999999999', 1 UNION SELECT 2, '1x') OR width > 0",
       "('(1,2)'::point)['1x'] IS NULL OR '99999999999'::int4 IS NULL",
       "'99999999999'::int4 IS NULL OR ('(1,2)'::point)['1x'] IS NULL",
+      // A recursive WITH's queries in the order their references sort them, each CYCLE clause's
+      // marks before its query; a RANGE offset as the offset type of the ORDER BY key's
+      // in_range function.
+      "EXISTS (WITH RECURSIVE a AS (SELECT '1x'::int4 FROM b), b AS (SELECT '99999999999'::int4) SELECT 1) OR width > 0",
+      "EXISTS (WITH RECURSIVE a AS (SELECT '1x'::int4 FROM c), b AS (SELECT '99999999999'::int4 FROM c), c AS (SELECT 1), d AS (SELECT 2) SELECT 1) OR width > 0",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r) SELECT 1) OR '99999999999'::int4 IS NULL",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '99999999999'::int4 UNION ALL SELECT n + 1 FROM r WHERE n < 3) CYCLE n SET c TO 1 DEFAULT '1x' USING p SELECT 1 FROM r) OR width > 0",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE BETWEEN '99999999999' PRECEDING AND CURRENT ROW)) OR '1x'::int4 IS NULL",
+      "EXISTS (SELECT sum(1) OVER w FROM (SELECT 1) s WINDOW w AS (ORDER BY '2020-01-01'::date + width RANGE '1 xx' PRECEDING)) OR '1x'::int4 IS NULL",
+      "EXISTS (SELECT sum(1) OVER (v RANGE '1 xx' PRECEDING) FROM (SELECT 1) s WINDOW v AS (ORDER BY '2020-01-01'::date + width)) OR '1x'::int4 IS NULL",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE BETWEEN '1' PRECEDING AND '2' FOLLOWING)) OR '1x'::int4 IS NULL",
+      // A row compared with a subquery: the subquery, then the row's fields, pair by pair.
+      "('1x', width) = (SELECT 1, 2) OR '99999999999'::int4 IS NULL",
+      "(width, '1x') = (SELECT '99999999999'::int4, 2)",
       // A subquery's parts that read its columns, in its clauses' order.
       "EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x') OR '99999999999'::int4 IS NULL",
       "'99999999999'::int4 IS NULL OR EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x')",
@@ -115,6 +130,7 @@ it('reads the literals of an expression in the order the parser reads them', asy
       '(width, 1) IN (SELECT x, x - 2 FROM unnest(ARRAY[1, 3]) x)',
       '(NULL::int4, width) IN ((NULL::int4, 3), (5, 6))',
       'width::int2 IN (1, 70000, 3)',
+      "('3', width) = (SELECT 3, 3)",
     ]
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'literal_order')!
@@ -148,7 +164,7 @@ it('reads the literals of an expression in the order the parser reads them', asy
         expected.push({ kind: 'Error', value: { state: parseInt(code, 36) } })
       }
     }
-    expect([...states].sort()).toEqual(['22003', '22008', '22P02'])
+    expect([...states].sort()).toEqual(['22003', '22007', '22008', '22P02'])
     const cases = forms.flatMap((sql, index) =>
       [true, false].map((planned) => ({
         sql,
@@ -185,9 +201,10 @@ it('reads the literals of an expression in the order the parser reads them', asy
   }
 }, 300_000)
 
-// A recursive WITH, whose queries transformWithClause reads in the order their references sort
-// them, and a RANGE frame offset, whose type turns on the in_range functions of the ORDER BY key's
-// type, leave an expression undecided where the parser reads another literal beside them.
+// A recursive WITH whose queries reference each other, or reference themselves where
+// checkWellFormedRecursion does not allow it, and a RANGE frame offset over a key type without an
+// in_range function, fail while the server parses them, which the binder does not decide: the
+// expression is undecided where the parser reads another literal beside them.
 it('leaves an expression undecided where the order of its literals is not told', async () => {
   const pg = await PGlite.create()
   try {
@@ -204,13 +221,31 @@ it('leaves an expression undecided where the order of its literals is not told',
         catalog.rangeTypes,
         catalog.compositeTypeGraph,
       )!.expression
-    for (const sql of [
-      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r) SELECT 1) OR '99999999999'::int4 IS NULL",
-      "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
-    ]) {
+    for (const [sql, code] of [
+      [
+        "EXISTS (WITH RECURSIVE a AS (SELECT '1x'::int4 FROM b), b AS (SELECT 1 FROM a) SELECT 1) OR '99999999999'::int4 IS NULL",
+        '0A000',
+      ],
+      [
+        "EXISTS (WITH RECURSIVE r(n) AS (SELECT n FROM r UNION ALL SELECT '1x'::int4) SELECT 1) OR '99999999999'::int4 IS NULL",
+        '42P19',
+      ],
+      [
+        "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r LEFT JOIN r s USING (n)) SELECT 1) OR '99999999999'::int4 IS NULL",
+        '42P19',
+      ],
+      [
+        "EXISTS (SELECT sum(width) OVER (ORDER BY width::text RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
+        '0A000',
+      ],
+      [
+        "EXISTS (SELECT sum(width) OVER (ORDER BY width, width + 1 RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
+        '42P20',
+      ],
+    ] as const) {
       await expect(
         pg.query(`PREPARE unordered AS SELECT (${sql}) FROM literal_unordered`),
-      ).rejects.toMatchObject({ code: '22P02' })
+      ).rejects.toMatchObject({ code })
       expect([sql, lower(sql)]).toEqual([sql, { kind: 'uncertain' }])
     }
     // One literal has no order to tell.

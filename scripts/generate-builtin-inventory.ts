@@ -1,7 +1,11 @@
 import { readFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 import { format } from 'prettier'
-import { callableIdentity, readBuiltinCatalog } from '../src/postgres/builtins/catalog.js'
+import {
+  callableIdentity,
+  readBtreeInRange,
+  readBuiltinCatalog,
+} from '../src/postgres/builtins/catalog.js'
 import { readBuiltinTypeComparisons } from '../src/postgres/builtins/type-comparisons.js'
 import { builtinDomain, domainExportName } from '../src/postgres/builtins/taxonomy.js'
 import type { BuiltinCallable, BuiltinDomain } from '../src/postgres/builtins/taxonomy.js'
@@ -121,6 +125,15 @@ try {
   sources.set(
     'btree-comparisons.generated.ts',
     `export const PG18_BTREE_COMPARISONS = ${JSON.stringify(catalog.btreeComparisons)} as const`,
+  )
+  const inRange = await readBtreeInRange(pg)
+  for (const entry of inRange)
+    for (const { support } of entry.inRange)
+      if (!callableIds.has(support))
+        throw new Error(`An in_range support function is absent from the inventory: ${support}`)
+  sources.set(
+    'btree-in-range.generated.ts',
+    `export const PG18_BTREE_IN_RANGE = ${JSON.stringify(Object.fromEntries(inRange.map((entry) => [entry.opclass, entry])))} as const`,
   )
   sources.set(
     'type-resolution.generated.ts',

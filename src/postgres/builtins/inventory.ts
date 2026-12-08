@@ -2,6 +2,7 @@ import { PG18_BUILTIN_GROUPS } from './groups.generated.js'
 import { PG18_BUILTIN_CASTS } from './casts.generated.js'
 import { PG18_TYPE_RESOLUTION } from './type-resolution.generated.js'
 import { PG18_BTREE_COMPARISONS } from './btree-comparisons.generated.js'
+import { PG18_BTREE_IN_RANGE } from './btree-in-range.generated.js'
 import { PG18_HASH_COMPARISONS } from './hash-comparisons.generated.js'
 import { PG18_SQL_FUNCTIONS } from './sql-functions.generated.js'
 import { PG18_TYPE_IO } from './type-io.generated.js'
@@ -14,6 +15,7 @@ import type {
   BuiltinTypeResolution,
   BuiltinTypeIO,
   BuiltinBtreeComparison,
+  BuiltinBtreeInRange,
   BuiltinHashComparison,
   BuiltinSqlFunction,
   FunctionMetadata,
@@ -67,6 +69,14 @@ export function builtinBtreeComparisons(operator: string): readonly BuiltinBtree
 
 export function builtinBtreeComparisonRows(): readonly BuiltinBtreeComparison[] {
   return PG18_BTREE_COMPARISONS
+}
+
+const inRange: Readonly<Record<string, BuiltinBtreeInRange>> = PG18_BTREE_IN_RANGE
+
+// A B-tree operator class of pg_catalog, with the in_range functions its family registers for
+// its type.
+export function builtinBtreeInRange(opclass: string): BuiltinBtreeInRange | null {
+  return inRange[opclass] ?? null
 }
 
 const hash = new Map<string, BuiltinHashComparison[]>()

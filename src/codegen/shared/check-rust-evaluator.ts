@@ -898,6 +898,51 @@ const computesPerRow = (set: RowSet): boolean =>
         set.targets.some((target) => target.kind !== 'input') ||
         (set.source.kind === 'rows' ? set.source.rows.length > 1 : !!set.expand))
 
+// The values of a ROWCOMPARE initplan's comparison: each of these inputs it reads, with its type.
+function initPlanReads(
+  node: unknown,
+  inputs: ReadonlySet<string>,
+  found = new Map<string, string>(),
+) {
+  if (!node || typeof node !== 'object') return found
+  if (Array.isArray(node)) {
+    for (const item of node) initPlanReads(item, inputs, found)
+    return found
+  }
+  const record = node as Record<string, unknown>
+  if (record['kind'] === 'input' && inputs.has(record['name'] as string))
+    found.set(record['name'] as string, record['type'] as string)
+  for (const value of Object.values(record)) initPlanReads(value, inputs, found)
+  return found
+}
+
+// What a ROWCOMPARE initplan's comparison computes before it first reads one of these inputs, the
+// point where ExecEvalParamExec runs the initplan: the operands of a call before the one that
+// reads it, in turn, and what that operand computes first. make_row_comparison_op compares each
+// field with a value of the rows through make_op, the field first, and eval_const_expressions
+// keeps each such comparison, moving a NULL constant an AND or OR holds after them, so the first
+// operand of an AND or OR and the first pair of a RowCompareExpr are computed unconditionally.
+function initPlanLead(node: EvalExpression, inputs: ReadonlySet<string>): EvalExpression[] {
+  const reads = (value: EvalExpression): boolean => initPlanReads(value, inputs).size > 0
+  if (node.kind === 'input' && inputs.has(node.name)) return []
+  const ordered =
+    node.kind === 'call'
+      ? node.operands
+      : node.kind === 'row-compare'
+        ? node.pairs[0]!.operands
+        : node.kind === 'boolean-logic'
+          ? node.operands.slice(0, 1)
+          : 'operand' in node && node.operand && typeof node.operand === 'object'
+            ? [node.operand as EvalExpression]
+            : []
+  const at = ordered.findIndex(reads)
+  if (at < 0)
+    throw new UnsupportedCheckRustExpression(
+      'A comparison whose first read of a subquery row is not told',
+    )
+  return [...ordered.slice(0, at), ...initPlanLead(ordered[at]!, inputs)]
+}
+
 // The call whose integer result an integer comparison with zero reads, which depends on that
 // result's sign alone.
 function signComparison(node: Extract<EvalExpression, { kind: 'call' }>): object | null {
@@ -966,6 +1011,8 @@ export function emitCheckRustEvaluator(
 } {
   const inputs = new Map<string, Input>()
   const localInputs = new Map<string, Input>()
+  // The ROWCOMPARE initplans whose comparison's first computations are already emitted.
+  const ledInitPlans = new WeakSet<object>()
   // The settings each SQL function body being lowered was entered under, innermost last.
   const callerSettings: CheckExecutionContext[] = []
   const binaryEnums = new Map<string, EnumDefinition>()
@@ -11368,6 +11415,42 @@ export function emitCheckRustEvaluator(
       }
       return { name, type: node.type }
     }
+    if (node.kind === 'sublink' && node.initPlan && !ledInitPlans.has(node)) {
+      if (!node.combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
+      const inputs = new Set(node.combine.inputs)
+      // An initplan none of whose values the comparison reads is never run.
+      if (initPlanReads(node.combine.comparison, inputs).size === 0)
+        return emitScalar(scope, node.combine.comparison, bindings, used)
+      const lead = initPlanLead(node.combine.comparison, inputs)
+      const scanned = { ...node }
+      ledInitPlans.add(scanned)
+      if (!lead.length) return emitScalar(scope, scanned, bindings, used)
+      // What the comparison computes before it first reads a value of the rows is computed
+      // first, and a failure there ends it before the rows are read.
+      const result = fresh('initplan_result')
+      bindings.declare(result, rustType(node.type), invoke('bool_null'))
+      const chain = (index: number, lines: Block): void => {
+        if (index === lead.length) {
+          lines.assign(result, ownedOperand(emitScalar(scope, scanned, lines, used)))
+          return
+        }
+        const value = emitScalar(scope, lead[index]!, lines, used)
+        const nullness = fresh('initplan_lead_nullness'),
+          status = fresh('initplan_lead')
+        lines.let(
+          nullness,
+          invoke(`${rustValuePrefix(rustType(value.type))}_is_null`, ownedOperand(value)),
+        )
+        lines.let(status, invoke('check_from_bool', nullness))
+        lines.when(
+          invoke('case_guard_stops', status),
+          (stops) => stops.assign(result, invoke('bool_from_check', status)),
+          (goes) => chain(index + 1, goes),
+        )
+      }
+      chain(0, bindings)
+      return { name: result, type: node.type }
+    }
     if (node.kind === 'sublink') {
       const kind = rustType(node.type)
       const prefix = rustValuePrefix(kind)
@@ -11399,15 +11482,27 @@ export function emitCheckRustEvaluator(
         node.sublink === 'any' ||
         node.sublink === 'all' ||
         node.sublink === 'array' ||
+        !!node.initPlan ||
         (node.rows.aggregates?.length ?? 0) > 0
       if (finishes) bindings.declare(running, 'CheckOutcome', proceeds)
       const stopAll = (lines: Block): void => {
         if (finishes) lines.assign(running, stopped)
         lines.assign(scanning, stopped)
       }
-      // A second row for EXPR, a NULL comparison for ANY and ALL.
+      // A second row for EXPR and ROWCOMPARE, a NULL comparison for ANY and ALL.
       if (node.sublink !== 'exists' && node.sublink !== 'array')
         bindings.declare(flag, 'CheckOutcome', stopped)
+      // An initplan holds the first row's values its comparison reads, NULLs until one is read.
+      const held = new Map<string, { name: string; type: string }>()
+      if (node.initPlan && node.combine)
+        for (const [input, type] of initPlanReads(
+          node.combine.comparison,
+          new Set(node.combine.inputs),
+        )) {
+          const cell = fresh('initplan_held')
+          bindings.declare(cell, rustType(type), invoke(`${rustValuePrefix(rustType(type))}_null`))
+          held.set(input, { name: cell, type })
+        }
       let builder: string | null = null
       if (node.sublink === 'array') {
         const element = node.type.slice(6) as ArrayElementType
@@ -11631,6 +11726,38 @@ export function emitCheckRustEvaluator(
           if (node.sublink === 'exists') {
             lines.assign(result, invoke('make_bool_value', bool(true)))
             stopAll(lines)
+            return
+          }
+          if (node.sublink === 'rowcompare') {
+            const combine = node.combine
+            if (!combine) throw new UnsupportedCheckRustExpression('Missing sublink comparison')
+            const violation = fresh('sublink_violation')
+            lines.let(violation, invoke('sublink_cardinality_violation'))
+            lines.when(
+              invoke('case_guard_takes', flag),
+              (second) => {
+                second.assign(result, invoke(fromGuard, violation))
+                stopAll(second)
+              },
+              (first) => {
+                first.assign(flag, proceeds)
+                if (node.initPlan) {
+                  for (const [index, input] of combine.inputs.entries()) {
+                    const cell = held.get(input)
+                    if (!cell) continue
+                    if (targets[index]!.type !== cell.type)
+                      throw new UnsupportedCheckRustExpression('Row cell type mismatch')
+                    first.assign(cell.name, ownedOperand(targets[index]!))
+                  }
+                  return
+                }
+                // A subplan compares the first row as it is read, before it reads the next.
+                targets.forEach((target, index) => bindLocal(combine.inputs[index]!, target))
+                const comparison = emitScalar(rowsScope, combine.comparison, first, used)
+                first.assign(result, ownedOperand(comparison))
+                stopOn({ name: result, type: node.type }, first)
+              },
+            )
             return
           }
           const value = targets[0]!
@@ -12069,6 +12196,14 @@ export function emitCheckRustEvaluator(
         scan(node.rows)
         if (sorter) sortRows()
         if (aggregates.length) bindings.when(invoke('case_guard_takes', running), nest(finish()))
+        // An initplan's comparison runs once every row is read, over the first row's values.
+        const combine = node.combine
+        if (node.initPlan && combine)
+          bindings.when(invoke('case_guard_takes', running), (compared) => {
+            for (const [input, cell] of held) bindLocal(input, cell)
+            const comparison = emitScalar(rowsScope, combine.comparison, compared, used)
+            compared.assign(result, ownedOperand(comparison))
+          })
       } finally {
         scoped.forEach((key, index) => {
           const outer = outerInputs[index]

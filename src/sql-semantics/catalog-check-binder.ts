@@ -108,6 +108,7 @@ import {
   builtinMetadata,
   builtinTypeResolution,
   builtinBtreeComparisons,
+  builtinBtreeInRange,
   builtinTypeIO,
   builtinTypeComparison,
 } from '../postgres/builtins/inventory.js'
@@ -2846,9 +2847,174 @@ function betweenComparisons(kind: string, operand: unknown, bounds: unknown[]): 
   return null
 }
 
-// FRAMEOPTION_ROWS and FRAMEOPTION_GROUPS among a window definition's frame options.
+// The name a FROM item gives a table it reads without a schema, which may be a WITH query's.
+const unqualifiedRelation = (record: Fields): string | null =>
+  typeof record['relname'] === 'string' && record['schemaname'] === undefined
+    ? record['relname']
+    : null
+
+// The WITH queries a node references by name, where no WITH clause inside it holding the name
+// captures the reference (`inner`, innermost first), as makeDependencyGraphWalker finds them: a
+// recursive WITH clause's names are visible to all its queries and to its statement, a plain
+// one's to the queries after each and to its statement. A WITH query is read through its query
+// alone.
+function withReferences(
+  node: unknown,
+  inner: readonly (readonly string[])[],
+  found: (name: string) => void,
+): void {
+  if (Array.isArray(node)) return node.forEach((item) => withReferences(item, inner, found))
+  const record = fields(node)
+  if (!record) return
+  const relation = unqualifiedRelation(record)
+  if (relation !== null) {
+    if (!inner.some((names) => names.includes(relation))) found(relation)
+    return
+  }
+  if (typeof record['ctename'] === 'string') return withReferences(record['ctequery'], inner, found)
+  const withClause = fields(record['withClause'])
+  let within = inner
+  if (withClause) {
+    const ctes = items(withClause['ctes']).map((cte) => fields(fields(cte)?.['CommonTableExpr']))
+    const names = ctes.map((cte) => String(cte?.['ctename']))
+    const visible: string[] = present(withClause['recursive']) ? [...names] : []
+    within = [visible, ...inner]
+    for (const [at, cte] of ctes.entries()) {
+      withReferences(cte?.['ctequery'], within, found)
+      if (!present(withClause['recursive'])) visible.push(names[at]!)
+    }
+  }
+  for (const [key, value] of Object.entries(record))
+    if (key !== 'withClause') withReferences(value, within, found)
+}
+
+// Where a recursive reference stands, as checkWellFormedRecursionWalker tells it: only in the
+// recursive term, outside a subquery, the nullable side of an outer join, and INTERSECT ALL or
+// EXCEPT, is it allowed.
+type RecursionContext = 'ok' | 'elsewhere'
+
+// Whether a recursive WITH query's references to itself, `name`, stand where
+// checkWellFormedRecursionWalker allows them, counting them in `count`; false where it raises
+// an error.
+function wellFormedRecursion(
+  node: unknown,
+  name: string,
+  context: RecursionContext,
+  inner: readonly (readonly string[])[],
+  count: { references: number },
+): boolean {
+  const walk = (child: unknown, within = context): boolean =>
+    wellFormedRecursion(child, name, within, inner, count)
+  if (Array.isArray(node)) return node.every((item) => walk(item))
+  const record = fields(node)
+  if (!record) return true
+  const relation = unqualifiedRelation(record)
+  if (relation !== null) {
+    if (inner.some((names) => names.includes(relation)) || relation !== name) return true
+    return context === 'ok' && ++count.references <= 1
+  }
+  if (typeof record['ctename'] === 'string') return walk(record['ctequery'])
+  const statement = fields(record['SelectStmt'])
+  if (statement) return walk(statement)
+  if (typeof record['op'] === 'string' && 'limitOption' in record) {
+    // A SELECT: its WITH clause's queries under the names they make visible, then the rest.
+    const withClause = fields(record['withClause'])
+    let within = inner
+    if (withClause) {
+      const ctes = items(withClause['ctes']).map((cte) => fields(fields(cte)?.['CommonTableExpr']))
+      const names = ctes.map((cte) => String(cte?.['ctename']))
+      const visible: string[] = present(withClause['recursive']) ? [...names] : []
+      within = [visible, ...inner]
+      for (const [at, cte] of ctes.entries()) {
+        if (!wellFormedRecursion(cte?.['ctequery'], name, context, within, count)) return false
+        if (!present(withClause['recursive'])) visible.push(names[at]!)
+      }
+    }
+    const rest = (child: unknown, at = context): boolean =>
+      wellFormedRecursion(child, name, at, within, count)
+    const op = record['op']
+    if (context !== 'ok' || op === 'SETOP_NONE' || op === 'SETOP_UNION')
+      return Object.entries(record).every(([key, value]) => key === 'withClause' || rest(value))
+    const tail = () =>
+      ['sortClause', 'limitOffset', 'limitCount', 'lockingClause'].every((key) => rest(record[key]))
+    if (op === 'SETOP_INTERSECT') {
+      const arms = record['all'] === true ? 'elsewhere' : context
+      return rest(record['larg'], arms) && rest(record['rarg'], arms) && tail()
+    }
+    return (
+      rest(record['larg'], record['all'] === true ? 'elsewhere' : context) &&
+      rest(record['rarg'], 'elsewhere') &&
+      tail()
+    )
+  }
+  const join = fields(record['JoinExpr'])
+  if (join) {
+    // The nullable side of an outer join may not hold the reference.
+    const type = join['jointype']
+    const left = type === 'JOIN_FULL' || type === 'JOIN_RIGHT' ? 'elsewhere' : context
+    const right = type === 'JOIN_FULL' || type === 'JOIN_LEFT' ? 'elsewhere' : context
+    return walk(join['larg'], left) && walk(join['rarg'], right) && walk(join['quals'])
+  }
+  const subLink = fields(record['SubLink'])
+  if (subLink) return walk(subLink['subselect'], 'elsewhere') && walk(subLink['testexpr'])
+  return Object.values(record).every((value) => walk(value))
+}
+
+// The order transformWithClause analyses a recursive WITH clause's queries in: makeDependencyGraph
+// finds the queries each references, and TopologicalSort brings forward, at each position, the
+// first query whose references are all before it, swapping it with the one there. Null where
+// it raises an error before analysing any: two queries that reference each other, or a query
+// that references itself not as checkWellFormedRecursion requires.
+function recursiveWithOrder(ctes: readonly unknown[]): unknown[] | null {
+  const expressions = ctes.map((cte) => fields(fields(cte)?.['CommonTableExpr']))
+  const names = expressions.map((cte) => String(cte?.['ctename']))
+  const recursive = names.map(() => false)
+  const sorted = expressions.map((cte, id) => {
+    const depends = new Set<number>()
+    withReferences(cte?.['ctequery'], [], (name) => {
+      const at = names.indexOf(name)
+      if (at === id) recursive[id] = true
+      else if (at >= 0) depends.add(at)
+    })
+    return { cte: ctes[id], id, depends }
+  })
+  for (let position = 0; position < sorted.length; position++) {
+    const free = sorted.findIndex((item, at) => at >= position && item.depends.size === 0)
+    if (free < 0) return null
+    ;[sorted[position], sorted[free]] = [sorted[free]!, sorted[position]!]
+    for (const item of sorted.slice(position + 1)) item.depends.delete(sorted[position]!.id)
+  }
+  // checkWellFormedRecursion: a self-referencing query is a UNION, without ORDER BY, OFFSET,
+  // LIMIT or locking atop it, whose WITH clause and non-recursive term do not reference it and
+  // whose recursive term references it once.
+  for (const [id, cte] of expressions.entries()) {
+    if (!recursive[id]) continue
+    const statement = fields(fields(cte?.['ctequery'])?.['SelectStmt'])
+    if (!statement || statement['op'] !== 'SETOP_UNION') return null
+    const name = names[id]!
+    const outside = { references: 0 }
+    const withClause = fields(statement['withClause'])
+    if (withClause && !wellFormedRecursion(withClause['ctes'], name, 'elsewhere', [], outside))
+      return null
+    if (
+      ['sortClause', 'limitOffset', 'limitCount', 'lockingClause'].some((key) =>
+        present(statement[key]),
+      )
+    )
+      return null
+    if (!wellFormedRecursion(statement['larg'], name, 'elsewhere', [], outside)) return null
+    const term = { references: 0 }
+    if (!wellFormedRecursion(statement['rarg'], name, 'ok', [], term) || term.references !== 1)
+      return null
+  }
+  return sorted.map((item) => item.cte)
+}
+
+// FRAMEOPTION_ROWS and FRAMEOPTION_GROUPS among a window definition's frame options, and
+// FRAMEOPTION_DEFAULTS, a window without a frame clause.
 const frameRows = 0x4,
-  frameGroups = 0x8
+  frameGroups = 0x8,
+  frameDefaults = 0x422
 
 // The operator forms transformExpr builds through make_op, or make_scalar_array_op and
 // make_distinct_op, which coerce both operands once both are analysed.
@@ -2922,6 +3088,24 @@ function parseOrder(
   const windows: unknown[][] = []
   let failure: ParseFailure | null = null
   let refused = false
+  // A part as the output of the FROM lists of the subqueries it stands in, innermost last.
+  const inScope = (inner: unknown, within: readonly unknown[][]): unknown =>
+    within.reduceRight<unknown>(
+      (value, fromClause) => ({
+        SubLink: {
+          subLinkType: 'EXPR_SUBLINK',
+          subselect: {
+            SelectStmt: {
+              targetList: [{ ResTarget: { val: value } }],
+              fromClause,
+              limitOption: 'LIMIT_OPTION_DEFAULT',
+              op: 'SETOP_NONE',
+            },
+          },
+        },
+      }),
+      inner,
+    )
   // The literals the parser computes in a part, in the order its binding holds them: the part
   // bound on its own, or, where it reads the columns of the subqueries it stands in, bound as the
   // output of those subqueries' FROM lists, less what the same subqueries hold around a NULL.
@@ -2931,23 +3115,7 @@ function parseOrder(
     first?: Point['first'],
   ): unknown[] | null => {
     const own = bindPart(node)
-    const wrap = (inner: unknown): unknown =>
-      within.reduceRight<unknown>(
-        (value, fromClause) => ({
-          SubLink: {
-            subLinkType: 'EXPR_SUBLINK',
-            subselect: {
-              SelectStmt: {
-                targetList: [{ ResTarget: { val: value } }],
-                fromClause,
-                limitOption: 'LIMIT_OPTION_DEFAULT',
-                op: 'SETOP_NONE',
-              },
-            },
-          },
-        }),
-        inner,
-      )
+    const wrap = (inner: unknown): unknown => inScope(inner, within)
     const part = own ?? (within.length > 0 ? bindPart(wrap(node)) : null)
     if (part === null) return null
     const leading = first ? first(part) : []
@@ -3104,6 +3272,15 @@ function parseOrder(
         if (stopped()) return false
         if (!pairs(lefts, rights, kind === 'AEXPR_OP' ? kind : 'AEXPR_DISTINCT'))
           return unordered(node)
+        return false
+      }
+      const scalarSubLink = fields(fields(expression['rexpr'])?.['SubLink'])
+      if (kind === 'AEXPR_OP' && leftRow && scalarSubLink?.['subLinkType'] === 'EXPR_SUBLINK') {
+        // transformAExprOp makes a row compared with a scalar subquery a ROWCOMPARE sublink,
+        // which transformSubLink analyses as it does ANY: the subquery, then the row's fields,
+        // compared with its columns pair by pair through make_row_comparison_op.
+        walkSelect(scalarSubLink['subselect'])
+        if (walkFields(leftRow) && !stopped()) point(node)
         return false
       }
       if (!operatorKinds.has(kind)) return unordered(node)
@@ -3272,14 +3449,25 @@ function parseOrder(
     const outer = scope
     const withClause = fields(select['withClause'])
     if (withClause) {
-      // transformWithClause analyses a recursive WITH's queries in the order their references
-      // sort them, which this does not port.
-      if (present(withClause['recursive'])) {
-        unordered(node)
+      // transformWithClause analyses a plain WITH's queries as written and a recursive one's
+      // in the order their references sort them, raising an error before any where it finds
+      // none. analyzeCTE coerces a CYCLE clause's mark values to their common type before it
+      // analyses the query.
+      const ctes = items(withClause['ctes'])
+      const order = present(withClause['recursive']) ? recursiveWithOrder(ctes) : ctes
+      if (order === null) {
+        refused = true
         return
       }
-      for (const cte of items(withClause['ctes'])) {
-        const query = fields(fields(cte)?.['CommonTableExpr'])?.['ctequery']
+      for (const cte of order) {
+        const expression = fields(fields(cte)?.['CommonTableExpr'])
+        const cycle = fields(expression?.['cycle_clause'])
+        if (cycle) {
+          const marks = [cycle['cycle_mark_value'], cycle['cycle_mark_default']]
+          const strings = marks.map(walk)
+          if (strings.some(Boolean) && !stopped()) point({ CoalesceExpr: { args: marks } })
+        }
+        const query = expression?.['ctequery']
         if (fields(query)?.['SelectStmt'] === undefined) unordered(query)
         else walkSelect(query)
       }
@@ -3320,7 +3508,8 @@ function parseOrder(
       const count = select[key]
       if (count !== undefined && walk(count) && !stopped()) point(castTo('int8', count))
     }
-    for (const definition of windows.pop()!) walkWindow(definition as Fields)
+    const definitions = windows.pop()! as Fields[]
+    for (const definition of definitions) walkWindow(definition, definitions)
     // transformLockingClause reads no expression.
     scope = outer
   }
@@ -3341,9 +3530,9 @@ function parseOrder(
       present(definition[key]),
     )
   // transformWindowDefinitions: the ORDER BY, then PARTITION BY, then the frame's offsets, a
-  // ROWS or GROUPS offset coerced to int8 as it is analysed. A RANGE offset's type turns on the
-  // in_range functions of the ORDER BY key's type, which this does not port.
-  const walkWindow = (definition: Fields): void => {
+  // ROWS or GROUPS offset coerced to int8 as it is analysed, a RANGE one to the offset type of an
+  // in_range function of the ORDER BY key's type.
+  const walkWindow = (definition: Fields, definitions: readonly Fields[]): void => {
     for (const sort of items(definition['orderClause']))
       walk(fields(fields(sort)?.['SortBy'])?.['node'])
     for (const item of items(definition['partitionClause'])) walk(item)
@@ -3352,8 +3541,52 @@ function parseOrder(
       const offset = definition[key]
       if (offset === undefined || !walk(offset) || stopped()) continue
       if (options & (frameRows | frameGroups)) point(castTo('int8', offset))
-      else unordered(offset)
+      else {
+        const type = rangeOffsetType(definition, definitions)
+        if (type === null) refused = true
+        else point({ TypeCast: { arg: offset, typeName: { names: type, typemod: -1 } } })
+      }
     }
+  }
+  // The type transformFrameOffset coerces a string RANGE offset to: the ORDER BY, the window's own
+  // or the one it copies from the window it names, holds one key, whose ordering operator's
+  // family and input type (the type's default B-tree class) select the in_range functions; the
+  // one whose offset type is that input type, where there is one, else the only one. Null where
+  // it raises an error, or the key is ordered by an operator USING names.
+  const rangeOffsetType = (
+    definition: Fields,
+    definitions: readonly Fields[],
+  ): { String: { sval: string } }[] | null => {
+    const named = definition['refname'] !== undefined
+    const copied = named
+      ? definitions.find((other) => other !== definition && other['name'] === definition['refname'])
+      : undefined
+    // Copying a window not defined or with a frame clause is an error, as is a PARTITION BY
+    // beside the copy, or an ORDER BY where the window copied has one.
+    if (
+      named &&
+      (!copied ||
+        Number(copied['frameOptions'] ?? frameDefaults) !== frameDefaults ||
+        present(definition['partitionClause']) ||
+        (present(definition['orderClause']) && present(copied['orderClause'])))
+    )
+      return null
+    const order = present(definition['orderClause'])
+      ? items(definition['orderClause'])
+      : items(copied?.['orderClause'])
+    const sort = order.length === 1 ? fields(fields(order[0])?.['SortBy']) : null
+    if (!sort || sort['sortby_dir'] === 'SORTBY_USING') return null
+    const key = sort['node']
+    const type = partType(key) ?? (scope.length > 0 ? partType(inScope(key, scope)) : null)
+    const opclass = type === null ? null : builtinTypeComparison(type)?.btreeClass
+    const support = opclass ? builtinBtreeInRange(opclass) : null
+    if (!support) return null
+    // An unknown offset coerces to every offset type, and the input type is preferred.
+    let selected: (typeof support.inRange)[number] | null = null
+    for (const entry of support.inRange) if (selected?.right !== support.input) selected = entry
+    if (selected === null || (support.inRange.length !== 1 && selected.right !== support.input))
+      return null
+    return selected.rightName.map((sval) => ({ String: { sval } }))
   }
   // transformSetOperationTree: each query in turn, then each output column whose value in one of
   // them is a string, coerced to the type select_common_type gives the two, the left first.
@@ -5038,6 +5271,17 @@ function bindCatalogCheckTree(
       ...(bound.enum && type.startsWith('enum:') ? { enum: bound.enum } : {}),
     },
   })
+  // The inputs a subquery reads as columns of a query around it: the table's, and those of the
+  // subqueries it stands in.
+  const outerColumns = (): ReadonlySet<string> =>
+    new Set([
+      ...columns.map((column) => column.name),
+      ...rowScopes.flatMap((scope) =>
+        [...scope.columns.values()].flatMap((column) =>
+          column.value?.kind === 'input' ? [column.value.name] : [],
+        ),
+      ),
+    ])
   // Whether a bound value reads one of these inputs anywhere inside it.
   const readsInput = (node: unknown, names: ReadonlySet<string>): boolean => {
     if (!node || typeof node !== 'object') return false
@@ -5990,6 +6234,7 @@ function bindCatalogCheckTree(
     ARRAY_SUBLINK: 'array',
     ANY_SUBLINK: 'any',
     ALL_SUBLINK: 'all',
+    ROWCOMPARE_SUBLINK: 'rowcompare',
   } as const
   const bindSubLink = (subLink: Fields): Bound => {
     const sublink = subLinkKinds[subLink['subLinkType'] as keyof typeof subLinkKinds]
@@ -6038,11 +6283,12 @@ function bindCatalogCheckTree(
         },
       }
     }
-    // A row operand of ANY or ALL is compared with the subquery's columns pair by pair, through
-    // make_row_comparison_op.
+    // A row operand of ANY, ALL or ROWCOMPARE is compared with the subquery's columns pair by
+    // pair, through make_row_comparison_op.
     const operandRow = fields(fields(subLink['testexpr'])?.['RowExpr'])
-    if ((sublink === 'any' || sublink === 'all') && operandRow)
+    if ((sublink === 'any' || sublink === 'all' || sublink === 'rowcompare') && operandRow)
       return rowSubLink(subLink, sublink, rows, items(operandRow['args']), outputs)
+    if (sublink === 'rowcompare') return unbound()
     // Every other form reads exactly one column, which PostgreSQL requires of it.
     if (outputs.length !== 1) return unbound()
     const output = outputs[0]!.bound
@@ -6089,11 +6335,11 @@ function bindCatalogCheckTree(
       },
     }
   }
-  // An ANY or ALL whose operand is a row: transformSubLink compares its fields with the
-  // subquery's columns, which must be as many, through make_row_comparison_op.
+  // An ANY, ALL or ROWCOMPARE whose operand is a row: transformSubLink compares its fields with
+  // the subquery's columns, which must be as many, through make_row_comparison_op.
   const rowSubLink = (
     subLink: Fields,
-    sublink: 'any' | 'all',
+    sublink: 'any' | 'all' | 'rowcompare',
     rows: RowSet,
     fieldNodes: readonly unknown[],
     outputs: readonly { bound: Bound }[],
@@ -6123,6 +6369,9 @@ function bindCatalogCheckTree(
     )
     if (comparison.type !== 'pg_catalog.bool' || !comparison.value) return unbound()
     const hashed = sublink === 'any' ? anyHashing(comparison.value) : undefined
+    // build_subplan makes a ROWCOMPARE whose subquery reads no column of a query around it an
+    // initplan.
+    const initPlan = sublink === 'rowcompare' && !readsInput(rows, outerColumns())
     return {
       type: 'pg_catalog.bool',
       value: {
@@ -6130,6 +6379,7 @@ function bindCatalogCheckTree(
         type: 'pg_catalog.bool',
         sublink,
         rows,
+        ...(initPlan ? { initPlan } : {}),
         combine: { inputs: names, comparison: comparison.value, ...(hashed ? { hashed } : {}) },
       },
     }
@@ -11425,6 +11675,19 @@ function bindCatalogCheckTree(
           fields(fields(operator['lexpr'])?.['RowExpr']) &&
           fields(fields(operator['rexpr'])?.['RowExpr']))
       ) {
+        // transformAExprOp makes a row compared with a scalar subquery a ROWCOMPARE sublink.
+        const subLink = fields(fields(operator['rexpr'])?.['SubLink'])
+        if (
+          operator['kind'] === 'AEXPR_OP' &&
+          Array.isArray(left) &&
+          subLink?.['subLinkType'] === 'EXPR_SUBLINK'
+        )
+          return bindSubLink({
+            ...subLink,
+            subLinkType: 'ROWCOMPARE_SUBLINK',
+            testexpr: operator['lexpr'],
+            operName: operator['name'],
+          })
         if (
           !Array.isArray(left) ||
           !Array.isArray(right) ||

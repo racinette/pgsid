@@ -556,9 +556,17 @@ type EvalNode =
       // stops where PostgreSQL stops scanning.
       kind: 'sublink'
       type: ScalarType
-      sublink: 'exists' | 'expr' | 'array' | 'any' | 'all'
+      // 'rowcompare': a row compared through an operator with the one row a subquery yields,
+      // NULL for none, a second row failing as EXPR's does.
+      sublink: 'exists' | 'expr' | 'array' | 'any' | 'all' | 'rowcompare'
       rows: RowSet
-      // ANY and ALL: the combining comparison, reading each row's targets as these inputs.
+      // A ROWCOMPARE over rows that read no value of a query around them is an initplan: its
+      // rows are all read when the comparison first reads one of their values, and it compares
+      // the first row's values, NULLs where there is none. Otherwise each row is compared as it
+      // is read, before the next.
+      initPlan?: true
+      // ANY, ALL and ROWCOMPARE: the combining comparison, reading each row's targets as these
+      // inputs.
       combine?: {
         inputs: readonly string[]
         comparison: EvalExpression

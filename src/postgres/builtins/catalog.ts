@@ -599,6 +599,64 @@ export function hashComparison(row: HashComparisonRow): BuiltinHashComparison {
   }
 }
 
+// A B-tree operator class: its family, the type it is registered with, and the in_range support
+// functions (number 3) its family registers for that type, by the offset type each takes, in the
+// order of that type's OID, which is the order a catalog cache list of them holds.
+export interface BuiltinBtreeInRange {
+  opclass: string
+  family: string
+  input: string
+  inRange: readonly { right: string; rightName: readonly [string, string]; support: string }[]
+}
+
+export async function readBtreeInRange(pg: Pick<PGlite, 'query'>): Promise<BuiltinBtreeInRange[]> {
+  const rows = await pg.query<{
+    opclass: string
+    family: string
+    input: string
+    in_range: {
+      right: string
+      right_schema: string
+      right_name: string
+      schema: string
+      name: string
+      args: string[]
+    }[]
+  }>(
+    `SELECT quote_ident(n.nspname) || '.' || quote_ident(c.opcname) AS opclass,
+      quote_ident(fn.nspname) || '.' || quote_ident(f.opfname) AS family,
+      (${typeIdentity} c.opcintype) AS input,
+      coalesce((SELECT json_agg(json_build_object(
+          'right', (${typeIdentity} ap.amprocrighttype),
+          'right_schema', (SELECT rn.nspname FROM pg_type r JOIN pg_namespace rn
+            ON rn.oid = r.typnamespace WHERE r.oid = ap.amprocrighttype),
+          'right_name', (SELECT r.typname FROM pg_type r WHERE r.oid = ap.amprocrighttype),
+          'schema', pn.nspname, 'name', p.proname,
+          'args', ${argumentIdentities('p.proargtypes')})
+          ORDER BY ap.amprocrighttype)
+        FROM pg_amproc ap JOIN pg_proc p ON p.oid = ap.amproc
+        JOIN pg_namespace pn ON pn.oid = p.pronamespace
+        WHERE ap.amprocfamily = c.opcfamily AND ap.amproclefttype = c.opcintype
+          AND ap.amprocnum = 3), '[]') AS in_range
+      FROM pg_opclass c JOIN pg_am am ON am.oid = c.opcmethod AND am.amname = 'btree'
+      JOIN pg_namespace n ON n.oid = c.opcnamespace
+      JOIN pg_opfamily f ON f.oid = c.opcfamily
+      JOIN pg_namespace fn ON fn.oid = f.opfnamespace
+      WHERE n.nspname = 'pg_catalog'
+      ORDER BY 1`,
+  )
+  return rows.rows.map((row) => ({
+    opclass: row.opclass,
+    family: row.family,
+    input: row.input,
+    inRange: row.in_range.map((entry) => ({
+      right: entry.right,
+      rightName: [entry.right_schema, entry.right_name] as const,
+      support: functionIdentity(entry.schema, entry.name, entry.args),
+    })),
+  }))
+}
+
 // The definition is rendered under an empty search path, which qualifies every name outside
 // pg_catalog, so that it reads back the same whatever path the session had.
 async function readSqlFunctions(pg: PGlite): Promise<BuiltinSqlFunction[]> {

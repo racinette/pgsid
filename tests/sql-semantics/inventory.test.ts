@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
-import { callableIdentity, readBuiltinCatalog } from '../../src/postgres/builtins/catalog.js'
+import {
+  callableIdentity,
+  readBtreeInRange,
+  readBuiltinCatalog,
+} from '../../src/postgres/builtins/catalog.js'
 import { readBuiltinTypeComparisons } from '../../src/postgres/builtins/type-comparisons.js'
 import { PG18_TYPE_COMPARISONS } from '../../src/postgres/builtins/type-comparisons.generated.js'
 import {
@@ -27,6 +31,7 @@ import { PG18_TYPE_NAMES } from '../../src/postgres/builtins/type-names.generate
 import { PG18_BUILTIN_CASTS } from '../../src/postgres/builtins/casts.generated.js'
 import { PG18_TYPE_RESOLUTION } from '../../src/postgres/builtins/type-resolution.generated.js'
 import { PG18_BTREE_COMPARISONS } from '../../src/postgres/builtins/btree-comparisons.generated.js'
+import { PG18_BTREE_IN_RANGE } from '../../src/postgres/builtins/btree-in-range.generated.js'
 import { PG18_TYPE_IO } from '../../src/postgres/builtins/type-io.generated.js'
 import { PG18_RANGE_TYPES } from '../../src/postgres/builtins/type-ranges.generated.js'
 import { emitCheckRustEvaluator } from '../../src/codegen/shared/check-rust-evaluator.js'
@@ -197,6 +202,24 @@ describe('PostgreSQL builtin inventory', () => {
         comparator: 'function:["pg_catalog","btint24cmp"](pg_catalog.int2,pg_catalog.int4)',
       },
     ])
+  })
+
+  it('matches B-tree operator classes and the in_range functions of their families', async () => {
+    const inRange = await readBtreeInRange(pg)
+    expect(Object.fromEntries(inRange.map((entry) => [entry.opclass, entry]))).toEqual(
+      PG18_BTREE_IN_RANGE,
+    )
+    for (const entry of inRange)
+      for (const { right, support } of entry.inRange)
+        expect(functionMetadata(support).args.slice(0, 3)).toEqual([
+          entry.input,
+          entry.input,
+          right,
+        ])
+    // Every default B-tree class a type comparison names is among them.
+    for (const comparison of Object.values(PG18_TYPE_COMPARISONS))
+      if (comparison.btreeClass !== null)
+        expect(inRange.map((entry) => entry.opclass)).toContain(comparison.btreeClass)
   })
 
   it('matches type input/output identities independently of explicit cast links', () => {

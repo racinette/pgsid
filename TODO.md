@@ -312,12 +312,12 @@ expression handled and another not; the suites mostly take one feature at a time
       lateral FROM item, JOIN USING, a string output of a set operation's arm, and subscripts of
       containers other than arrays and jsonb; two literals alike in kind and text but of different types
       are refused rather than told apart.
-- [ ] Literal order inside a recursive WITH (queries read in dependency order) and of a RANGE frame offset
+- [x] Literal order inside a recursive WITH (queries read in dependency order) and of a RANGE frame offset
       (its type from the ORDER BY key's in_range functions) is not told.
 - [x] IN is bound with one comparison type, where the server compares a string operand with string items
       as text and with column items as their own type: such an IN with more than one literal is refused.
       A row IN whose items' field types differ, and a row compared with a subquery's output, are not bound.
-- [ ] A row compared with a subquery's output through an operator ((a, b) = (SELECT ...)) is not bound: it
+- [x] A row compared with a subquery's output through an operator ((a, b) = (SELECT ...)) is not bound: it
       needs a sublink whose first row is compared, a second row raising 21000, and an uncorrelated
       subquery's rows read first.
 - [x] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
@@ -395,6 +395,13 @@ expression handled and another not; the suites mostly take one feature at a time
       role; functions in partition key expressions and bounds are not checked; calls that planning may
       rewrite stay undecided even when the declared role is refused; an aggregate's support functions in a
       text body (run as the aggregate's owner) are not walked.
+- [ ] A row compared with a subquery whose references to the row vanish in the subquery's own constant
+      folding (WHERE false AND width > 0) is taken as correlated; build_subplan decides from what remains
+      after folding.
+- [ ] Errors the server raises while parsing a WITH (mutual recursion 0A000, badly formed recursion
+      42P19) or a window frame (no in_range 0A000, not one ORDER BY key 42P20, rejected window copies)
+      leave the expression undecided; a typed RANGE offset is not checked against the in_range functions;
+      a string offset is undecided for a key ordered with USING or duplicate keys the server merges.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the
