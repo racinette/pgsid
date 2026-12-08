@@ -126,6 +126,10 @@ describe('catalog CHECK lowering', () => {
     )`)
     await pg.exec(`CREATE DOMAIN public.short_handle AS public.handle
       CONSTRAINT short_handle_format CHECK (VALUE ~ '^a{1,3}$')`)
+    await pg.exec(`CREATE TABLE public.logged (
+      plain text,
+      CONSTRAINT logfile_unknown CHECK (pg_current_logfile(plain) IS NULL)
+    )`)
   })
 
   afterAll(async () => pg.close())
@@ -542,11 +546,37 @@ func TestMixedChecks(t *testing.T) {
       kind: 'eval-scalar',
       expression: { kind: 'null-test', operand: { kind: 'input', name: 'enabled' } },
     })
+    // A strict call the database computes is NULL where its operand is, and the database's value
+    // otherwise.
     expect(plans.get('catalog_privilege')?.expression).toEqual({
-      kind: 'uncertain',
-      preparation: 'runtime',
-      reason: 'context',
+      kind: 'eval-scalar',
+      expression: {
+        kind: 'case',
+        type: 'pg_catalog.bool',
+        branches: [
+          {
+            when: {
+              kind: 'null-test',
+              type: 'pg_catalog.bool',
+              negated: false,
+              datum: true,
+              operand: { kind: 'input', type: 'pg_catalog.text', name: 'plain' },
+            },
+            then: {
+              kind: 'certain',
+              expression: { kind: 'boolean', type: 'pg_catalog.bool', value: null },
+            },
+          },
+        ],
+        otherwise: {
+          kind: 'uncertain',
+          type: 'pg_catalog.bool',
+          reason: 'context',
+          preparation: 'runtime',
+        },
+      },
     })
+    expect(plans.get('catalog_privilege')?.inputs).toEqual(['plain'])
     expect(plans.get('ordinary_equality')?.expression).toMatchObject({
       kind: 'eval-scalar',
       expression: { kind: 'call', call: { collation: 'deterministic' } },
@@ -771,10 +801,27 @@ func TestMixedChecks(t *testing.T) {
   it('omits input codecs when a CHECK cannot be evaluated locally', async () => {
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'regulated')!
-    const unsupported = {
-      ...table,
-      constraints: table.constraints.filter((item) => item.name === 'catalog_privilege'),
-    }
+    // The database computes the whole CHECK over its column: pg_current_logfile is neither strict
+    // nor immutable, so no operand tells its value.
+    expect(
+      (
+        await pg.query(
+          `SELECT proisstrict AS strict, provolatile AS volatility FROM pg_catalog.pg_proc
+           WHERE oid = 'pg_catalog.pg_current_logfile(text)'::pg_catalog.regprocedure`,
+        )
+      ).rows,
+    ).toEqual([{ strict: false, volatility: 'v' }])
+    const unsupported = catalog.tables.find((item) => item.name === 'logged')!
+    const plan = lowerTableCheck(
+      unsupported,
+      unsupported.constraints.find((item) => item.name === 'logfile_unknown')!,
+    )!
+    expect(plan.expression).toEqual({
+      kind: 'uncertain',
+      preparation: 'runtime',
+      reason: 'context',
+    })
+    expect(plan.inputs).toEqual(['plain'])
     const typescriptInputs = (source: string) =>
       declaredFunctions(source).filter((name) => typescriptCheckInputHelperNames.includes(name))
     expect(typescriptInputs(renderTypescriptSchemaCheckArtifacts([unsupported]).checks)).toEqual([])

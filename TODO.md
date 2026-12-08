@@ -113,6 +113,10 @@ again on every run.
       domain violation can be reported where the server raises reading that parameter. Send instead.
 - [x] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
       not transformExpr's: int4pl('1x', '99999999999'::int4) gives 22P02 where the server gives 22003.
+- [ ] Preparing a CHECK checks EXECUTE on each function it calls (ExecInitFunc, object_aclcheck): a role
+      without it (pg_read_file, pg_current_logfile are revoked from PUBLIC; a deployment may revoke its
+      own) fails every row with 42501 before any verdict. No target models this: name the privilege as a
+      session fact for every function not executable by PUBLIC, or take a declared role.
 - [x] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
 - [x] A parameter no check reads is taken as read even where its type's input may refuse what the driver
@@ -370,10 +374,14 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
       network types and containers; Go likewise for timestamp, date, json and others.
 - [ ] Server encodings other than UTF8 (SQL_ASCII, LATIN1) cannot be declared.
-- [ ] A table holding a check the evaluator cannot bind (or a value whose reading is unsupported) is now
+- [x] A table holding a check the evaluator cannot bind (or a value whose reading is unsupported) is now
       undecided for every row, since such a check might fail while the server plans it: tell which checks
       cannot fail while planned (no constant part that can fail), so they keep their place among the
       verdicts.
+- [ ] Telling whether an undecided check's planning can fail takes implicit casts from PostgreSQL 18.6's
+      built-in pg_cast and operators as built-ins: user-defined implicit casts and user operators backed
+      by inlinable SQL functions are not read; a cast to a domain with CHECKs, a call of the deployment's
+      routine, and node kinds outside the ported set are taken as able to fail.
 - [ ] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
       place, though a failure there is the server's planning failure.
 - [ ] Validators read only values some evaluated check reads; inputs no check reads (and those only a

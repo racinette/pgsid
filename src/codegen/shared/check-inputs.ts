@@ -140,10 +140,10 @@ export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]
 }
 
 // Whether the server plans a check before it reaches any check's verdict and may fail there: one
-// whose planning fails, or one the evaluator leaves wholly undecided, which tells nothing of what
-// the server makes of it while it plans it.
+// whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
+// computes may fail.
 export const plannedFirst = (plan: CatalogCheckPlan): boolean =>
-  plan.failsPlanning === true || plan.expression.kind === 'uncertain'
+  plan.planning === 'fails' || (plan.expression.kind === 'uncertain' && plan.planning !== 'total')
 
 // PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
 const byName = (
@@ -160,8 +160,8 @@ const planningOrder = <Check extends { readonly plan: CatalogCheckPlan }>(
   kind: 'table' | 'domain',
   checks: readonly Check[],
 ): Check[] => {
-  const failing = checks.filter(({ plan }) => plan.failsPlanning === true)
-  const undecided = checks.filter(({ plan }) => plannedFirst(plan) && plan.failsPlanning !== true)
+  const failing = checks.filter(({ plan }) => plan.planning === 'fails')
+  const undecided = checks.filter(({ plan }) => plannedFirst(plan) && plan.planning !== 'fails')
   return [
     ...(kind === 'table' ? [...failing, ...undecided].sort(byName) : [...undecided, ...failing]),
     ...checks.filter(({ plan }) => !plannedFirst(plan)),

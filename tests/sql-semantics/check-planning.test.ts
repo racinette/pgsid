@@ -186,8 +186,8 @@ describe('CHECK constraints as the server plans them', () => {
       expect(groups.find((item) => item.source.name === 'unplanned')).toBeUndefined()
       const unplanned = catalog.tables.find((item) => item.name === 'unplanned')!
       const never = unplanned.constraints.find((item) => item.name === 'never')!
-      expect(lowerTableCheck(unplanned, never)?.failsPlanning).toBeUndefined()
-      expect(lowerTableCheck(unplanned, { ...never, enforced: true })?.failsPlanning).toBe(true)
+      expect(lowerTableCheck(unplanned, never)?.planning).toBeUndefined()
+      expect(lowerTableCheck(unplanned, { ...never, enforced: true })?.planning).toBe('fails')
       const values = [-5, 5, 20]
       const checks: Parameters<typeof prepareCheckRustGroup>[0][number][] = group.checks.map(
         (check) => ({

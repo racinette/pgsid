@@ -9,8 +9,12 @@ which plans the domain's CHECKs, reads the value, refuses NULL where the domain
 is NOT NULL and then checks it. The row's relation then refuses NULL in each
 column a NOT NULL constraint holds, in column order, then plans every CHECK, in
 the order of their names, before it reaches any verdict, so a constraint that
-fails while it is planned, or one the evaluator cannot tell the planning of,
-comes before every verdict; the verdicts follow in the order of their names. A
+fails while it is planned comes before every verdict. So does one the evaluator
+leaves undecided where its stored expression holds a part the planner computes
+that may fail: a computation over constants, or a cast of a constant to the
+type the node above it takes, not told to succeed. An undecided constraint
+without such a part keeps its place; the verdicts follow in the order of their
+names. A
 domain's come with its base domains' first. A value whose reading fails or is
 undecided stands in its place among the readings, ahead of every constraint of
 the row.

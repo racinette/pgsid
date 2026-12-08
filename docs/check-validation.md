@@ -39,8 +39,9 @@ value's reading and each domain column's checks first, in column order, and of
 each domain its base domains' first; a reading that is undecided leaves every
 constraint of the row undecided. The relation then refuses NULL in each column
 a NOT NULL constraint holds, in column order, with the server's 23502 error, and
-plans every check before any verdict, so a check whose planning fails or is not
-told here comes first. A value a statement leaves to the database is NULL or
+plans every check before any verdict, so a check whose planning fails comes
+first, as does an undecided one holding a part its planning computes that is not
+told to succeed. A value a statement leaves to the database is NULL or
 not as the database gives it: a default never NULL and a stored value a
 validated constraint holds are not, and an identity never is.
 

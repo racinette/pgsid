@@ -31,19 +31,29 @@ import { restoreStoredTsvectorConstants } from './tsvector-constant-sites.js'
 import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-sites.js'
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
-import { planBound } from '../query/expression-evaluation.js'
+import { computedResult, planBound } from '../query/expression-evaluation.js'
 import type { PlanningCatalog } from './expression-simplification.js'
 import { snapshotRoutineResolver } from './sql-function-bodies.js'
 import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import { partitionRoute, type RouteNode } from './partition-routing.js'
+import { planningParts, type PlanningAnalysis, type PlanningPart } from './check-planning-parts.js'
 
 export interface CatalogCheckPlan {
   name: string
   expression: EvalBoolExpression
   inputs: readonly string[]
-  // The server fails while it plans this CHECK, before it reaches any CHECK's verdict.
-  failsPlanning?: true
+  // How the server's planning of this CHECK ends, before it reaches any CHECK's verdict: it
+  // fails; or, for a CHECK the evaluator leaves wholly undecided, no part the planner computes
+  // can fail.
+  planning?: 'fails' | 'total'
+}
+
+// A closed part of a stored CHECK the planner may compute, bound alone as a boolean expression,
+// and bound again with parse facts.
+type BoundPart = Pick<PlanningPart, 'computed'> & {
+  readonly expression: EvalBoolExpression
+  readonly withFacts: EvalBoolExpression
 }
 
 // A CHECK as bound, and bound again with the parse facts the planner's simplification reads.
@@ -54,6 +64,12 @@ type BoundCheck = CatalogCheckPlan & {
   // The columns the binding with parse facts reads, where it binds what the other does not.
   readonly withFactsInputs?: readonly string[]
   readonly parsed?: boolean
+  // For a CHECK the binding leaves wholly to the database: the parts of its stored tree the
+  // planner may compute, each bound alone; null where such a part is not told alone.
+  readonly planningParts?: {
+    readonly parts: readonly BoundPart[]
+    readonly folds: PlanningAnalysis['folds']
+  } | null
 }
 
 // The engines CHECK constants are computed with, one per declared context: what one learns of a
@@ -102,11 +118,52 @@ function plannedChecks(
       planned[planning.indexOf(items[at]!)] = result
     })
   }
+  // The parts of the stored trees, each planned alone. A part's planning is told not to fail
+  // where the server's pass over it is told whole and computes every constant without failing.
+  const parts = [
+    ...new Set(
+      checks.flatMap((check) =>
+        (check.planningParts?.parts ?? []).filter(
+          (part) => part.expression.kind !== 'uncertain' || part.withFacts.kind !== 'uncertain',
+        ),
+      ),
+    ),
+  ]
+  const total = new Set<BoundPart>()
+  // The computed parts told not NULL.
+  const present = new Set<unknown>()
+  planBound(engine, parts, domains, 'qual', false, catalog).forEach((result, at) => {
+    if (
+      result.planned.kind === 'run' &&
+      result.simplification?.outcome === 'simplified' &&
+      result.simplification.evaluations.every(
+        ({ answer }) =>
+          answer.kind === 'value' ||
+          (answer.kind === 'not-computed' &&
+            (answer.present === true || answer.noFailure === true)),
+      )
+    ) {
+      total.add(parts[at]!)
+      const tested = computedResult(engine, result.simplification)
+      if (parts[at]!.computed !== undefined && tested?.kind === 'Value' && tested.value === false)
+        present.add(parts[at]!.computed)
+    }
+  })
   const result: CatalogCheckPlan[] = checks.map(({ name, expression, inputs }) => ({
     name,
     expression,
     inputs,
   }))
+  // A CHECK left wholly undecided keeps its place among the verdicts where no part the planner
+  // computes can fail.
+  const totally = (check: BoundCheck, plan: CatalogCheckPlan): CatalogCheckPlan =>
+    plan.expression.kind === 'uncertain' &&
+    plan.planning === undefined &&
+    check.planningParts != null &&
+    check.planningParts.parts.every((part) => total.has(part)) &&
+    !check.planningParts.folds((computed) => !present.has(computed))
+      ? { ...plan, planning: 'total' }
+      : plan
   planning.forEach(({ index }, at) => {
     const plan = planned[at]!.planned
     const check = checks[index]!
@@ -127,10 +184,10 @@ function plannedChecks(
       ...result[index]!,
       expression,
       ...(resolved && check.withFactsInputs ? { inputs: check.withFactsInputs } : {}),
-      ...(plan.kind === 'raises' ? { failsPlanning: true as const } : {}),
+      ...(plan.kind === 'raises' ? { planning: 'fails' as const } : {}),
     }
   })
-  return result
+  return result.map((plan, index) => totally(checks[index]!, plan))
 }
 
 // PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
@@ -415,6 +472,20 @@ function alignRowFieldBindings(
   }
   visit(source, stored)
   return result
+}
+
+// Whether a domain or a domain beneath it holds a CHECK.
+function domainHoldsCheck(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {
+  const seen = new Set<number>()
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !seen.has(layer.oid);
+    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+  ) {
+    seen.add(layer.oid)
+    if (layer.checks.length) return true
+  }
+  return false
 }
 
 const checkStatement = (definition: string): string =>
@@ -749,6 +820,79 @@ function boundTableCheck(
     }
     return bindings
   }
+  // The parts of the stored tree, which the server plans, that its planner may compute, each
+  // bound alone against what the catalog captured of the whole tree.
+  const storedPlanningParts = (): BoundCheck['planningParts'] => {
+    const root = storedCheck?.['raw_expr']
+    if (root === undefined) return null
+    const arrayConstructors =
+      constraint.arrayConstructorContext?.definition === constraint.definition
+        ? alignStoredArrayConstructors(
+            root,
+            constraint.arrayConstructorContext,
+            compositeGraph,
+            rangeTypes,
+          )
+        : undefined
+    const bindPart = (part: unknown, result: 'check' | 'value', parseFacts: boolean) =>
+      bindCatalogCheck(
+        table.columns,
+        part as Node,
+        [],
+        enums,
+        domains,
+        constraint.moneyLiterals,
+        'stored',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        rangeTypes,
+        compositeGraph,
+        table.schema && table.name ? { schema: table.schema, name: table.name } : undefined,
+        storedScalarBindings.size > 0 ? storedScalarBindings : undefined,
+        undefined,
+        storedSites,
+        arrayConstructors,
+        storedXmlConstants,
+        storedConstructors,
+        undefined,
+        result,
+        { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
+      )
+    const analysis = planningParts(root, {
+      checkedDomain: (names) =>
+        domains.some(
+          (domain) =>
+            domain.name === names.at(-1) &&
+            (names.length === 1 || domain.schema === names.at(-2)) &&
+            domainHoldsCheck(domain, domains),
+        ),
+      deploymentRoutine: (names) =>
+        names.at(-2) !== 'pg_catalog' &&
+        functions.some(
+          (routine) =>
+            routine.name === names.at(-1) &&
+            (names.length === 1 || routine.schema === names.at(-2)),
+        ),
+      // A literal of no other type takes the type the parser gives it alone, as COALESCE's
+      // only argument does.
+      typeOf: (node) =>
+        bindPart(node, 'value', false).type ??
+        bindPart({ CoalesceExpr: { args: [node] } }, 'value', false).type ??
+        null,
+    })
+    return (
+      analysis && {
+        parts: analysis.parts.map((part) => ({
+          ...(part.computed === undefined ? {} : { computed: part.computed }),
+          expression: bindPart(part.root, 'check', false).expression,
+          withFacts: bindPart(part.root, 'check', true).expression,
+        })),
+        folds: analysis.folds,
+      }
+    )
+  }
   const bound = bindPlan(
     check['raw_expr'],
     literalOrigin,
@@ -772,6 +916,7 @@ function boundTableCheck(
     withFacts: withFacts.expression,
     withFactsInputs: withFacts.inputs,
     parsed: literalOrigin === 'source',
+    ...(bound.expression.kind === 'uncertain' ? { planningParts: storedPlanningParts() } : {}),
   }
 }
 
@@ -1133,8 +1278,8 @@ export function catalogCheckGroups(
     const checks = group.checks.map((check) => ({ ...check, plan: planned.get(check.plan)! }))
     const layer = (check: (typeof checks)[number]): number =>
       checks.findIndex((item) => item.owner === check.owner)
-    const failing = checks.filter((check) => check.plan.failsPlanning)
-    const verdicts = checks.filter((check) => !check.plan.failsPlanning)
+    const failing = checks.filter((check) => check.plan.planning === 'fails')
+    const verdicts = checks.filter((check) => check.plan.planning !== 'fails')
     if (group.kind === 'table') {
       failing.sort((left, right) => byName(left.plan, right.plan))
       verdicts.sort((left, right) => byName(left.plan, right.plan))

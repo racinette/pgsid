@@ -477,14 +477,9 @@ fn nullness() {
       }
       const results = evaluate(portable).map(({ constraint, result }) => ({ constraint, result }))
       // Rendered without the composite types, the checks of the composite columns are not bound,
-      // so what the server makes of them while it plans them is not told here: they come before
-      // every verdict, as the server plans every check first.
-      const unplanned = (result: (typeof results)[number]) =>
-        ['pair_null', 'pair_present', 'pair_domain_null'].includes(result.constraint)
-      expect(results).toEqual([
-        ...item.results.filter(unplanned),
-        ...item.results.filter((result) => !unplanned(result)),
-      ])
+      // but no part of them is computed while the server plans them: they keep their place among
+      // the verdicts.
+      expect(results).toEqual(item.results)
     })
 
   it('preserves clock and interval payload states and rejects malformed known payloads', () => {
