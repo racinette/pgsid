@@ -760,3 +760,65 @@ it('leaves a constant past the engine’s length for the target to compute, as t
       entry.run(new Map([['expected', { kind: 'Value', value: 'false' }]])),
   ).toEqual({ kind: 'unknown', named: expect.stringContaining('longest string or array') })
 }, 180_000)
+
+// The server computes each constant it plans after the ones before it. A constant past the engine's
+// length reached after a part not computed here for the database's reason is computed by the
+// target after that part, in that order. The plan is made again only for the values of the
+// constant it reads: a constant whose NULL-ness nothing reads is planned once, for whatever it
+// comes to.
+it('plans a constant past the engine’s length after the parts before it, for the values the plan reads', () => {
+  const columns = [{ name: 'expected', typeName: 'text', collationIsC: false, isRowType: false }]
+  const engine = createEvaluatorEngine({})
+  let simplifications = 0
+  const simplifyAll = engine.simplifyAll
+  engine.simplifyAll = (...args) => {
+    simplifications++
+    return simplifyAll(...args)
+  }
+  const plannedOf = (sql: string) => {
+    const root = expressionOf(sql)
+    simplifications = 0
+    return planBound(
+      engine,
+      [
+        {
+          expression: bindCatalogValue(root, columns).expression,
+          withFacts: bindCatalogValue(root, columns, {}, { parseFacts: true }).expression,
+        },
+      ],
+      [],
+      'qual',
+      false,
+    )[0]!
+  }
+  const long = "bpchar('a'::bpchar, 536870916, true)"
+  // The regular expression's character class is the database's, and the match can fail.
+  const after = plannedOf(
+    `concat(('é' ~ '[[:alpha:]]')::text, ((${long} IS NULL)::text = expected)::text) = 'truetrue'`,
+  )
+  expect(after.planned.kind).toBe('run')
+  expect(after.simplification).toBeNull()
+  const ran = JSON.stringify(after.planned)
+  expect(ran.indexOf('"value":"[[:alpha:]]"')).toBeGreaterThan(-1)
+  expect(ran.indexOf('"value":"[[:alpha:]]"')).toBeLessThan(ran.indexOf('536870916'))
+  // NULL and a value, which the IS NULL reads.
+  expect(plannedOf(`((${long} IS NULL)::text) = expected`).planned.kind).toBe('run')
+  expect(simplifications).toBe(3)
+  // The division fails while the server plans, after the constant, whatever the constant is.
+  const fails = plannedOf(`concat(${long}, (1 / 0)::text) = expected`)
+  expect(fails.planned.kind).toBe('run')
+  expect(simplifications).toBe(2)
+  const [entry] = compileEntries(
+    [
+      {
+        expression: evaluatedExpression(fails.planned, 'pg_catalog.bool'),
+        type: 'pg_catalog.bool',
+      },
+    ],
+    {},
+  )
+  expect(
+    entry?.kind === 'entry' &&
+      entry.run(new Map([['expected', { kind: 'Value', value: 'false' }]])),
+  ).toEqual({ kind: 'unknown', named: expect.stringContaining('longest string or array') })
+}, 240_000)

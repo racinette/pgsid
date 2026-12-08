@@ -261,6 +261,14 @@ function indexView(view: TextView, index: number): string {
   return view.points === null ? view.text[index]! : String.fromCodePoint(view.points[index]!)
 }
 
+// Characters read only by their count and by position, held as they were handed over: a view of
+// a text, or an array.
+type Characters = TextView | readonly string[]
+
+function indexCharacters(values: Characters, index: number): string {
+  return values instanceof TextView ? indexView(values, index) : indexChar(values, index)
+}
+
 // A vector grows only by pushing, so the engine's refusal of an array's length is met here.
 function pushed<T>(values: T[], value: T): void {
   try {
@@ -326,7 +334,7 @@ function pushChar(values: string[], value: string): void {
   pushed(values, checkedChar(value))
 }
 
-function indexChar(values: string[], index: number): string {
+function indexChar(values: readonly string[], index: number): string {
   if (!Number.isSafeInteger(index) || index < 0 || index >= values.length)
     throw new RangeError('index out of bounds')
   return values[index]!

@@ -21,6 +21,8 @@ import type { DomainInfo } from '../catalog/types.js'
 import {
   catalogSimplificationFacts,
   irType,
+  type Evaluation,
+  type IrNode,
   type PlanningCatalog,
   type RootContext,
   type Simplification,
@@ -33,6 +35,7 @@ import {
   type RoutineResolver,
 } from '../sql-semantics/sql-function-bodies.js'
 import {
+  closedBound,
   computedByPart,
   evaluatedExpression,
   plannedExpression,
@@ -617,16 +620,21 @@ export function planBound(
   })
 }
 
-// How many times a plan is simplified again for what the closed parts it could not compute come
-// to, at most.
-const supposedPlans = 32
-
 // What the server runs for an expression whose plan is left undecided by closed parts whose
 // computing built a text longer than the generator's JavaScript engine holds, which a target
-// holds. The server computes each such part while it plans, so the target computes it first, for
-// its failure, and then runs the plan the server makes of what it comes to: the expression is
-// simplified again for each, as it would be for that value. A part another left maybe reached,
-// and a plan undecided for anything else, leave it undecided.
+// holds. The server computes each such part while it plans, after the parts it computes before
+// it, so the target computes those and the part first, in that order, for their failures, and
+// then runs the plan the server makes of what the part comes to: the expression is simplified
+// again for each value the plan turns on, as it would be for that value. A part reached after
+// anything but parts the target computes, and a plan undecided for anything else, leave it
+// undecided.
+//
+// Each part is supposed first to come to whatever it does, its value computed again where it is
+// read, with its NULL-ness told and a boolean's truth not: where nothing simplified under that
+// supposition reads the part's state, that plan is the server's for every value the part comes
+// to. Otherwise the plan is made for NULL and for a value, a boolean's truth apart where the
+// plan for a value turns on it. Each part is supposed once on each path of suppositions, so the
+// plans made are those for the values the server's planning reads apart.
 function computedByTarget(
   engine: EvaluatorEngine,
   item: { readonly expression: EvalBoolExpression; readonly withFacts: EvalBoolExpression },
@@ -638,10 +646,12 @@ function computedByTarget(
   const type =
     item.expression.kind === 'eval-scalar' ? irType(item.expression.expression) : 'pg_catalog.bool'
   if (type === null) return null
-  let plans = 0
+  // `read` gathers the keys of the supposed parts whose state the simplifications under this one
+  // read.
   const supposing = (
     simplified: Simplification,
     assumed: ReadonlyMap<string, Supposed>,
+    read: Set<string>,
   ): EvalBoolExpression | null => {
     const planned = plannedExpression(simplified, {
       withFacts: item.withFacts,
@@ -654,34 +664,52 @@ function computedByTarget(
       const part = engine.refused(evaluation.node)
       return part !== null && !assumed.has(part.key)
     })
-    if (refusal === undefined || refusal.reached !== 'certain') return null
+    if (refusal === undefined) return null
+    const before = computedBefore(refusal)
+    if (before === null) return null
     const part = engine.refused(refusal.node)!
-    const plan = (supposed: Supposed): EvalBoolExpression | null => {
-      if (++plans > supposedPlans) return null
-      const [again] = engine.simplifyAll(
-        [item.withFacts],
-        facts,
-        context,
-        parsed,
-        new Map([...assumed, [part.key, supposed]]),
-      )
-      return again === undefined || again === null
+    const plan = (supposed: Supposed, reads: Set<string>): EvalBoolExpression | null => {
+      const again = new Map([...assumed, [part.key, supposed]])
+      const [replanned] = engine.simplifyAll([item.withFacts], facts, context, parsed, again, reads)
+      return replanned === undefined || replanned === null
         ? null
-        : supposing(again, new Map([...assumed, [part.key, supposed]]))
+        : supposing(replanned, again, reads)
     }
-    const whenNull = plan('null')
+    const reads = new Set<string>()
+    const otherwise = plan('value', reads)
+    for (const key of reads) if (key !== part.key) read.add(key)
+    if (!reads.has(part.key))
+      return otherwise === null ? null : computedByPart(before, part.expression, { otherwise })
+    const whenNull = plan('null', read)
     if (whenNull === null) return null
-    if (part.type !== 'pg_catalog.bool') {
-      const otherwise = plan('value')
-      return otherwise === null ? null : computedByPart(part.expression, { whenNull, otherwise })
-    }
-    const whenTrue = plan('true')
-    const otherwise = whenTrue === null ? null : plan('false')
-    return whenTrue === null || otherwise === null
+    if (otherwise !== null) return computedByPart(before, part.expression, { whenNull, otherwise })
+    if (part.type !== 'pg_catalog.bool') return null
+    const whenTrue = plan('true', read)
+    const whenFalse = whenTrue === null ? null : plan('false', read)
+    return whenTrue === null || whenFalse === null
       ? null
-      : computedByPart(part.expression, { whenNull, whenTrue, otherwise })
+      : computedByPart(before, part.expression, { whenNull, whenTrue, otherwise: whenFalse })
   }
-  return supposing(simplification, new Map())
+  return supposing(simplification, new Map(), new Set())
+}
+
+// The closed parts the server computes while it plans before an execution that leaves it maybe
+// reached, in the order it computes them, where each is one whose value is not computed for the
+// database's reason, which the target computes; none for an execution reached for certain, and
+// null where anything else leaves it maybe reached.
+function computedBefore(evaluation: Evaluation): IrNode[] | null {
+  if (evaluation.reached === 'certain') return []
+  if (evaluation.cause !== 'database' || evaluation.after === undefined) return null
+  const parts = new Map<string, IrNode>()
+  for (const execution of evaluation.after) {
+    const closed = closedBound(execution)
+    if (closed === null) return null
+    const key = JSON.stringify(closed, (_, value: unknown) =>
+      typeof value === 'bigint' ? `${value}n` : value,
+    )
+    if (!parts.has(key)) parts.set(key, closed)
+  }
+  return [...parts.values()]
 }
 
 // What the evaluator gives for a whole expression it planned to run, where the simplification

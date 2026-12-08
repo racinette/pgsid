@@ -300,12 +300,12 @@ import * as langruntime from "../langruntime/runtime.js";
 const sqlstateDivisionByZero = 3452582;
 const jsonpathParseRange = 3452547;
 interface JsonpathScanSource {
-    characters: string[];
+    characters: langruntime.Characters;
 }
 interface JsonpathScanRead {
     kind: number;
     end: number;
-    text: string[];
+    text: langruntime.Characters;
     error: number;
 }
 const jsonpathScanInt = 259;
@@ -342,13 +342,13 @@ function jsonpathScanDigits(source: JsonpathScanSource, begin: number, radix: nu
     radix = langruntime.checkedI32(radix);
     let position: number = begin;
     while (position < source.characters.length) {
-        const digit: number = jsonpathScanHex(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)));
+        const digit: number = jsonpathScanHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)));
         if (digit < 0 || digit >= radix) {
             return position;
         }
         position = langruntime.checkedAdd(position, 1);
-        if (langruntime.checkedAdd(position, 1) < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "_") {
-            const next: number = jsonpathScanHex(langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))));
+        if (langruntime.checkedAdd(position, 1) < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "_") {
+            const next: number = jsonpathScanHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))));
             if (next >= 0 && next < radix) {
                 position = langruntime.checkedAdd(position, 1);
             }
@@ -360,20 +360,20 @@ function jsonpathScanEmptyRead(kind: number, end: number, error: number): Jsonpa
     kind = langruntime.checkedI32(kind);
     end = langruntime.checkedIndex(end);
     error = langruntime.checkedIndex(error);
-    const text: string[] = [];
+    const text: langruntime.Characters = [];
     return { kind: kind, end: end, text: text, error: error };
 }
 function jsonpathScanNumber(source: JsonpathScanSource, begin: number): JsonpathScanRead {
     begin = langruntime.checkedIndex(begin);
     let integer: number = begin;
-    if (langruntime.indexChar(source.characters, langruntime.checkedIndex(begin)) === "0") {
+    if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(begin)) === "0") {
         integer = langruntime.checkedAdd(integer, 1);
     }
     else {
         integer = langruntime.checkedIndex(jsonpathScanDigits(source, begin, 10));
     }
     let decimal: number = begin;
-    if (integer < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(integer)) === ".") {
+    if (integer < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(integer)) === ".") {
         decimal = langruntime.checkedIndex(jsonpathScanDigits(source, langruntime.checkedAdd(integer, 1), 10));
     }
     let base: number = integer;
@@ -382,9 +382,9 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
     }
     let real: number = begin;
     let failedReal: number = begin;
-    if (base > begin && base < source.characters.length && (langruntime.indexChar(source.characters, langruntime.checkedIndex(base)) === "e" || langruntime.indexChar(source.characters, langruntime.checkedIndex(base)) === "E")) {
+    if (base > begin && base < source.characters.length && (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(base)) === "e" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(base)) === "E")) {
         let digits: number = langruntime.checkedAdd(base, 1);
-        if (digits < source.characters.length && (langruntime.indexChar(source.characters, langruntime.checkedIndex(digits)) === "+" || langruntime.indexChar(source.characters, langruntime.checkedIndex(digits)) === "-")) {
+        if (digits < source.characters.length && (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(digits)) === "+" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(digits)) === "-")) {
             digits = langruntime.checkedAdd(digits, 1);
             failedReal = langruntime.checkedIndex(digits);
         }
@@ -394,8 +394,8 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
         }
     }
     let prefixed: number = begin;
-    if (langruntime.checkedAdd(begin, 2) < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(begin)) === "0") {
-        const prefix: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(begin, 1)));
+    if (langruntime.checkedAdd(begin, 2) < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(begin)) === "0") {
+        const prefix: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(begin, 1)));
         let radix: number = 0;
         if (prefix === "x" || prefix === "X") {
             radix = langruntime.checkedI32(16);
@@ -428,13 +428,13 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
         kind = langruntime.checkedI32(jsonpathScanInt);
     }
     let junk: number = begin;
-    if (integer > begin && integer < source.characters.length && jsonpathScanOther(langruntime.indexChar(source.characters, langruntime.checkedIndex(integer)))) {
+    if (integer > begin && integer < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(integer)))) {
         junk = langruntime.checkedIndex(langruntime.checkedAdd(integer, 1));
     }
-    if (decimal > begin && decimal < source.characters.length && jsonpathScanOther(langruntime.indexChar(source.characters, langruntime.checkedIndex(decimal))) && langruntime.checkedAdd(decimal, 1) > junk) {
+    if (decimal > begin && decimal < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(decimal))) && langruntime.checkedAdd(decimal, 1) > junk) {
         junk = langruntime.checkedIndex(langruntime.checkedAdd(decimal, 1));
     }
-    if (real > begin && real < source.characters.length && jsonpathScanOther(langruntime.indexChar(source.characters, langruntime.checkedIndex(real))) && langruntime.checkedAdd(real, 1) > junk) {
+    if (real > begin && real < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(real))) && langruntime.checkedAdd(real, 1) > junk) {
         junk = langruntime.checkedIndex(langruntime.checkedAdd(real, 1));
     }
     let error: number = 0;
@@ -447,10 +447,10 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
         error = langruntime.checkedIndex(jsonpathScanSyntax);
     }
     let other: number = begin;
-    while (other < source.characters.length && jsonpathScanOther(langruntime.indexChar(source.characters, langruntime.checkedIndex(other)))) {
+    while (other < source.characters.length && jsonpathScanOther(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(other)))) {
         other = langruntime.checkedAdd(other, 1);
     }
-    if (other > end || (other === end && other > begin && !(error === 0) && (langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1)))).codePointAt(0)!) >= 128)) {
+    if (other > end || (other === end && other > begin && !(error === 0) && (langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1)))).codePointAt(0)!) >= 128)) {
         return jsonpathScanEmptyRead(0, begin, 0);
     }
     return jsonpathScanEmptyRead(kind, end, error);
@@ -458,7 +458,7 @@ function jsonpathScanNumber(source: JsonpathScanSource, begin: number): Jsonpath
 function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkruntime.TextValue {
     radix = langruntime.checkedI32(radix);
     let position: number = 2;
-    while (position < source.characters.length && (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "0" || langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "_")) {
+    while (position < source.characters.length && (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "0" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "_")) {
         position = langruntime.checkedAdd(position, 1);
     }
     if (position === source.characters.length) {
@@ -471,7 +471,7 @@ function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkr
         let chunk: bigint = 0n;
         const base: bigint = BigInt(langruntime.checkedI32(radix));
         while (position < source.characters.length && factor <= langruntime.checkedI64Divide(268435456n, base)) {
-            const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+            const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
             position = langruntime.checkedAdd(position, 1);
             if (!(character === "_")) {
                 const digit: bigint = BigInt(langruntime.checkedI32(jsonpathScanHex(character)));
@@ -516,9 +516,9 @@ function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkr
 }
 function jsonpathNumericLiteral(input: string): checkruntime.TextValue {
     input = langruntime.checkedString(input);
-    const source: JsonpathScanSource = { characters: langruntime.textCharacters(input) };
-    if (source.characters.length > 2 && langruntime.indexChar(source.characters, langruntime.checkedIndex(0)) === "0") {
-        const prefix: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(1));
+    const source: JsonpathScanSource = { characters: langruntime.textView(input) };
+    if (source.characters.length > 2 && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(0)) === "0") {
+        const prefix: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(1));
         let radix: number = 0;
         if (prefix === "x" || prefix === "X") {
             radix = langruntime.checkedI32(16);
@@ -534,14 +534,14 @@ function jsonpathNumericLiteral(input: string): checkruntime.TextValue {
         }
     }
     const clean = langruntime.textBuffer("");
-    if (langruntime.indexChar(source.characters, langruntime.checkedIndex(0)) === ".") {
+    if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(0)) === ".") {
         langruntime.bufferAppend(clean, langruntime.checkedChar("0"));
     }
     let position: number = 0;
     while (position < source.characters.length) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         let appendCharacter: boolean = !(character === "_");
-        if (character === "." && (langruntime.checkedAdd(position, 1) === source.characters.length || langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))) === "e" || langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))) === "E")) {
+        if (character === "." && (langruntime.checkedAdd(position, 1) === source.characters.length || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))) === "e" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))) === "E")) {
             appendCharacter = langruntime.checkedBool(false);
         }
         if (appendCharacter) {
@@ -2424,12 +2424,12 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
                 langruntime.bufferAppend(normalized, langruntime.checkedChar(langruntime.indexView(content, langruntime.checkedIndex(position))));
                 position = langruntime.checkedAdd(position, 1);
             }
-            const source: JsonpathScanSource = { characters: langruntime.textCharacters(langruntime.bufferedText(normalized)) };
+            const source: JsonpathScanSource = { characters: langruntime.textView(langruntime.bufferedText(normalized)) };
             if (source.characters.length === 0) {
                 return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
             }
-            const first: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(0));
-            if (first === "." && (source.characters.length < 2 || numericWireDecimalDigit(langruntime.indexChar(source.characters, langruntime.checkedIndex(1))) < 0)) {
+            const first: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(0));
+            if (first === "." && (source.characters.length < 2 || numericWireDecimalDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(1))) < 0)) {
                 return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
             }
             if (numericWireDecimalDigit(first) < 0 && !(first === ".")) {

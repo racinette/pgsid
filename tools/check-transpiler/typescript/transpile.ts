@@ -189,8 +189,9 @@ export function vectorElementTypes(items: readonly object[]): Set<string> {
 }
 
 // How a local is held where it is not its type's own value: a mutable text as a buffer it is
-// appended to, and the characters of a text read only by position as a view of that text.
-type LocalForm = 'buffer' | 'view'
+// appended to, the characters of a text read only by position as a view of that text, and
+// characters read only by position that may be either that view or an array.
+type LocalForm = 'buffer' | 'view' | 'characters'
 
 class LocalBindings extends Map<string, { type: string; name: string; form?: LocalForm }> {
   private readonly usedNames: Set<string>
@@ -226,46 +227,38 @@ function collectedCharacters(value: Expr): Expr | undefined {
 // The keys under which a node holds a type, whose paths name no local.
 const typeKeys = new Set(['type', 'targetType', 'returnType', 'typeArguments'])
 
-// The locals of a body bound once, immutably, to a text's characters and read only by their count
-// and by position. Nothing else sees them, so they need no array of their own.
-function positionallyRead(body: readonly Stmt[], parameters: readonly string[]): Set<string> {
-  const bindings = new Map<string, number>(parameters.map((name) => [name, 1]))
+// How many times each name is bound in a function: as a parameter, a local or an if-let payload.
+function boundNames(item: Extract<Item, { kind: 'function' }>): Map<string, number> {
+  const bindings = new Map<string, number>()
   const bound = (name: string): void => {
     bindings.set(name, (bindings.get(name) ?? 0) + 1)
   }
-  const collected = new Set<string>()
-  const otherwiseUsed = new Set<string>()
-  const local = (value: Expr): string | undefined =>
-    value.kind === 'path' && value.segments.length === 1 ? value.segments[0] : undefined
+  item.parameters.forEach((parameter) => bound(parameter.name))
   const visit = (value: unknown): void => {
     if (!value || typeof value !== 'object') return
     if (Array.isArray(value)) return value.forEach(visit)
     const node = value as Expr | Stmt
-    if (node.kind === 'local') {
-      bound(node.binding.name)
-      if (!node.binding.mutable && collectedCharacters(node.initializer))
-        collected.add(node.binding.name)
-    } else if (node.kind === 'if-let' && node.payloadBinding !== null) bound(node.payloadBinding)
-    else if (node.kind === 'assign' && node.left.kind === 'index') {
-      const name = local(node.left.base)
-      if (name !== undefined) otherwiseUsed.add(name)
-    } else if (
-      node.kind === 'method-call' &&
-      node.method === 'len' &&
-      node.arguments.length === 0 &&
-      local(node.receiver) !== undefined
-    )
-      return
-    else if (node.kind === 'index' && local(node.base) !== undefined) return visit(node.index)
-    else if (node.kind === 'path' && node.segments.length === 1)
-      otherwiseUsed.add(node.segments[0]!)
+    if (node.kind === 'local') bound(node.binding.name)
+    else if (node.kind === 'if-let' && node.payloadBinding !== null) bound(node.payloadBinding)
     for (const [key, child] of Object.entries(node)) if (!typeKeys.has(key)) visit(child)
   }
-  visit(body)
-  return new Set(
-    [...collected].filter((name) => bindings.get(name) === 1 && !otherwiseUsed.has(name)),
-  )
+  visit(item.body)
+  return bindings
 }
+
+// The places that hold a text's characters: a function's parameter or local, or a struct's field,
+// by the Rust names of the function or struct and of the place.
+const parameterPlace = (callee: string, name: string): string => `parameter ${callee} ${name}`
+const localPlace = (owner: string, name: string): string => `local ${owner} ${name}`
+const fieldPlace = (struct: string, name: string): string => `field ${struct} ${name}`
+
+// The types of a place that holds characters, owned or borrowed.
+const characterTypes: ReadonlySet<string> = new Set(['Vec<char>', '&Vec<char>', '&[char]'])
+
+// What reads a value: by its count or a position; what it is handed to whole, as the initializer
+// of a local, the argument of a parameter or the value of a field, where that place is one of
+// characters (null for any other); or anything else.
+type Reader = 'position' | 'other' | { readonly into: string | null }
 
 class Transpiler {
   private readonly structs = new Map<string, Extract<Item, { kind: 'struct' }>>()
@@ -284,8 +277,9 @@ class Transpiler {
   // The function whose body is being lowered, the ones that append to a string or a vector or
   // take a text's characters themselves, and the ones each function calls, by Rust name.
   private lowering: string | undefined
-  // The locals of the function being lowered that hold a text's characters as a view of it.
-  private positional: ReadonlySet<string> = new Set()
+  // The places of characters read only by their count and by position, there or in the places
+  // they are handed to whole.
+  private readonly positional: ReadonlySet<string>
   private readonly growing = new Set<string>()
   private readonly calls = new Map<string, Set<string>>()
   private readonly growingElsewhere: ReadonlySet<string> | undefined
@@ -360,6 +354,213 @@ class Transpiler {
       if (types.some((type) => !this.immutableField(type)))
         throw new Error(`immutable value type has an unsupported field: ${name}`)
     }
+    this.positional = this.positionallyRead()
+  }
+
+  // The places of characters that nothing reads but by their count and by position, there or in
+  // another such place they are handed to whole, and that are never written: an immutable local
+  // bound once, a parameter of a private function, and a field of a private struct without
+  // equality. Each holds either a view of a text or an array of its characters, as handed to it,
+  // and none needs an array of its own. Only a private item is seen by every place that reads it
+  // wherever it is lowered, so a function or struct another module may name keeps its arrays.
+  private positionallyRead(): Set<string> {
+    const candidates = new Set<string>()
+    const escaped = new Set<string>()
+    const flows = new Map<string, Set<string>>()
+    // A private item is read only within its module, so the translation of one module reads that
+    // module's items alone.
+    const items = this.document.items.filter(
+      (item) => this.module === undefined || item.module === this.module,
+    )
+    const functions = items.filter(
+      (item): item is Extract<Item, { kind: 'function' }> => item.kind === 'function',
+    )
+    for (const item of items)
+      if (item.kind === 'struct' && item.visibility === 'private' && !this.equality.has(item.name))
+        for (const field of item.fields)
+          if (this.path(field.type) === 'Vec<char>')
+            candidates.add(fieldPlace(item.name, field.name))
+    const bindings = new Map<string, Map<string, number>>()
+    for (const item of functions) {
+      if (item.kernel) continue
+      const bound = boundNames(item)
+      bindings.set(item.name, bound)
+      if (item.visibility === 'private')
+        for (const parameter of item.parameters)
+          if (
+            !parameter.mutable &&
+            characterTypes.has(this.path(parameter.type)) &&
+            bound.get(parameter.name) === 1
+          )
+            candidates.add(parameterPlace(item.name, parameter.name))
+    }
+    for (const item of functions) {
+      if (item.kernel) continue
+      const bound = bindings.get(item.name)!
+      // The places this function's names stand for; each is bound once.
+      const own = new Map<string, string>()
+      const scope = new LocalBindings()
+      for (const parameter of item.parameters) {
+        scope.bind(parameter.name, this.path(parameter.type))
+        const place = parameterPlace(item.name, parameter.name)
+        if (candidates.has(place)) own.set(parameter.name, place)
+      }
+      const placeOf = (value: Expr, locals: LocalBindings): string | undefined => {
+        if (value.kind === 'parenthesized') return placeOf(value.inner, locals)
+        if (value.kind === 'path' && value.segments.length === 1) return own.get(value.segments[0]!)
+        if (value.kind !== 'field') return undefined
+        const place = this.fieldOf(value, locals)
+        return place !== undefined && candidates.has(place) ? place : undefined
+      }
+      const read = (place: string, reader: Reader): void => {
+        if (reader === 'position') return
+        if (reader === 'other' || reader.into === null) escaped.add(place)
+        else flows.set(place, (flows.get(place) ?? new Set()).add(reader.into))
+      }
+      const into = (place: string): Reader => ({ into: candidates.has(place) ? place : null })
+      const expression = (value: Expr, locals: LocalBindings, reader: Reader): void => {
+        const place = placeOf(value, locals)
+        if (place !== undefined) {
+          read(place, reader)
+          if (value.kind === 'field') expression(value.base, locals, 'other')
+          return
+        }
+        switch (value.kind) {
+          case 'parenthesized':
+            return expression(value.inner, locals, reader)
+          case 'borrow':
+            return expression(value.value, locals, reader)
+          case 'method-call':
+            if (value.arguments.length === 0 && value.method === 'len')
+              return expression(value.receiver, locals, 'position')
+            break
+          case 'index':
+            expression(value.base, locals, 'position')
+            return expression(value.index, locals, 'other')
+          case 'call': {
+            const callee =
+              value.callee.kind === 'path' && value.callee.segments.length === 1
+                ? this.functions.get(value.callee.segments[0]!)
+                : undefined
+            if (callee === undefined) break
+            value.arguments.forEach((argument, at) => {
+              const parameter = callee.parameters[at]
+              expression(
+                argument,
+                locals,
+                parameter ? into(parameterPlace(callee.name, parameter.name)) : 'other',
+              )
+            })
+            return
+          }
+          case 'struct-literal':
+            for (const field of value.fields)
+              expression(field.value, locals, into(fieldPlace(value.path.join('::'), field.name)))
+            return
+          case 'assign': {
+            // A place assigned, or an element of it, is written.
+            const written = placeOf(
+              value.left.kind === 'index' ? value.left.base : value.left,
+              locals,
+            )
+            if (written !== undefined) escaped.add(written)
+            break
+          }
+        }
+        for (const [key, child] of Object.entries(value))
+          if (!typeKeys.has(key)) children(child, locals)
+      }
+      const children = (value: unknown, locals: LocalBindings): void => {
+        if (!value || typeof value !== 'object') return
+        if (Array.isArray(value)) return value.forEach((child) => children(child, locals))
+        if (typeof (value as { kind?: unknown }).kind === 'string')
+          return expression(value as Expr, locals, 'other')
+        for (const [key, child] of Object.entries(value))
+          if (!typeKeys.has(key)) children(child, locals)
+      }
+      const statements = (body: readonly Stmt[], locals: LocalBindings): void => {
+        for (const statement of body) {
+          if (statement.kind === 'local') {
+            const name = statement.binding.name
+            const type = statement.type
+              ? this.path(statement.type)
+              : this.infer(statement.initializer, locals)
+            let reader: Reader = { into: null }
+            if (type === 'Vec<char>' && !statement.binding.mutable && bound.get(name) === 1) {
+              const place = localPlace(item.name, name)
+              candidates.add(place)
+              reader = { into: place }
+            }
+            expression(statement.initializer, locals, reader)
+            if (typeof reader === 'object' && reader.into !== null) own.set(name, reader.into)
+            locals.bind(name, type ?? '')
+            continue
+          }
+          const value = statement.value
+          if (value.kind === 'if') {
+            expression(value.condition, locals, 'other')
+            statements(value.body, new LocalBindings(locals))
+            if (value.elseBody) statements(value.elseBody, new LocalBindings(locals))
+          } else if (value.kind === 'while') {
+            expression(value.condition, locals, 'other')
+            statements(value.body, new LocalBindings(locals))
+          } else if (value.kind === 'if-let') {
+            expression(value.source, locals, 'other')
+            const branch = new LocalBindings(locals)
+            const payload = this.enums
+              .get(value.enumName)
+              ?.variants.find((variant) => variant.name === value.variant)?.payload
+            if (value.payloadBinding !== null && payload)
+              branch.bind(value.payloadBinding, this.path(payload))
+            statements(value.body, branch)
+          } else if (value.kind === 'return') expression(value.value, locals, 'other')
+          else if (value.kind !== 'break') expression(value, locals, 'other')
+        }
+      }
+      statements(item.body, scope)
+    }
+    const positional = new Set([...candidates].filter((place) => !escaped.has(place)))
+    for (let changed = true; changed;) {
+      changed = false
+      for (const place of positional)
+        if ([...(flows.get(place) ?? [])].some((target) => !positional.has(target))) {
+          positional.delete(place)
+          changed = true
+        }
+    }
+    return positional
+  }
+
+  // The place of a struct's field an access names, by the struct its base is or borrows.
+  private fieldOf(
+    value: Extract<Expr, { kind: 'field' }>,
+    locals: LocalBindings,
+  ): string | undefined {
+    const base = this.infer(value.base, locals)
+    if (base === undefined) return undefined
+    return fieldPlace(base.startsWith('&') ? base.slice(1) : base, value.member)
+  }
+
+  // How the characters an expression names are held where they are read only by position: as a
+  // view of a text, or as either that or an array.
+  private positionalForm(value: Expr, locals: LocalBindings): 'view' | 'characters' | undefined {
+    if (value.kind === 'parenthesized') return this.positionalForm(value.inner, locals)
+    if (value.kind === 'path' && value.segments.length === 1) {
+      const form = locals.get(value.segments[0]!)?.form
+      return form === 'view' || form === 'characters' ? form : undefined
+    }
+    if (value.kind !== 'field') return undefined
+    const place = this.fieldOf(value, locals)
+    return place !== undefined && this.positional.has(place) ? 'characters' : undefined
+  }
+
+  // Characters handed whole to a place read only by position: a text's characters collected
+  // there as a view of the text, and any others as they are held.
+  private characters(value: Expr, locals: LocalBindings): ts.Expression {
+    const text = collectedCharacters(value)
+    if (text === undefined) return this.expression(value, locals)
+    if (this.lowering !== undefined) this.growing.add(this.lowering)
+    return call('textView', this.expression(text, locals))
   }
 
   private immutableField(type: TypeNode): boolean {
@@ -735,6 +936,13 @@ class Transpiler {
       case 'field':
         return member(this.expression(value.base, locals), camelCase(value.member))
       case 'index': {
+        const form = this.positionalForm(value.base, locals)
+        if (form !== undefined)
+          return call(
+            form === 'view' ? 'indexView' : 'indexCharacters',
+            this.expression(value.base, locals),
+            call('checkedIndex', this.expression(value.index, locals)),
+          )
         const baseType = this.infer(value.base, locals) ?? ''
         if (baseType.startsWith('&['))
           return call(
@@ -747,11 +955,6 @@ class Transpiler {
         const index = call('checkedIndex', this.expression(value.index, locals))
         if (element && (this.structs.has(element) || this.enums.has(element)))
           return call('indexStruct', values, index, identifier('copy' + this.names.get(element)!))
-        if (
-          value.base.kind === 'path' &&
-          locals.get(value.base.segments.join('::'))?.form === 'view'
-        )
-          return call('indexView', values, index)
         return call(element === 'usize' ? 'indexNumber' : 'indexChar', values, index)
       }
       case 'method-call':
@@ -786,6 +989,8 @@ class Transpiler {
           value.fields.map((field) => {
             const declaration = item.fields.find((candidate) => candidate.name === field.name)
             if (!declaration) throw new Error(`unknown field ${item.name}.${field.name}`)
+            if (this.positional.has(fieldPlace(item.name, field.name)))
+              return [camelCase(field.name), this.characters(field.value, locals)]
             return [
               camelCase(field.name),
               this.clone(this.expression(field.value, locals), declaration.type),
@@ -814,7 +1019,11 @@ class Transpiler {
           if (this.lowering !== undefined) this.calls.get(this.lowering)?.add(name)
           return call(
             this.names.get(name)!,
-            ...value.arguments.map((argument) => this.expression(argument, locals)),
+            ...value.arguments.map((argument, at) =>
+              this.positional.has(parameterPlace(name, functionItem.parameters[at]!.name))
+                ? this.characters(argument, locals)
+                : this.expression(argument, locals),
+            ),
           )
         }
         if (
@@ -852,12 +1061,31 @@ class Transpiler {
           ? this.path(statement.type)
           : this.infer(statement.initializer, locals)
         if (!type) throw new Error(`cannot infer ${rustName}`)
-        const characters = collectedCharacters(statement.initializer)
-        if (characters !== undefined && this.positional.has(rustName)) {
-          if (this.lowering !== undefined) this.growing.add(this.lowering)
-          const value = call('textView', this.expression(characters, locals))
-          const name = locals.bind(rustName, type, 'view')
-          result.push(constant(name, value))
+        if (
+          this.lowering !== undefined &&
+          this.positional.has(localPlace(this.lowering, rustName))
+        ) {
+          const view = collectedCharacters(statement.initializer) !== undefined
+          const value = this.characters(statement.initializer, locals)
+          const name = locals.bind(rustName, type, view ? 'view' : 'characters')
+          result.push(
+            view
+              ? constant(name, value)
+              : f.createVariableStatement(
+                  undefined,
+                  f.createVariableDeclarationList(
+                    [
+                      f.createVariableDeclaration(
+                        name,
+                        undefined,
+                        f.createTypeReferenceNode('Characters'),
+                        value,
+                      ),
+                    ],
+                    ts.NodeFlags.Const,
+                  ),
+                ),
+          )
           continue
         }
         const value = this.clone(this.expression(statement.initializer, locals), type)
@@ -1108,7 +1336,9 @@ class Transpiler {
           : undefined,
         camelCase(field.name),
         undefined,
-        this.type(field.type),
+        this.positional.has(fieldPlace(item.name, field.name))
+          ? f.createTypeReferenceNode('Characters')
+          : this.type(field.type),
       ),
     )
     const declarations: ts.Statement[] = [
@@ -1124,7 +1354,10 @@ class Transpiler {
               : object(
                   item.fields.map((field) => [
                     camelCase(field.name),
-                    this.detach(member(identifier('value'), camelCase(field.name)), field.type),
+                    // Characters nothing writes are shared, not copied.
+                    this.positional.has(fieldPlace(item.name, field.name))
+                      ? member(identifier('value'), camelCase(field.name))
+                      : this.detach(member(identifier('value'), camelCase(field.name)), field.type),
                   ]),
                 ),
           ),
@@ -1309,8 +1542,16 @@ class Transpiler {
           break
         case 'function': {
           const locals = new LocalBindings()
+          // Characters read only by position are taken as they are handed over, a view or an array.
+          const positional = (name: string): boolean =>
+            this.positional.has(parameterPlace(item.name, name))
           const parameters = item.parameters.map((item) =>
-            parameter(locals.bind(item.name, this.path(item.type)), this.type(item.type)),
+            positional(item.name)
+              ? parameter(
+                  locals.bind(item.name, this.path(item.type), 'characters'),
+                  f.createTypeReferenceNode('Characters'),
+                )
+              : parameter(locals.bind(item.name, this.path(item.type)), this.type(item.type)),
           )
           if (item.kernel) {
             // The language runtime implements each kernel natively and only reads its inputs.
@@ -1332,7 +1573,7 @@ class Transpiler {
           }
           const body: ts.Statement[] = []
           for (const parameter of item.parameters) {
-            if (item.visibility === 'crate') continue
+            if (item.visibility === 'crate' || positional(parameter.name)) continue
             const name = locals.get(parameter.name)!.name
             if (
               item.visibility !== 'public' &&
@@ -1351,14 +1592,9 @@ class Transpiler {
           this.returningOpaque =
             item.visibility === 'public' && this.opaque.has(this.path(item.returnType))
           this.lowering = item.name
-          this.positional = positionallyRead(
-            item.body,
-            item.parameters.map((parameter) => parameter.name),
-          )
           this.calls.set(item.name, new Set())
           body.push(...this.statements(item.body, locals))
           this.lowering = undefined
-          this.positional = new Set()
           this.returningOpaque = false
           lowered.push({ at: declarations.length, item, parameters, body })
           declarations.push(

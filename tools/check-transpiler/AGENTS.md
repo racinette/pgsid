@@ -58,8 +58,10 @@ and both target emitters in this directory.
   bindings use byte buffers for appends; reads create immutable string snapshots.
   Mutable TypeScript string bindings append to a buffer whose pieces join a block
   at a time, and reads join what waits. Reassignment replaces the buffer. In
-  TypeScript, characters a body collects into one immutable local and reads only
-  by `len()` and position are read from the text itself, not an array. Large XML
+  TypeScript, characters collected into an immutable local, a private function's
+  parameter or a private struct's field that every place they reach reads only by
+  `len()` and position are read from the text itself, not an array; such a place
+  takes an array as well. Large XML
   entity values exercise bounded construction, clones, parameter builders and
   scoped bindings in `check-owned-text.test.ts`.
   String length methods

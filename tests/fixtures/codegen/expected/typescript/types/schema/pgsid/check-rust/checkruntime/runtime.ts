@@ -777,7 +777,7 @@ export function digitsQuotient(dividend: number[], divisor: number[]): number[] 
     return langruntime.kernelDigitsQuotient(dividend, divisor);
 }
 interface JsonSyntaxSource {
-    characters: string[];
+    characters: langruntime.Characters;
 }
 interface JsonSyntaxToken {
     kind: number;
@@ -836,7 +836,7 @@ function jsonSyntaxReadString(source: JsonSyntaxSource, begin: number): JsonSynt
     begin = langruntime.checkedIndex(begin);
     let position: number = langruntime.checkedAdd(begin, 1);
     while (position < source.characters.length) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         position = langruntime.checkedAdd(position, 1);
         if (character === "\"") {
             return { kind: jsonSyntaxString, end: position };
@@ -849,12 +849,12 @@ function jsonSyntaxReadString(source: JsonSyntaxSource, begin: number): JsonSynt
             if (position >= source.characters.length) {
                 return jsonSyntaxBadToken(position);
             }
-            const escape: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+            const escape: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
             position = langruntime.checkedAdd(position, 1);
             if (escape === "u") {
                 let digit: number = 0;
                 while (digit < 4) {
-                    if (position >= source.characters.length || jsonSyntaxHex(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))) === false) {
+                    if (position >= source.characters.length || jsonSyntaxHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))) === false) {
                         return jsonSyntaxBadToken(position);
                     }
                     position = langruntime.checkedAdd(position, 1);
@@ -871,44 +871,44 @@ function jsonSyntaxReadString(source: JsonSyntaxSource, begin: number): JsonSynt
 function jsonSyntaxReadNumber(source: JsonSyntaxSource, begin: number): JsonSyntaxToken {
     begin = langruntime.checkedIndex(begin);
     let position: number = begin;
-    if (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "-") {
+    if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "-") {
         position = langruntime.checkedAdd(position, 1);
     }
-    if (position >= source.characters.length || jsonSyntaxDigit(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))) === false) {
+    if (position >= source.characters.length || jsonSyntaxDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))) === false) {
         return jsonSyntaxBadToken(position);
     }
-    if (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "0") {
+    if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "0") {
         position = langruntime.checkedAdd(position, 1);
     }
     else {
-        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
             position = langruntime.checkedAdd(position, 1);
         }
     }
-    if (position < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === ".") {
+    if (position < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === ".") {
         position = langruntime.checkedAdd(position, 1);
         const first: number = position;
-        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
             position = langruntime.checkedAdd(position, 1);
         }
         if (position === first) {
             return jsonSyntaxBadToken(position);
         }
     }
-    if (position < source.characters.length && (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "e" || langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "E")) {
+    if (position < source.characters.length && (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "e" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "E")) {
         position = langruntime.checkedAdd(position, 1);
-        if (position < source.characters.length && (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "+" || langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "-")) {
+        if (position < source.characters.length && (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "+" || langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "-")) {
             position = langruntime.checkedAdd(position, 1);
         }
         const first: number = position;
-        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+        while (position < source.characters.length && jsonSyntaxDigit(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
             position = langruntime.checkedAdd(position, 1);
         }
         if (position === first) {
             return jsonSyntaxBadToken(position);
         }
     }
-    if (position < source.characters.length && jsonSyntaxAlphanumeric(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+    if (position < source.characters.length && jsonSyntaxAlphanumeric(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
         return jsonSyntaxBadToken(position);
     }
     return { kind: jsonSyntaxNumber, end: position };
@@ -921,13 +921,13 @@ function jsonSyntaxKeyword(source: JsonSyntaxSource, begin: number, word: string
     let index: number = 0;
     let position: number = begin;
     while (index < expected.length) {
-        if (position >= source.characters.length || !(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === langruntime.indexView(expected, langruntime.checkedIndex(index)))) {
+        if (position >= source.characters.length || !(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === langruntime.indexView(expected, langruntime.checkedIndex(index)))) {
             return jsonSyntaxBadToken(position);
         }
         position = langruntime.checkedAdd(position, 1);
         index = langruntime.checkedAdd(index, 1);
     }
-    if (position < source.characters.length && jsonSyntaxAlphanumeric(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+    if (position < source.characters.length && jsonSyntaxAlphanumeric(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
         return jsonSyntaxBadToken(position);
     }
     return { kind: kind, end: position };
@@ -935,13 +935,13 @@ function jsonSyntaxKeyword(source: JsonSyntaxSource, begin: number, word: string
 function jsonSyntaxReadToken(source: JsonSyntaxSource, begin: number): JsonSyntaxToken {
     begin = langruntime.checkedIndex(begin);
     let position: number = begin;
-    while (position < source.characters.length && jsonSyntaxSpace(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))) {
+    while (position < source.characters.length && jsonSyntaxSpace(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))) {
         position = langruntime.checkedAdd(position, 1);
     }
     if (position === source.characters.length) {
         return { kind: jsonSyntaxEnd, end: position };
     }
-    const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+    const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
     if (character === "\"") {
         return jsonSyntaxReadString(source, position);
     }
@@ -1102,7 +1102,7 @@ const jsonReadInvalidText = 3484946;
 function jsonReadNextToken(source: JsonSyntaxSource, begin: number): JsonReadToken {
     begin = langruntime.checkedIndex(begin);
     let start: number = begin;
-    while (start < source.characters.length && jsonSyntaxSpace(langruntime.indexChar(source.characters, langruntime.checkedIndex(start)))) {
+    while (start < source.characters.length && jsonSyntaxSpace(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(start)))) {
         start = langruntime.checkedAdd(start, 1);
     }
     const token: JsonSyntaxToken = copyJsonSyntaxToken(jsonSyntaxReadToken(source, start));
@@ -1152,7 +1152,7 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
     let high: number = langruntime.checkedSignedNegate(1);
     const output = langruntime.textBuffer("");
     while (position < source.characters.length) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         position = langruntime.checkedAdd(position, 1);
         if (character === "\"") {
             if (high >= 0) {
@@ -1167,16 +1167,16 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
             if (position === source.characters.length) {
                 return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
             }
-            const escape: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+            const escape: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
             position = langruntime.checkedAdd(position, 1);
             if (escape === "u") {
                 let code: number = 0;
                 let digit: number = 0;
                 while (digit < 4) {
-                    if (position === source.characters.length || jsonSyntaxHex(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))) === false) {
+                    if (position === source.characters.length || jsonSyntaxHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))) === false) {
                         return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
                     }
-                    code = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(code, 16), jsonReadHex(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)))));
+                    code = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(code, 16), jsonReadHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))));
                     position = langruntime.checkedAdd(position, 1);
                     digit = langruntime.checkedAdd(digit, 1);
                 }
@@ -1268,7 +1268,7 @@ function jsonbScalarReady(source: JsonSyntaxSource, token: JsonReadToken, utf8: 
     utf8 = langruntime.checkedBool(utf8);
     const unresolvedFlavor: number = 0;
     const following: JsonReadToken = copyJsonReadToken(jsonReadNextToken(source, token.end));
-    if (following.start < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(following.start)) === "\"") {
+    if (following.start < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(following.start)) === "\"") {
         const decoded: TextValue = jsonReadDecodeStringContext(source, following, utf8);
         if (decoded.kind === "Error") {
             const error: SqlError = decoded.value;
@@ -1314,7 +1314,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         return textUnresolved(conditionFlavor654);
     }
     let position: number = token.start;
-    const negative: boolean = langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "-";
+    const negative: boolean = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "-";
     if (negative) {
         position = langruntime.checkedAdd(position, 1);
     }
@@ -1322,8 +1322,8 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     let before: number = 0;
     let point: boolean = false;
     let first: number = langruntime.checkedSignedNegate(1);
-    while (position < token.end && !(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "e") && !(langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "E")) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+    while (position < token.end && !(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "e") && !(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "E")) {
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         if (character === ".") {
             point = langruntime.checkedBool(true);
         }
@@ -1342,15 +1342,15 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     if (position < token.end) {
         position = langruntime.checkedAdd(position, 1);
         let sign: number = 1;
-        if (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "-") {
+        if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "-") {
             sign = langruntime.checkedI32(langruntime.checkedSignedNegate(1));
             position = langruntime.checkedAdd(position, 1);
         }
-        else if (langruntime.indexChar(source.characters, langruntime.checkedIndex(position)) === "+") {
+        else if (langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)) === "+") {
             position = langruntime.checkedAdd(position, 1);
         }
         while (position < token.end) {
-            const digit: number = langruntime.checkedSignedSubtract(langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))).codePointAt(0)!, 48);
+            const digit: number = langruntime.checkedSignedSubtract(langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))).codePointAt(0)!, 48);
             if (exponent > 107374182 || (exponent === 107374182 && digit > 3)) {
                 return { kind: "Error", value: makeSqlError(jsonbNumericRange) };
             }
@@ -1533,7 +1533,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
     }
     if (input.kind === "Value") {
         const value: string = langruntime.checkedString(input.value);
-        const source: JsonSyntaxSource = { characters: langruntime.textCharacters(value) };
+        const source: JsonSyntaxSource = { characters: langruntime.textView(value) };
         let characters: string[] = [];
         let nodes: JsonbNode[] = [];
         langruntime.pushStruct(nodes, { kind: langruntime.checkedSignedNegate(1), child: 0, next: 0, keyStart: 0, keyEnd: 0, textStart: 0, textEnd: 0 }, copyJsonbNode);
@@ -1545,7 +1545,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
         while (depth > 0) {
             const token: JsonReadToken = copyJsonReadToken(jsonReadNextToken(source, position));
             let decoded: TextValue = { kind: "Null" };
-            if (token.start < source.characters.length && langruntime.indexChar(source.characters, langruntime.checkedIndex(token.start)) === "\"") {
+            if (token.start < source.characters.length && langruntime.indexCharacters(source.characters, langruntime.checkedIndex(token.start)) === "\"") {
                 decoded = jsonReadDecodeStringContext(source, token, utf8);
                 if (decoded.kind === "Error") {
                     const error: SqlError = decoded.value;

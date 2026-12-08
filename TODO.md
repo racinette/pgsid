@@ -274,10 +274,10 @@ expression handled and another not; the suites mostly take one feature at a time
       exhaust the TypeScript heap on inputs of hundreds of millions of characters.
 - [x] Over constants, folding a text past the JavaScript engine's length leaves every target Unknown,
       where Rust and Go could compute it: folding needs a "the target computes it" outcome.
-- [ ] A constant past the JavaScript engine's length reached only after another part not computed, or
+- [x] A constant past the JavaScript engine's length reached only after another part not computed, or
       whose planning again for each value it can take needs more than 32 plans, still leaves the plan
       undecided in every target.
-- [ ] In TypeScript, a text's characters that are passed, cloned or assigned still go through an array;
+- [x] In TypeScript, a text's characters that are passed, cloned or assigned still go through an array;
       past about 134 million characters that is Unknown naming the engine's length, where Rust and Go
       hold them.
 - [x] A bit or varbit type modifier past ten megabytes of bits (or below one) is refused by the
@@ -325,6 +325,9 @@ expression handled and another not; the suites mostly take one feature at a time
       compute otherwise than the generic plan (their order of computing is not modelled); one that SETs
       client_encoding, a non-C lc_* locale, a timezone_abbreviations file other than Default, or an
       extra_float_digits value read as a float is still refused.
+- [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
+      still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
+      over very long texts cost about half a microsecond a character.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

@@ -37,13 +37,15 @@ export type EvaluatorEngine = {
   readonly engine: ConstantEngine
   // What simplifying each root with `engine` gives, with the evaluator run once per round for
   // every node a round asks that is not answered yet.
-  // `assumed` gives what a closed part `refused` names comes to, by its key, where the pass asks it.
+  // `assumed` gives what a closed part `refused` names comes to, by its key, where the pass asks it;
+  // the keys of those whose NULL-ness or truth the pass reads are added to `read`.
   simplifyAll(
     roots: readonly IrNode[],
     facts: SimplificationFacts,
     context?: RootContext,
     parsed?: boolean,
     assumed?: ReadonlyMap<string, Supposed>,
+    read?: Set<string>,
   ): Simplification[]
   // The closed part a node the pass executes stands for, where computing it built a text longer
   // than the generator's JavaScript engine holds: its key, and the bound expression a target
@@ -446,7 +448,28 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
       const key = keyOf(asked)
       return refusals.has(key) ? { key, ...asked } : null
     },
-    simplifyAll(roots, facts, context = 'target', parsed = true, assumed = new Map()) {
+    simplifyAll(roots, facts, context = 'target', parsed = true, assumed = new Map(), read) {
+      // The pass reads a constant's state only through these two fields of its value, so a part
+      // whose fields are never read while the pass runs is one it plans alike whatever its value.
+      let reading: Set<string> | undefined = read
+      const watched = (answer: EngineAnswer, key: string): EngineAnswer => {
+        if (answer.kind !== 'value' || read === undefined) return answer
+        const { isNull, truth, expression } = answer.value
+        return {
+          kind: 'value',
+          value: {
+            get isNull() {
+              reading?.add(key)
+              return isNull
+            },
+            get truth() {
+              reading?.add(key)
+              return truth
+            },
+            expression,
+          },
+        }
+      }
       // Each round answers what is known and records the rest, which one run then answers. A node
       // not answered yet is taken for a value its own question computes, so the nodes above it
       // are asked in the same round; what that guess decides is never kept, since the round with
@@ -459,7 +482,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
           if (asked === null) return unsupported
           const key = keyOf(asked)
           const supposed = assumed.get(key)
-          if (supposed !== undefined) return given(supposedAnswer(supposed, asked), asked)
+          if (supposed !== undefined)
+            return watched(given(supposedAnswer(supposed, asked), asked), key)
           const known = answers.get(key)
           if (known !== undefined) return given(known, asked)
           missing.set(key, asked)
@@ -471,7 +495,11 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
         const simplified = roots.map((root) =>
           simplifyExpression(root, facts, recording, context, parsed),
         )
-        if (missing.size === 0) return simplified
+        if (missing.size === 0) {
+          // What reads the result afterwards is not the pass.
+          reading = undefined
+          return simplified
+        }
         learn(missing)
       }
     },

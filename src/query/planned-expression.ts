@@ -1752,17 +1752,20 @@ export function computedFirst(
   return fit(guarded, familyOf(expression) ?? 'bool') as EvalBoolExpression
 }
 
-// The expression that computes a closed part first, for its failure alone, and then evaluates
-// what the server runs for what the part comes to: NULL, or a value, a boolean's true apart from
-// its false. Null where the expression's type has no typed NULL.
+// The expression that computes the closed parts the server computes before a closed part, and the
+// part, first, for their failures alone, and then evaluates what the server runs for what the
+// part comes to: NULL, or a value, a boolean's true apart from its false; or, where no outcome is
+// told apart, whatever it comes to. Null where the expression's type has no typed NULL.
 export function computedByPart(
+  before: readonly IrNode[],
   part: EvalExpression,
   outcomes: {
-    readonly whenNull: EvalBoolExpression
+    readonly whenNull?: EvalBoolExpression
     readonly whenTrue?: EvalBoolExpression
     readonly otherwise: EvalBoolExpression
   },
 ): EvalBoolExpression | null {
+  if (outcomes.whenNull === undefined) return computedFirst([...before, part], outcomes.otherwise)
   const otherwise = fit(outcomes.otherwise, 'scalar') as EvalExpression
   const type = irType(otherwise)
   if (type === null) return null
@@ -1788,7 +1791,7 @@ export function computedByPart(
     otherwise,
   }
   return computedFirst(
-    [part],
+    [...before, part],
     fit(chosen, familyOf(outcomes.otherwise) ?? 'bool') as EvalBoolExpression,
   )
 }

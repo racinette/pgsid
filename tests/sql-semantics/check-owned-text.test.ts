@@ -209,11 +209,79 @@ pub fn evaluate_check_passed(value: &str) -> i64 {
     expect(() => Array.from('é'.repeat(150_000_000))).toThrow(RangeError)
     expect(functions.evaluateCheckOctets('é'.repeat(150_000_000))).toBe(300_000_000n)
     expect(functions.evaluateCheckOctets('😀'.repeat(150_000_000))).toBe(600_000_000n)
-    expect(() => functions.evaluateCheckPassed('é'.repeat(150_000_000))).toThrow()
+    expect(functions.evaluateCheckPassed('é'.repeat(150_000_000))).toBe(150_000_000n)
     const reversed = functions.evaluateCheckReversed('ab'.repeat(60_000_000))
     expect(reversed.length).toBe(120_000_000)
     expect(reversed.startsWith('baba') && reversed.endsWith('baba')).toBe(true)
   }, 120_000)
+  // Characters handed whole to another place (a parameter, a local, a struct's field) keep the
+  // view where every place they reach reads them only by their count and by position; such a
+  // place takes an array as well, and characters that reach a place that writes them stay an
+  // array.
+  it('reads characters handed to places that read them by position from the text', () => {
+    const source = `
+#[derive(Clone)]
+struct Scan { chars: Vec<char>, start: usize }
+fn counted(characters: Vec<char>) -> i64 { let size = characters.len() as i32; size as i64 }
+fn letters(scan: &Scan) -> i64 {
+    let mut size: i64 = 0i64;
+    let mut at = scan.start;
+    while at < scan.chars.len() { if scan.chars[at] != ' ' { size = size + 1i64; } at += 1; }
+    size
+}
+fn grown(characters: Vec<char>) -> i64 {
+    let mut more = characters;
+    more.push('x');
+    let size = more.len() as i32;
+    size as i64
+}
+pub fn evaluate_check_assigned(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    let other = characters;
+    counted(other)
+}
+pub fn evaluate_check_kept(value: &str) -> i64 {
+    let scan = Scan { chars: value.chars().collect(), start: 0 };
+    let copy = scan.clone();
+    letters(&copy) + counted(scan.chars)
+}
+pub fn evaluate_check_built(value: &str) -> i64 {
+    let mut built: Vec<char> = Vec::new();
+    built.push('a');
+    counted(built)
+}
+pub fn evaluate_check_grown(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    grown(characters)
+}
+`
+    const generated = transpileCheckRust(source)
+    const functions = {} as {
+      evaluateCheckAssigned(value: string): bigint
+      evaluateCheckKept(value: string): bigint
+      evaluateCheckBuilt(value: string): bigint
+      evaluateCheckGrown(value: string): bigint
+    }
+    new Function(
+      'exports',
+      ts.transpileModule(generated.typescript, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      }).outputText,
+    )(functions)
+    expect(functions.evaluateCheckAssigned('aé€😀')).toBe(4n)
+    expect(functions.evaluateCheckKept('a é😀')).toBe(7n)
+    expect(functions.evaluateCheckBuilt('')).toBe(1n)
+    expect(functions.evaluateCheckGrown('ab')).toBe(3n)
+    // A few hundred million characters, more than the engine's longest array holds.
+    const spaced = 'é '.repeat(150_000_000)
+    expect(() => Array.from(spaced)).toThrow(RangeError)
+    expect(functions.evaluateCheckAssigned(spaced)).toBe(300_000_000n)
+    expect(functions.evaluateCheckKept(spaced)).toBe(450_000_000n)
+    expect(functions.evaluateCheckKept('😀'.repeat(150_000_000))).toBe(300_000_000n)
+    expect(() => functions.evaluateCheckGrown(spaced)).toThrow(
+      'more characters than the longest array',
+    )
+  }, 240_000)
   it('rejects mutable aggregates and unsupported string methods', () => {
     for (const rejected of [
       "pub fn f() -> String { let x = String::new(); x.push('a'); x }",
