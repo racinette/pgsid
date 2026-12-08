@@ -461,8 +461,10 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] check-worlds: under an undeclared client encoding, Go's in-package rows read payload types (json and
       others) lazily where TypeScript reads them eagerly (no world runs undeclared any more); its public
       TypeScript results and evaluator entries list constraints in different orders where entries
-      substitute catalog-dependent columns (041, 043); the scoped count does not exclude build-dependent
-      checks (016); a whole run exceeds 10 GB at go test.
+      substitute catalog-dependent columns (041, 043); a whole run exceeds 10 GB at go test.
+- [x] check-worlds, scoped: a run without 042 declared no regex character profile, so 013 and 049 were
+      built otherwise than in the whole run, and the scoped count did not exclude build-dependent checks
+      (016).
 - [x] The module split suite fails: its small program leaves the language module empty, but every checks
       module now imports the engine's length counter from it.
 - [x] The catalog features list says no code reads a foreign table and that the test server cannot make

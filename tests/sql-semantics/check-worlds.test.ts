@@ -961,9 +961,9 @@ describe('world CHECK INSERT parity', () => {
       byteaOutput,
       defaultCollation: 'C',
       defaultCtype: 'C.UTF-8',
-      ...(worlds.some((world) => world.name === '042_query_paths')
-        ? { regexCharacterProfile: await captureRegexCharacterProfile(pg) }
-        : {}),
+      // Declared whichever worlds run, so a scoped run builds each world's checks as the whole run
+      // does (013 and 049 read character classes too).
+      regexCharacterProfile: await captureRegexCharacterProfile(pg),
       serverEncoding: 'UTF8',
       clientEncoding: 'UTF8',
       arrayNulls: true,
@@ -4325,7 +4325,11 @@ describe('world CHECK INSERT parity', () => {
           )
         )
           continue
-        if (catalogDependentChecks.has(measured.constraint)) continue
+        if (
+          catalogDependentChecks.has(measured.constraint) ||
+          buildDependentChecks.has(measured.constraint)
+        )
+          continue
         expect(measured.unknown, measured.constraint).toBe(
           listedDeferrals(measured.constraint) +
             [...declaredValueContextCases.values()].filter((name) => name === measured.constraint)
