@@ -12,7 +12,7 @@ import { writeGoModule } from '../support/go-module.js'
 // The server reads every parameter, in order, before the statement runs, and checks nothing of the
 // row before every one is read. Where the generated code cannot decide how the server reads a
 // parameter (text the session's encodings decide, a domain check only the database decides, a
-// domain's NOT NULL, a domain's value within a container, a domain whose checks are not run), the
+// domain's value within a container, a domain whose checks are not run), the
 // server may fail that parameter, so no later check may reject the statement: it is sent and the
 // server answers. A parameter's type is the one the statement's description names, whatever name a
 // search path prints for it, as a domain named like one in another schema is.
@@ -139,13 +139,6 @@ const clientUtf8Cases: Case[] = [
     server: '23514 value for domain twofold violates check constraint "b_short" [b_short]',
     sends: true,
   },
-  // A domain's NOT NULL refuses NULL.
-  {
-    query: 'insertPA',
-    params: [null, long],
-    server: '23502 domain present does not allow null values []',
-    sends: true,
-  },
   // A domain's value within an array or a composite, which no check reads here.
   {
     query: 'insertWordsA',
@@ -167,7 +160,13 @@ const clientUtf8Cases: Case[] = [
     server: '23514 value for domain num violates check constraint "num_large" [num_large]',
     sends: false,
   },
-  // Decided readings still reject the statement unsent.
+  // Decided readings still reject the statement unsent, a domain's NOT NULL refusing NULL among them.
+  {
+    query: 'insertPA',
+    params: [null, long],
+    server: '23502 domain present does not allow null values []',
+    sends: false,
+  },
   { query: 'insertCA', params: ['ok', long], server: tagShort, sends: false },
   { query: 'insertCA', params: [nul, long], server: nulRefused, sends: false },
   // The domain a parameter is, though another schema's domain has its name.

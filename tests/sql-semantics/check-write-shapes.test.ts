@@ -37,7 +37,9 @@ const seed = `INSERT INTO ledger VALUES (1, 5, 'one', NULL); INSERT INTO incomin
 // answers for the same statement, which differs only where no row would be written. A row an UPDATE
 // changes keeps the stored label, which filled_label reads ahead of positive_amount by name: the
 // server may fail there first, so such a row's checks are the server's, and a MERGE that may update
-// a row is sent.
+// a row is sent. A row an INSERT SELECT writes takes its id from a source row the query does not
+// see: the server refuses a NULL id before any check, so that row's checks are the server's too,
+// and the statement is sent.
 const cases: {
   query: string
   params: Record<string, unknown>
@@ -91,7 +93,7 @@ const cases: {
     query: 'InsertSelected',
     params: { amount: 0 },
     values: [0],
-    local: 'positive_amount',
+    local: null,
     server: 'positive_amount',
   },
   { query: 'InsertSelected', params: { amount: 3 }, values: [3], local: null, server: null },
@@ -340,7 +342,7 @@ func TestWriteShapes(t *testing.T) {
  expectRejected(t, "second VALUES row", "positive_amount", func(q *Queries) error {
   return q.InsertMany(ctx, InsertManyParams{FirstId: 10, FirstAmount: 1, FirstLabel: &label, SecondId: 11, SecondAmount: -1, SecondLabel: &label})
  })
- expectRejected(t, "INSERT SELECT", "positive_amount", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 0}) })
+ expectSent(t, "INSERT SELECT", func(q *Queries) error { return q.InsertSelected(ctx, InsertSelectedParams{Amount: 0}) })
  expectRejected(t, "conflict update", "filled_label", func(q *Queries) error {
   return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: &label, Replacement: &empty})
  })
