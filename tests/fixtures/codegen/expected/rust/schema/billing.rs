@@ -63,31 +63,40 @@ impl Events {
     }
 }
 
-/// The columns of billing.events its CHECKs read, each omitted until given.
+/// The columns of billing.events its CHECKs and NOT NULL constraints read, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
+    pub id: super::pgsid::CheckValue<EventId>,
     pub source_id: super::pgsid::CheckValue<super::public::EventId>,
+    pub state: super::pgsid::CheckValue<EventState>,
 }
 
 impl EventsCheckInput {
-    /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given.
+    /// Evaluates the CHECKs of billing.events, and those of its columns' domains, on the columns given, in the order the server meets them.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        vec!(super::public::EventId::check_value(self.source_id.as_ref())).into_iter().flatten().collect()
+        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["source_id"], self.domain_checks(), self.row()))
     }
 
-    /// The first CHECK of the table the columns fail, as the server would report it.
+    fn domain_checks(&self) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
+        vec!(("source_id", "event_id", super::public::EventId::check_constraints(self.source_id.as_ref())))
+    }
+
+    fn row(&self) -> super::pgsid::evaluator::checks::Routed {
+        super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("billing.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_source_id_not_null", "source_id", "null value in column \"source_id\" of relation \"events\" violates not-null constraint", &self.source_id, false), super::pgsid::evaluator::checks::not_null("billing.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, false))))
+    }
+
+    /// The first constraint of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        if !super::pgsid::domain_checks_decided("event_id", super::public::EventId::check_value(self.source_id.as_ref()))? {
-            return Ok(());
-        };
-        Ok(())
+        super::pgsid::evaluator::checks::validate_row(&["source_id"], self.domain_checks(), self.row())
     }
 }
 
 impl From<&Events> for EventsCheckInput {
     fn from(row: &Events) -> Self {
         Self {
+            id: super::pgsid::CheckValue::Value(row.id.clone()),
             source_id: super::pgsid::CheckValue::Value(row.source_id.clone()),
+            state: super::pgsid::CheckValue::Value(row.state.clone()),
         }
     }
 }

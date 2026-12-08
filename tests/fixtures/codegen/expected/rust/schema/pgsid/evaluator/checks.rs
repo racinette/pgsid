@@ -154,9 +154,10 @@ pub enum Decision {
     False,
     Null,
     Error(SqlError),
-    /// The error a given value's reading raises, before any check runs.
-    ReadError(SqlError),
-    Rejected(Rejection),
+    /// How a given value's reading fails every check that reads it, before any check runs.
+    Reading(&'static str, Fault),
+    /// A NOT NULL constraint's refusal of a NULL, with the server's message.
+    NullRefused(&'static str),
     Database { waits: Vec<String>, reason: String },
     Unsupported(String),
 }
@@ -191,25 +192,29 @@ fn outcome(value: CheckOutcome, reads: &[Read], hint: &str, reason: Option<Strin
 }
 
 fn read_fault(reads: &[Read]) -> Option<Decision> {
-    reads.iter().find_map(|read| {
-        read.fault.map(|fault| match fault {
-            Fault::Error(error) => Decision::ReadError(error),
-            Fault::Rejected(rejection) => Decision::Rejected(rejection),
-            Fault::Database => Decision::Database {
-                waits: Vec::new(),
-                reason: format!("How the server reads the value given for {} depends on the database or the session.", read.input),
-            },
-            Fault::Encoding => Decision::Database {
-                waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
-                reason: format!(
-                    "How the server converts the text given for {} depends on the server encoding, which is not declared UTF8.",
-                    read.input
-                ),
-            },
-            Fault::Unsupported => {
-                Decision::Unsupported(format!("The evaluator does not read the value given for {}.", read.input))
-            }
-        })
+    reads.iter().find_map(|read| read.fault.map(|fault| Decision::Reading(read.input, fault)))
+}
+
+// How a value's reading fails, as reported.
+fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, super::super::CheckFailure> {
+    Err(match fault {
+        Fault::Error(error) => {
+            super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(error), read_message(error)))
+        }
+        Fault::Rejected(rejection) => super::super::CheckFailure::Sql(rejection_error(rejection)),
+        Fault::Database => super::super::CheckFailure::Database {
+            waits: Vec::new(),
+            reason: format!("How the server reads the value given for {input} depends on the database or the session."),
+        },
+        Fault::Encoding => super::super::CheckFailure::Database {
+            waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
+            reason: format!(
+                "How the server converts the text given for {input} depends on the server encoding, which is not declared UTF8."
+            ),
+        },
+        Fault::Unsupported => super::super::CheckFailure::Unsupported {
+            reason: format!("The evaluator does not read the value given for {input}."),
+        },
     })
 }
 
@@ -218,18 +223,71 @@ pub fn decide(reads: &[Read], hint: &str, evaluate: impl FnOnce() -> CheckOutcom
     read_fault(reads).unwrap_or_else(|| outcome(evaluate(), reads, hint, None, Vec::new()))
 }
 
-/// A check's result named by the table or domain that owns it, before it is reported.
+/// A check's result named by the table or domain that owns it, before it is reported, or a NOT NULL
+/// constraint's on the column it holds.
 pub struct Decided {
     owner: &'static str,
     constraint: &'static str,
     decision: Decision,
+    column: Option<&'static str>,
 }
 
 pub fn evaluation(owner: &'static str, constraint: &'static str, decision: Decision) -> Decided {
-    Decided { owner, constraint, decision }
+    Decided { owner, constraint, decision, column: None }
+}
+
+/// A NOT NULL constraint's result for a column's value: NULL, which the server refuses with
+/// `message`, or not. A value omitted is the database's, which `filled` says is never NULL; else
+/// whether it is NULL is undecided here.
+pub fn not_null<T>(
+    owner: &'static str,
+    constraint: &'static str,
+    column: &'static str,
+    message: &'static str,
+    value: &super::super::CheckValue<T>,
+    filled: bool,
+) -> Decided {
+    let decision = match value {
+        super::super::CheckValue::Null => Decision::NullRefused(message),
+        super::super::CheckValue::Omitted if !filled => Decision::Database {
+            waits: Vec::new(),
+            reason: format!("The value of {column} is left to the database, which may hold NULL."),
+        },
+        _ => Decision::True,
+    };
+    Decided { owner, constraint, decision, column: Some(column) }
+}
+
+// Whether a result is a value's reading, and one undecided here.
+fn reading_of(decided: &Decided) -> Option<bool> {
+    match decided.decision {
+        Decision::Reading(_, Fault::Error(_) | Fault::Rejected(_)) => Some(false),
+        Decision::Reading(..) => Some(true),
+        _ => None,
+    }
+}
+
+/// A domain's results in the order its input meets them: the first `planned` checks, which the
+/// server plans first and may fail there, then the value's readings, those undecided here first,
+/// as every check reads the same value; then the rest.
+pub fn domain_order(planned: usize, decided: Vec<Decided>) -> Vec<Decided> {
+    let mut planning = Vec::new();
+    let mut undecided = Vec::new();
+    let mut failed = Vec::new();
+    let mut rest = Vec::new();
+    for (index, item) in decided.into_iter().enumerate() {
+        match reading_of(&item) {
+            Some(true) => undecided.push(item),
+            Some(false) => failed.push(item),
+            None if index < planned => planning.push(item),
+            None => rest.push(item),
+        }
+    }
+    planning.into_iter().chain(undecided).chain(failed).chain(rest).collect()
 }
 
 fn report(decided: Decided) -> super::super::CheckEvaluation {
+    let mut read = None;
     let result = match decided.decision {
         Decision::True => Ok(Some(true)),
         Decision::False => Ok(Some(false)),
@@ -238,20 +296,132 @@ fn report(decided: Decided) -> super::super::CheckEvaluation {
             state_code(error),
             sql_error_message(error).message.to_owned(),
         ))),
-        Decision::ReadError(error) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
-            state_code(error),
-            read_message(error),
+        Decision::Reading(input, fault) => {
+            read = Some(input);
+            reading_result(input, fault)
+        }
+        Decision::NullRefused(message) => Err(super::super::CheckFailure::Sql(super::super::SqlError::new(
+            state_code(make_sql_error(NOT_NULL_VIOLATION)),
+            message.to_owned(),
         ))),
-        Decision::Rejected(rejection) => Err(super::super::CheckFailure::Sql(rejection_error(rejection))),
         Decision::Database { waits, reason } => Err(super::super::CheckFailure::Database { waits, reason }),
         Decision::Unsupported(reason) => Err(super::super::CheckFailure::Unsupported { reason }),
     };
-    super::super::CheckEvaluation { owner: decided.owner, constraint: decided.constraint, result }
+    super::super::CheckEvaluation { owner: decided.owner, constraint: decided.constraint, result, read, column: decided.column }
 }
 
 /// The checks' results as they are reported.
 pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
     decided.into_iter().map(report).collect()
+}
+
+/// The results of the checks alone, NOT NULL constraints' aside.
+pub fn checks_alone(evaluations: Vec<super::super::CheckEvaluation>) -> Vec<super::super::CheckEvaluation> {
+    evaluations.into_iter().filter(|evaluation| evaluation.column.is_none()).collect()
+}
+
+/// Where a row written through a partitioned table is checked: in the relation tuple routing
+/// sends it to, by the checks of that relation, or in one left undecided here, naming none; or
+/// rejected before any check with the server's message.
+pub enum Routed {
+    Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
+    Rejected { owner: &'static str, message: &'static str },
+}
+
+// A row's results in the order the server meets them, each with the domain a value it checks is
+// read as, and the relation the row's own are checked in; or the rejection of a row no partition
+// takes. The server reads every value of a row before the row meets its relation's constraints, in
+// the order of the columns given, a domain column's checked against its domain as it is read; so a
+// result that is the reading of a value stands in that value's place, those undecided here first,
+// as every check reads the same value. A row no partition takes is rejected once its values are
+// read.
+type Met = (super::super::CheckEvaluation, Option<&'static str>);
+
+fn row_met(
+    columns: &[&'static str],
+    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    row: Routed,
+) -> Result<(Option<&'static str>, Vec<Met>), super::super::CheckError> {
+    let (relation, own, rejected) = match row {
+        Routed::Checks(relation, evaluations) => (relation, evaluations, None),
+        Routed::Rejected { owner, message } => (None, Vec::new(), Some(super::super::CheckError::Partition { owner, message })),
+    };
+    let reading = |evaluation: &super::super::CheckEvaluation, column: &str, domain: bool| {
+        evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)
+    };
+    let undecided = |evaluation: &super::super::CheckEvaluation| {
+        !matches!(evaluation.result, Err(super::super::CheckFailure::Sql(_)))
+    };
+    let mut met: Vec<Met> = Vec::new();
+    for column in columns {
+        let stage = domains.iter().find(|(name, _, _)| name == column);
+        let readings: Vec<Met> = stage
+            .iter()
+            .flat_map(|(_, domain, evaluations)| {
+                evaluations.iter().filter(|item| reading(item, column, true)).map(|item| (item.clone(), Some(*domain)))
+            })
+            .chain(own.iter().filter(|item| reading(item, column, false)).map(|item| (item.clone(), None)))
+            .collect();
+        met.extend(readings.iter().filter(|(item, _)| undecided(item)).cloned());
+        met.extend(readings.iter().filter(|(item, _)| !undecided(item)).cloned());
+        if let Some((_, domain, evaluations)) = stage {
+            met.extend(evaluations.iter().filter(|item| !reading(item, column, true)).map(|item| (item.clone(), Some(*domain))));
+        }
+    }
+    if let Some(rejection) = rejected {
+        return if met.iter().any(|(item, _)| !matches!(item.result, Ok(Some(true)) | Ok(None))) {
+            Ok((relation, met))
+        } else {
+            Err(rejection)
+        };
+    }
+    met.extend(
+        own.into_iter()
+            .filter(|item| !(item.result.is_err() && item.read.is_some_and(|read| columns.contains(&read))))
+            .map(|item| (item, None)),
+    );
+    Ok((relation, met))
+}
+
+/// A row's results in the order the server meets them, none where no partition takes it.
+pub fn row_evaluations(
+    columns: &[&'static str],
+    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    row: Routed,
+) -> Vec<super::super::CheckEvaluation> {
+    row_met(columns, domains, row).map(|(_, met)| met.into_iter().map(|(item, _)| item).collect()).unwrap_or_default()
+}
+
+/// The error the server would raise for a row: the first of its results that rejects it, in the
+/// order the server meets them; none where one undecided here comes first.
+pub fn validate_row(
+    columns: &[&'static str],
+    domains: Vec<(&'static str, &'static str, Vec<super::super::CheckEvaluation>)>,
+    row: Routed,
+) -> Result<(), super::super::CheckError> {
+    let (relation, met) = row_met(columns, domains, row)?;
+    for (evaluation, domain) in met {
+        let super::super::CheckEvaluation { owner, constraint, result, column, .. } = evaluation;
+        match result {
+            Ok(Some(false)) => {
+                return Err(match domain {
+                    Some(domain) => super::super::CheckError::DomainViolation { domain, owner, constraint },
+                    None => super::super::CheckError::Violation { relation, owner, constraint },
+                })
+            }
+            Err(super::super::CheckFailure::Sql(error)) => {
+                return Err(match column {
+                    Some(column) => {
+                        super::super::CheckError::NotNull { owner, column: domain.map_or(Some(column), |_| None), error }
+                    }
+                    None => super::super::CheckError::Evaluation { owner, constraint, error },
+                })
+            }
+            Err(_) => return Ok(()),
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;

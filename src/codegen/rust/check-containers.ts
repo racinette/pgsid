@@ -56,10 +56,10 @@ export interface RustCheckContainerOptions {
   // A domain that is an enum of literals, which gives its value rather than holding it.
   literalDomain: (domain: DomainInfo) => boolean
   // A domain's generated checks in their group's order, each by the domain it is declared on and
-  // whether it fails while the server plans it, which those that do lead the order by.
+  // whether the server may fail while it plans it, which those that may lead the order by.
   domainChecks: (
     domain: DomainInfo,
-  ) => readonly { owner: string; failsPlanning: boolean }[] | undefined
+  ) => readonly { owner: string; plannedFirst: boolean }[] | undefined
   /**
    * A scalar's evaluator value from the public value `base`, as the server reads it, or null
    * where the family is not read. `values` is the values module's path.
@@ -252,7 +252,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
           layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
         )
           return null
-        const unplanned = checks.findIndex((check) => !check.failsPlanning)
+        const unplanned = checks.findIndex((check) => !check.plannedFirst)
         const planned = unplanned < 0 ? checks.length : unplanned
         // The domain's own value reaches its base type through each domain's newtype, down to
         // the base type or to a domain that is the literal it gives.

@@ -32,7 +32,7 @@ import { checkEntryCalls } from '../support/check-entries.js'
 import { createGoTypeContext } from '../../src/codegen/go/type-mapping.js'
 import { renderTypescriptQueryArtifacts } from '../../src/codegen/typescript/query.js'
 import { renderGoQueryArtifacts } from '../../src/codegen/go/query.js'
-import { planCheckInputs } from '../../src/codegen/shared/check-inputs.js'
+import { planCheckInputs, serverCheckGroups } from '../../src/codegen/shared/check-inputs.js'
 import { portableCheckAtoms } from '../../src/codegen/shared/check-atom-support.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import type { QueryAnalysisItem } from '../../src/query-analysis.js'
@@ -223,8 +223,9 @@ describe('catalog CHECK lowering', () => {
         constraint: string
         result: CheckResult
       }[]
+      // In the order the server meets them: the check whose planning is undecided here first.
       expect(result.map((item) => item.constraint)).toEqual(
-        catalogCheckGroups([table], [], [])[0]!.checks.map((item) => item.plan.name),
+        serverCheckGroups([table], [], [])[0]!.checks.map((item) => item.plan.name),
       )
       expect(result.find((item) => item.constraint === 'email_format')?.result).toEqual({
         ok: true,
@@ -974,7 +975,7 @@ func main() {
   }
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
   failures := []bool{}
-  for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}, {Amount: KnownCheckValue(ptr(int32(-1)))}} {
+  for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}, {Id: KnownCheckValue(int64(1)), Amount: KnownCheckValue(ptr(int32(-1)))}} {
     failures = append(failures, ValidatePublicRegulatedChecks(input) != nil)
   }
   if err := json.NewEncoder(os.Stdout).Encode(failures); err != nil { panic(err) }
@@ -999,7 +1000,8 @@ func main() {
           tsResults.map((row) => row.find((item) => item.constraint === constraint)?.result),
         )
       // The checks named first read the amount, so a row that omits it is the server's to check,
-      // and one whose amount fails is rejected.
+      // and one whose amount fails is rejected where it gives the primary key, which has no
+      // default: left out, it may be NULL, which the server refuses before any check.
       expect(JSON.parse(failuresLine!)).toEqual([false, false, false, false, false, true])
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -1086,7 +1088,9 @@ func TestPartialCheckInputs(t *testing.T) {
   if err := validate(nullEmail); err != nil { t.Fatal(err) }
   badEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{V: "b", Valid: true})}
   if err := validate(badEmail); err != nil { t.Fatal(err) }
-  negative := PublicRegulatedCheckInput{Amount: KnownCheckValue(pgsid.Null[int32]{V: -1, Valid: true})}
+  // The primary key, which has no default, is given: left out, it may be NULL, which the server
+  // refuses before any check.
+  negative := PublicRegulatedCheckInput{Id: KnownCheckValue(int64(1)), Amount: KnownCheckValue(pgsid.Null[int32]{V: -1, Valid: true})}
   if err := validate(negative); err == nil { t.Fatal("expected CHECK failure") }
 }
 `,
@@ -1237,37 +1241,27 @@ func TestPartialCheckInputs(t *testing.T) {
           return { rows: [], rowCount: 1 }
         },
       }
-      // The privilege check, which only the database decides, comes before the email's by name:
-      // the server may fail there first, so a false email check is the server's to report.
-      expect(await module.exports['insertRegulated']!(db, { email: 'b', amount: 1 })).toEqual({
-        ok: true,
-        value: undefined,
-      })
-      expect(queries).toBe(1)
-      expect(
-        await module.exports['insertRegulated']!(db, { email: 'a', amount: -1 }),
-      ).toMatchObject({
+      // The statement leaves the primary key, which has no default, NULL: the server refuses that
+      // before any check, whatever the values given, so each row is refused unsent. A value whose
+      // reading fails is refused first.
+      const nullId = {
         ok: false,
-        error: { kind: 'sql', code: '23514', constraint: 'amount_minus' },
-      })
-      expect(queries).toBe(1)
-      expect(
-        await module.exports['insertRegulated']!(db, { email: 'a', amount: 2147483647 }),
-      ).toMatchObject({
-        ok: false,
-        error: { kind: 'sql', code: '22003', message: expect.stringContaining('out of range') },
-      })
-      expect(queries).toBe(1)
-      expect(await module.exports['insertRegulated']!(db, { email: 'a', amount: 1 })).toEqual({
-        ok: true,
-        value: undefined,
-      })
-      expect(queries).toBe(2)
-      expect(await module.exports['insertRegulated']!(db, { email: null, amount: 1 })).toEqual({
-        ok: true,
-        value: undefined,
-      })
-      expect(queries).toBe(3)
+        error: {
+          kind: 'sql',
+          code: '23502',
+          message: 'null value in column "id" of relation "regulated" violates not-null constraint',
+          owner: 'public.regulated',
+        },
+      }
+      for (const row of [
+        { email: 'b', amount: 1 },
+        { email: 'a', amount: -1 },
+        { email: 'a', amount: 2147483647 },
+        { email: 'a', amount: 1 },
+        { email: null, amount: 1 },
+      ])
+        expect(await module.exports['insertRegulated']!(db, row)).toMatchObject(nullId)
+      expect(queries).toBe(0)
     } finally {
       await rm(typesDirectory, { recursive: true, force: true })
     }
@@ -1386,24 +1380,16 @@ func TestCheckBeforeExec(t *testing.T) {
   queries := &Queries{db: db}
   bad := "b"
   positive := int32(1)
-  // The privilege check only the database decides comes before the email's by name.
-  if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &bad, Amount: &positive}); err != nil || db.calls != 1 {
-    t.Fatalf("bad: %v, calls: %d", err, db.calls)
-  }
+  // The statement leaves the primary key NULL, which the server refuses before any check.
   good := "a"
   negative := int32(-1)
-  err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &good, Amount: &negative})
-  if check, ok := err.(*pgsid.CheckViolation); !ok || check.SQLState() != "23514" || check.Constraint() != "amount_minus" {
-    t.Fatalf("negative amount: %T %v", err, err)
+  for _, params := range []InsertRegulatedParams{{Email: &bad, Amount: &positive}, {Email: &good, Amount: &negative}, {Email: &good, Amount: &positive}, {}} {
+    err := queries.InsertRegulated(context.Background(), params)
+    if null, ok := err.(*pgsid.NotNullViolation); !ok || null.SQLState() != "23502" || null.Column() != "id" || null.Error() != "null value in column \\"id\\" of relation \\"regulated\\" violates not-null constraint" {
+      t.Fatalf("params %v: %T %v", params, err, err)
+    }
   }
-  if db.calls != 1 { t.Fatalf("queries after failure: %d", db.calls) }
-  if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &good, Amount: &positive}); err != nil {
-    t.Fatal(err)
-  }
-  if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{}); err != nil {
-    t.Fatal(err)
-  }
-  if db.calls != 3 { t.Fatalf("calls: %d", db.calls) }
+  if db.calls != 0 { t.Fatalf("calls: %d", db.calls) }
 }
 `,
       )

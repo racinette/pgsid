@@ -204,7 +204,7 @@ describe('zod shapes of a table with inheritance children', () => {
         Object.values(row) as Value[],
       )
       // A column the INSERT leaves out is NULL.
-      const parsedInsert = insert.safeParse({ v: null, d: null, ...row })
+      const parsedInsert = insert.safeParse({ k: null, v: null, d: null, ...row })
       expect(reported(parsedInsert) === 'accepted', `INSERT ${caseName(row)}`).toBe(
         inserted === 'accepted',
       )
@@ -224,14 +224,15 @@ describe('zod shapes of a table with inheritance children', () => {
     }
     // A NO INHERIT check binds the table's own rows. A column left out leaves the checks reading
     // it to the server, and every check after them: a domain column's first, as an INSERT reads it
-    // through the domain from a default the refinement does not know.
+    // through the domain from a default the refinement does not know, and a NOT NULL column's, as
+    // an INSERT leaves the primary key, which has no default, NULL.
     expect(reported(only.safeParse({ v: 5 }))).toBe('accepted')
     expect(reported(only.safeParse({ v: 5, d: 1 }))).toBe('accepted')
     const own = update('ONLY p', { k: 'a', v: 5, d: 1 })
     expect(await server(stored.p, own.sql, own.params)).toBe(
       'new row for relation "p" violates check constraint "p_own"',
     )
-    expect(reported(only.safeParse({ k: 'a', v: 5, d: 1 }))).toEqual([
+    expect(reported(only.safeParse({ id: 1, k: 'a', v: 5, d: 1 }))).toEqual([
       'new row for relation "p" violates check constraint "p_own"',
     ])
   }, 300_000)

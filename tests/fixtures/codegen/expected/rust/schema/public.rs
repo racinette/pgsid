@@ -48,7 +48,7 @@ impl postgres_types::ToSql for DefaultEventId {
 
 impl DefaultEventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
-        vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
@@ -57,12 +57,16 @@ impl DefaultEventId {
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&reads, "", move || super::pgsid::evaluator::checks::evaluate_check_public_domain_default_event_id_from_public_event_id_event_id_check_h7azw(input_value))
-        }))
+        })))
+    }
+
+    pub(crate) fn check_constraints(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
 
     /// Evaluates the CHECKs of public.default_event_id on a value, which may be NULL or omitted.
     pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
-        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
+        super::pgsid::evaluator::checks::checks_alone(Self::check_constraints(value))
     }
 
     /// Evaluates the CHECKs of public.default_event_id on the value.
@@ -104,7 +108,7 @@ impl postgres_types::ToSql for EventId {
 
 impl EventId {
     pub(crate) fn decide_checks(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::evaluator::checks::Decided> {
-        vec!(super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
+        super::pgsid::evaluator::checks::domain_order(0, vec!(super::pgsid::evaluator::checks::not_null("public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", &value, false), super::pgsid::evaluator::checks::evaluation("public.event_id", "event_id_check", {
             let input_value = super::pgsid::evaluator::checks::read(&value, super::pgsid::evaluator::checkruntime::Int8Value::Unknown, super::pgsid::evaluator::checkruntime::Int8Value::Null, |value| super::pgsid::evaluator::checks::int8(&value.0));
             let reads = [super::pgsid::evaluator::checks::supplied(&value, "value", match &input_value {
                 super::pgsid::evaluator::checkruntime::Int8Value::Error(error) => Some(super::pgsid::evaluator::checks::Fault::Error(*error)),
@@ -113,12 +117,16 @@ impl EventId {
                 _ => None,
             })];
             super::pgsid::evaluator::checks::decide(&reads, "", move || super::pgsid::evaluator::checks::evaluate_check_public_domain_event_id_event_id_check_hcydw(input_value))
-        }))
+        })))
+    }
+
+    pub(crate) fn check_constraints(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
+        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
     }
 
     /// Evaluates the CHECKs of public.event_id on a value, which may be NULL or omitted.
     pub fn check_value(value: super::pgsid::CheckValue<&Self>) -> Vec<super::pgsid::CheckEvaluation> {
-        super::pgsid::evaluator::checks::reported(Self::decide_checks(value))
+        super::pgsid::evaluator::checks::checks_alone(Self::check_constraints(value))
     }
 
     /// Evaluates the CHECKs of public.event_id on the value.
@@ -182,28 +190,33 @@ impl Events {
     }
 }
 
-/// The columns of public.events its CHECKs read, each omitted until given.
+/// The columns of public.events its CHECKs and NOT NULL constraints read, each omitted until given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EventsCheckInput {
     pub id: super::pgsid::CheckValue<EventId>,
     pub default_id: super::pgsid::CheckValue<DefaultEventId>,
+    pub state: super::pgsid::CheckValue<EventState>,
+    pub payload: super::pgsid::CheckValue<super::pgsid::Json>,
+    pub created_at: super::pgsid::CheckValue<super::pgsid::Timestamptz>,
 }
 
 impl EventsCheckInput {
-    /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given.
+    /// Evaluates the CHECKs of public.events, and those of its columns' domains, on the columns given, in the order the server meets them.
     pub fn evaluate(&self) -> Vec<super::pgsid::CheckEvaluation> {
-        vec!(EventId::check_value(self.id.as_ref()), DefaultEventId::check_value(self.default_id.as_ref())).into_iter().flatten().collect()
+        super::pgsid::evaluator::checks::checks_alone(super::pgsid::evaluator::checks::row_evaluations(&["id", "default_id"], self.domain_checks(), self.row()))
     }
 
-    /// The first CHECK of the table the columns fail, as the server would report it.
+    fn domain_checks(&self) -> Vec<(&'static str, &'static str, Vec<super::pgsid::CheckEvaluation>)> {
+        vec!(("id", "event_id", EventId::check_constraints(self.id.as_ref())), ("default_id", "default_event_id", DefaultEventId::check_constraints(self.default_id.as_ref())))
+    }
+
+    fn row(&self) -> super::pgsid::evaluator::checks::Routed {
+        super::pgsid::evaluator::checks::Routed::Checks(Some("events"), super::pgsid::evaluator::checks::reported(vec!(super::pgsid::evaluator::checks::not_null("public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", &self.id, false), super::pgsid::evaluator::checks::not_null("public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", &self.state, true), super::pgsid::evaluator::checks::not_null("public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", &self.payload, false), super::pgsid::evaluator::checks::not_null("public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", &self.created_at, true))))
+    }
+
+    /// The first constraint of the table the columns fail, as the server would report it.
     pub fn validate(&self) -> Result<(), super::pgsid::CheckError> {
-        if !super::pgsid::domain_checks_decided("event_id", EventId::check_value(self.id.as_ref()))? {
-            return Ok(());
-        };
-        if !super::pgsid::domain_checks_decided("default_event_id", DefaultEventId::check_value(self.default_id.as_ref()))? {
-            return Ok(());
-        };
-        Ok(())
+        super::pgsid::evaluator::checks::validate_row(&["id", "default_id"], self.domain_checks(), self.row())
     }
 }
 
@@ -212,6 +225,9 @@ impl From<&Events> for EventsCheckInput {
         Self {
             id: super::pgsid::CheckValue::Value(row.id.clone()),
             default_id: super::pgsid::CheckValue::from(row.default_id.clone()),
+            state: super::pgsid::CheckValue::Value(row.state.clone()),
+            payload: super::pgsid::CheckValue::Value(row.payload.clone()),
+            created_at: super::pgsid::CheckValue::Value(row.created_at.clone()),
         }
     }
 }

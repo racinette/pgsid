@@ -10,7 +10,16 @@ import type { Node } from 'libpg-query'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { WriteValueLineage } from '../../query/value-lineage.js'
 import type { DescribedType } from '../../contract-gate.js'
-import { catalogCheckGroups, catalogRoutedEntries } from '../../sql-semantics/catalog-checks.js'
+import {
+  catalogCheckGroups,
+  catalogRoutedEntries,
+  type CatalogCheckGroup,
+  type CatalogCheckPlan,
+  type CatalogRoute,
+} from '../../sql-semantics/catalog-checks.js'
+import { parseIfSql } from '../../sql-parser.js'
+import { STRICT_TOTAL_BUILTINS } from '../../query/builtin-totality-tables.js'
+import { ALWAYS_NOT_NULL_BUILTINS } from '../../query/nullability-walk.js'
 import {
   catalogCompositeArrayType,
   catalogCompositeType,
@@ -72,6 +81,10 @@ export interface CheckWritePlan {
   // each value, whether or not a table CHECK reads the column; for a row the statement can never
   // write, only those given a parameter, which the server converts as it binds it.
   domainColumns: readonly { name: string; source: CheckColumnSource }[]
+  // The columns a NOT NULL constraint of a relation the row may be checked in holds, which the
+  // server checks before any CHECK; `filled` where the value the statement leaves to the database
+  // there is never NULL. None for a row the statement can never write.
+  notNull: readonly { name: string; source: CheckColumnSource; filled: boolean }[]
   canPrevalidate: boolean
 }
 
@@ -81,12 +94,30 @@ export interface CheckInputPlan {
   relation: CheckRelation
   // The parameters the table's CHECKs read, by the column each is written to.
   columns: readonly { name: string; parameter: number }[]
-  // The columns the table's CHECKs or their domains' read that the statement writes as NULL, a NOT
-  // NULL one aside, which the server refuses before any check.
+  // The columns the table's CHECKs or their domains' read that the statement writes as NULL, and
+  // those a NOT NULL constraint holds, which the server refuses before any check.
   nulls: readonly string[]
   // The parameters written to a column whose domain has CHECKs, in column order.
   domainColumns: readonly { name: string; parameter: number }[]
+  // The parameters written to a column a NOT NULL constraint holds, whose value decides it.
+  notNullColumns: readonly { name: string; parameter: number }[]
+  // The columns a NOT NULL constraint holds whose value the statement leaves to the database where
+  // it is never NULL.
+  filled: readonly string[]
 }
+
+// The relations a row written to a table is checked in: the table, or the partitions storing rows
+// below a partitioned one, which routing picks from.
+export const checkedRelations = (table: TableInfo, tables: readonly TableInfo[]): TableInfo[] =>
+  table.relkind !== 'p'
+    ? [table]
+    : tables
+        .filter(
+          (item) =>
+            item.partitionBound?.parent.schema === table.schema &&
+            item.partitionBound.parent.name === table.name,
+        )
+        .flatMap((partition) => checkedRelations(partition, tables))
 
 // The name the server's messages print for a domain (format_type_be), as the search path the
 // catalog was read under shows it; a domain read without that name is printed qualified, as the
@@ -106,6 +137,198 @@ export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]
     if (layer.checks.length) return true
   }
   return false
+}
+
+// Whether the server plans a check before it reaches any check's verdict and may fail there: one
+// whose planning fails, or one the evaluator leaves wholly undecided, which tells nothing of what
+// the server makes of it while it plans it.
+export const plannedFirst = (plan: CatalogCheckPlan): boolean =>
+  plan.failsPlanning === true || plan.expression.kind === 'uncertain'
+
+// PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
+const byName = (
+  left: { readonly plan: CatalogCheckPlan },
+  right: { readonly plan: CatalogCheckPlan },
+): number => Buffer.compare(Buffer.from(left.plan.name), Buffer.from(right.plan.name))
+
+// A group's checks in the order the server meets them. It plans every check before it reaches any
+// verdict: a table's in the order of their names, as ExecRelCheck prepares them for the first row;
+// a domain's as it loads the domain's constraints, in an order not told here, so those whose
+// planning is undecided here lead those whose planning fails. The verdicts follow in the group's
+// order.
+const planningOrder = <Check extends { readonly plan: CatalogCheckPlan }>(
+  kind: 'table' | 'domain',
+  checks: readonly Check[],
+): Check[] => {
+  const failing = checks.filter(({ plan }) => plan.failsPlanning === true)
+  const undecided = checks.filter(({ plan }) => plannedFirst(plan) && plan.failsPlanning !== true)
+  return [
+    ...(kind === 'table' ? [...failing, ...undecided].sort(byName) : [...undecided, ...failing]),
+    ...checks.filter(({ plan }) => !plannedFirst(plan)),
+  ]
+}
+
+// The check groups, each table's, each partition's a routed row may land in and each domain's
+// checks in the order the server meets them.
+export function serverCheckGroups(
+  ...args: Parameters<typeof catalogCheckGroups>
+): CatalogCheckGroup[] {
+  const route = (node: CatalogRoute): CatalogRoute => {
+    if (node.kind === 'leaf')
+      return {
+        ...node,
+        checks: { ...node.checks, checks: planningOrder('table', node.checks.checks) },
+      }
+    if (node.kind !== 'level') return node
+    return {
+      ...node,
+      partitions: node.partitions.map((partition) => ({
+        ...partition,
+        route: route(partition.route),
+      })),
+      otherwise: route(node.otherwise),
+      undecided: node.undecided && {
+        ...node.undecided,
+        checks: planningOrder('table', node.undecided.checks),
+      },
+    }
+  }
+  return catalogCheckGroups(...args).map((group) => ({
+    ...group,
+    checks: planningOrder(group.kind, group.checks),
+    ...(group.routing ? { routing: route(group.routing) } : {}),
+  }))
+}
+
+// A table's NOT NULL constraint on a column, as ExecConstraints checks a row against it, with what
+// the column holds where a statement leaves it to the database: an INSERT computes its default or
+// its identity, an UPDATE keeps the stored value.
+export interface NotNullColumn {
+  readonly name: string
+  // The constraint's name, as the catalog holds it.
+  readonly constraint: string
+  // The server's message refusing NULL in the column (ReportNotNullViolationError).
+  readonly message: string
+  // Whether the value an INSERT computes for the column is never NULL.
+  readonly computed: boolean
+  // Whether the value a stored row holds is never NULL: the constraint is validated.
+  readonly kept: boolean
+}
+
+// What an expression the catalog renders, a column's or a domain's default, is never NULL as: a
+// constant that is not NULL, or a quoted one read as its type, which the type's input reads as the
+// parser builds it and InputFunctionCall refuses to make NULL; a date or time the session's clock
+// gives (ExecEvalSQLValueFunction sets no NULL for those); or a call of a builtin that never
+// returns NULL, or none for arguments that are not NULL. Anything else may be NULL.
+const neverNull = (node: Node | undefined): boolean => {
+  if (!node) return false
+  const fields = node as {
+    A_Const?: { isnull?: boolean }
+    TypeCast?: { arg?: Node }
+    SQLValueFunction?: { op?: string }
+    FuncCall?: { funcname?: Node[]; args?: Node[]; over?: unknown }
+  }
+  if (fields.A_Const) return fields.A_Const.isnull !== true
+  if (fields.TypeCast) {
+    const quoted = (fields.TypeCast.arg as { A_Const?: { sval?: unknown } } | undefined)?.A_Const
+    return quoted?.sval !== undefined
+  }
+  if (fields.SQLValueFunction)
+    return [
+      'SVFOP_CURRENT_DATE',
+      'SVFOP_CURRENT_TIME',
+      'SVFOP_CURRENT_TIME_N',
+      'SVFOP_CURRENT_TIMESTAMP',
+      'SVFOP_CURRENT_TIMESTAMP_N',
+      'SVFOP_LOCALTIME',
+      'SVFOP_LOCALTIME_N',
+      'SVFOP_LOCALTIMESTAMP',
+      'SVFOP_LOCALTIMESTAMP_N',
+    ].includes(fields.SQLValueFunction.op ?? '')
+  const call = fields.FuncCall
+  if (!call || call.over !== undefined) return false
+  const name = (call.funcname ?? []).map(
+    (part) => (part as { String?: { sval?: string } }).String?.sval,
+  )
+  const builtin =
+    name.length === 1
+      ? name[0]
+      : name.length === 2 && name[0] === 'pg_catalog'
+        ? name[1]
+        : undefined
+  if (builtin === undefined) return false
+  if (ALWAYS_NOT_NULL_BUILTINS.has(builtin)) return true
+  return STRICT_TOTAL_BUILTINS.has(builtin) && (call.args ?? []).every((arg) => neverNull(arg))
+}
+
+// A default as the catalog renders it, parsed.
+const defaultExpression = (text: string): Node | undefined =>
+  (
+    parseIfSql(`SELECT ${text}`)?.stmts?.[0]?.stmt as
+      { SelectStmt?: { targetList?: { ResTarget?: { val?: Node } }[] } } | undefined
+  )?.SelectStmt?.targetList?.[0]?.ResTarget?.val
+
+// The NOT NULL constraint the catalog holds for a column, which PostgreSQL 18 renders as one.
+const notNullConstraint = (table: TableInfo, column: string) =>
+  table.constraints.find((constraint) => {
+    if (constraint.type !== 'check' || constraint.columns.length !== 1) return false
+    if (constraint.columns[0] !== column) return false
+    const parsed = parseIfSql(
+      `ALTER TABLE _pgsid_host ADD CONSTRAINT _pgsid_constraint ${constraint.definition}`,
+    )?.stmts?.[0]?.stmt as
+      | {
+          AlterTableStmt?: {
+            cmds?: { AlterTableCmd?: { def?: { Constraint?: { contype?: string } } } }[]
+          }
+        }
+      | undefined
+    return (
+      parsed?.AlterTableStmt?.cmds?.[0]?.AlterTableCmd?.def?.Constraint?.contype ===
+      'CONSTR_NOTNULL'
+    )
+  })
+
+// The NOT NULL constraints the server checks a row of a relation against, in its order: each
+// column's in column order, a virtual generated column's after the rest, as ExecConstraints
+// computes those apart. None for a foreign table, whose rows the server hands to its wrapper
+// unchecked, nor for a partitioned one, which stores no row. What an INSERT computes for a column is
+// the written table's, the one the statement names, whose defaults a routed row takes.
+export function notNullColumns(
+  table: TableInfo,
+  domains: readonly DomainInfo[],
+  written: TableInfo = table,
+): NotNullColumn[] {
+  if (table.relkind === 'f' || table.relkind === 'p') return []
+  const columns = table.columns.filter((column) => column.notNull)
+  return [
+    ...columns.filter((column) => column.generated !== 'virtual'),
+    ...columns.filter((column) => column.generated === 'virtual'),
+  ].map((own) => {
+    const constraint = notNullConstraint(table, own.name)
+    const column = written.columns.find((item) => item.name === own.name) ?? own
+    // The default an INSERT computes: the column's own, else its domain's nearest.
+    let computed: string | null = column.generated === 'none' ? column.defaultExpr : null
+    if (column.generated === 'none' && !column.hasDefault) {
+      computed = null
+      const seen = new Set<number>()
+      for (
+        let domain = domains.find((item) => item.oid === column.typeOid);
+        domain && !seen.has(domain.oid) && computed === null;
+        domain = domains.find((item) => item.oid === domain!.baseTypeOid)
+      ) {
+        seen.add(domain.oid)
+        computed = domain.default
+      }
+    }
+    return {
+      name: own.name,
+      constraint: constraint?.name ?? '',
+      message: `null value in column "${own.name}" of relation "${table.name}" violates not-null constraint`,
+      computed:
+        column.identity !== null || (computed !== null && neverNull(defaultExpression(computed))),
+      kept: own.identity !== null || constraint?.validated === true,
+    }
+  })
 }
 
 const hasDefault = (column: ColumnInfo, catalog: CatalogSnapshot): boolean => {
@@ -397,7 +620,7 @@ export function planCheckWrites(
   const resolved = writtenMatches.length === 1 ? writtenMatches : matches
   if (resolved.length !== 1) return []
   const table = resolved[0]!
-  const groups = catalogCheckGroups(
+  const groups = serverCheckGroups(
     [table],
     catalog.domains,
     [],
@@ -535,10 +758,41 @@ export function planCheckWrites(
           ),
         )
     }
+  // The NOT NULL columns of the relations a row may be checked in, in the first's order. A value
+  // the statement leaves to the database is never NULL there where an INSERT computes one that is
+  // not, or an UPDATE keeps a stored one every such relation's constraint has validated.
+  const relations = checkedRelations(table, catalog.tables)
+  const notNull = new Map<string, { computed: boolean; kept: boolean }>()
+  for (const relation of relations)
+    for (const column of notNullColumns(relation, catalog.domains, table)) {
+      const known = notNull.get(column.name)
+      notNull.set(column.name, {
+        computed: column.computed && (known?.computed ?? true),
+        kept: column.kept && (known?.kept ?? true),
+      })
+    }
   return rows.map((row) => ({
     table,
     operation: row.operation,
     relation: row.relation,
+    notNull:
+      row.reached && row.relation === 'written'
+        ? [...notNull].map(([name, { computed, kept }]) => {
+            const source = columnSource(
+              table,
+              table.columns.find((item) => item.name === name)!,
+              row,
+              catalog,
+              parameterTypes,
+            )
+            return {
+              name,
+              source,
+              filled:
+                (source.kind === 'default' && computed) || (source.kind === 'previous' && kept),
+            }
+          })
+        : [],
     columns: (row.reached ? [...used] : []).map((name) => ({
       name,
       source: columnSource(
@@ -571,20 +825,36 @@ export function planCheckInputs(
     if (!plan.canPrevalidate) continue
     const columns = parameterColumns(plan.table, plan.columns, catalog, inputMode)
     const domainColumns = parameterColumns(plan.table, plan.domainColumns, catalog, inputMode)
-    if (!columns.length && !domainColumns.length) continue
+    // A value's NULL-ness is all a NOT NULL constraint reads, which every input reads alike.
+    const notNullColumns = plan.notNull.flatMap(({ name, source }) =>
+      source.kind === 'parameter' ? [{ name, parameter: source.number }] : [],
+    )
+    const writtenNull = plan.notNull.filter(({ source }) => source.kind === 'sql-null')
+    if (!columns.length && !domainColumns.length && !notNullColumns.length && !writtenNull.length)
+      continue
     const nulls = [
-      ...new Map(
-        [...plan.domainColumns, ...plan.columns].map((item) => [item.name, item]),
-      ).values(),
-    ].flatMap(({ name, source }) => {
-      const column = plan.table.columns.find((item) => item.name === name)!
-      return source.kind === 'sql-null' &&
-        !column.notNull &&
-        takesColumn(column, catalog, inputMode)
-        ? [name]
-        : []
-    })
-    const key = JSON.stringify([plan.operation, plan.relation, columns, domainColumns, nulls])
+      ...new Set([
+        ...[
+          ...new Map(
+            [...plan.domainColumns, ...plan.columns].map((item) => [item.name, item]),
+          ).values(),
+        ].flatMap(({ name, source }) => {
+          const column = plan.table.columns.find((item) => item.name === name)!
+          return source.kind === 'sql-null' && takesColumn(column, catalog, inputMode) ? [name] : []
+        }),
+        ...writtenNull.map(({ name }) => name),
+      ]),
+    ]
+    const filled = plan.notNull.flatMap(({ name, filled }) => (filled ? [name] : []))
+    const key = JSON.stringify([
+      plan.operation,
+      plan.relation,
+      columns,
+      domainColumns,
+      nulls,
+      notNullColumns,
+      filled,
+    ])
     if (!plans.has(key))
       plans.set(key, {
         table: plan.table,
@@ -593,6 +863,8 @@ export function planCheckInputs(
         columns,
         nulls,
         domainColumns,
+        notNullColumns,
+        filled,
       })
   }
   return [...plans.values()]

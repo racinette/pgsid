@@ -122,12 +122,12 @@ again on every run.
 - [x] Text beyond ASCII is taken as converting where the client or server encoding is not declared
       UTF8, though conversion may refuse a character the other encoding lacks (22P05); this affects the
       CHECK runtimes and the parameter text read.
-- [ ] A validator reports a decided table failure even when a later input's reading is undecided, though
+- [x] A validator reports a decided table failure even when a later input's reading is undecided, though
       the server reads every value before any check and may fail that reading first; within a domain's
       stage, the order of input readings against the domain's checks (parameter order) is not modelled.
-- [ ] A check whose planning the evaluator leaves undecided sits among the verdicts by name, though the
+- [x] A check whose planning the evaluator leaves undecided sits among the verdicts by name, though the
       server plans every check before any verdict and may fail there first.
-- [ ] A NOT NULL column written as NULL gets 23502 from the server before any check, but a validator may
+- [x] A NOT NULL column written as NULL gets 23502 from the server before any check, but a validator may
       report a check instead.
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
@@ -365,6 +365,19 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
       network types and containers; Go likewise for timestamp, date, json and others.
 - [ ] Server encodings other than UTF8 (SQL_ASCII, LATIN1) cannot be declared.
+- [ ] A table holding a check the evaluator cannot bind (or a value whose reading is unsupported) is now
+      undecided for every row, since such a check might fail while the server plans it: tell which checks
+      cannot fail while planned (no constant part that can fail), so they keep their place among the
+      verdicts.
+- [ ] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
+      place, though a failure there is the server's planning failure.
+- [ ] Validators read only values some evaluated check reads; inputs no check reads (and those only a
+      partition the row cannot land in reads) are not read, so the server may fail those first. A
+      default's own computation (an exhausted sequence) is not read; a default's NULL-ness is decided only
+      for constants, the session clock, identity and never-NULL builtins.
+- [ ] Inside one level of a domain the planning order is not known; undecided checks there lead the failing
+      ones. Go's Evaluate*Checks keeps readings at their check's place, where TypeScript and Rust move them
+      first.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

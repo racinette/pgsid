@@ -39,7 +39,6 @@ import {
   arrayLikeElementType,
 } from '../../../sql-semantics/expressions.js'
 import {
-  catalogCheckGroups,
   catalogRoutedEntries,
   type CatalogCheckGroup,
   type CatalogRoute,
@@ -48,7 +47,14 @@ import {
 import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
-import { domainChecked, domainMessageName } from '../../shared/check-inputs.js'
+import {
+  checkedRelations,
+  domainChecked,
+  domainMessageName,
+  notNullColumns,
+  plannedFirst,
+  serverCheckGroups,
+} from '../../shared/check-inputs.js'
 import { portableCheckAtoms } from '../../shared/check-atom-support.js'
 import { checkDatabaseHints, checkUnknownMessage } from '../../shared/check-diagnostics.js'
 import { prepareCheckRustGroupParts, type CheckRustParts } from '../../shared/check-rust-source.js'
@@ -208,7 +214,7 @@ export function renderTypescriptSchemaCheckArtifacts(
   undecidedColumns: readonly { owner: string; column: string }[]
 } {
   const typedInputs = options.typedInputs ?? false
-  const catalogGroups = catalogCheckGroups(
+  const catalogGroups = serverCheckGroups(
     tables,
     domains,
     selectedDomains,
@@ -798,9 +804,9 @@ export function renderTypescriptSchemaCheckArtifacts(
         layers.length !== chain.reduce((count, layer) => count + layer.checks.length, 0)
       )
         return 'checkRustUnsupportedElement'
-      // The group lists its checks in the order the server meets them, those whose planning
-      // fails first.
-      const planned = (group?.checks ?? []).findIndex((check) => !check.plan.failsPlanning)
+      // The group lists its checks in the order the server meets them, those it plans first
+      // leading.
+      const planned = (group?.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
       return helperCall('checkRustDomainCell', [
         identifier('value'),
         identifier('name'),
@@ -1400,7 +1406,9 @@ export function renderTypescriptSchemaCheckArtifacts(
   const validators = (name: string, kind: 'table' | 'domain'): ts.Statement[] => {
     const suffix = kind === 'domain' ? 'DomainChecks' : 'Checks'
     const evaluations = factory.createCallExpression(
-      identifier(`evaluate${typeName(name)}${suffix}`),
+      identifier(
+        `evaluate${typeName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`,
+      ),
       undefined,
       [row],
     )
@@ -1577,21 +1585,62 @@ export function renderTypescriptSchemaCheckArtifacts(
       factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
       body,
     )
-  // The checks of a relation a routed row may meet, named by the relation.
+  const catalogTables = options.catalogTables ?? tables
+  const tableOf = (relation: { schema: string; name: string }): TableInfo | undefined =>
+    catalogTables.find((item) => item.schema === relation.schema && item.name === relation.name)
+  // The NOT NULL constraints of a relation a row written to `written` is checked in, each refusing
+  // NULL, and passing a value the row leaves to the database where the caller fills it.
+  const filled = identifier('filled')
+  const notNullEntries = (relation: TableInfo, written: TableInfo): ts.Expression[] =>
+    notNullColumns(relation, domains, written).map((column) =>
+      factory.createCallExpression(identifier('checkNotNull'), undefined, [
+        row,
+        factory.createStringLiteral(`${relation.schema}.${relation.name}`),
+        factory.createStringLiteral(column.constraint),
+        factory.createStringLiteral(column.name),
+        factory.createStringLiteral(column.message),
+        factory.createCallExpression(
+          factory.createPropertyAccessExpression(filled, 'includes'),
+          undefined,
+          [factory.createStringLiteral(column.name)],
+        ),
+      ]),
+    )
+  // The columns whose value a row written to a table leaves to the database is never NULL in any
+  // relation it may be checked in, whether an INSERT computes it or an UPDATE keeps it.
+  const alwaysFilled = (written: TableInfo): string[] => {
+    const columns = new Map<string, boolean>()
+    for (const relation of checkedRelations(written, catalogTables))
+      for (const column of notNullColumns(relation, domains, written))
+        columns.set(
+          column.name,
+          (columns.get(column.name) ?? true) && column.computed && column.kept,
+        )
+    return [...columns].flatMap(([name, always]) => (always ? [name] : []))
+  }
+  // The checks of a relation a routed row may meet, after its NOT NULL constraints, named by the
+  // relation.
   const routedChecks = (
     routed: CatalogRoutedChecks,
     relation: string,
+    written: TableInfo | undefined,
     entries: Emitted['entries'],
     results: Emitted['results'],
-  ): ts.Expression =>
-    thunk(
+  ): ts.Expression => {
+    const stored = tableOf(routed.relation)
+    return thunk(
       evaluationsCall(
-        routed.checks.map((check) => evaluation(check, entries, results)),
+        [
+          ...(stored && written ? notNullEntries(stored, written) : []),
+          ...routed.checks.map((check) => evaluation(check, entries, results)),
+        ],
         { relation },
       ),
     )
+  }
   const routeLiteral = (
     route: CatalogRoute,
+    written: TableInfo | undefined,
     entries: Emitted['entries'],
     results: Emitted['results'],
   ): ts.Expression => {
@@ -1603,7 +1652,7 @@ export function renderTypescriptSchemaCheckArtifacts(
     const node = (route: CatalogRoute): ts.Expression => {
       if (route.kind === 'leaf')
         return literal([
-          ['checks', routedChecks(route.checks, route.relation.name, entries, results)],
+          ['checks', routedChecks(route.checks, route.relation.name, written, entries, results)],
         ])
       if (route.kind === 'rejected')
         return literal([
@@ -1843,6 +1892,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       ...typescriptSqlRuntime(['EvalValue']),
       ...checkInputStatements(inputHelpers),
       ...synthesizedStatements(typescriptCheckEvaluationSource),
+      ...synthesizedStatements(typescriptCheckRowSource),
       ...([...domainColumns.values()].some((columns) => columns.length)
         ? synthesizedStatements(typescriptCheckColumnValueSource)
         : []),
@@ -1861,65 +1911,181 @@ export function renderTypescriptSchemaCheckArtifacts(
       ...(emitted.some((group) => group.routing)
         ? synthesizedStatements(typescriptCheckRouteSource)
         : []),
-      ...emitted.flatMap(({ name, kind, source, routing, checks, entries, results }) => [
-        factory.createFunctionDeclaration(
-          [exportModifier],
+      ...emitted.flatMap(({ name, kind, source, routing, checks, entries, results }) => {
+        const written = kind === 'table' ? tableOf(source) : undefined
+        const domain =
+          kind === 'domain'
+            ? domains.find((item) => item.schema === source.schema && item.name === source.name)!
+            : undefined
+        // A domain's checks read a value as the domain, which the server names in a violation; a
+        // table's are checked in the table, which routing replaces.
+        const label =
+          domain !== undefined
+            ? { domain: domainMessageName(domain) }
+            : { relation: routing ? null : source.name }
+        const own = entries.slice(0, checks.length)
+        const planned = own.findIndex((entry) => !plannedFirst(entry.plan))
+        const planning =
+          domain !== undefined ? own.slice(0, planned < 0 ? own.length : planned) : []
+        // A domain's NOT NULL constraint, whichever domain of its chain declares it, which the
+        // server's error names the domain read for.
+        const chain: DomainInfo[] = []
+        for (
+          let layer = domain;
+          layer && !chain.includes(layer);
+          layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+        )
+          chain.push(layer)
+        const notNullLayer = chain.find((layer) => layer.notNull)
+        // The columns whose values the row's results read, in column order, a domain column's with
+        // its domain's checks.
+        const read = new Set(entries.flatMap((entry) => entry.plan.inputs))
+        const columnDomains = kind === 'table' ? (domainColumns.get(name) ?? []) : []
+        const columns =
+          domain !== undefined
+            ? [
+                factory.createArrayLiteralExpression([
+                  factory.createStringLiteral('value'),
+                  factory.createNull(),
+                ]),
+              ]
+            : (written?.columns ?? []).flatMap((column) => {
+                const stage = columnDomains.find((item) => item.column === column.name)
+                if (!stage && !read.has(column.name)) return []
+                return [
+                  factory.createArrayLiteralExpression([
+                    factory.createStringLiteral(column.name),
+                    stage
+                      ? factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
+                          row,
+                          factory.createStringLiteral(column.name),
+                          identifier(`evaluate${typeName(stage.group.name)}DomainConstraints`),
+                        ])
+                      : factory.createNull(),
+                  ]),
+                ]
+              })
+        const after = [
+          ...(notNullLayer && domain
+            ? [
+                factory.createCallExpression(identifier('checkNotNull'), undefined, [
+                  row,
+                  factory.createStringLiteral(`${domain.schema}.${domain.name}`),
+                  factory.createStringLiteral('NOT NULL'),
+                  factory.createStringLiteral('value'),
+                  factory.createStringLiteral(
+                    `domain ${domainMessageName(domain)} does not allow null values`,
+                  ),
+                  factory.createFalse(),
+                ]),
+              ]
+            : []),
+          ...(routing
+            ? [routeLiteral(routing, written, entries, results)]
+            : [
+                ...(written ? notNullEntries(written, written) : []),
+                ...own.slice(planning.length).map((entry) => evaluation(entry, entries, results)),
+              ]),
+        ]
+        const entry = `evaluate${typeName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
+        const inputParameter = factory.createParameterDeclaration(
           undefined,
-          `evaluate${typeName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`,
           undefined,
+          row,
+          undefined,
+          typedInputs
+            ? factory.createTypeReferenceNode(`${typeName(name)}CheckInput`)
+            : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
+        )
+        const ordered = factory.createBlock(
           [
-            factory.createParameterDeclaration(
-              undefined,
-              undefined,
-              row,
-              undefined,
-              typedInputs
-                ? factory.createTypeReferenceNode(`${typeName(name)}CheckInput`)
-                : factory.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
+            factory.createReturnStatement(
+              factory.createCallExpression(identifier('checkReadFirst'), undefined, [
+                evaluationsCall(
+                  planning.map((entry) => evaluation(entry, entries, results)),
+                  label,
+                ),
+                factory.createArrayLiteralExpression(columns, columns.length > 1),
+                evaluationsCall(after, label),
+              ]),
             ),
           ],
-          factory.createTypeReferenceNode('CheckEvaluations'),
-          factory.createBlock(
-            [
-              factory.createReturnStatement(
-                evaluationsCall(
+          true,
+        )
+        const constraints = `evaluate${typeName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
+        const returning = (expression: ts.Expression) =>
+          factory.createBlock([factory.createReturnStatement(expression)], true)
+        const declared = (
+          exported: boolean,
+          named: string,
+          parameters: ts.ParameterDeclaration[],
+          body: ts.Block,
+        ) =>
+          factory.createFunctionDeclaration(
+            exported ? [exportModifier] : undefined,
+            undefined,
+            named,
+            undefined,
+            parameters,
+            factory.createTypeReferenceNode('CheckEvaluations'),
+            body,
+          )
+        // The constraints a value or a row meets, in the order the server meets them, NOT NULL
+        // ones among them; a table's with the columns its NOT NULL constraints find filled where
+        // the row leaves them to the database, as a statement writing the row says, and on its
+        // own those whose every value the database gives is not NULL. Its checks alone are those
+        // results, NOT NULL ones aside.
+        return [
+          ...(written
+            ? [
+                declared(
+                  false,
+                  `${entry}Filled`,
                   [
-                    // A table's domain columns first, in column order, as the server checks a
-                    // value against its domain as it reads it, before the row reaches the table's
-                    // checks.
-                    ...(kind === 'table' ? (domainColumns.get(name) ?? []) : []).map(
-                      ({ column, group }) =>
-                        factory.createCallExpression(identifier('checkColumnDomain'), undefined, [
-                          row,
-                          factory.createStringLiteral(column),
-                          identifier(`evaluate${typeName(group.name)}DomainChecks`),
-                        ]),
-                    ),
-                    ...(routing
-                      ? [routeLiteral(routing, entries, results)]
-                      : entries
-                          .slice(0, checks.length)
-                          .map((entry) => evaluation(entry, entries, results))),
-                  ],
-                  // A domain's checks read a value as the domain, which the server names in a
-                  // violation; a table's are checked in the table, which routing replaces.
-                  kind === 'domain'
-                    ? {
-                        domain: domainMessageName(
-                          domains.find(
-                            (item) => item.schema === source.schema && item.name === source.name,
-                          )!,
+                    inputParameter,
+                    factory.createParameterDeclaration(
+                      undefined,
+                      undefined,
+                      filled,
+                      undefined,
+                      factory.createTypeOperatorNode(
+                        ts.SyntaxKind.ReadonlyKeyword,
+                        factory.createArrayTypeNode(
+                          factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
                         ),
-                      }
-                    : { relation: routing ? null : source.name },
+                      ),
+                    ),
+                  ],
+                  ordered,
                 ),
-              ),
-            ],
+                declared(
+                  true,
+                  constraints,
+                  [inputParameter],
+                  returning(
+                    factory.createCallExpression(identifier(`${entry}Filled`), undefined, [
+                      row,
+                      factory.createArrayLiteralExpression(
+                        alwaysFilled(written).map((column) => factory.createStringLiteral(column)),
+                      ),
+                    ]),
+                  ),
+                ),
+              ]
+            : [declared(true, constraints, [inputParameter], ordered)]),
+          declared(
             true,
+            entry,
+            [inputParameter],
+            returning(
+              factory.createCallExpression(identifier('checkChecksAlone'), undefined, [
+                factory.createCallExpression(identifier(constraints), undefined, [row]),
+              ]),
+            ),
           ),
-        ),
-        ...validators(name, kind),
-      ]),
+          ...validators(name, kind),
+        ]
+      }),
     ]),
     rust: rustFiles?.checks ?? null,
     evaluated: emitted.map((group) => ({
@@ -2126,9 +2292,9 @@ function checkRustParts(name: string) {
     },
   }
 }
-// The domain's checks come in the order the server meets them. The leading planned ones fail while
-// the server plans them, which it does on its first read of a value of the domain, before the base
-// type's input and the NOT NULL constraint; the rest decide the value after those.
+// The domain's checks come in the order the server meets them. The leading planned ones may fail
+// while the server plans them, which it does on its first read of a value of the domain, before the
+// base type's input and the NOT NULL constraint; the rest decide the value after those.
 function checkRustDomainCell(value: unknown, name: string, domain: string, notNull: boolean, base: (value: unknown, name: string) => _checkRust.ArrayElement | CheckReadFault, evaluate: (() => CheckEvaluations) | null, planned: number): _checkRust.ArrayElement | CheckReadFault {
   const element = base(value, name)
   if (element instanceof CheckReadFault && element.failure.kind === 'conversion') return element
@@ -2729,8 +2895,10 @@ type CheckResult = { readonly ok: true; readonly value: boolean | null } | { rea
 // One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL as
 // the server evaluates it, or why it has no value here. \`read\` names the input whose reading
 // gave the result instead: the server reads every value before any check runs, and reading this
-// one fails, or is undecided here.
-type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult; readonly read?: string }
+// one fails, or is undecided here. \`column\` names the column a table's NOT NULL constraint holds,
+// whose result is true where the value is not NULL and the server's refusal where it is; a
+// domain's NOT NULL constraint holds its value.
+type CheckEvaluated = { readonly owner: string; readonly constraint: string; readonly result: CheckResult; readonly read?: string; readonly column?: string }
 // A check's result with what its violation names: for a domain's check, the domain the value is
 // read as; for a table's, the relation the row is checked in, unqualified, or null where that is
 // not decided here, as a row written through a partitioned table lands in the partition its key
@@ -2763,35 +2931,72 @@ function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | Ch
   return { ok: true, value: evaluations }
 }
 // Why the server rejects a row: a check that is false, or one whose evaluation raises an error,
-// naming the input where reading it raised the error; a row no partition takes; or why nothing
-// reaches the server.
+// naming the input where reading it raised the error, or the column where a NOT NULL constraint
+// refused its NULL; a row no partition takes; or why nothing reaches the server.
 export type CheckValidationFailure =
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly domain: string }
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly relation: string | null }
-  | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }>; readonly read?: string }
+  | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }>; readonly read?: string; readonly column?: string }
   | CheckPartitionFailure
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
 // The first check that rejects, in the order the server checks them, as the server stops there. A
 // check undecided here passes, and so does every check after it: the server decides it, and may
-// fail there first. The server reads every value given before a table's checks run, so where the
-// walk ends at one of those, a later reading that fails rejects the row instead, where no later
-// reading is undecided here.
+// fail there first.
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
   if (!evaluated.ok) return evaluated
-  const failed = (evaluation: CheckEvaluation): CheckValidationResult | undefined => {
-    const { owner, constraint, result, read } = evaluation
-    if (result.ok) return result.value === false ? { ok: false, error: 'domain' in evaluation ? { kind: 'violation', owner, constraint, domain: evaluation.domain } : { kind: 'violation', owner, constraint, relation: evaluation.relation } } : undefined
-    return result.error.kind === 'sql' ? { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } } : { ok: true, value: undefined }
-  }
-  for (const [index, evaluation] of evaluated.value.entries()) {
-    const failure = failed(evaluation)
-    if (failure === undefined) continue
-    if (evaluation.read !== undefined || 'domain' in evaluation) return failure
-    const reads = evaluated.value.slice(index + 1).filter((later) => later.read !== undefined && !later.result.ok)
-    return reads.length > 0 && reads.every((later) => !later.result.ok && later.result.error.kind === 'sql') ? failed(reads[0]!)! : failure
+  for (const evaluation of evaluated.value) {
+    const { owner, constraint, result, read, column } = evaluation
+    if (result.ok) {
+      if (result.value === false) return { ok: false, error: 'domain' in evaluation ? { kind: 'violation', owner, constraint, domain: evaluation.domain } : { kind: 'violation', owner, constraint, relation: evaluation.relation } }
+    } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } }
+    else return { ok: true, value: undefined }
   }
   return { ok: true, value: undefined }
+}`
+
+// The server reads every value of a row before the row meets any of its relation's constraints,
+// and a domain's value as it reads it: a domain's input plans the domain's checks, reads the value
+// as its base type, then refuses NULL where the domain is NOT NULL, then checks the value. A row's
+// relation then refuses NULL in each column a NOT NULL constraint holds, in column order, then plans
+// its checks and checks the row.
+const typescriptCheckRowSource = `// Results in the order the server meets them: \`before\`, then each value read in the order given,
+// a domain column's checked against its domain as it is read, then \`after\`. A result that is
+// the reading of a value stands in that value's place, those undecided here first, as every check
+// reads the same value. A value no driver sends leaves nothing to check; a row no partition takes
+// is rejected once its values are read.
+function checkReadFirst(before: CheckEvaluations, columns: readonly (readonly [string, CheckEvaluations | null])[], after: CheckEvaluations): CheckEvaluations {
+  const stages = columns.flatMap(([, stage]) => (stage === null ? [] : [stage]))
+  for (const evaluated of [before, ...stages, after]) if (!evaluated.ok && evaluated.error.kind === 'conversion') return evaluated
+  const results = [before, ...stages, after].flatMap((evaluated) => (evaluated.ok ? evaluated.value : []))
+  const names = new Set(columns.map(([name]) => name))
+  const reading = ({ read, result }: CheckEvaluation, name?: string) => read !== undefined && !result.ok && (name === undefined ? names.has(read) : read === name)
+  const unread = (evaluated: CheckEvaluations) => (evaluated.ok ? evaluated.value.filter((evaluation) => !reading(evaluation)) : [])
+  const ordered = unread(before)
+  for (const [name, stage] of columns) {
+    const failed = results.filter((evaluation) => reading(evaluation, name))
+    ordered.push(...failed.filter(({ result }) => !result.ok && result.error.kind !== 'sql'), ...failed.filter(({ result }) => !result.ok && result.error.kind === 'sql'))
+    if (stage !== null) ordered.push(...unread(stage))
+  }
+  if (!after.ok) return ordered.some(({ result }) => !result.ok || result.value === false) ? { ok: true, value: ordered } : after
+  return { ok: true, value: [...ordered, ...unread(after)] }
+}
+// The results of the checks alone, NOT NULL constraints' aside.
+function checkChecksAlone(evaluated: CheckEvaluations): CheckEvaluations {
+  return evaluated.ok ? { ok: true, value: evaluated.value.filter(({ column }) => column === undefined) } : evaluated
+}
+// A NOT NULL constraint's result for a value: NULL, which the server refuses with \`message\`, or
+// not. A value the row leaves out is the database's, which \`filled\` says is never NULL; else
+// whether it is NULL is undecided here.
+function checkNotNull(row: object, owner: string, constraint: string, name: string, message: string, filled: boolean): CheckEvaluated {
+  const value = Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined
+  const result: CheckResult =
+    value === null
+      ? { ok: false, error: { kind: 'sql', code: '23502', message } }
+      : value !== undefined || filled
+        ? { ok: true, value: true }
+        : { ok: false, error: { kind: 'database', waits: [], message: 'The value of ' + name + ' is left to the database, which may hold NULL.' } }
+  return { owner, constraint, result, column: name }
 }`
 
 // Tuple routing through a partitioned table: at each level the first partition whose test of its
@@ -2799,10 +3004,11 @@ function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
 // decides leaves the partition undecided: the row may land in any partition whose test is not
 // false up to the first that is true, or the otherwise where none is, and its outcome is the one
 // every such partition gives, a violation naming no relation, and the table where the check is
-// one every partition shares. Where they differ, or where the level does not let them be
-// compared, the row meets the reads that fail in the first, as the server reads every value
-// before it routes the row, then the undecided test, which leaves the rest undecided. A level
-// whose partitions are not all known leaves the row undecided, as its test.
+// one every partition shares. The server reads every value before it routes the row, so a reading
+// that fails or is undecided in any such partition decides the row, which meets those readings
+// then the undecided test; so does a row whose partitions differ, or whose level does not let them
+// be compared, which the undecided test leaves undecided. A level whose partitions are not all
+// known leaves the row undecided, as its test.
 const typescriptCheckRouteSource = `type CheckRoute =
   | { readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
   | { readonly checks: () => CheckEvaluations }
@@ -2833,32 +3039,30 @@ function checkRoute(route: CheckRoute): CheckEvaluations {
   if (undecided === undefined) return checkRoute(route.otherwise)
   if (!taken) candidates.push(route.otherwise)
   const { owner, constraint, result, read } = undecided
-  const test: CheckEvaluation = { owner, constraint, result: result.ok || result.error.kind !== 'sql' ? result : { ok: false, error: { kind: 'database', waits: [], message: 'Which partition takes the row is undecided here.' } }, ...(read === undefined ? {} : { read }), relation: null }
-  if (route.undecided === null || failed) return { ok: true, value: [test] }
-  const shared = route.undecided
+  const test: CheckEvaluation = { owner, constraint, result: result.ok || result.error.kind !== 'sql' || read !== undefined ? result : { ok: false, error: { kind: 'database', waits: [], message: 'Which partition takes the row is undecided here.' } }, ...(read === undefined ? {} : { read }), relation: null }
   const outcomes = candidates.map(checkRoute)
-  const keys: (string | undefined)[] = []
-  for (const outcome of outcomes) {
-    if (!outcome.ok && outcome.error.kind === 'conversion') return outcome
-    keys.push(checkRouteOutcome(outcome, shared.constraints))
-  }
+  for (const outcome of outcomes) if (!outcome.ok && outcome.error.kind === 'conversion') return outcome
+  // The readings of the values come before the routing, so a reading that fails or is undecided in
+  // any partition decides the row wherever it lands.
+  const reads = outcomes.flatMap((outcome) => (outcome.ok ? outcome.value.filter((evaluation) => evaluation.read !== undefined && !evaluation.result.ok) : []))
+  if (route.undecided === null || failed || reads.length > 0) return { ok: true, value: [...reads.map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, relation: null })), test] }
+  const shared = route.undecided
+  const keys = outcomes.map((outcome) => checkRouteOutcome(outcome, shared.constraints))
   const decided = outcomes[0]!
   if (keys.every((key) => key !== undefined && key === keys[0]))
     return decided.ok ? { ok: true, value: decided.value.map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, owner: shared.constraints.includes(evaluation.constraint) ? shared.owner : evaluation.owner, relation: null })) } : decided
-  const reads = decided.ok ? decided.value.filter((evaluation) => evaluation.read !== undefined && !evaluation.result.ok) : []
-  return { ok: true, value: [...reads.map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, relation: null })), test] }
+  return { ok: true, value: [test] }
 }
-// What a partition gives a row, comparable with another's: the first check that rejects it, by
-// what the server's message says, the owner aside for a check every partition shares; the read
-// whose failure rejects it; no partition taking it; or none; undefined where a check undecided
-// here comes first.
+// What a partition gives a row whose values all read, comparable with another's: the first
+// constraint that rejects it, by what the server's message says, the owner aside for a check every
+// partition shares; no partition taking it; or none; undefined where a check undecided here comes
+// first.
 function checkRouteOutcome(evaluated: CheckEvaluations, shared: readonly string[]): string | undefined {
   if (!evaluated.ok) return JSON.stringify(['partition', evaluated.error])
   for (const evaluation of evaluated.value) {
-    const { owner, constraint, result, read } = evaluation
+    const { owner, constraint, result } = evaluation
     if (result.ok && result.value !== false) continue
     if (!result.ok && result.error.kind !== 'sql') return undefined
-    if (read !== undefined) return JSON.stringify(['read', read, result])
     return JSON.stringify(['check', shared.includes(constraint) && !('domain' in evaluation) ? null : owner, constraint, 'domain' in evaluation ? evaluation.domain : null, result])
   }
   return JSON.stringify(['pass'])

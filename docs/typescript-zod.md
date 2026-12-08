@@ -31,7 +31,10 @@ read, as for rows.
 shape picked from these schemas, so `.partial()`, `.pick()` and `.omit()`
 shapes check too: a column a value leaves out leaves the checks reading it
 undecided, and only a check that comes out FALSE or raises reports an issue,
-with the constraint and its SQLSTATE in `params`. Each such check reports its
+with the constraint and its SQLSTATE in `params`; a NULL a NOT NULL constraint
+refuses reports an issue at its column with SQLSTATE 23502, ahead of every check,
+and a column left out that the database may fill with NULL leaves the checks
+undecided. Each such check reports its
 own issue, not only the first the server would report, so one parse lists
 everything to fix, up to a check that is undecided: the server may fail there
 first, so no check after it reports one. A value of the right shape

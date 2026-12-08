@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import type { CatalogSnapshot, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { Config } from '../../config/schema.js'
 import {
-  catalogCheckGroups,
   catalogRoutedEntries,
   type CatalogCheckGroup,
   type CatalogRoute,
@@ -18,7 +17,13 @@ import {
 import { prepareCheckRustGroup } from '../shared/check-rust-source.js'
 import { checkTypeModifierCoercion } from '../shared/check-type-modifiers.js'
 import { checkDatabaseHints } from '../shared/check-diagnostics.js'
-import { domainMessageName } from '../shared/check-inputs.js'
+import {
+  checkedRelations,
+  domainMessageName,
+  notNullColumns,
+  plannedFirst,
+  serverCheckGroups,
+} from '../shared/check-inputs.js'
 import {
   printItem,
   rust,
@@ -84,7 +89,7 @@ export function planRustChecks(
         )
         ?.group.checks.map(({ owner, plan }) => ({
           owner,
-          failsPlanning: plan.failsPlanning === true,
+          plannedFirst: plannedFirst(plan),
         })),
     scalar: (type, rustType, base, values) => {
       const definition = type.startsWith('enum:')
@@ -107,7 +112,7 @@ export function planRustChecks(
       )
     },
   })
-  const groups = catalogCheckGroups(
+  const groups = serverCheckGroups(
     catalog.tables,
     catalog.domains,
     catalog.domains,
@@ -626,11 +631,59 @@ export function rustCheckItems(
     result: rust.generic('Result', { kind: 'tuple', items: [] }, values('CheckError')),
     body,
   })
-  const decisions = rust.macro('vec', ...checks.map(evaluation))
   const reported = (decided: RustExpression) =>
     rust.call(valueExpression('evaluator', 'checks', 'reported'), decided)
-  const evaluations = reported(decisions)
+  // A NOT NULL constraint's result for a value, filled where the value omitted is never NULL.
+  const notNull = (
+    relation: string,
+    column: { constraint: string; name: string; message: string },
+    value: RustExpression,
+    filled: boolean,
+  ): RustExpression =>
+    rust.call(
+      valueExpression('evaluator', 'checks', 'not_null'),
+      rust.string(relation),
+      rust.string(column.constraint),
+      rust.string(column.name),
+      rust.string(column.message),
+      value,
+      rust.bool(filled),
+    )
   if (owner.kind === 'domain') {
+    // The checks the server plans first, where it may fail, then the value's reading, the
+    // domain's NOT NULL constraint, whichever domain of its chain declares it, and the rest.
+    const planned = (plan?.group.checks ?? []).findIndex((check) => !plannedFirst(check.plan))
+    const leading = planned < 0 ? checks.length : planned
+    const chain: DomainInfo[] = []
+    for (
+      let layer: DomainInfo | undefined = owner.domain;
+      layer && !chain.includes(layer);
+      layer = subject.catalog.domains.find((item) => item.oid === layer!.baseTypeOid)
+    )
+      chain.push(layer)
+    const decisions = rust.call(
+      valueExpression('evaluator', 'checks', 'domain_order'),
+      rust.number(leading),
+      rust.macro(
+        'vec',
+        ...checks.slice(0, leading).map(evaluation),
+        ...(chain.some((layer) => layer.notNull)
+          ? [
+              notNull(
+                `${owner.domain.schema}.${owner.domain.name}`,
+                {
+                  constraint: 'NOT NULL',
+                  name: 'value',
+                  message: `domain ${domainMessageName(owner.domain)} does not allow null values`,
+                },
+                rust.ref_(rust.ident('value')),
+                false,
+              ),
+            ]
+          : []),
+        ...checks.slice(leading).map(evaluation),
+      ),
+    )
     const valueParameter = {
       pattern: rust.binding('value'),
       type: rust.generic([...subject.values, 'CheckValue'], rust.ref(rust.path('Self'))),
@@ -650,13 +703,28 @@ export function rustCheckItems(
           },
           {
             kind: 'fn',
+            name: 'check_constraints',
+            visibility: 'pub(crate)',
+            parameters: [valueParameter],
+            result: rust.vec(evaluationType),
+            body: [
+              rust.return(reported(rust.call(path('Self', 'decide_checks'), rust.ident('value')))),
+            ],
+          },
+          {
+            kind: 'fn',
             name: 'check_value',
             visibility: 'pub',
             doc: `Evaluates the CHECKs of ${owner.domain.schema}.${owner.domain.name} on a value, which may be NULL or omitted.`,
             parameters: [valueParameter],
             result: rust.vec(evaluationType),
             body: [
-              rust.return(reported(rust.call(path('Self', 'decide_checks'), rust.ident('value')))),
+              rust.return(
+                rust.call(
+                  valueExpression('evaluator', 'checks', 'checks_alone'),
+                  rust.call(path('Self', 'check_constraints'), rust.ident('value')),
+                ),
+              ),
             ],
           },
           {
@@ -695,11 +763,35 @@ export function rustCheckItems(
   // meets there.
   const checksModule = (...segments: string[]) =>
     valueExpression('evaluator', 'checks', ...segments)
-  const routedChecks = (plans: readonly object[], relation: string): RustExpression =>
+  // A relation's NOT NULL constraints on the row, each filled where the value omitted is never NULL
+  // whether an INSERT computes it or an UPDATE keeps it.
+  const notNullChecks = (relation: { schema: string; name: string }): RustExpression[] => {
+    const stored = subject.catalog.tables.find(
+      (item) => item.schema === relation.schema && item.name === relation.name,
+    )
+    return (stored ? notNullColumns(stored, subject.catalog.domains, table) : []).map((column) =>
+      notNull(
+        `${relation.schema}.${relation.name}`,
+        column,
+        field(column.name),
+        column.computed && column.kept,
+      ),
+    )
+  }
+  const routedChecks = (
+    plans: readonly object[],
+    relation: { schema: string; name: string },
+  ): RustExpression =>
     rust.call(
       checksModule('Routed', 'Checks'),
-      rust.call(rust.ident('Some'), rust.string(relation)),
-      reported(rust.macro('vec', ...plans.map((item) => evaluation(plan!.routed.get(item)!)))),
+      rust.call(rust.ident('Some'), rust.string(relation.name)),
+      reported(
+        rust.macro(
+          'vec',
+          ...notNullChecks(relation),
+          ...plans.map((item) => evaluation(plan!.routed.get(item)!)),
+        ),
+      ),
     )
   const routedType = rust.path(...subject.values, 'evaluator', 'checks', 'Routed')
   const routeMethods: {
@@ -727,7 +819,7 @@ export function rustCheckItems(
     if (node.kind === 'leaf')
       return routedChecks(
         node.checks.checks.map((check) => check.plan),
-        node.relation.name,
+        node.checks.relation,
       )
     if (node.kind === 'rejected')
       return {
@@ -835,37 +927,48 @@ export function rustCheckItems(
       ],
     }
   }
-  const routedEvaluations = routing
-    ? rust.call(checksModule('routed_evaluations'), rust.method(rust.ident('self'), 'route'))
-    : evaluations
-  const name = `${owner.row}CheckInput`
+  // The columns whose values the row's results read, in column order, and those its NOT NULL
+  // constraints read.
   const names = [
     ...new Set([...owner.domains.map((item) => item.column), ...inputs.map((input) => input.name)]),
   ]
+  const held = new Set(
+    checkedRelations(table, subject.catalog.tables).flatMap((relation) =>
+      notNullColumns(relation, subject.catalog.domains, table).map((column) => column.name),
+    ),
+  )
+  const name = `${owner.row}CheckInput`
   const columns = table.columns
-    .filter((column) => names.includes(column.name))
+    .filter((column) => names.includes(column.name) || held.has(column.name))
     .map((column) => ({
       field: owner.fields.get(column.name)!,
       type: subject.input(column.name)?.type,
     }))
-  // A domain column's own CHECKs come first, as the server checks a value as it reads it, and a
-  // violation of one names the column's domain.
-  const domainEvaluation = (item: (typeof owner.domains)[number]): RustExpression =>
-    rust.call(
-      path(...(item.type as { path: string[] }).path, 'check_value'),
-      rust.method(rust.field(rust.ident('self'), owner.fields.get(item.column)!.field), 'as_ref'),
-    )
-  // The table's own checks, apart from its domain columns' where it has both.
-  const rowChecks = checks.length > 0 || routing !== undefined
-  const apart = owner.domains.length > 0 && rowChecks
-  const rowEvaluations = apart ? rust.method(rust.ident('self'), 'evaluate_row') : routedEvaluations
+  const readOrder = rust.ref_({
+    kind: 'array',
+    items: table.columns
+      .filter((column) => names.includes(column.name))
+      .map((column) => rust.string(column.name)),
+  })
+  // Each domain column's checks, which the server meets as it reads the column's value, a
+  // violation of one naming the column's domain.
+  const domainChecks = rust.method(rust.ident('self'), 'domain_checks')
+  const row = rust.method(rust.ident('self'), 'row')
+  const domainValues = rust.vec({
+    kind: 'tuple',
+    items: [
+      rust.ref(rust.path('str'), 'static'),
+      rust.ref(rust.path('str'), 'static'),
+      rust.vec(evaluationType),
+    ],
+  })
   return [
     {
       kind: 'struct',
       name,
       visibility: 'pub',
       attributes: [rust.derive('Debug', 'Clone', 'PartialEq', 'Default')],
-      doc: `The columns of ${table.schema}.${table.name} its CHECKs read, each omitted until given.`,
+      doc: `The columns of ${table.schema}.${table.name} its CHECKs and NOT NULL constraints read, each omitted until given.`,
       fields: {
         kind: 'struct',
         items: columns.map((column) => ({
@@ -882,95 +985,67 @@ export function rustCheckItems(
         {
           ...evaluate,
           name: 'evaluate',
-          doc: `Evaluates the CHECKs of ${table.schema}.${table.name}, and those of its columns' domains, on the columns given.`,
+          doc: `Evaluates the CHECKs of ${table.schema}.${table.name}, and those of its columns' domains, on the columns given, in the order the server meets them.`,
           body: [
             rust.return(
-              owner.domains.length
-                ? rust.method(
-                    rust.method(
-                      rust.method(
-                        rust.macro(
-                          'vec',
-                          ...owner.domains.map(domainEvaluation),
-                          ...(rowChecks ? [rowEvaluations] : []),
-                        ),
-                        'into_iter',
-                      ),
-                      'flatten',
-                    ),
-                    'collect',
-                  )
-                : routedEvaluations,
+              rust.call(
+                checksModule('checks_alone'),
+                rust.call(checksModule('row_evaluations'), readOrder, domainChecks, row),
+              ),
             ),
           ],
         },
-        ...(apart
-          ? [
-              {
-                kind: 'fn' as const,
-                name: 'evaluate_row',
-                receiver: '&self' as const,
-                parameters: [],
-                result: rust.vec(evaluationType),
-                body: [rust.return(routedEvaluations)],
-              },
-            ]
-          : []),
-        ...(routing
-          ? [
-              {
-                kind: 'fn' as const,
-                name: 'route',
-                receiver: '&self' as const,
-                parameters: [],
-                result: routedType,
-                body: [rust.return(route(routing))],
-              },
-              ...routeMethods,
-            ]
-          : []),
-        validate(
-          'validate',
-          'The first CHECK of the table the columns fail, as the server would report it.',
-          [
-            // A column's domain checks come first, as the server reads the column's value; one
-            // undecided here leaves every later check to the server, which may fail there first.
-            ...owner.domains.map((item) =>
-              rust.if(
-                {
-                  kind: 'unary',
-                  operator: '!',
-                  operand: rust.try(
+        {
+          kind: 'fn' as const,
+          name: 'domain_checks',
+          receiver: '&self' as const,
+          parameters: [],
+          result: domainValues,
+          body: [
+            rust.return(
+              rust.macro(
+                'vec',
+                ...owner.domains.map((item) => ({
+                  kind: 'tuple' as const,
+                  items: [
+                    rust.string(item.column),
+                    rust.string(item.domain),
                     rust.call(
-                      valueExpression('domain_checks_decided'),
-                      rust.string(item.domain),
-                      domainEvaluation(item),
+                      path(...(item.type as { path: string[] }).path, 'check_constraints'),
+                      rust.method(
+                        rust.field(rust.ident('self'), owner.fields.get(item.column)!.field),
+                        'as_ref',
+                      ),
                     ),
-                  ),
-                },
-                [
-                  rust.expression({
-                    kind: 'return',
-                    value: rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] }),
-                  }),
-                ],
+                  ],
+                })),
               ),
             ),
+          ],
+        },
+        {
+          kind: 'fn' as const,
+          name: 'row',
+          receiver: '&self' as const,
+          parameters: [],
+          result: routedType,
+          body: [
             rust.return(
               routing
-                ? rust.call(
-                    checksModule('validate_routed'),
-                    rust.method(rust.ident('self'), 'route'),
-                  )
-                : !checks.length
-                  ? rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] })
-                  : rust.call(
-                      valueExpression('validate_checks'),
-                      rust.string(table.name),
-                      apart ? rowEvaluations : rust.method(rust.ident('self'), 'evaluate'),
-                    ),
+                ? route(routing)
+                : rust.call(
+                    checksModule('Routed', 'Checks'),
+                    rust.call(rust.ident('Some'), rust.string(table.name)),
+                    reported(rust.macro('vec', ...notNullChecks(table), ...checks.map(evaluation))),
+                  ),
             ),
           ],
+        },
+        ...routeMethods,
+        validate(
+          'validate',
+          'The first constraint of the table the columns fail, as the server would report it.',
+          [rust.return(rust.call(checksModule('validate_row'), readOrder, domainChecks, row))],
         ),
       ],
     },

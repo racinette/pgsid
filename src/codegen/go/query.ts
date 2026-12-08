@@ -432,7 +432,9 @@ const renderQuery = (
         { domain, parameter, name, value: nullableGoValue(parameterValue, target.type, config) },
       ]
     })
-    return columns.length || domains.length ? [{ ...plan, columns, domains, rowDomains }] : []
+    return columns.length || domains.length || plan.notNullColumns.length || plan.nulls.length
+      ? [{ ...plan, columns, domains, rowDomains }]
+      : []
   })
   for (const message of new Set(
     checkPlans.flatMap((plan) =>
@@ -447,10 +449,15 @@ const renderQuery = (
         message,
       })
   }
-  // The checks of a row whose relation only the stored data decides are the server's.
+  // The checks of a row whose relation only the stored data decides are the server's. Only a
+  // statement run for its effect checks its rows before it is sent.
   if (
+    ['exec', 'execrows'].includes(analysis.query.definition.command) &&
     checkPlans.some(
-      (plan) => plan.domains.length || (plan.columns.length && plan.relation !== 'stored'),
+      (plan) =>
+        plan.domains.length ||
+        ((plan.columns.length || plan.notNullColumns.length || plan.nulls.length) &&
+          plan.relation !== 'stored'),
     )
   ) {
     if (!helperImportPath)

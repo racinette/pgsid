@@ -216,7 +216,8 @@ describe('zod v4 table schemas', () => {
     expect(month.success).toBe(false)
     expect(month.error!.issues[0]!.params).toMatchObject({ code: '22008' })
     // Left-out columns leave the checks reading them undecided, and every check the server runs
-    // after the first of those: the domain columns' first, then the table's by name.
+    // after the first of those: the domain columns' first, then the NOT NULL constraints, where a
+    // column without a default may be left NULL, then the table's checks by name.
     const partial = zod.withPaymentsChecks(
       (zod['paymentsInsertSchema'] as unknown as { partial(): never }).partial(),
     ) as unknown as (typeof zod)[string]
@@ -224,6 +225,8 @@ describe('zod v4 table schemas', () => {
     expect(partial.safeParse({ kind: 'paid', paid_at: null }).success).toBe(true)
     expect(
       partial.safeParse({
+        id: 1,
+        status: 'open',
         tier: null,
         score: null,
         amount: numeric('1'),

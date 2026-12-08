@@ -115,12 +115,17 @@ cannot read.
 
 ## CHECK validation
 
-Each table's and domain's checks evaluate to one result per check, a table's
-after its domain columns', in column order, since the server checks a value
-against its domain as it reads it. Validating the same input gives what the
+Each table's and domain's checks evaluate to one result per check, in the order
+the server meets them: the readings of the values in column order, a domain
+column's checked against its domain as it is read, then the NOT NULL
+constraints, then the table's checks. Validating the same input gives what the
 server would answer: success, or the first check that rejects it, as a
 violation naming the check's owner and constraint when the check is false, or
-as the server's SQL error when evaluating it raises one. True and NULL pass, and so does a check only the database
+as the server's SQL error when evaluating it raises one; a NOT NULL constraint
+refusing a NULL fails with the server's 23502 error, naming its column. A
+column a NOT NULL constraint holds that the input leaves out is the database's,
+whose NULL-ness is undecided unless every value the database would give it is
+not NULL, as an identity's or a validated constraint's is. True and NULL pass, and so does a check only the database
 decides or the evaluator does not support, with every check after it, since the
 server decides it and may fail there first. The validation result has the runtime's result shape, so it goes wherever the
 runtime takes a result. A table's validation takes the columns given, leaving an omitted one to

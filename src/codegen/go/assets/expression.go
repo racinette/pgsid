@@ -102,8 +102,8 @@ func (e *ConversionError) isExpressionFailure()      {}
 func (e *ConversionError) isCheckValidationFailure() {}
 
 // CheckValidationFailure is why the server rejects a value or a row before storing it:
-// *CheckViolation, *CheckEvaluationFailure, *CheckPartitionFailure for a row no partition takes,
-// or *ConversionError for a value its Go type holds but PostgreSQL cannot.
+// *CheckViolation, *CheckEvaluationFailure, *NotNullViolation, *CheckPartitionFailure for a row no
+// partition takes, or *ConversionError for a value its Go type holds but PostgreSQL cannot.
 //
 //sumtype:decl
 type CheckValidationFailure interface {
@@ -170,6 +170,26 @@ func (e *CheckPartitionFailure) Error() string             { return e.message }
 func (e *CheckPartitionFailure) SQLState() string          { return "23514" }
 func (e *CheckPartitionFailure) Owner() string             { return e.owner }
 func (e *CheckPartitionFailure) isCheckValidationFailure() {}
+
+// NotNullViolation is a NULL a NOT NULL constraint refuses, which the server reports before any
+// CHECK of the row: the relation whose column holds it, or the domain the value is read as,
+// qualified; the column, none for a domain; and the message reporting it.
+type NotNullViolation struct{ owner, column, message string }
+
+// NewNotNullViolation panics on an empty owner or message, since the server names the relation or
+// the domain in each such message.
+func NewNotNullViolation(owner, column, message string) *NotNullViolation {
+	if owner == "" || message == "" {
+		panic("pgsid: a NOT NULL violation without its owner or message")
+	}
+	return &NotNullViolation{owner: owner, column: column, message: message}
+}
+
+func (e *NotNullViolation) Error() string             { return e.message }
+func (e *NotNullViolation) SQLState() string          { return "23502" }
+func (e *NotNullViolation) Owner() string             { return e.owner }
+func (e *NotNullViolation) Column() string            { return e.column }
+func (e *NotNullViolation) isCheckValidationFailure() {}
 
 // CheckEvaluationFailure is a CHECK whose evaluation raises an error: the table or domain that
 // owns it, its name, and the error.

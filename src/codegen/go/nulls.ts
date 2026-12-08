@@ -88,6 +88,8 @@ const goValueFiles = [
       'NewCheckViolation',
       'CheckEvaluationFailure',
       'NewCheckEvaluationFailure',
+      'NotNullViolation',
+      'NewNotNullViolation',
     ],
   },
 ] as const

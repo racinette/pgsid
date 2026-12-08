@@ -33,10 +33,16 @@ that rejects the input, a false check as a violation and a check whose
 evaluation raises as that error. A check that is NULL passes. One that only the
 database decides, or that the evaluator does not support, passes too, and so
 does every check after it: the server decides it and may fail there first. The
-server checks a value against its domain as it reads or computes it, before the
-row meets the table's own checks, so a table's validation meets the checks of
-each column of a domain first, in column order, and of each domain its base
-domains' first.
+server reads every value of a row before the row meets its relation, and checks
+a value against its domain as it reads it, so a table's validation meets each
+value's reading and each domain column's checks first, in column order, and of
+each domain its base domains' first; a reading that is undecided leaves every
+constraint of the row undecided. The relation then refuses NULL in each column
+a NOT NULL constraint holds, in column order, with the server's 23502 error, and
+plans every check before any verdict, so a check whose planning fails or is not
+told here comes first. A value a statement leaves to the database is NULL or
+not as the database gives it: a default never NULL and a stored value a
+validated constraint holds are not, and an identity never is.
 
 A row written through a partitioned table whose given values leave its
 partition undecided may land in any partition they allow. Its validation

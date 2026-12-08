@@ -10,10 +10,11 @@ import { writeGoModule } from '../support/go-module.js'
 import { evaluating } from './check-evaluations.js'
 
 // Names that sort against declaration order: the server checks a table's CHECKs by name and a
-// domain's base domain first, after the columns' domains in column order. The array of a
-// varchar(3) domain is one the evaluator does not read, and an XPath number's text follows a
-// session setting the project does not declare: those two checks stay undecided with every input
-// given, and sorting last, they leave nothing after them to report. A domain of another schema has
+// domain's base domain first, after the columns' domains in column order. An XPath number's text
+// follows a session setting the project does not declare: that check stays undecided with every
+// input given, and sorting last, it leaves nothing after it to report. The array of a varchar(3)
+// domain is one the evaluator does not read, and the server reads every value before any check,
+// so a check reading it leaves every check of its row undecided: it has a table of its own. A domain of another schema has
 // its type in that schema's module. A NOT NULL column of a nullable domain gives its value to the
 // domain's checks made nullable, and an empty polygon is a value Go holds but no server input
 // reads. A ratio of zero raises evaluating its domain's check.
@@ -36,9 +37,9 @@ CREATE TABLE ledger (
   CONSTRAINT c_label CHECK (label <> ''),
   CONSTRAINT b_amount CHECK (amount < -5),
   CONSTRAINT d_divisor CHECK (10 / divisor > 0),
-  CONSTRAINT x_codes CHECK (cardinality(codes) > 0),
   CONSTRAINT x_half CHECK ((xpath('1 div ' || n, '<r/>'::xml))[1]::text = '0.5')
 );
+CREATE TABLE coded (codes code[], CONSTRAINT x_codes CHECK (cardinality(codes) > 0));
 CREATE TABLE debts (amount negative NOT NULL, CONSTRAINT bounded CHECK (amount > -100));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
 CREATE DOMAIN ratio AS integer CONSTRAINT r_divides CHECK (10 / VALUE > 0);
@@ -82,6 +83,7 @@ type Checks = {
   validatePublicLedgerChecks(row: object): Validation
   validatePublicLedgerRow(row: object): Validation
   validatePublicNegativeDomainChecks(row: object): Validation
+  evaluatePublicCodedChecks(row: object): readonly { constraint: string; read?: string }[]
 }
 
 const usage = `import {
@@ -281,7 +283,14 @@ describe('generated CHECK validators', () => {
         .filter(({ result }) => !result.ok)
         .map(({ constraint, result }) => [constraint, result.error!.kind]),
     )
-    expect(undecided).toEqual({ x_codes: 'unsupported', x_half: 'database', d_divisor: 'sql' })
+    expect(undecided).toEqual({ x_half: 'database', d_divisor: 'sql' })
+    expect(checks.evaluatePublicCodedChecks({ codes: ['ab'] })).toMatchObject([
+      {
+        constraint: 'x_codes',
+        read: 'codes',
+        result: { ok: false, error: { kind: 'unsupported' } },
+      },
+    ])
     expect(checks.validatePublicLedgerChecks(row)).toMatchObject({
       ok: false,
       error: { kind: 'evaluation', constraint: 'd_divisor' },
@@ -297,9 +306,13 @@ describe('generated CHECK validators', () => {
       value: undefined,
     })
     expect(
-      answer(checks.validatePublicLedgerChecks({ amount: -3, label: '', tiny: null })),
+      answer(checks.validatePublicLedgerChecks({ id: 1, amount: -3, label: '', tiny: null })),
     ).toEqual(await server({ id: 1, amount: -3, label: '', tiny: null }))
-    expect(checks.validatePublicLedgerChecks({ amount: -10, label: '', tiny: null })).toEqual({
+    // The primary key, which has no default, is given: left out, it may be NULL, which the server
+    // refuses before any check.
+    expect(
+      checks.validatePublicLedgerChecks({ id: 1, amount: -10, label: '', tiny: null }),
+    ).toEqual({
       ok: false,
       error: {
         kind: 'violation',
@@ -582,7 +595,7 @@ func TestValidators(t *testing.T) {
 		"undecided": undecided,
 		"divided":   plain(ValidatePublicLedgerChecks(divided)),
 		"omitted":   plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{})),
-		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()})),
+		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: KnownCheckValue(int32(1)), Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()})),
 		"unread":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: KnownCheckValue(ptr(""))})),
 		"untiny":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr(""))})),
 		"domain":    domain,
@@ -591,7 +604,7 @@ func TestValidators(t *testing.T) {
 		"messages": map[string]string{
 			"ledger amount": ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(0)))}).Error(),
 			"ledger tiny":   ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: NullCheckValue[*Negative](), Tiny: KnownCheckValue(ptr(other.Tiny(20)))}).Error(),
-			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()}).Error(),
+			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Id: KnownCheckValue(int32(1)), Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()}).Error(),
 			"nonzero":       ValidatePublicNonzeroDomainChecks(PublicNonzeroCheckInput{Value: KnownCheckValue(ptr(Nonzero(0)))}).Error(),
 			"negative":      ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: KnownCheckValue(ptr(Negative(0)))}).Error(),
 			"debts":         ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: KnownCheckValue(Negative(0))}).Error(),
@@ -814,7 +827,6 @@ describe('generated Go CHECK validators', () => {
 
   it('pass a check only the database or the server decides, and every check after it', () => {
     expect(validations.undecided).toEqual({
-      x_codes: 'unsupported',
       x_half: 'database',
       d_divisor: 'sql',
     })

@@ -62,9 +62,11 @@ would raise, and nothing past an undecided one, which only the server decides
 and where it may fail first. A caller that wants exactly the rejections the
 server would make validates the row rather than treating every failed check as
 one. The row passes a check that
-is true or NULL, as the server's does. A table's evaluation lists its columns'
-domain checks first, in column order, then its own checks, which is the order
-the server meets them. A domain's checks run on a NULL value too, since a
+is true or NULL, as the server's does. A table's evaluation lists the readings of its
+values in column order, a domain column's with its domain's checks, then its
+NOT NULL constraints, then its own checks, which is the order the server meets
+them; a NULL a NOT NULL constraint refuses fails with the server's error, naming
+the column. A domain's checks run on a NULL value too, since a
 domain CHECK can refuse NULL.
 
 A check whose expression the evaluator cannot evaluate, or that reads a value

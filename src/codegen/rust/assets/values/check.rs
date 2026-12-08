@@ -97,12 +97,17 @@ impl Error for CheckFailure {
 
 /// One CHECK constraint's result, named by the table or domain that owns it: true, false or NULL
 /// as the server evaluates it, or why it has no value here. A row passes a check that is true or
-/// NULL.
+/// NULL. `read` names the input whose reading gave the result instead: the server reads every
+/// value before any check runs, and reading this one fails, or is undecided here. `column` names
+/// the column a NOT NULL constraint holds, whose result is true where the value is not NULL and
+/// the server's refusal where it is; for a domain's NOT NULL constraint, its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckEvaluation {
     pub owner: &'static str,
     pub constraint: &'static str,
     pub result: Result<Option<bool>, CheckFailure>,
+    pub read: Option<&'static str>,
+    pub column: Option<&'static str>,
 }
 
 /// The error the server would raise for a row: a check that is false, for the row or for a value
@@ -119,6 +124,10 @@ pub enum CheckError {
     /// domain it is based on.
     DomainViolation { domain: &'static str, owner: &'static str, constraint: &'static str },
     Evaluation { owner: &'static str, constraint: &'static str, error: SqlError },
+    /// A NULL a NOT NULL constraint refuses, which the server reports before any check of the row:
+    /// in `column` of the relation `owner`, qualified, or in a value read as the domain `owner`,
+    /// with no column; `error` is the server's.
+    NotNull { owner: &'static str, column: Option<&'static str>, error: SqlError },
     /// A row written through a partitioned table that no partition takes, or that the bound of a
     /// partition written to refuses, which the server rejects before any check with `message`;
     /// `owner` is the table it names, qualified.
@@ -129,7 +138,7 @@ impl CheckError {
     pub fn sqlstate(&self) -> &str {
         match self {
             Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => "23514",
-            Self::Evaluation { error, .. } => error.code(),
+            Self::Evaluation { error, .. } | Self::NotNull { error, .. } => error.code(),
         }
     }
 }
@@ -150,30 +159,36 @@ impl fmt::Display for CheckError {
             Self::Evaluation { constraint, error, .. } => {
                 write!(formatter, "check constraint \"{constraint}\" fails to evaluate: {error}")
             }
+            Self::NotNull { error, .. } => formatter.write_str(error.message()),
         }
     }
 }
 impl Error for CheckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Evaluation { error, .. } => Some(error),
+            Self::Evaluation { error, .. } | Self::NotNull { error, .. } => Some(error),
             Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => None,
         }
     }
 }
 
-// The first check that is false, as `violation` reports it, or whose evaluation fails; `false`
-// where a check undecided here comes before any, since the server decides it and may fail there
-// first, and `true` where every check passes.
+// The first check that is false, as `violation` reports it, or whose evaluation fails, or the NOT
+// NULL constraint refusing a NULL, as `null` names its column; `false` where a check undecided here
+// comes before any, since the server decides it and may fail there first, and `true` where every
+// check passes.
 fn first_failure(
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
     violation: impl Fn(&'static str, &'static str) -> CheckError,
+    null: impl Fn(&'static str) -> Option<&'static str>,
 ) -> Result<bool, CheckError> {
     for evaluation in evaluations {
         match evaluation.result {
             Ok(Some(false)) => return Err(violation(evaluation.owner, evaluation.constraint)),
             Err(CheckFailure::Sql(error)) => {
-                return Err(CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error })
+                return Err(match evaluation.column {
+                    Some(column) => CheckError::NotNull { owner: evaluation.owner, column: null(column), error },
+                    None => CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error },
+                })
             }
             Err(_) => return Ok(false),
             Ok(_) => {}
@@ -198,7 +213,7 @@ pub fn validate_routed_checks(
     relation: Option<&'static str>,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
 ) -> Result<(), CheckError> {
-    first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint }).map(|_| ())
+    first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint }, Some).map(|_| ())
 }
 
 /// The first check a value read as `domain` fails, in order, as the server would reject the value;
@@ -217,5 +232,5 @@ pub fn domain_checks_decided(
     domain: &'static str,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
 ) -> Result<bool, CheckError> {
-    first_failure(evaluations, |owner, constraint| CheckError::DomainViolation { domain, owner, constraint })
+    first_failure(evaluations, |owner, constraint| CheckError::DomainViolation { domain, owner, constraint }, |_| None)
 }

@@ -4,6 +4,7 @@ import type { Config } from '../../config/schema.js'
 import type { OutputCheckCases, OutputLiterals } from '../../query/check-cases.js'
 import type { SchemaDomainLiterals, SchemaRelationAnalyses } from '../../schema-analysis.js'
 import { arrayDimensionsMapping } from '../shared/array-dimensions.js'
+import { notNullColumns } from '../shared/check-inputs.js'
 import { exportModifier, factory, identifier, printFile } from './ast.js'
 import { codecStatements, encodeExpression } from './query.js'
 import { typescriptArrayDimensions, typescriptCodec, typescriptCodecNames } from './sql/codecs.js'
@@ -47,7 +48,7 @@ function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unk
 }
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
 type PgsidCheckEvaluations =
-  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult; read?: string } & ({ domain: string } | { relation: string | null }))[] }
+  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult; read?: string; column?: string } & ({ domain: string } | { relation: string | null }))[] }
   | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } }
 // A violation's message names the relation the row is checked in, which for a row written through
 // a partitioned table is the partition it lands in; where that is undecided the issue names none,
@@ -60,18 +61,14 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
       else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
       return
     }
-    // A check undecided here leaves the rest to the server, which may fail there first. The server
-    // reads every value given before a table's checks run, so past a table's check undecided here,
-    // a reading that fails is still reported, where no later reading is undecided here.
-    for (const [index, check] of evaluated.value.entries()) {
-      if (!check.result.ok && check.result.error.kind !== 'sql') {
-        const reads = 'domain' in check || check.read !== undefined ? [] : evaluated.value.slice(index + 1).filter((later) => later.read !== undefined && !later.result.ok)
-        if (reads.every((later) => !later.result.ok && later.result.error.kind === 'sql'))
-          for (const later of reads)
-            if (!later.result.ok) context.addIssue({ code: 'custom', message: later.result.error.message, params: { code: later.result.error.code, constraint: later.constraint } })
-        break
-      }
-      if (!check.result.ok && check.result.error.kind === 'sql')
+    // The results come in the order the server meets them, the values' readings first; one undecided
+    // here leaves the rest to the server, which may fail there first.
+    for (const check of evaluated.value) {
+      if (!check.result.ok && check.result.error.kind !== 'sql') break
+      // A NOT NULL constraint's refusal is the column's, and names no constraint.
+      if (!check.result.ok && check.result.error.kind === 'sql' && check.column !== undefined && !('domain' in check))
+        context.addIssue({ code: 'custom', message: check.result.error.message, path: [check.column], params: { code: check.result.error.code } })
+      else if (!check.result.ok && check.result.error.kind === 'sql')
         context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
       else if (check.result.ok && check.result.value === false) {
         const subject = 'domain' in check ? 'value for domain ' + check.domain : check.relation === null ? 'new row' : 'new row for relation "' + check.relation + '"'
@@ -81,14 +78,20 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
   })
 }
 // A row an UPDATE through a table with inheritance children changes is checked in the relation that
-// stores it, which only the stored rows decide: a check of the table some relation of the tree does
-// not apply binds no row, and a violation names no relation.
-function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly string[]): PgsidCheckEvaluations {
+// stores it, which only the stored rows decide: a constraint of the table some relation of the
+// tree does not apply binds no row, and a violation names no relation. A NULL given is refused in
+// that relation, whose name the refusal names, so that is undecided here; a column the UPDATE
+// keeps holds no NULL where the table's constraint is validated, as the \`kept\` columns' are.
+function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly string[], kept: readonly string[]): PgsidCheckEvaluations {
   if (!evaluated.ok) return evaluated
   const shared: (typeof evaluated.value)[number][] = []
   for (const check of evaluated.value)
     if ('domain' in check) shared.push(check)
-    else if (!unshared.includes(check.constraint)) shared.push({ ...check, relation: null })
+    else if (unshared.includes(check.constraint)) continue
+    else if (check.column === undefined) shared.push({ ...check, relation: null })
+    else if (check.result.ok) shared.push({ ...check, relation: null })
+    else if (check.result.error.kind === 'sql') shared.push({ ...check, relation: null, result: { ok: false, error: { kind: 'database', message: 'The relation storing the row decides how the NULL given for ' + check.column + ' is refused.' } } })
+    else shared.push({ ...check, relation: null, ...(kept.includes(check.column) ? { result: { ok: true, value: true } } : {}) })
   return { ok: true, value: shared }
 }
 // A row an UPDATE may change in a foreign table is handed to its wrapper, which the server neither
@@ -233,7 +236,7 @@ export function renderTypescriptZodSchemas(input: {
           (item) =>
             item.kind === 'domain' && item.schema === domain.schema && item.name === domain.name,
         )
-          ? `evaluate${typeName(`${domain.schema}_${domain.name}`)}DomainChecks`
+          ? `evaluate${typeName(`${domain.schema}_${domain.name}`)}DomainConstraints`
           : null
       if (domainEvaluator) domainEvaluators.add(domainEvaluator)
       const enumType = input.catalog.enums.find((item) => item.oid === column.typeOid)
@@ -392,7 +395,7 @@ export function renderTypescriptZodSchemas(input: {
         (item) => item.kind === 'table' && item.schema === table.schema && item.name === table.name,
       )
     ) {
-      const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Checks`
+      const evaluator = `evaluate${typeName(`${table.schema}_${table.name}`)}Constraints`
       evaluators.push(evaluator)
       if (inherited && !table.foreignInTree) refinesInherited = true
       if (writeKinds && table.foreignInTree) refinesForeign = true
@@ -486,6 +489,11 @@ export function renderTypescriptZodSchemas(input: {
                                   .map((constraint) =>
                                     factory.createStringLiteral(constraint.name),
                                   ),
+                              ),
+                              factory.createArrayLiteralExpression(
+                                notNullColumns(table, input.catalog.domains)
+                                  .filter((column) => column.kept)
+                                  .map((column) => factory.createStringLiteral(column.name)),
                               ),
                             ]),
                       ),

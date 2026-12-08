@@ -41,6 +41,7 @@ type CheckEvaluated = {
     readonly constraint: string;
     readonly result: CheckResult;
     readonly read?: string;
+    readonly column?: string;
 };
 export type CheckEvaluation = CheckEvaluated & ({
     readonly domain: string;
@@ -104,6 +105,7 @@ export type CheckValidationFailure = {
         readonly kind: "sql";
     }>;
     readonly read?: string;
+    readonly column?: string;
 } | CheckPartitionFailure | CheckInputError;
 export type CheckValidationResult = {
     readonly ok: true;
@@ -115,22 +117,49 @@ export type CheckValidationResult = {
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
-    const failed = (evaluation: CheckEvaluation): CheckValidationResult | undefined => {
-        const { owner, constraint, result, read } = evaluation;
-        if (result.ok)
-            return result.value === false ? { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } } : undefined;
-        return result.error.kind === "sql" ? { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } } : { ok: true, value: undefined };
-    };
-    for (const [index, evaluation] of evaluated.value.entries()) {
-        const failure = failed(evaluation);
-        if (failure === undefined)
-            continue;
-        if (evaluation.read !== undefined || "domain" in evaluation)
-            return failure;
-        const reads = evaluated.value.slice(index + 1).filter(later => later.read !== undefined && !later.result.ok);
-        return reads.length > 0 && reads.every(later => !later.result.ok && later.result.error.kind === "sql") ? failed(reads[0]!)! : failure;
+    for (const evaluation of evaluated.value) {
+        const { owner, constraint, result, read, column } = evaluation;
+        if (result.ok) {
+            if (result.value === false)
+                return { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } };
+        }
+        else if (result.error.kind === "sql")
+            return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }), ...(column === undefined ? {} : { column }) } };
+        else
+            return { ok: true, value: undefined };
     }
     return { ok: true, value: undefined };
+}
+function checkReadFirst(before: CheckEvaluations, columns: readonly (readonly [
+    string,
+    CheckEvaluations | null
+])[], after: CheckEvaluations): CheckEvaluations {
+    const stages = columns.flatMap(([, stage]) => (stage === null ? [] : [stage]));
+    for (const evaluated of [before, ...stages, after])
+        if (!evaluated.ok && evaluated.error.kind === "conversion")
+            return evaluated;
+    const results = [before, ...stages, after].flatMap(evaluated => (evaluated.ok ? evaluated.value : []));
+    const names = new Set(columns.map(([name]) => name));
+    const reading = ({ read, result }: CheckEvaluation, name?: string) => read !== undefined && !result.ok && (name === undefined ? names.has(read) : read === name);
+    const unread = (evaluated: CheckEvaluations) => (evaluated.ok ? evaluated.value.filter(evaluation => !reading(evaluation)) : []);
+    const ordered = unread(before);
+    for (const [name, stage] of columns) {
+        const failed = results.filter(evaluation => reading(evaluation, name));
+        ordered.push(...failed.filter(({ result }) => !result.ok && result.error.kind !== "sql"), ...failed.filter(({ result }) => !result.ok && result.error.kind === "sql"));
+        if (stage !== null)
+            ordered.push(...unread(stage));
+    }
+    if (!after.ok)
+        return ordered.some(({ result }) => !result.ok || result.value === false) ? { ok: true, value: ordered } : after;
+    return { ok: true, value: [...ordered, ...unread(after)] };
+}
+function checkChecksAlone(evaluated: CheckEvaluations): CheckEvaluations {
+    return evaluated.ok ? { ok: true, value: evaluated.value.filter(({ column }) => column === undefined) } : evaluated;
+}
+function checkNotNull(row: object, owner: string, constraint: string, name: string, message: string, filled: boolean): CheckEvaluated {
+    const value = Object.hasOwn(row, name) ? Reflect.get(row, name) : undefined;
+    const result: CheckResult = value === null ? { ok: false, error: { kind: "sql", code: "23502", message } } : value !== undefined || filled ? { ok: true, value: true } : { ok: false, error: { kind: "database", waits: [], message: "The value of " + name + " is left to the database, which may hold NULL." } };
+    return { owner, constraint, result, column: name };
 }
 function checkColumnDomain(row: object, name: string, evaluate: (value: never) => CheckEvaluations): CheckEvaluations {
     const evaluated = evaluate((Object.hasOwn(row, name) ? { value: Reflect.get(row, name) } : {}) as never);
@@ -221,14 +250,25 @@ export type PublicDefaultEventIdCheckInput = {
 export type PublicEventIdCheckInput = {
     value?: EventId | null;
 };
+function evaluatePublicEventsChecksFilled(row: PublicEventsCheckInput, filled: readonly string[]): CheckEvaluations {
+    return checkReadFirst(checkEvaluations([], { relation: "events" }), [
+        ["id", checkColumnDomain(row, "id", evaluatePublicEventIdDomainConstraints)],
+        ["default_id", checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainConstraints)]
+    ], checkEvaluations([
+        checkNotNull(row, "public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint", filled.includes("id")),
+        checkNotNull(row, "public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint", filled.includes("state")),
+        checkNotNull(row, "public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint", filled.includes("payload")),
+        checkNotNull(row, "public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint", filled.includes("created_at"))
+    ], { relation: "events" }));
+}
+export function evaluatePublicEventsConstraints(row: PublicEventsCheckInput): CheckEvaluations {
+    return evaluatePublicEventsChecksFilled(row, ["state", "created_at"]);
+}
 export function evaluatePublicEventsChecks(row: PublicEventsCheckInput): CheckEvaluations {
-    return checkEvaluations([
-        checkColumnDomain(row, "id", evaluatePublicEventIdDomainChecks),
-        checkColumnDomain(row, "default_id", evaluatePublicDefaultEventIdDomainChecks)
-    ], { relation: "events" });
+    return checkChecksAlone(evaluatePublicEventsConstraints(row));
 }
 export function validatePublicEventsChecks(row: PublicEventsCheckInput): CheckValidationResult {
-    return checkFirstFailure(evaluatePublicEventsChecks(row));
+    return checkFirstFailure(evaluatePublicEventsConstraints(row));
 }
 export type PublicEventsCheckRow = {
     [K in keyof PublicEventsCheckInput]-?: Exclude<PublicEventsCheckInput[K], undefined>;
@@ -236,29 +276,37 @@ export type PublicEventsCheckRow = {
 export function validatePublicEventsRow(row: PublicEventsCheckRow): CheckValidationResult {
     return validatePublicEventsChecks(row);
 }
-export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
-    return checkEvaluations([
+export function evaluatePublicDefaultEventIdDomainConstraints(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
+    return checkReadFirst(checkEvaluations([], { domain: "default_event_id" }), [["value", null]], checkEvaluations([
+        checkNotNull(row, "public.default_event_id", "NOT NULL", "value", "domain default_event_id does not allow null values", false),
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = checkRustRead(row, "value", checkRustInt8(row, "value"));
             if (read0 instanceof CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainDefaultEventIdFromPublicEventIdEventIdCheckH7azw(read0);
         })
-    ], { domain: "default_event_id" });
+    ], { domain: "default_event_id" }));
+}
+export function evaluatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckEvaluations {
+    return checkChecksAlone(evaluatePublicDefaultEventIdDomainConstraints(row));
 }
 export function validatePublicDefaultEventIdDomainChecks(row: PublicDefaultEventIdCheckInput): CheckValidationResult {
-    return checkFirstFailure(evaluatePublicDefaultEventIdDomainChecks(row));
+    return checkFirstFailure(evaluatePublicDefaultEventIdDomainConstraints(row));
 }
-export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckEvaluations {
-    return checkEvaluations([
+export function evaluatePublicEventIdDomainConstraints(row: PublicEventIdCheckInput): CheckEvaluations {
+    return checkReadFirst(checkEvaluations([], { domain: "event_id" }), [["value", null]], checkEvaluations([
+        checkNotNull(row, "public.event_id", "NOT NULL", "value", "domain event_id does not allow null values", false),
         checkRustEvaluate("public.event_id", "event_id_check", row, ["value"], () => {
             const read0 = checkRustRead(row, "value", checkRustInt8(row, "value"));
             if (read0 instanceof CheckReadFault)
                 return read0;
             return _checkRust.evaluateCheckPublicDomainEventIdEventIdCheckHcydw(read0);
         })
-    ], { domain: "event_id" });
+    ], { domain: "event_id" }));
+}
+export function evaluatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckEvaluations {
+    return checkChecksAlone(evaluatePublicEventIdDomainConstraints(row));
 }
 export function validatePublicEventIdDomainChecks(row: PublicEventIdCheckInput): CheckValidationResult {
-    return checkFirstFailure(evaluatePublicEventIdDomainChecks(row));
+    return checkFirstFailure(evaluatePublicEventIdDomainConstraints(row));
 }

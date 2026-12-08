@@ -158,6 +158,29 @@ func (e *CheckPartitionFailure) Owner() string {
 func (e *CheckPartitionFailure) isCheckValidationFailure() {
 }
 
+type NotNullViolation struct{ owner, column, message string }
+
+func NewNotNullViolation(owner, column, message string) *NotNullViolation {
+	if owner == "" || message == "" {
+		panic("pgsid: a NOT NULL violation without its owner or message")
+	}
+	return &NotNullViolation{owner: owner, column: column, message: message}
+}
+func (e *NotNullViolation) Error() string {
+	return e.message
+}
+func (e *NotNullViolation) SQLState() string {
+	return "23502"
+}
+func (e *NotNullViolation) Owner() string {
+	return e.owner
+}
+func (e *NotNullViolation) Column() string {
+	return e.column
+}
+func (e *NotNullViolation) isCheckValidationFailure() {
+}
+
 type CheckEvaluationFailure struct {
 	owner, constraint string
 	err               *SQLError

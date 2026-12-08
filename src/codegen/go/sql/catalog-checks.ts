@@ -14,11 +14,7 @@ import {
 } from '../../shared/check-array-types.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../../config/schema.js'
-import {
-  catalogCheckGroups,
-  catalogRoutedEntries,
-  type CatalogRoute,
-} from '../../../sql-semantics/catalog-checks.js'
+import { catalogRoutedEntries, type CatalogRoute } from '../../../sql-semantics/catalog-checks.js'
 import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
 import {
   catalogTemporalType,
@@ -93,7 +89,14 @@ import {
   type GoTypeContext,
   type ResolvedGoType,
 } from '../type-mapping.js'
-import { domainChecked, domainMessageName } from '../../shared/check-inputs.js'
+import {
+  checkedRelations,
+  domainChecked,
+  domainMessageName,
+  notNullColumns,
+  plannedFirst,
+  serverCheckGroups,
+} from '../../shared/check-inputs.js'
 import { goCheckInputSource } from './check-inputs.js'
 import {
   goCheckBaseOid,
@@ -388,7 +391,7 @@ export function renderGoSchemaCheckArtifacts(
                 ? 'TimestamptzValue'
                 : null
   }
-  const groups = catalogCheckGroups(
+  const groups = serverCheckGroups(
     tables,
     domains,
     selectedDomains,
@@ -438,6 +441,80 @@ export function renderGoSchemaCheckArtifacts(
       ]
     }),
   )
+  // The columns whose values a table's results read, in column order: those its checks and its
+  // route's tests read, and its domain columns.
+  const readColumnsOf = new Map(
+    groups.flatMap((group) => {
+      if (group.kind !== 'table') return []
+      const table = tables.find(
+        (item) => item.schema === group.source.schema && item.name === group.source.name,
+      )
+      const read = new Set([
+        ...groupEntries.get(group.name)!.flatMap((entry) => entry.plan.inputs),
+        ...(columnDomains.get(group.name) ?? []).map((item) => item.column),
+      ])
+      return [
+        [
+          group.name,
+          (table?.columns ?? []).flatMap((column) => (read.has(column.name) ? [column.name] : [])),
+        ] as const,
+      ]
+    }),
+  )
+  const tableOf = (relation: { schema: string; name: string }): TableInfo | undefined =>
+    catalog.tables.find((item) => item.schema === relation.schema && item.name === relation.name)
+  // The NOT NULL constraints of a relation a row written to `written` is checked in.
+  const notNullEntries = (relation: TableInfo, written: TableInfo): GoExpression[] =>
+    notNullColumns(relation, catalog.domains, written).map((column) =>
+      go.call(go.ident('checkNotNull'), [
+        go.selector(row, 'nulls'),
+        go.selector(row, 'filled'),
+        go.string(`${relation.schema}.${relation.name}`),
+        go.string(column.constraint),
+        go.string(column.name),
+        go.string(column.message),
+      ]),
+    )
+  // A table's columns a NOT NULL constraint of a relation its row may be checked in holds, each
+  // with whether the value a row leaves to the database there is always filled.
+  const notNullOf = (written: TableInfo): Map<string, boolean> => {
+    const columns = new Map<string, boolean>()
+    for (const relation of checkedRelations(written, catalog.tables))
+      for (const column of notNullColumns(relation, catalog.domains, written))
+        columns.set(
+          column.name,
+          (columns.get(column.name) ?? true) && column.computed && column.kept,
+        )
+    return columns
+  }
+  // The domain a domain group checks, and whether a domain of its chain is NOT NULL.
+  const domainNotNull = (group: { kind: string; source: { schema: string; name: string } }) => {
+    const domain =
+      group.kind === 'domain'
+        ? domains.find(
+            (item) => item.schema === group.source.schema && item.name === group.source.name,
+          )
+        : undefined
+    const chain: DomainInfo[] = []
+    for (
+      let layer = domain;
+      layer && !chain.includes(layer);
+      layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+    )
+      chain.push(layer)
+    return domain && chain.some((layer) => layer.notNull) ? domain : undefined
+  }
+  // The values a group's NOT NULL constraints read, by column, each with whether the value a row
+  // leaves to the database is always filled.
+  const notNullInputs = (group: {
+    kind: string
+    source: { schema: string; name: string }
+  }): Map<string, boolean> => {
+    if (group.kind === 'domain')
+      return new Map(domainNotNull(group) ? [['value', false] as const] : [])
+    const written = tableOf(group.source)
+    return written ? notNullOf(written) : new Map()
+  }
   const reachedByColumns = new Set(
     tables.flatMap((table) =>
       groups.some(
@@ -608,7 +685,7 @@ export function renderGoSchemaCheckArtifacts(
               item.source.name === domain.name,
           )
           if (!group) return undefined
-          const unplanned = group.checks.findIndex((check) => !check.plan.failsPlanning)
+          const unplanned = group.checks.findIndex((check) => !plannedFirst(check.plan))
           return {
             name: group.name,
             owners: group.checks.map((check) => check.owner),
@@ -1424,7 +1501,7 @@ export function renderGoSchemaCheckArtifacts(
   // is read as, qualified, or the relation whose row it checks.
   const evaluation = (
     call: GoExpression,
-    owner: { domain: { schema: string; name: string } } | 'table',
+    owner: { domain: { schema: string; name: string }; column?: string } | 'table',
   ): GoExpression => {
     const named: GoExpression[] = []
     if (owner !== 'table') {
@@ -1432,6 +1509,7 @@ export function renderGoSchemaCheckArtifacts(
       const domain = domains.find((item) => item.schema === schema && item.name === name)
       if (!domain) throw new Error(`No domain ${schema}.${name}`)
       named.push(go.keyValue('domain', go.string(domainMessageName(domain))))
+      if (owner.column !== undefined) named.push(go.keyValue('column', go.string(owner.column)))
     }
     return go.composite(go.ident('checkStage'), [
       ...named,
@@ -1472,12 +1550,12 @@ export function renderGoSchemaCheckArtifacts(
         } else return []
         return [
           evaluation(
-            go.call(go.ident(`Evaluate${goName(domain.name)}DomainChecks`), [
+            go.call(go.ident(`Evaluate${goName(domain.name)}DomainConstraints`), [
               go.composite(go.ident(domain.inputType), [
                 go.keyValue(goName(domain.fields[0]!.name), given),
               ]),
             ]),
-            { domain: checked.source },
+            { domain: checked.source, column },
           ),
         ]
       },
@@ -1486,25 +1564,60 @@ export function renderGoSchemaCheckArtifacts(
     const stages = [
       ...domainEvaluations,
       evaluation(
-        go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
+        go.call(
+          go.ident(
+            `Evaluate${goName(group.name)}${group.kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`,
+          ),
+          [input],
+        ),
         group.kind === 'domain' ? { domain: group.source } : 'table',
       ),
     ]
+    // The columns whose values the row's results read, in column order.
+    const readColumns = readColumnsOf.get(group.name) ?? []
+    const columnList =
+      group.kind === 'table'
+        ? go.composite(
+            go.slice(go.ident('string')),
+            readColumns.map((name) => go.string(name)),
+          )
+        : go.ident('nil')
     const declarations: GoDeclaration[] = [
       go.function(
         validate,
         [{ names: ['input'], type: go.ident(group.inputType) }],
         [{ type: failureType }],
-        [go.return(go.call(go.ident('checkFirstFailure'), stages))],
+        [
+          go.return(
+            group.kind === 'table'
+              ? go.call(go.ident('checkRowFailure'), [columnList, ...stages])
+              : go.call(go.ident('checkFirstFailure'), stages),
+          ),
+        ],
       ),
-      // A statement's row, as its queries check it before sending.
+      // A statement's row, as its queries check it before sending, the columns its NOT NULL
+      // constraints find filled as the statement says.
       ...(parameterReads && group.kind === 'table'
         ? [
             go.function(
               `Read${goName(group.name)}Checks`,
-              [{ names: ['input'], type: go.ident(group.inputType) }],
+              [
+                { names: ['input'], type: go.ident(group.inputType) },
+                { names: ['filled'], type: go.slice(go.ident('string')) },
+              ],
               [{ type: go.ident('error') }],
-              [go.return(go.call(go.ident('checkRowReading'), stages))],
+              [
+                ...(notNullInputs(group).size
+                  ? [
+                      go.assign(
+                        [go.selector(input, 'filled')],
+                        [go.call(go.ident('checkStated'), [go.ident('filled')])],
+                        '=',
+                      ),
+                    ]
+                  : []),
+                go.return(go.call(go.ident('checkRowReading'), [columnList, ...stages])),
+              ],
             ),
           ]
         : []),
@@ -1583,6 +1696,9 @@ export function renderGoSchemaCheckArtifacts(
     ...readPackages,
     ...(containers?.packages ?? []),
   ])
+  // A NOT NULL constraint reads whether a public value is NULL.
+  const readsNulls = groupInputs.some((group) => notNullInputs(group).size > 0)
+  if (readsNulls) inputHelpers.add('checkNullRaw')
   const inputSource = goCheckInputSource(inputHelpers)
   if (inputSource.reflect) imports.push({ path: 'reflect' })
   const rustFiles =
@@ -1632,21 +1748,43 @@ export function renderGoSchemaCheckArtifacts(
         ]
       : []),
     ...readFunctions,
-    ...emitted.flatMap(({ inputType, fields }) => [
-      go.type(
-        internalName(inputType),
-        go.struct([
-          ...fields.map((field) => field.internal),
-          ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
-          ...(fields.some(convertedWithMessage)
-            ? [{ names: ['messages'], type: go.map(go.ident('string'), go.ident('string')) }]
-            : []),
-        ]),
-      ),
-      go.type(inputType, go.struct(fields.map((field) => field.exposed))),
-    ]),
+    ...emitted.flatMap((group) => {
+      const { inputType, fields, kind } = group
+      const nulls = notNullInputs(group).size > 0
+      return [
+        go.type(
+          internalName(inputType),
+          go.struct([
+            ...fields.map((field) => field.internal),
+            ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
+            ...(fields.some(convertedWithMessage)
+              ? [{ names: ['messages'], type: go.map(go.ident('string'), go.ident('string')) }]
+              : []),
+            // Whether each value a NOT NULL constraint reads is NULL, by column, where it is given,
+            // and the columns whose value left to the database is not NULL.
+            ...(nulls
+              ? [
+                  { names: ['nulls'], type: go.map(go.ident('string'), go.ident('bool')) },
+                  { names: ['filled'], type: go.slice(go.ident('string')) },
+                ]
+              : []),
+          ]),
+        ),
+        go.type(
+          inputType,
+          go.struct([
+            ...fields.map((field) => field.exposed),
+            // The columns a statement checking the row says are filled, where it says.
+            ...(kind === 'table' && nulls
+              ? [{ names: ['filled'], type: go.slice(go.ident('string')) }]
+              : []),
+          ]),
+        ),
+      ]
+    }),
     ...checkResultDeclarations(),
-    ...emitted.flatMap(({ name, kind, fields, inputType }) => {
+    ...emitted.flatMap((group) => {
+      const { name, kind, fields, inputType } = group
       const entry = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`
       // Callers supply public values, each converted to the value the evaluator reads; a value no
       // server input reads ends the evaluation with the conversion error naming it. A container,
@@ -1696,6 +1834,28 @@ export function renderGoSchemaCheckArtifacts(
         )
         return name
       }
+      // Whether each value a NOT NULL constraint reads is NULL, where it is given.
+      const notNull = notNullInputs(group)
+      if (notNull.size)
+        statements.push(
+          go.assign(
+            [go.ident('nulls')],
+            [go.composite(go.map(go.ident('string'), go.ident('bool')), [])],
+          ),
+          ...[...notNull.keys()].flatMap((column) => {
+            const field = fields.find((item) => item.name === column)
+            if (!field) return []
+            return [
+              go.expression(
+                go.call(go.ident('checkGiven'), [
+                  go.ident('nulls'),
+                  go.string(column),
+                  go.selector(go.ident('input'), goName(field.name)),
+                ]),
+              ),
+            ]
+          }),
+        )
       const converted = go.composite(go.ident(internalName(inputType)), [
         ...fields.flatMap((field) =>
           field.unread ? [] : [go.keyValue(goName(field.name), value(field))],
@@ -1709,17 +1869,53 @@ export function renderGoSchemaCheckArtifacts(
               ),
             ]
           : []),
+        ...(notNull.size
+          ? [
+              go.keyValue('nulls', go.ident('nulls')),
+              ...(kind === 'table'
+                ? [
+                    go.keyValue(
+                      'filled',
+                      go.call(go.ident('checkFilled'), [
+                        go.selector(go.ident('input'), 'filled'),
+                        go.composite(
+                          go.slice(go.ident('string')),
+                          [...notNull].flatMap(([column, always]) =>
+                            always ? [go.string(column)] : [],
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ]
+                : []),
+            ]
+          : []),
       ])
+      // The constraints the input meets, NOT NULL ones among them, in the order the server meets
+      // them; its checks alone are those results, NOT NULL ones aside.
+      const constraints = `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`
       return [
+        go.function(
+          constraints,
+          [{ names: ['input'], type: go.ident(inputType) }],
+          [{ type: go.slice(resultType) }, { type: go.ident('error') }],
+          [...statements, go.return(go.call(go.ident(internalName(constraints)), [converted]))],
+        ),
         go.function(
           entry,
           [{ names: ['input'], type: go.ident(inputType) }],
           [{ type: go.slice(resultType) }, { type: go.ident('error') }],
-          [...statements, go.return(go.call(go.ident(internalName(entry)), [converted]))],
+          [
+            go.return(
+              go.call(go.ident('checkChecksAlone'), [
+                go.call(go.ident(constraints), [go.ident('input')]),
+              ]),
+            ),
+          ],
         ),
       ]
     }),
-    ...emitted.map(({ name, kind, source, routing, checks, entries, results, inputType }) => {
+    ...emitted.flatMap(({ name, kind, source, routing, checks, entries, results, inputType }) => {
       // One check's or partition test's evaluation, as its group compiled it, with the statements
       // computing it.
       const evaluated = (
@@ -1765,17 +1961,21 @@ export function renderGoSchemaCheckArtifacts(
         )
         return value
       }
-      // Each check in turn, naming the relation it is checked in where it is a table's; a
-      // malformed input ends the evaluation with its conversion error.
+      // Each check in turn after the NOT NULL constraints given, naming the relation it is
+      // checked in where it is a table's; a malformed input ends the evaluation with its
+      // conversion error. A domain's value is read after the checks it plans first.
       const checked = (
         plans: readonly object[],
         relation: { name: string; named: boolean } | null,
+        notNull: readonly GoExpression[] = [],
+        planned = 0,
       ): GoStatement[] => {
         const statements: GoStatement[] = []
-        const evaluations = go.composite(
-          go.slice(resultType),
-          plans.map((plan) => evaluated(plan, statements)),
-        )
+        const computed = plans.map((plan) => evaluated(plan, statements))
+        const evaluations = go.composite(go.slice(resultType), [
+          ...notNull,
+          ...computed.slice(planned),
+        ])
         return [
           ...statements,
           go.return(
@@ -1785,7 +1985,10 @@ export function renderGoSchemaCheckArtifacts(
                   go.ident(relation.named ? 'true' : 'false'),
                   evaluations,
                 ])
-              : evaluations,
+              : go.call(go.ident('checkDomainOrder'), [
+                  go.composite(go.slice(resultType), computed.slice(0, planned)),
+                  evaluations,
+                ]),
             go.ident('nil'),
           ),
         ]
@@ -1800,7 +2003,9 @@ export function renderGoSchemaCheckArtifacts(
       const routed = (route: CatalogRoute): GoExpression => {
         const node = (fields: GoExpression[]) =>
           go.address(go.composite(go.ident('checkRoute'), fields))
-        if (route.kind === 'leaf')
+        if (route.kind === 'leaf') {
+          const stored = tableOf(route.checks.relation)
+          const written = tableOf(source)
           return node([
             go.keyValue(
               'checks',
@@ -1809,10 +2014,12 @@ export function renderGoSchemaCheckArtifacts(
                 checked(
                   route.checks.checks.map((check) => check.plan),
                   { name: route.relation.name, named: true },
+                  stored && written ? notNullEntries(stored, written) : [],
                 ),
               ),
             ),
           ])
+        }
         if (route.kind === 'rejected')
           return node([
             go.keyValue(
@@ -1902,17 +2109,60 @@ export function renderGoSchemaCheckArtifacts(
             : []),
         ])
       }
-      return go.function(
+      const returned = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
+      const rowParameter = [{ names: ['row'], type: go.ident(internalName(inputType)) }]
+      const constraints = internalName(
+        `Evaluate${goName(name)}${kind === 'domain' ? 'DomainConstraints' : 'Constraints'}`,
+      )
+      // The checks alone, the NOT NULL constraints' results aside.
+      const alone = go.function(
         internalName(`Evaluate${goName(name)}${kind === 'domain' ? 'DomainChecks' : 'Checks'}`),
-        [{ names: ['row'], type: go.ident(internalName(inputType)) }],
-        [{ type: go.slice(resultType) }, { type: go.ident('error') }],
+        rowParameter,
+        returned,
+        [
+          go.return(
+            go.call(go.ident('checkChecksAlone'), [
+              go.call(go.ident(constraints), [go.ident('row')]),
+            ]),
+          ),
+        ],
+      )
+      const full = go.function(
+        constraints,
+        rowParameter,
+        returned,
         routing
           ? [go.return(go.call(go.ident('checkRouted'), [routed(routing)]))]
-          : checked(
-              checks.map((check) => check.plan),
-              kind === 'table' ? { name: source.name, named: true } : null,
-            ),
+          : kind === 'table'
+            ? checked(
+                checks.map((check) => check.plan),
+                { name: source.name, named: true },
+                ((written) => (written ? notNullEntries(written, written) : []))(tableOf(source)),
+              )
+            : ((domain) => {
+                const planned = checks.findIndex((check) => !plannedFirst(check.plan))
+                return checked(
+                  checks.map((check) => check.plan),
+                  null,
+                  domain
+                    ? [
+                        go.call(go.ident('checkNotNull'), [
+                          go.selector(row, 'nulls'),
+                          go.ident('nil'),
+                          go.string(`${domain.schema}.${domain.name}`),
+                          go.string('NOT NULL'),
+                          go.string('value'),
+                          go.string(
+                            `domain ${domainMessageName(domain)} does not allow null values`,
+                          ),
+                        ]),
+                      ]
+                    : [],
+                  planned < 0 ? checks.length : planned,
+                )
+              })(domainNotNull({ kind, source })),
       )
+      return [full, alone]
     }),
     ...validatorDeclarations,
   ]
@@ -1980,6 +2230,7 @@ ${
 
 ${rustGroup.source ? goCheckInputErrorSource : ''}
 ${goCheckValidationSource}
+${readsNulls ? goCheckGivenSource : ''}
 ${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusalSource : ''}
 ${parameterReads || publicConverters.has('checkPublicTextValue') || rustGroup.source ? goTextEncodingSource : ''}
 ${parameterReads ? goParameterTextSource : ''}
@@ -2052,8 +2303,10 @@ const checkResultDeclarations = (): GoDeclaration[] => {
         { names: ['failure'], type: failure },
         { names: ['relation'], type: go.ident('string') },
         { names: ['named'], type: go.ident('bool') },
-        // Whether reading an input gave the result, before the check ran.
-        { names: ['read'], type: go.ident('bool') },
+        // The input whose reading gave the result, before the check ran.
+        { names: ['read'], type: go.ident('string') },
+        // The column a table's NOT NULL constraint holds, or a domain's value.
+        { names: ['column'], type: go.ident('string') },
       ]),
     ),
     go.function(
@@ -2111,60 +2364,163 @@ func checkMalformed(input string) error { return pgsid.NewConversionError(&Check
 // unqualified, or naming none where that relation is undecided.
 const goCheckValidationSource = `type checkStage struct {
   domain string
+  // The column whose value a domain's checks read as it is read, among the row's values.
+  column string
   evaluate func() ([]CheckEvaluation, error)
 }
-// checkWalk is the first check of the stages that rejects, and false where one undecided here
-// comes before any does. The server reads every value given before a table's checks run, so where
-// the walk ends at one of those, a later reading that fails rejects the row instead, where no later
-// reading is undecided here.
-func checkWalk(stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
+// checkMet is a result as the walk meets it, with the domain its value is read as, if any.
+type checkMet struct {
+  CheckEvaluation
+  domain string
+}
+// checkOrder is the stages' results in the order the server meets them. It reads every value of a
+// row before the row meets any of its relation's constraints, in the order of the columns given, a
+// domain column's value checked against its domain as it is read; so a result that is the reading
+// of a value stands in that value's place, the first of its readings undecided here where one is,
+// as every check reads the same value, else the first that fails, and the check it stood for is
+// not met. A value no server input reads ends the evaluation with its conversion error; a row no
+// partition takes is rejected once its values are read.
+func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
+  results := make([][]CheckEvaluation, len(stages))
+  var rejected error
   for index, stage := range stages {
     checks, err := stage.evaluate()
-    if err != nil { return err.(pgsid.CheckValidationFailure), true }
-    for at, check := range checks {
-      value, failure := check.Result()
-      var ended pgsid.CheckValidationFailure
-      decided := true
-      if sql, ok := failure.(*pgsid.SQLError); ok {
-        ended = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
-      } else if failure != nil {
-        decided = false
-      } else if !value.Valid || value.V {
-        continue
-      } else if stage.domain != "" {
-        ended = pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"")
-      } else if !check.named {
-        ended = pgsid.NewUnnamedCheckViolation(check.owner, check.constraint)
-      } else {
-        ended = pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \\"" + check.relation + "\\" violates check constraint \\"" + check.constraint + "\\"")
+    if _, conversion := err.(*pgsid.ConversionError); conversion { return nil, err }
+    if err != nil { rejected = err }
+    results[index] = checks
+  }
+  // The value a result's reading reads: a domain stage's column, else the input it names.
+  readOf := func(stage checkStage, check CheckEvaluation) string {
+    if check.read == "" || check.failure == nil { return "" }
+    if stage.column != "" { return stage.column }
+    return check.read
+  }
+  var met []checkMet
+  listed := map[string]bool{}
+  for _, column := range columns {
+    listed[column] = true
+    var reading *checkMet
+    for index, stage := range stages {
+      for _, check := range results[index] {
+        if readOf(stage, check) != column || !checkReadingFirst(reading, check) { continue }
+        reading = &checkMet{check, stage.domain}
       }
-      if stage.domain != "" || check.read { return ended, decided }
-      return checkReadsFirst(ended, decided, checks[at+1:], stages[index+1:])
     }
+    if reading != nil {
+      met = append(met, *reading)
+      continue
+    }
+    for index, stage := range stages {
+      if stage.column != column { continue }
+      for _, check := range results[index] { met = append(met, checkMet{check, stage.domain}) }
+    }
+  }
+  if rejected != nil {
+    for _, item := range met {
+      if item.failure != nil || item.value.Valid && !item.value.V { return met, nil }
+    }
+    return nil, rejected
+  }
+  for index, stage := range stages {
+    if stage.column != "" && listed[stage.column] { continue }
+    for _, check := range results[index] {
+      if check.read != "" && check.failure != nil && listed[check.read] { continue }
+      met = append(met, checkMet{check, stage.domain})
+    }
+  }
+  return met, nil
+}
+// checkWalk is the first result of the stages that rejects, in the order the server meets them,
+// and false where one undecided here comes before any does.
+func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
+  met, err := checkOrder(columns, stages)
+  if err != nil { return err.(pgsid.CheckValidationFailure), true }
+  for _, check := range met {
+    value, failure := check.Result()
+    if sql, ok := failure.(*pgsid.SQLError); ok {
+      if check.column != "" { return pgsid.NewNotNullViolation(check.owner, check.column, sql.Message()), true }
+      return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
+    }
+    if failure != nil { return nil, false }
+    if !value.Valid || value.V { continue }
+    if check.domain != "" {
+      return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + check.domain + " violates check constraint \\"" + check.constraint + "\\""), true
+    }
+    if !check.named { return pgsid.NewUnnamedCheckViolation(check.owner, check.constraint), true }
+    return pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \\"" + check.relation + "\\" violates check constraint \\"" + check.constraint + "\\""), true
   }
   return nil, true
 }
-// checkReadsFirst is the first of the readings left that fails, where none is undecided here, or
-// the walk's end.
-func checkReadsFirst(ended pgsid.CheckValidationFailure, decided bool, checks []CheckEvaluation, stages []checkStage) (pgsid.CheckValidationFailure, bool) {
-  var refused pgsid.CheckValidationFailure
-  for {
-    for _, check := range checks {
-      if !check.read || check.failure == nil { continue }
-      sql, ok := check.failure.(*pgsid.SQLError)
-      if !ok { return ended, decided }
-      if refused == nil { refused = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
-    }
-    if len(stages) == 0 { break }
-    var err error
-    if checks, err = stages[0].evaluate(); err != nil { return err.(pgsid.CheckValidationFailure), true }
-    stages = stages[1:]
+// checkDomainOrder is a domain's results in the order its input meets them: the checks whose
+// planning may fail, which the server plans first, then the value's readings, those undecided here
+// first, then the rest.
+func checkDomainOrder(planning, rest []CheckEvaluation) []CheckEvaluation {
+  var met, undecided, failed []CheckEvaluation
+  for _, check := range planning {
+    if check.read == "" || check.failure == nil { met = append(met, check) }
   }
-  if refused != nil { return refused, true }
-  return ended, decided
+  for _, check := range append(append([]CheckEvaluation{}, planning...), rest...) {
+    if check.read == "" || check.failure == nil { continue }
+    if _, sql := check.failure.(*pgsid.SQLError); sql {
+      failed = append(failed, check)
+    } else {
+      undecided = append(undecided, check)
+    }
+  }
+  met = append(append(met, undecided...), failed...)
+  for _, check := range rest {
+    if check.read == "" || check.failure == nil { met = append(met, check) }
+  }
+  return met
 }
+// checkReadingFirst is whether a value's reading stands for it rather than the one found so far:
+// the first undecided here, else the first that fails.
+func checkReadingFirst(found *checkMet, check CheckEvaluation) bool {
+  if found == nil { return true }
+  _, foundSQL := found.failure.(*pgsid.SQLError)
+  _, sql := check.failure.(*pgsid.SQLError)
+  return foundSQL && !sql
+}
+// checkNotNull is a NOT NULL constraint's result for a column's value: NULL, which the server
+// refuses with message, or not. A value the row leaves out is the database's, which filled says is
+// never NULL; else whether it is NULL is undecided here.
+func checkNotNull(nulls map[string]bool, filled []string, owner, constraint, column, message string) CheckEvaluation {
+  evaluation := CheckEvaluation{owner: owner, constraint: constraint, column: column}
+  null, given := nulls[column]
+  if given && null {
+    evaluation.failure = pgsid.NewSQLError("23502", message)
+    return evaluation
+  }
+  for _, name := range filled { given = given || name == column }
+  if !given {
+    evaluation.failure = pgsid.NewUndecidedDatabase("The value of " + column + " is left to the database, which may hold NULL.", nil)
+    return evaluation
+  }
+  evaluation.value = pgsid.Null[bool]{V: true, Valid: true}
+  return evaluation
+}
+// checkChecksAlone is the results of the checks alone, NOT NULL constraints' aside.
+func checkChecksAlone(checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
+  var alone []CheckEvaluation
+  for _, check := range checks {
+    if check.column == "" { alone = append(alone, check) }
+  }
+  return alone, err
+}
+// checkFilled is the columns a caller says are filled, or else those always filled.
+func checkFilled(given, always []string) []string {
+  if given != nil { return given }
+  return always
+}
+// checkStated is the columns a statement says are filled, which may be none.
+func checkStated(filled []string) []string { return append([]string{}, filled...) }
 func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
-  failure, _ := checkWalk(stages...)
+  return checkRowFailure(nil, stages...)
+}
+// checkRowFailure is the first result of a row's stages that rejects it, its values read in the
+// order of the columns given.
+func checkRowFailure(columns []string, stages ...checkStage) pgsid.CheckValidationFailure {
+  failure, _ := checkWalk(columns, stages...)
   return failure
 }
 // A table's checks, each naming the relation the row is checked in, or none.
@@ -2214,7 +2570,7 @@ func (r CheckReading) Failure() error {
   if r.err != nil { return nil }
   var failed error
   for _, check := range r.checks {
-    if !check.read || check.failure == nil { continue }
+    if check.read == "" || check.failure == nil { continue }
     sql, ok := check.failure.(*pgsid.SQLError)
     if !ok { return errParameterUndecided }
     if failed == nil { failed = sql }
@@ -2308,8 +2664,8 @@ func (r *ParameterReading) Check(err error) error {
 // its validation, or errParameterUndecided where the server decides that: a check undecided here
 // comes before any rejects, or the violation is in a relation the validation leaves undecided,
 // which the server's message names.
-func checkRowReading(stages ...checkStage) error {
-  failure, decided := checkWalk(stages...)
+func checkRowReading(columns []string, stages ...checkStage) error {
+  failure, decided := checkWalk(columns, stages...)
   if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() { return errParameterUndecided }
   if failure == nil { return nil }
   return failure
@@ -2317,10 +2673,23 @@ func checkRowReading(stages ...checkStage) error {
 // NullCheckValueOf is NULL as the input field given takes it, for a column a statement writes as
 // NULL.
 func NullCheckValueOf[T any](CheckOptional[T]) CheckOptional[T] { return NullCheckValue[T]() }
-// Null leaves the reading undecided where pgx sends the value as NULL, which a domain's NOT NULL
-// refuses.
-func (r *ParameterReading) Null(value any) {
-  if _, set := parameterValue(value); !set { r.undecided = true }
+// NullCheckValueWhen is NULL as the input field given takes it where pgx sends value as NULL, and
+// omitted where it sends a value, for a column whose NOT NULL constraint reads only that.
+func NullCheckValueWhen[T any](value any, _ CheckOptional[T]) CheckOptional[T] {
+  if _, set := parameterValue(value); set { return CheckOptional[T]{} }
+  return NullCheckValue[T]()
+}
+// CheckFilledWhen is the columns filled, with column too where pgx sends value, which is then not
+// NULL.
+func CheckFilledWhen(filled []string, column string, value any) []string {
+  if _, set := parameterValue(value); set { return append(filled, column) }
+  return filled
+}
+// CheckDomainNull is the error the server raises reading a parameter of a domain a NOT NULL
+// constraint holds, where pgx sends it as NULL: the domain's, as printed and qualified.
+func CheckDomainNull(value any, owner, printed string) error {
+  if _, set := parameterValue(value); set { return nil }
+  return pgsid.NewNotNullViolation(owner, "", "domain " + printed + " does not allow null values")
 }
 // Given leaves the reading undecided where pgx sends the value, which an input may refuse.
 func (r *ParameterReading) Given(value any) {
@@ -2380,7 +2749,8 @@ func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{k
 // ParameterDomain is a domain's value, by the domain's quoted name and as the server prints it: the
 // server sets the domain's checks up, reads the value as part is, then refuses NULL where the
 // domain or one beneath it is NOT NULL, then checks it against their CHECKs where they declare one.
-// Setting the checks up fails only for a check whose planning fails, which leads their order.
+// Setting the checks up fails only for a check whose planning fails, which leads their order with
+// those whose planning is undecided here.
 func ParameterDomain(domain, printed string, notNull, checked bool, part ParameterPart) ParameterPart {
   return ParameterPart{kind: 'd', parts: []ParameterPart{part}, domain: domain, printed: printed, notNull: notNull, checked: checked}
 }
@@ -2398,7 +2768,7 @@ func ParameterRecord(fields ...ParameterField) ParameterPart {
   return record
 }
 // parameterDomainCheck is a domain's generated checks as a part of a parameter meets them, with
-// how many lead their order by failing while the server plans them.
+// how many lead their order as the server plans them, where it may fail.
 type parameterDomainCheck struct {
   evaluate func(any) ([]CheckEvaluation, bool, bool)
   planned int
@@ -2461,7 +2831,8 @@ func parameterDomainFailure(checks []CheckEvaluation, printed string) (error, bo
     }
     sql, ok := failure.(*pgsid.SQLError)
     if !ok { return nil, false }
-    if check.read { return sql, true }
+    if check.read != "" { return sql, true }
+    if check.column != "" { return pgsid.NewNotNullViolation(check.owner, "", sql.Message()), true }
     return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
   }
   return nil, true
@@ -2561,15 +2932,23 @@ func parameterTextWindow(text string) bool {
 }
 `
 
+// Whether each value a NOT NULL constraint reads is given NULL.
+const goCheckGivenSource = `// checkGiven records whether a value given is NULL, for the NOT NULL constraints reading it.
+func checkGiven[T any](nulls map[string]bool, column string, field CheckOptional[T]) {
+  if field.set { nulls[column] = field.null || checkNullRaw(any(field.value)) }
+}
+`
+
 // Tuple routing through a partitioned table: at each level the first partition whose test of its
 // bound is true takes the row, else the level's otherwise. A test only the database or nothing
 // decides leaves the partition undecided: the row may land in any partition whose test is not
 // false up to the first that is true, or the otherwise where none is, and its outcome is the one
 // every such partition gives, a violation naming no relation, and the table where the check is
 // one every partition shares. Where they differ, or where the level does not let them be compared,
-// the row meets the reads that fail in the first, as the server reads every value before it routes
-// the row, then the undecided test, which leaves the rest undecided. A level whose partitions are
-// not all known leaves the row undecided, as its test.
+// the row meets the undecided test, which leaves the rest undecided. The server reads every value
+// before it routes the row, so a reading that fails or is undecided in any such partition decides
+// the row, which meets those readings first. A level whose partitions are not all known leaves the
+// row undecided, as its test.
 const goCheckRouteSource = `type checkRoute struct {
   partitions []checkPartition
   otherwise *checkRoute
@@ -2618,42 +2997,45 @@ func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
   if undecided == nil { return checkRouted(route.otherwise) }
   if !taken { candidates = append(candidates, route.otherwise) }
   test := *undecided
-  if _, sql := test.failure.(*pgsid.SQLError); sql {
+  if _, sql := test.failure.(*pgsid.SQLError); sql && test.read == "" {
     test.failure = pgsid.NewUndecidedDatabase("Which partition takes the row is undecided here.", nil)
   }
   test.relation, test.named = "", false
-  if route.undecided == nil || failed { return []CheckEvaluation{test}, nil }
-  var first []CheckEvaluation
-  var firstErr error
+  outcomes := make([][]CheckEvaluation, len(candidates))
+  errs := make([]error, len(candidates))
+  // The readings of the values come before the routing, so a reading that fails or is undecided in
+  // any partition decides the row wherever it lands.
+  var reads []CheckEvaluation
+  for index, candidate := range candidates {
+    outcomes[index], errs[index] = checkRouted(candidate)
+    if _, conversion := errs[index].(*pgsid.ConversionError); conversion { return nil, errs[index] }
+    for _, check := range outcomes[index] {
+      if check.read != "" && check.failure != nil {
+        check.relation, check.named = "", false
+        reads = append(reads, check)
+      }
+    }
+  }
+  if route.undecided == nil || failed || len(reads) > 0 { return append(reads, test), nil }
   var key string
   same := true
-  for index, candidate := range candidates {
-    checks, err := checkRouted(candidate)
-    if _, conversion := err.(*pgsid.ConversionError); conversion { return nil, err }
-    outcome, decided := checkRouteOutcome(checks, err, route.undecided)
-    if index == 0 { first, firstErr, key = checks, err, outcome }
+  for index := range candidates {
+    outcome, decided := checkRouteOutcome(outcomes[index], errs[index], route.undecided)
+    if index == 0 { key = outcome }
     if !decided || outcome != key { same = false }
   }
-  if same {
-    if firstErr != nil { return nil, firstErr }
-    for index := range first {
-      if route.undecided.has(first[index].constraint) { first[index].owner = route.undecided.owner }
-      first[index].relation, first[index].named = "", false
-    }
-    return first, nil
+  if !same { return []CheckEvaluation{test}, nil }
+  if errs[0] != nil { return nil, errs[0] }
+  first := outcomes[0]
+  for index := range first {
+    if route.undecided.has(first[index].constraint) { first[index].owner = route.undecided.owner }
+    first[index].relation, first[index].named = "", false
   }
-  var reads []CheckEvaluation
-  for _, check := range first {
-    if check.read && check.failure != nil {
-      check.relation, check.named = "", false
-      reads = append(reads, check)
-    }
-  }
-  return append(reads, test), nil
+  return first, nil
 }
-// checkRouteOutcome is what a partition gives a row, comparable with another's: the first check
-// that rejects it, by what the server's message says, the owner aside for a check every partition
-// shares; the read whose failure rejects it; no partition taking it; or none; false where a check
+// checkRouteOutcome is what a partition gives a row whose values all read, comparable with
+// another's: the first constraint that rejects it, by what the server's message says, the owner
+// aside for a check every partition shares; no partition taking it; or none; false where a check
 // undecided here comes first.
 func checkRouteOutcome(checks []CheckEvaluation, err error, shared *checkShared) (string, bool) {
   if failure, ok := err.(*pgsid.CheckPartitionFailure); ok { return "partition\\x00" + failure.Owner() + "\\x00" + failure.Error(), true }
@@ -2667,7 +3049,6 @@ func checkRouteOutcome(checks []CheckEvaluation, err error, shared *checkShared)
     }
     sql, ok := failure.(*pgsid.SQLError)
     if !ok { return "", false }
-    if check.read { return "read\\x00" + sql.SQLState() + "\\x00" + sql.Message(), true }
     owner := check.owner
     if shared.has(check.constraint) { owner = "" }
     return "error\\x00" + owner + "\\x00" + check.constraint + "\\x00" + sql.SQLState() + "\\x00" + sql.Message(), true
@@ -2691,7 +3072,7 @@ const goRustResultSource = `type checkReadFault struct {
 // malformed input ends the evaluation with.
 func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEvaluation, error) {
   if fault.malformed { return CheckEvaluation{}, checkMalformed(fault.input) }
-  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
+  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
   if read.database && read.message != "" {

@@ -398,7 +398,9 @@ export function goExecutorDeclaration(
       go.assign([id('err')], [call]),
     )
   const tablePlans = checkInputs.filter(
-    (plan) => plan.columns.length > 0 && plan.relation !== 'stored',
+    (plan) =>
+      (plan.columns.length > 0 || plan.notNullColumns.length > 0 || plan.nulls.length > 0) &&
+      plan.relation !== 'stored',
   )
   const domainParameters = inParameterOrder(checkInputs.flatMap((plan) => plan.domains))
   // The last parameter a check runs after: every one where a table's checks run, else the last
@@ -492,9 +494,19 @@ export function goExecutorDeclaration(
     // A domain parameter whose checks are not run here, as where its Go type is not the one they
     // take, may be refused by them.
     if (domain && constrained && !domainRead.has(parameter)) reading(parameter, unread)
-    // Its domain's NOT NULL refuses NULL before its checks.
-    else if (domain && notNull)
-      reading(parameter, go.expression(go.call(go.selector(readingState, 'Null'), [value])))
+    // Its domain's NOT NULL refuses NULL, naming the parameter's domain, where no checks of the
+    // domain run here, which meet it in its place among them.
+    else if (domain && notNull && !domainRead.has(parameter))
+      reading(
+        parameter,
+        checked(
+          go.call(member('pgsidpgx', 'CheckDomainNull'), [
+            value,
+            go.string(`${domain.schema}.${domain.name}`),
+            go.string(domainMessageName(domain)),
+          ]),
+        ),
+      )
     // A value holding a constrained domain's value within it, which no walk of its parts reads, is
     // read through that domain's input, which may refuse it, unless a table's checks read it.
     else if (!domain && within && !described?.container && !tableRead.has(parameter))
@@ -517,7 +529,7 @@ export function goExecutorDeclaration(
       parameter,
       parameterName,
       goName(`${domain.schema}_${domain.name}`),
-      'DomainChecks',
+      'DomainConstraints',
       [go.keyValue('Value', go.call(member('pgsidpgx', 'KnownCheckValue'), [value]))],
     )
     reading(
@@ -546,9 +558,19 @@ export function goExecutorDeclaration(
       'pgsidpgx',
       `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`,
     )
-    // A column the statement writes as NULL takes NULL as its input field's type does.
+    // A column the statement writes as NULL takes NULL as its input field's type does. A NOT
+    // NULL constraint reads only whether a value is NULL: one given in a column the row does not
+    // otherwise hold is NULL there, or else filled, as is one the statement leaves to the database
+    // where it is never NULL.
+    const given = [...plan.columns, ...plan.rowDomains]
+    const nullOnly = plan.notNullColumns.flatMap(({ name: column, parameter }) => {
+      const field = parameterFields[parameter - 1]?.names?.[0]
+      return field && !given.some((item) => item.name === column) && !plan.nulls.includes(column)
+        ? [{ column, value: member('params', field) }]
+        : []
+    })
     const values = go.composite(input, [
-      ...[...plan.columns, ...plan.rowDomains].map(({ name: column, value }) =>
+      ...given.map(({ name: column, value }) =>
         go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
       ),
       ...plan.nulls.map((column) =>
@@ -559,11 +581,28 @@ export function goExecutorDeclaration(
           ]),
         ),
       ),
+      ...nullOnly.map(({ column, value }) =>
+        go.keyValue(
+          goName(column),
+          go.call(member('pgsidpgx', 'NullCheckValueWhen'), [
+            value,
+            go.selector(go.composite(input, []), goName(column)),
+          ]),
+        ),
+      ),
     ])
+    const filled = nullOnly.reduce<GoExpression>(
+      (list, { column, value }) =>
+        go.call(member('pgsidpgx', 'CheckFilledWhen'), [list, go.string(column), value]),
+      go.composite(
+        go.slice(id('string')),
+        plan.filled.map((column) => go.string(column)),
+      ),
+    )
     return checked(
       go.call(
         member('pgsidpgx', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-        [values],
+        [values, filled],
       ),
     )
   })

@@ -16,6 +16,7 @@ import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
 import {
   checkInputCases,
   checkParameterTypes,
+  domainMessageName,
   inParameterOrder,
   parameterDomainConstraints,
   planCheckInputs,
@@ -1333,12 +1334,27 @@ const renderWrapper = (
                       factory.createIdentifier('undefined'),
                     ),
                     factory.createToken(ts.SyntaxKind.QuestionToken),
-                    factory.createNewExpression(runtime('SqlError'), undefined, [
-                      factory.createPropertyAccessExpression(field('error'), 'code'),
-                      factory.createPropertyAccessExpression(field('error'), 'message'),
-                      field('owner'),
-                      field('constraint'),
-                    ]),
+                    // A NOT NULL constraint's refusal names the relation or the domain, and no
+                    // constraint.
+                    factory.createConditionalExpression(
+                      factory.createStrictEquality(
+                        field('column'),
+                        factory.createIdentifier('undefined'),
+                      ),
+                      factory.createToken(ts.SyntaxKind.QuestionToken),
+                      factory.createNewExpression(runtime('SqlError'), undefined, [
+                        factory.createPropertyAccessExpression(field('error'), 'code'),
+                        factory.createPropertyAccessExpression(field('error'), 'message'),
+                        field('owner'),
+                        field('constraint'),
+                      ]),
+                      factory.createToken(ts.SyntaxKind.ColonToken),
+                      factory.createNewExpression(runtime('SqlError'), undefined, [
+                        factory.createPropertyAccessExpression(field('error'), 'code'),
+                        factory.createPropertyAccessExpression(field('error'), 'message'),
+                        field('owner'),
+                      ]),
+                    ),
                     factory.createToken(ts.SyntaxKind.ColonToken),
                     factory.createNewExpression(runtime('SqlError'), undefined, [
                       factory.createPropertyAccessExpression(field('error'), 'code'),
@@ -1397,7 +1413,9 @@ const renderWrapper = (
   // only the stored data decides, as the server names that relation in a violation and runs its
   // checks.
   const checkedTables = checkInputs.filter(
-    (plan) => plan.columns.length > 0 && plan.relation !== 'stored',
+    (plan) =>
+      (plan.columns.length > 0 || plan.notNullColumns.length > 0 || plan.nulls.length > 0) &&
+      plan.relation !== 'stored',
   )
   // The last parameter a check runs after: every one where a table's checks run, else the last
   // domain parameter, whose domain's checks run as the server reads it.
@@ -1591,8 +1609,24 @@ const renderWrapper = (
     // A domain parameter whose checks are not run here, as where the column's type maps to
     // another value, may be refused by them.
     if (domain && checked && !domainRead.has(parameter)) reading(parameter, unread)
-    // Its domain's NOT NULL refuses NULL before its checks.
-    else if (domain && notNull) reading(parameter, undecidedWhen(nullish(raw(parameter))))
+    // Its domain's NOT NULL refuses NULL, naming the parameter's domain, where no checks of the
+    // domain run here, which meet it in its place among them.
+    else if (domain && notNull && !domainRead.has(parameter))
+      reading(
+        parameter,
+        factory.createIfStatement(
+          nullish(raw(parameter)),
+          failure(
+            factory.createNewExpression(runtime('SqlError'), undefined, [
+              factory.createStringLiteral('23502'),
+              factory.createStringLiteral(
+                `domain ${domainMessageName(domain)} does not allow null values`,
+              ),
+              factory.createStringLiteral(`${domain.schema}.${domain.name}`),
+            ]),
+          ),
+        ),
+      )
     // A value holding a constrained domain's value within it is read through that domain's input,
     // which may refuse it, unless a table's checks read it the way the server does.
     else if (!domain && within && !tableRead.has(parameter))
@@ -1679,7 +1713,7 @@ const renderWrapper = (
     const evaluated = readThrough(
       parameter,
       factory.createCallExpression(
-        checksOf(domain.schema, domain.name, 'DomainChecks'),
+        checksOf(domain.schema, domain.name, 'DomainConstraints'),
         undefined,
         [
           factory.createObjectLiteralExpression([
@@ -1720,13 +1754,20 @@ const renderWrapper = (
   checkedTables.forEach((plan, index) => {
     if (stopped) return
     // The row holds every column the statement gives the table's checks or its domains, a domain
-    // column's value too, which the row's checks meet first.
+    // column's value too, which the row's checks meet first, and NULL where the statement writes it.
+    // A NOT NULL constraint reads only whether a value is NULL: one given in a column the row does
+    // not otherwise hold is NULL there, or else filled, as is one the statement leaves to the
+    // database where it is never NULL.
     const given = [
       ...plan.columns,
       ...plan.domainColumns.filter(
         (column) => !plan.columns.some((item) => item.name === column.name),
       ),
     ]
+    const nullOnly = plan.notNullColumns.filter(
+      (column) =>
+        !given.some((item) => item.name === column.name) && !plan.nulls.includes(column.name),
+    )
     const row = factory.createObjectLiteralExpression([
       ...given.map(({ name, parameter }) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
@@ -1734,15 +1775,41 @@ const renderWrapper = (
       ...plan.nulls.map((name) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), factory.createNull()),
       ),
+      ...nullOnly.map(({ name, parameter }) =>
+        factory.createPropertyAssignment(
+          factory.createStringLiteral(name),
+          factory.createConditionalExpression(
+            nullish(raw(parameter)),
+            factory.createToken(ts.SyntaxKind.QuestionToken),
+            factory.createNull(),
+            factory.createToken(ts.SyntaxKind.ColonToken),
+            undefinedValue,
+          ),
+        ),
+      ),
+    ])
+    const filled = factory.createArrayLiteralExpression([
+      ...plan.filled.map((name) => factory.createStringLiteral(name)),
+      ...nullOnly.map(({ name, parameter }) =>
+        factory.createSpreadElement(
+          factory.createConditionalExpression(
+            nullish(raw(parameter)),
+            factory.createToken(ts.SyntaxKind.QuestionToken),
+            factory.createArrayLiteralExpression([]),
+            factory.createToken(ts.SyntaxKind.ColonToken),
+            factory.createArrayLiteralExpression([factory.createStringLiteral(name)]),
+          ),
+        ),
+      ),
     ])
     const evaluated = factory.createIdentifier(`checked${index + 1}`)
     readStatements.push(
       constant(
         evaluated,
         factory.createCallExpression(
-          checksOf(plan.table.schema, plan.table.name, 'Checks'),
+          checksOf(plan.table.schema, plan.table.name, 'ChecksFilled'),
           undefined,
-          [row],
+          [row, filled],
         ),
       ),
       undecidedWhen(

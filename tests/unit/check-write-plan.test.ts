@@ -266,6 +266,10 @@ describe('CHECK write boundary', () => {
         columns: [{ name: 'j', parameter: 1 }],
         nulls: [],
         domainColumns: [],
+        // The NOT NULL columns: j given its parameter, the others kept, their constraints
+        // validated.
+        notNullColumns: [{ name: 'j', parameter: 1 }],
+        filled: ['id', 'i'],
       },
     ])
     expect(

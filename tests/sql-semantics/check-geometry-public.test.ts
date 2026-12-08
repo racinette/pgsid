@@ -6,11 +6,15 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
 
-// A point's subscript is one the evaluator does not support, which leaves every check after it
-// to the server: its check sorts last.
-const schema = `CREATE TABLE windows (
+// A point's subscript is one the evaluator does not support, so what the server makes of its check
+// while it plans it is not told here, and the server plans every check before any verdict: the
+// check leaves every other check of its table to the server, so it has a table of its own.
+const schema = `CREATE TABLE spots (
   id integer PRIMARY KEY,
-  spot point CONSTRAINT z_right_half CHECK (spot[0] >= 0),
+  spot point CONSTRAINT z_right_half CHECK (spot[0] >= 0)
+);
+CREATE TABLE windows (
+  id integer PRIMARY KEY,
   edge line CONSTRAINT sloped CHECK (NOT ?| edge),
   piece lseg CONSTRAINT short_piece CHECK (length(piece) < 10),
   frame box CONSTRAINT small_frame CHECK (area(frame) < 100),
@@ -20,10 +24,12 @@ const schema = `CREATE TABLE windows (
 );
 `
 const queries = `-- name: InsertWindow :exec
-INSERT INTO windows (id, spot, edge, piece, frame, route, shape, ring) VALUES (@id, @spot, @edge, @piece, @frame, @route, @shape, @ring);
+INSERT INTO windows (id, edge, piece, frame, route, shape, ring) VALUES (@id, @edge, @piece, @frame, @route, @shape, @ring);
+
+-- name: InsertSpot :exec
+INSERT INTO spots (id, spot) VALUES (@id, @spot);
 `
 const empty = {
-  spot: null,
   edge: null,
   piece: null,
   frame: null,
@@ -56,6 +62,7 @@ const cases: Record<string, unknown>[] = [
 let root: string
 let db: PGlite
 let insertWindow: (db: unknown, params: unknown) => Promise<unknown>
+let insertSpot: (db: unknown, params: unknown) => Promise<unknown>
 let fromPglite: (db: PGlite) => {
   queryText(sql: string, values: readonly (string | null)[]): Promise<unknown>
 }
@@ -87,6 +94,9 @@ sql:
   ;({ insertWindow } = (await import(join(root, 'generated/runtime/windows/InsertWindow.ts'))) as {
     insertWindow: typeof insertWindow
   })
+  ;({ insertSpot } = (await import(join(root, 'generated/runtime/windows/InsertSpot.ts'))) as {
+    insertSpot: typeof insertSpot
+  })
   ;({ fromPglite } = (await import(join(root, 'generated/runtime/windows/pgsid/queryable.ts'))) as {
     fromPglite: typeof fromPglite
   })
@@ -115,7 +125,9 @@ describe('geometric CHECKs on public TypeScript values', () => {
     const text = fromPglite(db)
     let decided = 0
     for (const [index, change] of cases.entries()) {
-      const params = { id: index + 1, ...empty, ...change }
+      const spot = 'spot' in change
+      const params = spot ? { id: index + 1, ...change } : { id: index + 1, ...empty, ...change }
+      const insert = spot ? insertSpot : insertWindow
       let calls = 0
       const counted = {
         queryText: (sql: string, values: readonly (string | null)[]) => {
@@ -124,10 +136,10 @@ describe('geometric CHECKs on public TypeScript values', () => {
         },
       }
       await db.exec('BEGIN')
-      const local = await outcome(() => insertWindow(counted, params))
+      const local = await outcome(() => insert(counted, params))
       await db.exec('ROLLBACK')
       await db.exec('BEGIN')
-      const server = await outcome(() => insertWindow(text, params))
+      const server = await outcome(() => insert(text, params))
       await db.exec('ROLLBACK')
       expect({ change, local }).toEqual({ change, local: server })
       if (calls === 0) decided++

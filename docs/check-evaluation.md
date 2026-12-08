@@ -2,12 +2,18 @@
 
 Generated row validators evaluate a CHECK against the values available before a
 write. They return one result per constraint, in the order PostgreSQL reaches
-their verdicts, and the public validator reports the first that fails by its
-owner and constraint name. PostgreSQL plans every CHECK of a table, in the order
-of their names, before it evaluates any, so a constraint that fails while it is
-planned comes first; the rest follow in the order of their names. A domain's
-come with its base domains' first. NOT NULL, which PostgreSQL checks before any
-CHECK, is not validated.
+them, and the public validator reports the first that fails by its owner and
+constraint name. PostgreSQL reads every value of a row before the row meets any
+of its relation's constraints, a value of a domain through the domain's input,
+which plans the domain's CHECKs, reads the value, refuses NULL where the domain
+is NOT NULL and then checks it. The row's relation then refuses NULL in each
+column a NOT NULL constraint holds, in column order, then plans every CHECK, in
+the order of their names, before it reaches any verdict, so a constraint that
+fails while it is planned, or one the evaluator cannot tell the planning of,
+comes before every verdict; the verdicts follow in the order of their names. A
+domain's come with its base domains' first. A value whose reading fails or is
+undecided stands in its place among the readings, ahead of every constraint of
+the row.
 
 An evaluated predicate has three SQL answers: true, false, and null. False
 rejects the row. True and null pass, as they do in PostgreSQL. A constraint
