@@ -13,9 +13,10 @@ import { evaluating } from './check-evaluations.js'
 // domain's base domain first, after the columns' domains in column order. The array of a
 // varchar(3) domain is one the evaluator does not read, and an XPath number's text follows a
 // session setting the project does not declare: those two checks stay undecided with every input
-// given. A domain of another schema has its type in that schema's module. A NOT NULL column of a
-// nullable domain gives its value to the domain's checks made nullable, and an empty polygon is a
-// value Go holds but no server input reads. A ratio of zero raises evaluating its domain's check.
+// given, and sorting last, they leave nothing after them to report. A domain of another schema has
+// its type in that schema's module. A NOT NULL column of a nullable domain gives its value to the
+// domain's checks made nullable, and an empty polygon is a value Go holds but no server input
+// reads. A ratio of zero raises evaluating its domain's check.
 // No table CHECK reads the ledger's tiny column, and the tallies table has no CHECK: the server
 // still checks a value of either domain as it reads the parameter. A domain whose name needs
 // quoting is the parameter's type all the same.
@@ -35,8 +36,8 @@ CREATE TABLE ledger (
   CONSTRAINT c_label CHECK (label <> ''),
   CONSTRAINT b_amount CHECK (amount < -5),
   CONSTRAINT d_divisor CHECK (10 / divisor > 0),
-  CONSTRAINT a_codes CHECK (cardinality(codes) > 0),
-  CONSTRAINT a_half CHECK ((xpath('1 div ' || n, '<r/>'::xml))[1]::text = '0.5')
+  CONSTRAINT x_codes CHECK (cardinality(codes) > 0),
+  CONSTRAINT x_half CHECK ((xpath('1 div ' || n, '<r/>'::xml))[1]::text = '0.5')
 );
 CREATE TABLE debts (amount negative NOT NULL, CONSTRAINT bounded CHECK (amount > -100));
 CREATE TABLE shapes (area polygon, CONSTRAINT area_present CHECK (area IS NOT NULL));
@@ -272,7 +273,7 @@ describe('generated CHECK validators', () => {
     }
   })
 
-  it('pass a check only the database or the server decides, and go on to the next', async () => {
+  it('pass a check only the database or the server decides, and every check after it', async () => {
     const row = { ...complete, divisor: 0 }
     const undecided = Object.fromEntries(
       checks
@@ -280,15 +281,25 @@ describe('generated CHECK validators', () => {
         .filter(({ result }) => !result.ok)
         .map(({ constraint, result }) => [constraint, result.error!.kind]),
     )
-    expect(undecided).toEqual({ a_codes: 'unsupported', a_half: 'database', d_divisor: 'sql' })
+    expect(undecided).toEqual({ x_codes: 'unsupported', x_half: 'database', d_divisor: 'sql' })
     expect(checks.validatePublicLedgerChecks(row)).toMatchObject({
       ok: false,
       error: { kind: 'evaluation', constraint: 'd_divisor' },
     })
     expect(answer(checks.validatePublicLedgerChecks(row))).toEqual(await server(row))
-    // Omitted columns leave the checks reading them to the database.
+    // Omitted columns leave the checks reading them to the database, and every check after the
+    // first of those, where the server may fail first. An omitted column of a domain is read
+    // through the domain from a default the validator does not know, before the table's checks.
     expect(checks.validatePublicLedgerChecks({})).toEqual({ ok: true, value: undefined })
-    expect(checks.validatePublicLedgerChecks({ label: '' })).toEqual({
+    expect(checks.validatePublicLedgerChecks({ label: '' })).toEqual({ ok: true, value: undefined })
+    expect(checks.validatePublicLedgerChecks({ amount: -3, label: '' })).toEqual({
+      ok: true,
+      value: undefined,
+    })
+    expect(
+      answer(checks.validatePublicLedgerChecks({ amount: -3, label: '', tiny: null })),
+    ).toEqual(await server({ id: 1, amount: -3, label: '', tiny: null }))
+    expect(checks.validatePublicLedgerChecks({ amount: -10, label: '', tiny: null })).toEqual({
       ok: false,
       error: {
         kind: 'violation',
@@ -571,14 +582,16 @@ func TestValidators(t *testing.T) {
 		"undecided": undecided,
 		"divided":   plain(ValidatePublicLedgerChecks(divided)),
 		"omitted":   plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{})),
-		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: KnownCheckValue(ptr(""))})),
+		"label":     plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()})),
+		"unread":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: KnownCheckValue(ptr(""))})),
+		"untiny":    plain(ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr(""))})),
 		"domain":    domain,
 		"debts":     debts,
 		// A violation's text names the domain a value is read as, or is the row's.
 		"messages": map[string]string{
 			"ledger amount": ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(0)))}).Error(),
-			"ledger tiny":   ValidatePublicLedgerChecks(PublicLedgerCheckInput{Tiny: KnownCheckValue(ptr(other.Tiny(20)))}).Error(),
-			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Label: KnownCheckValue(ptr(""))}).Error(),
+			"ledger tiny":   ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: NullCheckValue[*Negative](), Tiny: KnownCheckValue(ptr(other.Tiny(20)))}).Error(),
+			"ledger label":  ValidatePublicLedgerChecks(PublicLedgerCheckInput{Amount: KnownCheckValue(ptr(Negative(-10))), Label: KnownCheckValue(ptr("")), Tiny: NullCheckValue[*other.Tiny]()}).Error(),
 			"nonzero":       ValidatePublicNonzeroDomainChecks(PublicNonzeroCheckInput{Value: KnownCheckValue(ptr(Nonzero(0)))}).Error(),
 			"negative":      ValidatePublicNegativeDomainChecks(PublicNegativeCheckInput{Value: KnownCheckValue(ptr(Negative(0)))}).Error(),
 			"debts":         ValidatePublicDebtsChecks(PublicDebtsCheckInput{Amount: KnownCheckValue(Negative(0))}).Error(),
@@ -748,6 +761,8 @@ describe('generated Go CHECK validators', () => {
     divided: GoValidation
     omitted: GoValidation
     label: GoValidation
+    unread: GoValidation
+    untiny: GoValidation
     domain: Record<string, GoValidation>
     debts: Record<string, GoValidation>
     messages: Record<string, string>
@@ -797,10 +812,10 @@ describe('generated Go CHECK validators', () => {
     }
   })
 
-  it('pass a check only the database or the server decides, and go on to the next', () => {
+  it('pass a check only the database or the server decides, and every check after it', () => {
     expect(validations.undecided).toEqual({
-      a_codes: 'unsupported',
-      a_half: 'database',
+      x_codes: 'unsupported',
+      x_half: 'database',
       d_divisor: 'sql',
     })
     expect(validations.divided).toMatchObject({
@@ -808,6 +823,8 @@ describe('generated Go CHECK validators', () => {
       error: { kind: 'evaluation', constraint: 'd_divisor' },
     })
     expect(validations.omitted).toEqual({ ok: true })
+    expect(validations.unread).toEqual({ ok: true })
+    expect(validations.untiny).toEqual({ ok: true })
     expect(validations.label).toEqual({
       ok: false,
       error: { kind: 'violation', owner: 'public.ledger', constraint: 'c_label' },
@@ -1104,17 +1121,18 @@ func TestMappedDomainColumn(t *testing.T) {
 	if err := ledger(0, "x"); !errors.As(err, &violation) || violation.Owner() != "public.nonzero" || violation.Constraint() != "z_nonzero" || err.Error() != message {
 		t.Fatalf("ledger domain: %v", err)
 	}
-	if err := ledger(-10, ""); !errors.As(err, &violation) || violation.Constraint() != "c_label" {
-		t.Fatalf("ledger table: %v", err)
-	}
 	if db.calls != 0 {
 		t.Fatalf("a rejected write was sent: %d", db.calls)
 	}
-	// The table's check of the mapped column is left to the database.
+	// The table's check of the mapped column is left to the database, and so is every check after
+	// it, where the server may fail first.
 	if err := ledger(-3, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if db.calls != 1 {
+	if err := ledger(-10, ""); err != nil {
+		t.Fatal(err)
+	}
+	if db.calls != 2 {
 		t.Fatalf("calls: %d", db.calls)
 	}
 }

@@ -88,7 +88,7 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
-    checks: { defaultCollation: C, serverEncoding: UTF8, mathLibrary: musl }
+    checks: { defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8, mathLibrary: musl }
     go:
       driver: pgx
       schema: { outDir: generated/schema }
@@ -164,8 +164,10 @@ func TestJSONBTextCasts(t *testing.T){
  if err:=queries.InsertDocumentText(context.Background(),params);err==nil||db.calls!=before{t.Fatal("UTF8 cast mismatch reached database",err)}
  expected=${JSON.stringify('"é"')}
  if err:=queries.InsertDocumentText(context.Background(),params);err!=nil||db.calls!=before+1{t.Fatal("matching UTF8 cast failed locally",err)}
- db.failure=&pgconn.PgError{Code:"22021",Message:"invalid input encoding"}
- for _,invalid:=range []string{string([]byte{0}),string([]byte{255})}{source=invalid;before:=db.calls;if err:=queries.InsertDocumentText(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=before+1{t.Fatal("raw encoding failure lost",err)}}
+ // With UTF8 declared for both encodings, text UTF8 cannot hold is refused as the server refuses
+ // it, unsent.
+ var refused *values.SQLError
+ for _,c:=range []struct{text,message string}{{string([]byte{0}),${JSON.stringify('invalid byte sequence for encoding "UTF8": 0x00')}},{string([]byte{255}),${JSON.stringify('invalid byte sequence for encoding "UTF8": 0xff')}}}{source=c.text;before:=db.calls;if err:=queries.InsertDocumentText(context.Background(),params);!errors.As(err,&refused)||refused.SQLState()!="22021"||refused.Message()!=c.message||db.calls!=before{t.Fatal("invalid encoding reached database",err)}}
 }
 func TestJSONBFieldWrites(t *testing.T){
  key:="a";expected:="2";exists:=true;bypass:=false;value:=jsonbDocument(t,${JSON.stringify('{"a":1,"a":2}')})

@@ -162,27 +162,29 @@ impl Error for CheckError {
     }
 }
 
-// The first check that is false, as `violation` reports it, or whose evaluation fails. A check
-// undecided here passes, since the server decides it.
+// The first check that is false, as `violation` reports it, or whose evaluation fails; `false`
+// where a check undecided here comes before any, since the server decides it and may fail there
+// first, and `true` where every check passes.
 fn first_failure(
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
     violation: impl Fn(&'static str, &'static str) -> CheckError,
-) -> Result<(), CheckError> {
+) -> Result<bool, CheckError> {
     for evaluation in evaluations {
         match evaluation.result {
             Ok(Some(false)) => return Err(violation(evaluation.owner, evaluation.constraint)),
             Err(CheckFailure::Sql(error)) => {
                 return Err(CheckError::Evaluation { owner: evaluation.owner, constraint: evaluation.constraint, error })
             }
-            _ => {}
+            Err(_) => return Ok(false),
+            Ok(_) => {}
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The first check a row of `relation` fails, in order, as the server would reject the row;
-/// `relation` is the name its message prints. A check undecided here passes, since the server
-/// decides it.
+/// `relation` is the name its message prints. A check undecided here passes, and so does every
+/// check after it, since the server decides it.
 pub fn validate_checks(
     relation: &'static str,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
@@ -196,7 +198,7 @@ pub fn validate_routed_checks(
     relation: Option<&'static str>,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
 ) -> Result<(), CheckError> {
-    first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint })
+    first_failure(evaluations, |owner, constraint| CheckError::Violation { relation, owner, constraint }).map(|_| ())
 }
 
 /// The first check a value read as `domain` fails, in order, as the server would reject the value;
@@ -205,5 +207,15 @@ pub fn validate_domain_checks(
     domain: &'static str,
     evaluations: impl IntoIterator<Item = CheckEvaluation>,
 ) -> Result<(), CheckError> {
+    domain_checks_decided(domain, evaluations).map(|_| ())
+}
+
+/// As `validate_domain_checks`, and whether the value's checks are decided: `false` where a check
+/// undecided here comes before any rejects, which leaves what the server checks after the value
+/// to the server as well.
+pub fn domain_checks_decided(
+    domain: &'static str,
+    evaluations: impl IntoIterator<Item = CheckEvaluation>,
+) -> Result<bool, CheckError> {
     first_failure(evaluations, |owner, constraint| CheckError::DomainViolation { domain, owner, constraint })
 }

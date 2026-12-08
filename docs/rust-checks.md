@@ -22,7 +22,8 @@ evaluator as its base value, and an enum of literals as the literal it holds.
 A value the server's input would refuse fails every check that reads it with
 that error, before any check runs, because the server refuses the row while
 reading it. A value whose reading depends on what the evaluation cannot know,
-such as text holding a NUL byte, leaves those checks undecided.
+such as text holding a NUL byte or text beyond ASCII under a server encoding
+not declared UTF8, leaves those checks undecided.
 
 ## Containers
 
@@ -57,9 +58,10 @@ reached where the evaluation says.
 Each check's result is strict: undecided is a failure, so a caller reading one
 check learns that it is not known. Validating the row is not: it reports the
 first check that is false, or that fails with an error, as the error the server
-would raise, and passes the undecided ones, which only the server decides. A
-caller that wants exactly the rejections the server would make validates the
-row rather than treating every failed check as one. The row passes a check that
+would raise, and nothing past an undecided one, which only the server decides
+and where it may fail first. A caller that wants exactly the rejections the
+server would make validates the row rather than treating every failed check as
+one. The row passes a check that
 is true or NULL, as the server's does. A table's evaluation lists its columns'
 domain checks first, in column order, then its own checks, which is the order
 the server meets them. A domain's checks run on a NULL value too, since a

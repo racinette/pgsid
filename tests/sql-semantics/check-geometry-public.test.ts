@@ -6,9 +6,11 @@ import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { evaluating } from './check-evaluations.js'
 
+// A point's subscript is one the evaluator does not support, which leaves every check after it
+// to the server: its check sorts last.
 const schema = `CREATE TABLE windows (
   id integer PRIMARY KEY,
-  spot point CONSTRAINT right_half CHECK (spot[0] >= 0),
+  spot point CONSTRAINT z_right_half CHECK (spot[0] >= 0),
   edge line CONSTRAINT sloped CHECK (NOT ?| edge),
   piece lseg CONSTRAINT short_piece CHECK (length(piece) < 10),
   frame box CONSTRAINT small_frame CHECK (area(frame) < 100),

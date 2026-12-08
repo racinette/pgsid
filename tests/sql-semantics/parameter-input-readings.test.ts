@@ -1,0 +1,393 @@
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { PGlite } from '@electric-sql/pglite'
+import { buildProject } from '../../src/project-runtime.js'
+import { servePglite } from '../support/pglite-server.js'
+import { writeGoModule } from '../support/go-module.js'
+
+// The server reads every parameter through its type's input before the statement runs, a parameter
+// no check reads included, and converts its text from the client's encoding first. Where the
+// generated code ports the type's reading of what its driver sends, a value the server refuses
+// fails the statement unsent with the server's error; where it does not, or where the session's
+// encodings decide the text, a later check rejects nothing: the statement is sent.
+const schema = `CREATE TYPE mood AS ENUM ('ok', 'sad');
+CREATE DOMAIN tag AS text CONSTRAINT tag_short CHECK (length(VALUE) < 10);
+CREATE TABLE r (
+  i2 smallint, i4 integer, i8 bigint, o oid, f4 real, u uuid, m mood, ts timestamp, t text, a tag
+);
+`
+const columns = ['i2', 'i4', 'i8', 'o', 'f4', 'u', 'm', 'ts', 't'] as const
+type Column = (typeof columns)[number]
+const pascal = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
+const queries = columns
+  .map(
+    (column) =>
+      `-- name: Insert${pascal(column)} :exec\nINSERT INTO r (${column}, a) VALUES (@${column}, @a);\n`,
+  )
+  .join('\n')
+
+const long = 'far too long text'
+const tagShort = '23514 value for domain tag violates check constraint "tag_short" [tag_short]'
+
+// Each call: the column given, its value as the generated query takes it and as the server is sent
+// it, the domain parameter after it, what the server answers, and whether the generated query
+// sends it.
+type Case = {
+  column: Column
+  value: unknown
+  sent?: unknown
+  a?: string
+  server: string
+  sends: boolean
+}
+const both: Case[] = [
+  // An integer outside its type's range, which the type's input refuses.
+  {
+    column: 'i4',
+    value: 3000000000,
+    server: '22003 value "3000000000" is out of range for type integer []',
+    sends: false,
+  },
+  { column: 'i4', value: -5, server: tagShort, sends: false },
+  {
+    column: 'i2',
+    value: 70000,
+    server: '22003 value "70000" is out of range for type smallint []',
+    sends: false,
+  },
+  {
+    column: 'i8',
+    value: 9223372036854775808n,
+    sent: '9223372036854775808',
+    server: '22003 value "9223372036854775808" is out of range for type bigint []',
+    sends: false,
+  },
+  {
+    column: 'i8',
+    value: -9223372036854775808n,
+    sent: '-9223372036854775808',
+    server: tagShort,
+    sends: false,
+  },
+  // An identifier past 2^32 - 1, and one the platform's strtoul decides.
+  {
+    column: 'o',
+    value: 5000000000,
+    server: '22003 value "5000000000" is out of range for type oid []',
+    sends: false,
+  },
+  { column: 'o', value: -3000000000, server: tagShort, sends: true },
+  { column: 'o', value: -1, server: tagShort, sends: false },
+  // A float4 that rounds to infinity or to zero, and one that does not.
+  {
+    column: 'f4',
+    value: 1e300,
+    server: '22003 "1e+300" is out of range for type real []',
+    sends: false,
+  },
+  {
+    column: 'f4',
+    value: 1e-50,
+    server: '22003 "1e-50" is out of range for type real []',
+    sends: false,
+  },
+  { column: 'f4', value: 1e-45, server: tagShort, sends: false },
+  { column: 'f4', value: 0.1, server: tagShort, sends: false },
+  // A malformed uuid, and uuids in braces, upper case and grouped by four.
+  {
+    column: 'u',
+    value: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1',
+    server: '22P02 invalid input syntax for type uuid: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1" []',
+    sends: false,
+  },
+  {
+    column: 'u',
+    value: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-',
+    server: '22P02 invalid input syntax for type uuid: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11-" []',
+    sends: false,
+  },
+  { column: 'u', value: '{A0EEBC99-9C0B4EF8-BB6D6BB9-BD380A11}', server: tagShort, sends: false },
+  { column: 'u', value: 'a0eebc999c0b4ef8bb6d6bb9bd380a11', server: tagShort, sends: false },
+  // A label the type may have been given since, and a captured one.
+  {
+    column: 'm',
+    value: 'nope',
+    server: '22P02 invalid input value for enum mood: "nope" []',
+    sends: true,
+  },
+  { column: 'm', value: 'sad', server: tagShort, sends: false },
+  // A type whose reading the generated code does not port, given a value and NULL.
+  {
+    column: 'ts',
+    value: { localMicroseconds: 0n },
+    sent: '1970-01-01 00:00:00',
+    server: tagShort,
+    sends: true,
+  },
+  { column: 'ts', value: null, server: tagShort, sends: false },
+]
+// Under declared UTF8 client and server encodings, text beyond ASCII converts.
+const declaredCases: Case[] = [
+  ...both,
+  { column: 't', value: 'é', server: tagShort, sends: false },
+  { column: 't', value: 'ok', a: 'éééééééééé', server: tagShort, sends: false },
+]
+// Under a declared UTF8 client encoding alone, the server encoding may lack such a character.
+const clientCases: Case[] = [
+  { column: 't', value: 'é', server: tagShort, sends: true },
+  { column: 't', value: 'ok', a: 'éééééééééé', server: tagShort, sends: true },
+  { column: 't', value: 'ok', server: tagShort, sends: false },
+]
+// With no encoding declared, text beyond ASCII is other characters under another client encoding.
+const undeclaredCases: Case[] = [
+  { column: 't', value: 'é', server: tagShort, sends: true },
+  { column: 't', value: 'ok', server: tagShort, sends: false },
+]
+
+// Each value through the generated query and through pgx alone, which shows what the server does
+// with it; the generated query sends it where the case says so, and then gives the server's answer.
+const goTest = (cases: string) => `package rows
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	pgsid "example.com/pgsid-parameter-input-readings/generated/go/pgsid"
+	pgsidpgx "example.com/pgsid-parameter-input-readings/generated/go/queries/pgsid/pgx"
+	public "example.com/pgsid-parameter-input-readings/generated/go/schema/public"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type counting struct {
+	pgsidpgx.DBTX
+	sent int
+}
+
+func (c *counting) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.sent++
+	return c.DBTX.Exec(ctx, sql, args...)
+}
+
+func describe(err error) string {
+	var server *pgconn.PgError
+	var violation *pgsid.CheckViolation
+	var refused *pgsid.SQLError
+	switch {
+	case err == nil:
+		return "stored"
+	case errors.As(err, &server):
+		return server.Code + " " + server.Message + " [" + server.ConstraintName + "]"
+	case errors.As(err, &violation):
+		return violation.SQLState() + " " + violation.Error() + " [" + violation.Constraint() + "]"
+	case errors.As(err, &refused):
+		return refused.SQLState() + " " + refused.Message() + " []"
+	}
+	return "unsent " + err.Error()
+}
+
+func tag(value string) *public.Tag { item := public.Tag(value); return &item }
+func pointer[T any](value T) *T { return &value }
+
+var _ = time.Time{}
+
+func TestParameterInputReading(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	if _, err := conn.Exec(ctx, "DEALLOCATE ALL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgsidpgx.RegisterTypes(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	long := "${long}"
+	for _, c := range []struct {
+		name      string
+		sql       string
+		args      []any
+		generated func(q *Queries) error
+		sends     bool
+	}{
+${cases}
+	} {
+		_, err := conn.Exec(ctx, c.sql, c.args...)
+		server := describe(err)
+		db := &counting{DBTX: conn}
+		got := describe(c.generated(New(db)))
+		if got != server {
+			t.Errorf("%s: the generated query gives %q, the server %q", c.name, got, server)
+		}
+		if c.sends != (db.sent == 1) || db.sent > 1 {
+			t.Errorf("%s: sent %d", c.name, db.sent)
+		}
+		t.Logf("%s: %s", c.name, got)
+	}
+}
+`
+const goCase = (
+  name: string,
+  column: Column,
+  value: string,
+  sends: boolean,
+  a = 'tag(long)',
+): string => {
+  const query = `Insert${pascal(column)}`
+  return `		{${JSON.stringify(name)}, "INSERT INTO r (${column}, a) VALUES ($1, $2)", []any{${value}, ${a}},
+			func(q *Queries) error { return q.${query}(ctx, ${query}Params{${pascal(column)}: ${value}, A: ${a}}) }, ${sends}},`
+}
+// pgx sends a Go integer, float and uuid in binary, which their receive functions read whole; an
+// enum's label and text as text; a time as microseconds, which the server checks against its range.
+const goDeclaredCases = [
+  goCase('an integer', 'i4', 'pointer(int32(-5))', false),
+  goCase('an identifier', 'o', 'pointer(uint32(4000000000))', false),
+  goCase('a float4', 'f4', 'pointer(float32(0.1))', false),
+  goCase('a label added since', 'm', 'pointer(public.Mood("nope"))', true),
+  goCase('a captured label', 'm', 'pointer(public.MoodSad)', false),
+  goCase('a time', 'ts', 'pointer(pgsid.TimestampOf(time.Unix(0, 0).UTC()))', true),
+  goCase('no time', 'ts', '(*pgsid.Timestamp)(nil)', false),
+  goCase('text beyond ASCII', 't', 'pointer("é")', false),
+  goCase('a domain beyond ASCII', 't', 'pointer("ok")', false, 'tag("éééééééééé")'),
+].join('\n')
+const goClientCases = [
+  goCase('text beyond ASCII', 't', 'pointer("é")', true),
+  goCase('a domain beyond ASCII', 't', 'pointer("ok")', true, 'tag("éééééééééé")'),
+  goCase('ASCII text', 't', 'pointer("ok")', false),
+].join('\n')
+const goUndeclaredCases = [
+  goCase('text beyond ASCII', 't', 'pointer("é")', true),
+  goCase('ASCII text', 't', 'pointer("ok")', false),
+].join('\n')
+
+const goBinary = process.env['PGSID_GO_BINARY'] ?? 'go'
+
+let db: PGlite
+let server: Awaited<ReturnType<typeof servePglite>>
+const roots: string[] = []
+
+beforeAll(async () => {
+  db = await PGlite.create()
+  await db.exec(schema)
+  server = await servePglite(db)
+}, 120_000)
+
+afterAll(async () => {
+  await server?.close()
+  await db?.close()
+  for (const root of roots) await rm(root, { recursive: true, force: true })
+})
+
+const run = async (checks: string, cases: readonly Case[], goCases: string) => {
+  const root = await mkdtemp(join(tmpdir(), 'pgsid-parameter-input-readings-'))
+  roots.push(root)
+  await mkdir(join(root, 'queries'))
+  await writeFile(join(root, 'schema.sql'), schema)
+  await writeFile(join(root, 'queries/rows.sql'), queries)
+  await writeFile(
+    join(root, 'pgsid.yaml'),
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  typecheck: { plpgsql: false }
+  codegen:
+${checks}    typescript:
+      queries:
+        out:
+          queries:
+            types: generated/types
+            runtime: generated/runtime
+    go:
+      driver: pgx
+      schema: { outDir: generated/go/schema }
+      queries:
+        out:
+          queries: generated/go/queries
+`,
+  )
+  await writeGoModule(root, 'example.com/pgsid-parameter-input-readings')
+  const built = await buildProject({ baseDirectory: root })
+  expect(built.state.diagnostics).toEqual([])
+  const runtime: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+  for (const column of new Set(cases.map((item) => item.column)))
+    Object.assign(
+      runtime,
+      await import(join(root, `generated/runtime/rows/Insert${pascal(column)}.ts`)),
+    )
+  const helpers = (await import(join(root, 'generated/runtime/rows/pgsid/queryable.ts'))) as {
+    fromPglite(db: unknown): { queryText(...args: unknown[]): Promise<unknown> }
+  }
+  const queryable = helpers.fromPglite(db)
+  let sent = 0
+  const counting = {
+    queryText: (...args: unknown[]) => {
+      sent++
+      return queryable.queryText(...args)
+    },
+  }
+  const describe = (error: { code?: string; message: string; constraint?: string }): string =>
+    `${error.code} ${error.message} [${error.constraint ?? ''}]`
+  for (const { column, value, sent: sentValue, a = long, server: expected, sends } of cases) {
+    const answer = await db
+      .query(`INSERT INTO r (${column}, a) VALUES ($1, $2)`, [
+        sentValue === undefined ? value : sentValue,
+        a,
+      ])
+      .then(
+        () => 'stored',
+        (error: { code: string; message: string; constraint?: string }) => describe(error),
+      )
+    const label = `${column} ${String(value)}`
+    expect(answer, label).toBe(expected)
+    sent = 0
+    const result = (await runtime[`insert${pascal(column)}`]!(counting, { [column]: value, a })) as
+      { ok: true } | { ok: false; error: { code?: string; message: string; constraint?: string } }
+    expect(
+      [label, result.ok ? 'stored' : describe(result.error), sent],
+      'the generated query',
+    ).toEqual([label, expected, sends ? 1 : 0])
+  }
+  await db.exec('DELETE FROM r')
+  await writeFile(join(root, 'generated/go/queries/rows/parameter_input_test.go'), goTest(goCases))
+  const result = await promisify(execFile)(
+    goBinary,
+    ['test', '-count=1', '-v', '-mod=readonly', './generated/go/queries/rows/'],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        GOTOOLCHAIN: 'local',
+        PGSID_GO_TEST_DATABASE_URL: `postgres://postgres@127.0.0.1:${server.port}/postgres?sslmode=disable`,
+      },
+      timeout: 240_000,
+    },
+  ).catch((error: { stdout?: string; stderr?: string }) => {
+    throw new Error(`Go tests failed:\n${error.stdout}\n${error.stderr}`, { cause: error })
+  })
+  expect(result.stdout).toContain('ok')
+}
+
+it('reads a parameter no check reads through its type, under declared UTF8 encodings, in TypeScript and Go', async () => {
+  await run(
+    '    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n',
+    declaredCases,
+    goDeclaredCases,
+  )
+}, 300_000)
+
+it('sends a statement whose text beyond ASCII the server encoding decides, in TypeScript and Go', async () => {
+  await run('    checks: { clientEncoding: UTF8 }\n', clientCases, goClientCases)
+}, 300_000)
+
+it('sends a statement whose text beyond ASCII the client encoding decides, in TypeScript and Go', async () => {
+  await run('', undeclaredCases, goUndeclaredCases)
+}, 300_000)

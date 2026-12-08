@@ -223,8 +223,11 @@ describe('CHECK text collation', () => {
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index]).toBe('supported')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
-    // The generated module, as the project generator writes it.
-    const generated = renderTypescriptSchemaCheckArtifacts([table])
+    // The generated module, as the project generator writes it for PGlite's session, whose UTF8
+    // client and server encodings decide text beyond ASCII.
+    const generated = renderTypescriptSchemaCheckArtifacts([table], [], [], {
+      executionContext: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+    })
     const root = join(directory, 'generated')
     await mkdir(root)
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')

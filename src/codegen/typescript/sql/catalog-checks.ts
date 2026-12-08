@@ -45,6 +45,7 @@ import {
   type CatalogRoute,
   type CatalogRoutedChecks,
 } from '../../../sql-semantics/catalog-checks.js'
+import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
 import type { EvalBoolExpression } from '../../../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../../../sql-semantics/eval-expressions.js'
 import { domainChecked, domainMessageName } from '../../shared/check-inputs.js'
@@ -411,7 +412,8 @@ export function renderTypescriptSchemaCheckArtifacts(
           factory.createNumericLiteral(-value),
         )
       : factory.createNumericLiteral(value)
-  // Text adapters read whether the session's client and server encodings are declared UTF8.
+  // Adapters reading text a driver sends read whether the session's client and server encodings
+  // are declared UTF8.
   const textEncoding = (): ts.Expression[] =>
     [options.executionContext?.clientEncoding, options.executionContext?.serverEncoding].map(
       (encoding) => (encoding === 'UTF8' ? factory.createTrue() : factory.createFalse()),
@@ -421,6 +423,14 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustName',
     'checkRustRefcursor',
     'checkRustTypeText',
+    'checkRustJsonText',
+    'checkRustInternalChar',
+    'checkRustEnum',
+    'checkRustBit',
+    'checkRustUuid',
+    'checkRustMacaddr',
+    'checkRustMacaddr8',
+    'checkRustNetwork',
   ])
   // A scalar adapter reads a row; a converter hands it a one-field row named after the value.
   const oneFieldRow = () =>
@@ -463,6 +473,12 @@ export function renderTypescriptSchemaCheckArtifacts(
     'checkRustOid',
     'checkRustInternalChar',
     'checkRustJsonText',
+    'checkRustEnum',
+    'checkRustBit',
+    'checkRustUuid',
+    'checkRustMacaddr',
+    'checkRustMacaddr8',
+    'checkRustNetwork',
     'checkRustName',
     'checkRustRefcursor',
     'checkRustText',
@@ -587,7 +603,11 @@ export function renderTypescriptSchemaCheckArtifacts(
           [
             steps.value(
               type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb'
-                ? helperCall('checkRustJsonText', [oneFieldRow(), identifier('name')])
+                ? helperCall('checkRustJsonText', [
+                    oneFieldRow(),
+                    identifier('name'),
+                    ...textEncoding(),
+                  ])
                 : helperCall('checkRustTypeText', [
                     oneFieldRow(),
                     identifier('name'),
@@ -697,8 +717,13 @@ export function renderTypescriptSchemaCheckArtifacts(
       EnumValue: 'checkInputText',
     }[valueType]
     if (input) inputHelpers.add(input)
-    if (scalarAdapters[valueType])
-      return element(valueType.slice(0, -'Value'.length), scalarAdapters[valueType]!)
+    const adapter = scalarAdapters[valueType]
+    if (adapter)
+      return element(
+        valueType.slice(0, -'Value'.length),
+        adapter,
+        textAdapters.has(adapter) ? textEncoding() : [],
+      )
     if (valueType === 'TextValue')
       return element(
         'Text',
@@ -711,11 +736,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       )
     if (valueType === 'OidValue' && type === 'pg_catalog.oid') return element('Oid', 'checkRustOid')
     if (valueType === 'InternalCharValue')
-      return element('InternalChar', 'checkRustInternalChar', [
-        options.executionContext?.serverEncoding === 'UTF8'
-          ? factory.createTrue()
-          : factory.createFalse(),
-      ])
+      return element('InternalChar', 'checkRustInternalChar', textEncoding())
     if (valueType === 'EnumValue') {
       const [schema, enumName] = JSON.parse(type.slice('enum:'.length)) as [string, string]
       const labels = options.enums?.find(
@@ -723,6 +744,7 @@ export function renderTypescriptSchemaCheckArtifacts(
       )?.values
       return labels
         ? element('Enum', 'checkRustEnum', [
+            ...textEncoding(),
             factory.createArrayLiteralExpression(
               labels.map((label) => factory.createStringLiteral(label)),
             ),
@@ -1241,13 +1263,6 @@ export function renderTypescriptSchemaCheckArtifacts(
           return factory.createCallExpression(identifier(helper), undefined, [
             row,
             factory.createStringLiteral(item.name),
-            ...(helper === 'checkRustInternalChar'
-              ? [
-                  options.executionContext?.serverEncoding === 'UTF8'
-                    ? factory.createTrue()
-                    : factory.createFalse(),
-                ]
-              : []),
             ...(textAdapters.has(helper) ? textEncoding() : []),
             ...(item.enum
               ? [
@@ -1562,11 +1577,10 @@ export function renderTypescriptSchemaCheckArtifacts(
       factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
       body,
     )
-  // The checks of a relation a routed row may meet, named by the relation, or by none where the
-  // row's relation is undecided.
+  // The checks of a relation a routed row may meet, named by the relation.
   const routedChecks = (
     routed: CatalogRoutedChecks,
-    relation: string | null,
+    relation: string,
     entries: Emitted['entries'],
     results: Emitted['results'],
   ): ts.Expression =>
@@ -1605,7 +1619,35 @@ export function renderTypescriptSchemaCheckArtifacts(
             ]),
           ],
         ])
-      if (route.kind === 'unknown') return literal([['unknown', factory.createTrue()]])
+      if (route.kind === 'unknown')
+        return literal([
+          [
+            'unknown',
+            thunk(
+              literal([
+                [
+                  'owner',
+                  factory.createStringLiteral(`${route.relation.schema}.${route.relation.name}`),
+                ],
+                ['constraint', factory.createStringLiteral(route.relation.name)],
+                [
+                  'result',
+                  literal([
+                    ['ok', factory.createFalse()],
+                    [
+                      'error',
+                      literal([
+                        ['kind', factory.createStringLiteral('database')],
+                        ['waits', factory.createArrayLiteralExpression([])],
+                        ['message', factory.createStringLiteral(unknownRouteMessage(route))],
+                      ]),
+                    ],
+                  ]),
+                ],
+              ]),
+            ),
+          ],
+        ])
       return literal([
         [
           'partitions',
@@ -1636,7 +1678,22 @@ export function renderTypescriptSchemaCheckArtifacts(
         [
           'undecided',
           route.undecided
-            ? routedChecks(route.undecided, null, entries, results)
+            ? literal([
+                [
+                  'owner',
+                  factory.createStringLiteral(
+                    `${route.undecided.relation.schema}.${route.undecided.relation.name}`,
+                  ),
+                ],
+                [
+                  'constraints',
+                  factory.createArrayLiteralExpression(
+                    route.undecided.checks.map((check) =>
+                      factory.createStringLiteral(check.plan.name),
+                    ),
+                  ),
+                ],
+              ])
             : factory.createNull(),
         ],
       ])
@@ -1965,15 +2022,16 @@ function checkRustCid(row: object, name: string): _checkRust.CidValue | CheckRea
   const read = checkRustUnsigned32(value, name, 'cid')
   return read instanceof CheckReadFault ? read : _checkRust.makeCidValue(read)
 }
-function checkRustInternalChar(row: object, name: string, utf8: boolean): _checkRust.InternalCharValue | CheckReadFault {
+function checkRustInternalChar(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.InternalCharValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.internalCharUnknown()
   if (value === null) return _checkRust.internalCharNull()
   if (typeof value !== 'string') return checkRustInvalid(name)
   if (value.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(value)) return checkRustMalformed(name)
-  const bytes = new TextEncoder().encode(value)
   // Another server encoding stores a non-ASCII character's first byte differently.
-  if (!utf8 && bytes.some((byte) => byte > 127)) return _checkRust.internalCharUnknown()
+  const refused = checkRustTextRefusal(value, name, clientUtf8, serverUtf8)
+  if (refused) return refused
+  const bytes = new TextEncoder().encode(value)
   // charin: a four-byte \\ooo escape names one byte; otherwise the first byte, or 0 when empty.
   const octal = (byte: number) => byte >= 48 && byte <= 55
   if (bytes.length === 4 && bytes[0] === 92 && octal(bytes[1]!) && octal(bytes[2]!) && octal(bytes[3]!))
@@ -2416,11 +2474,11 @@ function checkRustFloat8(row: object, name: string): _checkRust.Float8Value {
   if (typeof value === 'number') return Number.isNaN(value) ? { kind: 'UnspecifiedNan' } : _checkRust.makeFloat8Value(value)
   return checkRustInvalid(name)
 }
-function checkRustBit(row: object, name: string): _checkRust.BitValue {
+function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.BitValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.bitUnknown()
   if (value === null) return _checkRust.bitNull()
-  if (typeof value === 'string') return _checkRust.makeBitValue(value)
+  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeBitValue(value)
   return checkRustInvalid(name)
 }
 // Bytes as the evaluator holds them, two hex digits each. The digits are joined a block at a time,
@@ -2446,32 +2504,32 @@ function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | Chec
   }
   return _checkRust.makeByteaValue(hex)
 }
-function checkRustNetwork(row: object, name: string): _checkRust.NetworkValue {
+function checkRustNetwork(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.NetworkValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.networkUnknown()
   if (value === null) return _checkRust.networkNull()
-  if (typeof value === 'string') return _checkRust.makeNetworkValue(value)
+  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeNetworkValue(value)
   return checkRustInvalid(name)
 }
-function checkRustUuid(row: object, name: string): _checkRust.UuidValue {
+function checkRustUuid(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.UuidValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.uuidUnknown()
   if (value === null) return _checkRust.uuidNull()
-  if (typeof value === 'string') return _checkRust.makeUuidValue(value)
+  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeUuidValue(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr(row: object, name: string): _checkRust.MacaddrValue {
+function checkRustMacaddr(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.MacaddrValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddrUnknown()
   if (value === null) return _checkRust.macaddrNull()
-  if (typeof value === 'string') return _checkRust.makeMacaddrValue(value)
+  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddrValue(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr8(row: object, name: string): _checkRust.Macaddr8Value {
+function checkRustMacaddr8(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.Macaddr8Value | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddr8Unknown()
   if (value === null) return _checkRust.macaddr8Null()
-  if (typeof value === 'string') return _checkRust.makeMacaddr8Value(value)
+  if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddr8Value(value)
   return checkRustInvalid(name)
 }
 function checkRustNumeric(row: object, name: string): _checkRust.NumericValue {
@@ -2522,14 +2580,23 @@ function checkRustInt8(row: object, name: string): _checkRust.Int8Value | CheckR
   if (input.value < -9223372036854775808n || input.value > 9223372036854775807n) return checkRustOutOfRange(input.value, 'bigint')
   return _checkRust.makeInt8Value(input.value)
 }
-// The server validates text in the session's client encoding before any input function reads it,
-// and refuses a NUL byte there. Under a UTF8 client, characters beyond ASCII ahead of the NUL
-// convert to the server encoding first, which may refuse one of them instead unless it is UTF8 too.
-function checkRustNulRefusal(value: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault | boolean {
+// The server converts the text a driver sends from the client's encoding before any input function
+// reads it, and refuses a NUL byte there. Under a UTF8 client the bytes are the string's UTF-8: a
+// NUL is refused with this message, and characters beyond ASCII ahead of it convert to the server
+// encoding first, which may refuse one it lacks unless it is UTF8 too. Under another client
+// encoding those bytes are other characters, and a NUL is named in another message. Where the
+// encodings decide the text, its reading is undecided, naming the settings that would decide it.
+function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault | undefined {
   const nul = value.indexOf(String.fromCharCode(0))
-  if (nul < 0) return false
-  if (clientUtf8 && (serverUtf8 || !/[^\u0000-\u007f]/u.test(value.slice(0, nul)))) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
-  return true
+  const beyond = /[^\\u0000-\\u007f]/u.test(nul < 0 ? value : value.slice(0, nul))
+  if ((beyond && !(clientUtf8 && serverUtf8)) || (nul >= 0 && !clientUtf8)) return checkRustEncodingFault(name, clientUtf8, serverUtf8 || !beyond)
+  return nul < 0 ? undefined : checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
+}
+// A reading the client and server encodings decide, waiting on the ones not declared UTF8 that
+// would decide it.
+function checkRustEncodingFault(name: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault {
+  const waits = [...(clientUtf8 ? [] : ['sql.codegen.checks.clientEncoding']), ...(serverUtf8 ? [] : ['sql.codegen.checks.serverEncoding'])]
+  return new CheckReadFault({ kind: 'database', waits, message: 'How the server converts the text given for ' + name + ' depends on the ' + (clientUtf8 ? 'server encoding' : serverUtf8 ? 'client encoding' : 'client and server encodings') + ', which ' + (clientUtf8 || serverUtf8 ? 'is' : 'are') + ' not declared UTF8.' }, name)
 }
 function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
@@ -2537,10 +2604,7 @@ function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf
   if (raw === null) return _checkRust.textNull()
   if (typeof raw !== 'string') return checkRustInvalid(name)
   if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
-  const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
-  if (refusal instanceof CheckReadFault) return refusal
-  if (refusal) return _checkRust.textUnknown()
-  return _checkRust.makeNameTextValue(raw)
+  return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeNameTextValue(raw)
 }
 function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
@@ -2548,20 +2612,14 @@ function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serv
   if (raw === null) return _checkRust.textNull()
   if (typeof raw !== 'string') return checkRustInvalid(name)
   if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
-  const refusal = checkRustNulRefusal(raw, clientUtf8, serverUtf8)
-  if (refusal instanceof CheckReadFault) return refusal
-  if (refusal) return _checkRust.textUnknown()
-  return _checkRust.makeRefcursorTextValue(raw)
+  return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeRefcursorTextValue(raw)
 }
 function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
   if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
-  const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
-  if (refusal instanceof CheckReadFault) return refusal
-  if (refusal) return _checkRust.textUnknown()
-  return _checkRust.makeTextValue(input.value)
+  return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
 // Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
 function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
@@ -2569,20 +2627,17 @@ function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serve
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
   if (checkRustLoneSurrogate(input.value)) return checkRustMalformed(name)
-  const refusal = checkRustNulRefusal(input.value, clientUtf8, serverUtf8)
-  if (refusal instanceof CheckReadFault) return refusal
-  if (refusal) return _checkRust.textUnknown()
-  return _checkRust.makeTextValue(input.value)
+  return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
 // A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
-function checkRustJsonText(row: object, name: string): _checkRust.TextValue | CheckReadFault {
+function checkRustJsonText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.textUnknown()
   if (value === null) return _checkRust.textNull()
   const text = typeof value === 'object' && (value as Record<symbol, unknown>)[Symbol.for('pgsid.json')] === true ? (value as { text?: unknown }).text : undefined
   if (typeof text !== 'string') return checkRustInvalid(name)
   if (text.includes(String.fromCharCode(0)) || checkRustLoneSurrogate(text)) return checkRustMalformed(name)
-  return _checkRust.makeTextValue(text)
+  return checkRustTextRefusal(text, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(text)
 }
 function checkRustBool(row: object, name: string): _checkRust.BoolValue {
   const input = checkInputBoolean(row, name)
@@ -2601,14 +2656,15 @@ function checkRustNullnessOf(row: object, name: string, read: () => { kind: stri
   const value = checkRustRead(row, name, read())
   return value instanceof CheckReadFault ? value : _checkRust.makeBoolValue(false)
 }
-function checkRustEnum(row: object, name: string, labels: readonly string[]): _checkRust.EnumValue {
+// A captured label is one the server encoding holds, so it converts from a UTF8 client.
+function checkRustEnum(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean, labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.enumUnknown()
   if (input.value === null) return _checkRust.enumNull()
   const order = labels.indexOf(input.value)
   // A label outside the captured ones may have been added to the type since.
   if (order < 0) return _checkRust.enumUnknown()
-  return _checkRust.makeEnumValue(order)
+  return checkRustTextRefusal(input.value, name, clientUtf8, true) ?? _checkRust.makeEnumValue(order)
 }
 const checkUnsupportedReason = 'An evaluated expression is not supported by the evaluator.'
 const checkDatabaseReason = 'The check depends on the database or the session.'
@@ -2717,40 +2773,95 @@ export type CheckValidationFailure =
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
 // The first check that rejects, in the order the server checks them, as the server stops there. A
-// check undecided here passes: the server decides it.
+// check undecided here passes, and so does every check after it: the server decides it, and may
+// fail there first. The server reads every value given before a table's checks run, so where the
+// walk ends at one of those, a later reading that fails rejects the row instead, where no later
+// reading is undecided here.
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
   if (!evaluated.ok) return evaluated
-  for (const evaluation of evaluated.value) {
+  const failed = (evaluation: CheckEvaluation): CheckValidationResult | undefined => {
     const { owner, constraint, result, read } = evaluation
-    if (result.ok) {
-      if (result.value === false) return { ok: false, error: 'domain' in evaluation ? { kind: 'violation', owner, constraint, domain: evaluation.domain } : { kind: 'violation', owner, constraint, relation: evaluation.relation } }
-    } else if (result.error.kind === 'sql') return { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } }
+    if (result.ok) return result.value === false ? { ok: false, error: 'domain' in evaluation ? { kind: 'violation', owner, constraint, domain: evaluation.domain } : { kind: 'violation', owner, constraint, relation: evaluation.relation } } : undefined
+    return result.error.kind === 'sql' ? { ok: false, error: { kind: 'evaluation', owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } } : { ok: true, value: undefined }
+  }
+  for (const [index, evaluation] of evaluated.value.entries()) {
+    const failure = failed(evaluation)
+    if (failure === undefined) continue
+    if (evaluation.read !== undefined || 'domain' in evaluation) return failure
+    const reads = evaluated.value.slice(index + 1).filter((later) => later.read !== undefined && !later.result.ok)
+    return reads.length > 0 && reads.every((later) => !later.result.ok && later.result.error.kind === 'sql') ? failed(reads[0]!)! : failure
   }
   return { ok: true, value: undefined }
 }`
 
 // Tuple routing through a partitioned table: at each level the first partition whose test of its
-// bound is true takes the row, else the level's otherwise; a test only the database or nothing
-// decides leaves the partition undecided, and the row then meets the checks every partition
-// below shares, where no partition failure is possible there.
+// bound is true takes the row, else the level's otherwise. A test only the database or nothing
+// decides leaves the partition undecided: the row may land in any partition whose test is not
+// false up to the first that is true, or the otherwise where none is, and its outcome is the one
+// every such partition gives, a violation naming no relation, and the table where the check is
+// one every partition shares. Where they differ, or where the level does not let them be
+// compared, the row meets the reads that fail in the first, as the server reads every value
+// before it routes the row, then the undecided test, which leaves the rest undecided. A level
+// whose partitions are not all known leaves the row undecided, as its test.
 const typescriptCheckRouteSource = `type CheckRoute =
-  | { readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: (() => CheckEvaluations) | null }
+  | { readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
   | { readonly checks: () => CheckEvaluations }
   | { readonly rejected: CheckPartitionFailure }
-  | { readonly unknown: true }
+  | { readonly unknown: () => CheckEvaluated }
 function checkRoute(route: CheckRoute): CheckEvaluations {
   if ('checks' in route) return route.checks()
   if ('rejected' in route) return { ok: false, error: route.rejected }
-  if ('unknown' in route) return { ok: true, value: [] }
-  let undecided = false
+  if ('unknown' in route) return { ok: true, value: [{ ...route.unknown(), relation: null }] }
+  let undecided: CheckEvaluated | undefined
+  let failed = false
+  let taken = false
+  const candidates: CheckRoute[] = []
   for (const [accepts, next] of route.partitions) {
     const accepted = accepts()
     if ('kind' in accepted) return { ok: false, error: accepted }
-    if (!accepted.result.ok) undecided = true
-    else if (accepted.result.value === true) return checkRoute(next)
+    if (!accepted.result.ok) {
+      undecided ??= accepted
+      failed ||= accepted.result.error.kind === 'sql'
+      candidates.push(next)
+    } else if (accepted.result.value === true) {
+      if (undecided === undefined) return checkRoute(next)
+      candidates.push(next)
+      taken = true
+      break
+    }
   }
-  if (!undecided) return checkRoute(route.otherwise)
-  return route.undecided === null ? { ok: true, value: [] } : route.undecided()
+  if (undecided === undefined) return checkRoute(route.otherwise)
+  if (!taken) candidates.push(route.otherwise)
+  const { owner, constraint, result, read } = undecided
+  const test: CheckEvaluation = { owner, constraint, result: result.ok || result.error.kind !== 'sql' ? result : { ok: false, error: { kind: 'database', waits: [], message: 'Which partition takes the row is undecided here.' } }, ...(read === undefined ? {} : { read }), relation: null }
+  if (route.undecided === null || failed) return { ok: true, value: [test] }
+  const shared = route.undecided
+  const outcomes = candidates.map(checkRoute)
+  const keys: (string | undefined)[] = []
+  for (const outcome of outcomes) {
+    if (!outcome.ok && outcome.error.kind === 'conversion') return outcome
+    keys.push(checkRouteOutcome(outcome, shared.constraints))
+  }
+  const decided = outcomes[0]!
+  if (keys.every((key) => key !== undefined && key === keys[0]))
+    return decided.ok ? { ok: true, value: decided.value.map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, owner: shared.constraints.includes(evaluation.constraint) ? shared.owner : evaluation.owner, relation: null })) } : decided
+  const reads = decided.ok ? decided.value.filter((evaluation) => evaluation.read !== undefined && !evaluation.result.ok) : []
+  return { ok: true, value: [...reads.map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, relation: null })), test] }
+}
+// What a partition gives a row, comparable with another's: the first check that rejects it, by
+// what the server's message says, the owner aside for a check every partition shares; the read
+// whose failure rejects it; no partition taking it; or none; undefined where a check undecided
+// here comes first.
+function checkRouteOutcome(evaluated: CheckEvaluations, shared: readonly string[]): string | undefined {
+  if (!evaluated.ok) return JSON.stringify(['partition', evaluated.error])
+  for (const evaluation of evaluated.value) {
+    const { owner, constraint, result, read } = evaluation
+    if (result.ok && result.value !== false) continue
+    if (!result.ok && result.error.kind !== 'sql') return undefined
+    if (read !== undefined) return JSON.stringify(['read', read, result])
+    return JSON.stringify(['check', shared.includes(constraint) && !('domain' in evaluation) ? null : owner, constraint, 'domain' in evaluation ? evaluation.domain : null, result])
+  }
+  return JSON.stringify(['pass'])
 }`
 
 // A table's domain column as its domain's checks read it: omitted where the row omits it, and

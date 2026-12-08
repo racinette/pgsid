@@ -33,7 +33,13 @@ function pgsidAccepts(encode: () => unknown): boolean {
 function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unknown): boolean {
   try {
     const evaluated = evaluate({ value } as never)
-    return evaluated.ok && evaluated.value.every(({ result }) => (result.ok ? result.value !== false : result.error.kind !== 'sql'))
+    if (!evaluated.ok) return false
+    // A check undecided here leaves the rest to the server, which may fail there first.
+    for (const { result } of evaluated.value) {
+      if (result.ok ? result.value === false : result.error.kind === 'sql') return false
+      if (!result.ok) return true
+    }
+    return true
   } catch (error) {
     if (error instanceof TypeError) return false
     throw error
@@ -41,7 +47,7 @@ function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unk
 }
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
 type PgsidCheckEvaluations =
-  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult } & ({ domain: string } | { relation: string | null }))[] }
+  | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult; read?: string } & ({ domain: string } | { relation: string | null }))[] }
   | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } }
 // A violation's message names the relation the row is checked in, which for a row written through
 // a partitioned table is the partition it lands in; where that is undecided the issue names none,
@@ -54,7 +60,17 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
       else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
       return
     }
-    for (const check of evaluated.value) {
+    // A check undecided here leaves the rest to the server, which may fail there first. The server
+    // reads every value given before a table's checks run, so past a table's check undecided here,
+    // a reading that fails is still reported, where no later reading is undecided here.
+    for (const [index, check] of evaluated.value.entries()) {
+      if (!check.result.ok && check.result.error.kind !== 'sql') {
+        const reads = 'domain' in check || check.read !== undefined ? [] : evaluated.value.slice(index + 1).filter((later) => later.read !== undefined && !later.result.ok)
+        if (reads.every((later) => !later.result.ok && later.result.error.kind === 'sql'))
+          for (const later of reads)
+            if (!later.result.ok) context.addIssue({ code: 'custom', message: later.result.error.message, params: { code: later.result.error.code, constraint: later.constraint } })
+        break
+      }
       if (!check.result.ok && check.result.error.kind === 'sql')
         context.addIssue({ code: 'custom', message: check.result.error.message, params: { code: check.result.error.code, constraint: check.constraint } })
       else if (check.result.ok && check.result.value === false) {

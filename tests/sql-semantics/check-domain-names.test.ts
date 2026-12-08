@@ -51,6 +51,9 @@ import (
 	pgsid "example.com/pgsid-check-domain-names/generated/go/pgsid"
 )
 
+// NULL as the input field given takes it.
+func null[T any](CheckOptional[T]) CheckOptional[T] { return NullCheckValue[T]() }
+
 func TestMessages(t *testing.T) {
 	failures := map[string]interface{ Error() string }{}
 	${
@@ -59,7 +62,10 @@ func TestMessages(t *testing.T) {
 	none := Int4(0)
 	failures["publicCode"] = ValidatePublicCodeDomainChecks(PublicCodeCheckInput{Value: KnownCheckValue(&long)})
 	failures["int4"] = ValidatePublicInt4DomainChecks(PublicInt4CheckInput{Value: KnownCheckValue(&none)})
-	failures["element"] = ValidatePublicItemsChecks(PublicItemsCheckInput{Codes: KnownCheckValue([]Code{"long"})})`
+	// The domain columns the server checks first are NULL, leaving the array's reading to decide.
+	items := PublicItemsCheckInput{Codes: KnownCheckValue([]Code{"long"})}
+	items.A, items.C, items.D = null(items.A), null(items.C), null(items.D)
+	failures["element"] = ValidatePublicItemsChecks(items)`
       : `long := Code("long")
 	zero := Level(0)
 	failures["appCode"] = ValidateAppCodeDomainChecks(AppCodeCheckInput{Value: KnownCheckValue(&long)})
@@ -260,7 +266,13 @@ sql:
       typescript[name] =
         `value for domain ${error?.domain} violates check constraint "${error?.constraint}"`
     }
-    const element = publicChecks['validatePublicItemsChecks']!({ codes: ['long'] }).error
+    // The domain columns the server checks first are NULL, leaving the array's reading to decide.
+    const element = publicChecks['validatePublicItemsChecks']!({
+      a: null,
+      c: null,
+      d: null,
+      codes: ['long'],
+    }).error
     // An element's domain fails the table's check that reads the array, with the server's error.
     typescript['element'] = element?.error?.message ?? JSON.stringify(element)
     expect(typescript).toEqual(server)

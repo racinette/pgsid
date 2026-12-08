@@ -374,31 +374,41 @@ const renderQuery = (
     }
     // Each parameter of a column the checks read, as the table's checks take it: the parameter's
     // own type, or that made nullable where only the parameter is known not to be NULL.
-    const columns = plan.columns.flatMap(({ name, parameter }) => {
-      const column = plan.table.columns.find((item) => item.name === name)
-      const target = parameterField(parameter)
-      if (!column || !target) return []
-      const inputType = nullableGoType(
-        goCheckColumnType(plan.table, column, checkCatalog, config, checkContext).type,
-        storedGoColumnNotNull(column, checkCatalog),
-        config,
-      )
-      const parameterValue = go.selector(go.ident('params'), target.name)
-      const parameterName = named.get(parameter) ?? `$${parameter}`
-      if (JSON.stringify(inputType) === JSON.stringify(target.type))
-        return [{ name, parameter, parameterName, value: parameterValue }]
-      if (JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(inputType))
-        return []
-      addGoNullImport(imports, config, context, inputType)
-      return [
-        {
-          name,
-          parameter,
-          parameterName,
-          value: nullableGoValue(parameterValue, target.type, config),
-        },
-      ]
-    })
+    const tableInputs = (written: readonly { name: string; parameter: number }[]) =>
+      written.flatMap(({ name, parameter }) => {
+        const column = plan.table.columns.find((item) => item.name === name)
+        const target = parameterField(parameter)
+        if (!column || !target) return []
+        const inputType = nullableGoType(
+          goCheckColumnType(plan.table, column, checkCatalog, config, checkContext).type,
+          storedGoColumnNotNull(column, checkCatalog),
+          config,
+        )
+        const parameterValue = go.selector(go.ident('params'), target.name)
+        const parameterName = named.get(parameter) ?? `$${parameter}`
+        if (JSON.stringify(inputType) === JSON.stringify(target.type))
+          return [{ name, parameter, parameterName, value: parameterValue }]
+        if (
+          JSON.stringify(nullableGoType(target.type, false, config)) !== JSON.stringify(inputType)
+        )
+          return []
+        addGoNullImport(imports, config, context, inputType)
+        return [
+          {
+            name,
+            parameter,
+            parameterName,
+            value: nullableGoValue(parameterValue, target.type, config),
+          },
+        ]
+      })
+    const columns = tableInputs(plan.columns)
+    // A domain column's parameter, which the row's checks meet first, as the table's checks take it.
+    const rowDomains = tableInputs(
+      plan.domainColumns.filter(
+        (column) => !plan.columns.some((item) => item.name === column.name),
+      ),
+    )
     // Each parameter of a column whose domain has CHECKs, as the domain's checks take it: the
     // parameter's own type, or that made nullable where only the column is NOT NULL.
     const domains = plan.domainColumns.flatMap(({ name: columnName, parameter }) => {
@@ -422,7 +432,7 @@ const renderQuery = (
         { domain, parameter, name, value: nullableGoValue(parameterValue, target.type, config) },
       ]
     })
-    return columns.length || domains.length ? [{ ...plan, columns, domains }] : []
+    return columns.length || domains.length ? [{ ...plan, columns, domains, rowDomains }] : []
   })
   for (const message of new Set(
     checkPlans.flatMap((plan) =>

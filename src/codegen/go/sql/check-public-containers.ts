@@ -354,6 +354,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         return wrap(
           go.call(go.ident('checkRustEnum'), [
             known,
+            textEncoding(options.context)[0]!,
             go.composite(
               go.slice(go.ident('string')),
               labels.map((label) => go.string(label)),

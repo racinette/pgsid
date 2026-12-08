@@ -264,6 +264,7 @@ describe('CHECK write boundary', () => {
         operation: 'update',
         relation: 'written',
         columns: [{ name: 'j', parameter: 1 }],
+        nulls: [],
         domainColumns: [],
       },
     ])

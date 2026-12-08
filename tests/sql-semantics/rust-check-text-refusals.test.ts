@@ -102,14 +102,14 @@ const evaluate = async (checks: string, offset: number): Promise<string[]> => {
 }
 
 // The server, UTF8 here, refuses each NUL; without a declared server encoding a character beyond
-// ASCII ahead of it leaves the refusal to the encoding.
+// ASCII ahead of it leaves the refusal to the encoding, and one anywhere leaves its conversion to it.
 it.skipIf(!cargoAvailable)(
   'refuses text holding a NUL byte in Rust as the server does, where the session decides it',
   async () => {
     expect(await evaluate('', 1)).toEqual([
       'ascii 22021,22021 22021',
       'wide database,database 22021',
-      'plain Some(true),Some(true) stored',
+      'plain database,database stored',
     ])
     expect(await evaluate('    checks: { serverEncoding: UTF8 }\n', 11)).toEqual([
       'ascii 22021,22021 22021',

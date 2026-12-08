@@ -1,5 +1,7 @@
 import { typescriptNumericDeclaration } from '../numeric-module.js'
-import type { CatalogSnapshot } from '../../../catalog/types.js'
+import type { CatalogSnapshot, DomainInfo } from '../../../catalog/types.js'
+import type { DescribedType } from '../../../contract-gate.js'
+import { builtinCallable, builtinTypeIO } from '../../../postgres/builtins/inventory.js'
 import { rangeSubtype } from '../../shared/range-subtype.js'
 
 // Generated queries exchange every value with the server as text the driver leaves untouched, so
@@ -372,6 +374,63 @@ export const typescriptCodecNames = (codec: TypescriptCodec, direction: 'decode'
   return names
 }
 
+// How the server's input reads the text the generated code sends for a parameter of a described
+// type: refusing nothing that encoder sends; refusing an integer outside a range, with the type the
+// message names; as an identifier, which uint32in_subr reads; as a float4 or a uuid; as an enum's
+// label, of which a captured one is read and another may have been added since; or undecided. A
+// domain's input reads its base type's under the domain's type modifier, which may refuse more.
+export type ParameterInputReading =
+  | { readonly kind: 'accepts' }
+  | { readonly kind: 'integer'; readonly low: bigint; readonly high: bigint; readonly type: string }
+  | { readonly kind: 'identifier'; readonly type: string }
+  | { readonly kind: 'real' }
+  | { readonly kind: 'uuid' }
+  | { readonly kind: 'label'; readonly labels: readonly string[] }
+  | { readonly kind: 'undecided' }
+
+// The pg_catalog input functions whose reading of what the codecs send is ported, by name. Text
+// types refuse nothing past their text's conversion, as no type modifier reaches a parameter.
+const parameterInputReadings: Readonly<Record<string, ParameterInputReading>> = {
+  boolin: { kind: 'accepts' },
+  float8in: { kind: 'accepts' },
+  textin: { kind: 'accepts' },
+  varcharin: { kind: 'accepts' },
+  bpcharin: { kind: 'accepts' },
+  namein: { kind: 'accepts' },
+  byteain: { kind: 'accepts' },
+  int2in: { kind: 'integer', low: -32768n, high: 32767n, type: 'smallint' },
+  int4in: { kind: 'integer', low: -2147483648n, high: 2147483647n, type: 'integer' },
+  int8in: { kind: 'integer', low: -(2n ** 63n), high: 2n ** 63n - 1n, type: 'bigint' },
+  xid8in: { kind: 'integer', low: -(2n ** 64n - 1n), high: 2n ** 64n - 1n, type: 'xid8' },
+  oidin: { kind: 'identifier', type: 'oid' },
+  xidin: { kind: 'identifier', type: 'xid' },
+  cidin: { kind: 'identifier', type: 'cid' },
+  float4in: { kind: 'real' },
+  uuid_in: { kind: 'uuid' },
+}
+
+export function parameterInputReading(
+  oid: number | undefined,
+  types: readonly DescribedType[] | undefined,
+  domains: readonly DomainInfo[],
+): ParameterInputReading {
+  const undecided = { kind: 'undecided' } as const
+  let type = types?.find((item) => item.oid === oid)
+  for (const seen = new Set<number>(); type?.kind === 'domain';) {
+    const domain = domains.find((item) => item.oid === type!.oid)
+    if (!domain || seen.has(domain.oid) || (domain.baseTypeMod ?? -1) >= 0) return undecided
+    seen.add(domain.oid)
+    const base = type.base
+    type = types?.find((item) => item.oid === base)
+  }
+  if (type?.kind === 'enum') return { kind: 'label', labels: type.labels }
+  if (type?.kind !== 'base') return undecided
+  const input = builtinTypeIO(type.name)?.input
+  const callable = input ? builtinCallable(input) : null
+  if (callable?.kind !== 'function' || callable.schema !== 'pg_catalog') return undecided
+  return parameterInputReadings[callable.name] ?? undecided
+}
+
 // Values the generated code sends are chosen so the server reads them the same way under every
 // session setting: hex bytea, shortest exact floats, quoted array elements.
 export const typescriptCodecSource = `function encodeInvalid(name: string, type: string): never {
@@ -384,15 +443,61 @@ function encodeRefused(name: string, type: string): { readonly refused: string }
 }
 // The server converts a parameter's text from the client's encoding before its type's input reads
 // it, and refuses a NUL byte there: under a UTF8 client, the UTF-8 a driver makes of the string,
-// with this message; null where nothing is refused. Characters beyond ASCII ahead of the NUL
-// convert to the server encoding first, which may refuse one of them instead unless it is UTF8
-// too, and another client encoding is named in the message, so the session decides that text:
-// undefined.
+// with this message; null where nothing is refused. Characters beyond ASCII ahead of any NUL
+// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too; under
+// another client encoding they are other characters, and a NUL is named in another message. The
+// session decides such text: undefined.
 function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverUtf8: boolean): string | null | undefined {
-  const nul = text === null ? -1 : text.indexOf(String.fromCharCode(0))
+  if (text === null) return null
+  const nul = text.indexOf(String.fromCharCode(0))
+  if (!(clientUtf8 && serverUtf8) && /[^\\u0000-\\u007f]/u.test(nul < 0 ? text : text.slice(0, nul))) return undefined
   if (nul < 0) return null
-  if (!clientUtf8 || (!serverUtf8 && /[^\\u0000-\\u007f]/u.test(text!.slice(0, nul)))) return undefined
-  return 'invalid byte sequence for encoding "UTF8": 0x00'
+  return clientUtf8 ? 'invalid byte sequence for encoding "UTF8": 0x00' : undefined
+}
+// The server's input reads a parameter's text, which it refuses by the type's own rules. An integer
+// type's reads the decimal text a driver sends, refusing one outside the type's range with this
+// message; null where it is read, undefined where the text is no integer a driver sends as one.
+function encodedIntegerRefusal(text: string | null, low: bigint, high: bigint, type: string): string | null | undefined {
+  if (text === null) return null
+  if (!/^-?[0-9]+$/u.test(text)) return undefined
+  const value = BigInt(text)
+  return value < low || value > high ? 'value "' + text + '" is out of range for type ' + type : null
+}
+// An identifier's input reads the decimal text as uint32in_subr does: a number past 2^32 - 1 or
+// below -(2^32 - 1) is out of range, and one between that and -2^31 wraps around where strtoul is
+// 32 bits wide, which the platform decides: undefined.
+function encodedIdentifierRefusal(text: string | null, type: string): string | null | undefined {
+  const refused = encodedIntegerRefusal(text, -4294967295n, 4294967295n, type)
+  if (refused !== null || text === null) return refused
+  return BigInt(text) < -2147483648n ? undefined : null
+}
+// float4 input reads the shortest text of a double as strtof does, rounding it to the nearest
+// float4: one that rounds to infinity, or to zero from a number that is not, is out of range. The
+// text lies on the side of a bound the double does, unless the double is the bound, where the
+// text decides: undefined.
+function encodedRealRefusal(text: string | null): string | null | undefined {
+  if (text === null) return null
+  const value = Math.abs(Number(text))
+  if (Number.isNaN(value) || value === Infinity || value === 0) return null
+  const overflow = 2 ** 128 - 2 ** 103, underflow = 2 ** -150
+  if (value === overflow || value === underflow) return undefined
+  return value > overflow || value < underflow ? '"' + text + '" is out of range for type real' : null
+}
+// uuid input reads 32 hex digits, a hyphen allowed after each group of four but the last, all in
+// braces or none, as string_to_uuid does.
+function encodedUuidRefusal(text: string | null): string | null {
+  if (text === null) return null
+  const hex = (at: number) => at < text.length && /[0-9A-Fa-f]/u.test(text[at]!)
+  const braces = text.startsWith('{')
+  let at = braces ? 1 : 0
+  let refused = false
+  for (let index = 0; index < 16 && !refused; index++) {
+    if (!hex(at) || !hex(at + 1)) refused = true
+    at += 2
+    if (text[at] === '-' && index % 2 === 1 && index < 15) at++
+  }
+  if (!refused && braces) refused = text[at++] !== '}'
+  return refused || at !== text.length ? 'invalid input syntax for type uuid: "' + text + '"' : null
 }
 function decodeBool(value: string | null): boolean | null {
   return value === null ? null : value === 't'

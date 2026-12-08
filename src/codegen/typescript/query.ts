@@ -29,6 +29,7 @@ import { queryZodSchema } from './query-zod.js'
 import type { OutputLiterals } from '../../query/check-cases.js'
 import { parsedHelpers } from './zod.js'
 import {
+  parameterInputReading,
   typescriptDomainBase,
   typescriptPublicCheckInput,
   typescriptArrayDimensions,
@@ -999,7 +1000,7 @@ const renderQuery = (
       ...outputCodecs.flatMap(({ codec }) => [...typescriptCodecNames(codec, 'decode')]),
       ...(validators.some((validator) => validator.container) ? ['checkedJson'] : []),
       ...zodSchemas.flatMap((schema) => schema.encoders),
-      ...(wrapper.refusesBytes ? ['encodedBytesRefusal'] : []),
+      ...wrapper.readers,
     ]),
     zod: { used: zodSchemas.length > 0, accepts: zodSchemas.some((schema) => schema.accepts) },
     wrapper: wrapper.declaration,
@@ -1128,7 +1129,7 @@ const renderWrapper = (
   domains: readonly DomainInfo[],
   // Whether the session's client encoding is declared UTF8, and its server encoding.
   encodings: { readonly clientUtf8: boolean; readonly serverUtf8: boolean },
-): { declaration: ts.FunctionDeclaration; refusesBytes: boolean } => {
+): { declaration: ts.FunctionDeclaration; readers: ReadonlySet<string> } => {
   const runtime = (name: string): ts.Expression =>
     importsRuntime
       ? factory.createPropertyAccessExpression(factory.createIdentifier('pgsid'), name)
@@ -1268,8 +1269,9 @@ const renderWrapper = (
   // raised it, as the server reads a parameter before any check; a row no partition takes with the
   // server's message; or an input no driver sends, naming it, or the parameter where the input is
   // one. A violation in a relation the validation leaves undecided, as where a row's partition
-  // depends on a column the statement does not set, is the server's to report. The failure is
-  // bound to a name of its own, which each test narrows.
+  // depends on a column the statement does not set, is the server's to report, and nothing after
+  // it is checked: the statement is sent. The failure is bound to a name of its own, which each
+  // test narrows.
   const rejection = (call: ts.Expression, parameter?: string): ts.Statement => {
     const validation = factory.createIdentifier('validation')
     const failed = factory.createIdentifier('failed')
@@ -1301,7 +1303,7 @@ const renderWrapper = (
         ts.SyntaxKind.InKeyword,
         failed,
       )
-    return factory.createBlock(
+    const block = factory.createBlock(
       [
         constant(validation, call),
         factory.createIfStatement(
@@ -1371,6 +1373,7 @@ const renderWrapper = (
                   '"',
                 ),
               ),
+              ...(parameter === undefined ? [undecided] : []),
             ],
             true,
           ),
@@ -1378,6 +1381,7 @@ const renderWrapper = (
       ],
       true,
     )
+    return parameter === undefined ? leaves(block) : block
   }
   // The domain parameters, each with the domain its column reads it as.
   const domainParameters = inParameterOrder(
@@ -1466,9 +1470,10 @@ const renderWrapper = (
       factory.createStrictEquality(value, factory.createNull()),
       factory.createStrictEquality(value, undefinedValue),
     )
-  let refusesBytes = false
+  // The codec runtime's readers the readings call.
+  const readers = new Set<string>()
   for (const [parameter, text] of [...encodedTexts].sort(([left], [right]) => left - right)) {
-    refusesBytes = true
+    readers.add('encodedBytesRefusal')
     const refused = factory.createIdentifier(`refused${parameter}`)
     reading(
       parameter,
@@ -1501,8 +1506,88 @@ const renderWrapper = (
     )
   const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
   const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  // A parameter no check reads is read by its type's input all the same, which refuses some text a
+  // driver sends: by the type's own rules where the generated code ports them, otherwise any value
+  // but NULL leaves the reading undecided.
+  const typeReading = (parameter: number): ts.Statement[] => {
+    const text = encodedTexts.get(parameter)
+    if (!text) return []
+    const reading = parameterInputReading(
+      analysis.description?.parameterTypeOids?.[parameter - 1],
+      analysis.description?.types,
+      domains,
+    )
+    if (reading.kind === 'accepts') return []
+    if (reading.kind === 'label')
+      return [
+        undecidedWhen(
+          factory.createLogicalAnd(
+            factory.createStrictInequality(text, factory.createNull()),
+            factory.createLogicalNot(
+              factory.createCallExpression(
+                factory.createPropertyAccessExpression(
+                  factory.createArrayLiteralExpression(
+                    reading.labels.map((label) => factory.createStringLiteral(label)),
+                  ),
+                  'includes',
+                ),
+                undefined,
+                [text],
+              ),
+            ),
+          ),
+        ),
+      ]
+    if (reading.kind === 'undecided')
+      return [undecidedWhen(factory.createStrictInequality(text, factory.createNull()))]
+    const bigint = (value: bigint): ts.Expression =>
+      value < 0n
+        ? factory.createPrefixUnaryExpression(
+            ts.SyntaxKind.MinusToken,
+            factory.createBigIntLiteral(`${-value}n`),
+          )
+        : factory.createBigIntLiteral(`${value}n`)
+    const [reader, code, args] =
+      reading.kind === 'integer'
+        ? ([
+            'encodedIntegerRefusal',
+            '22003',
+            [bigint(reading.low), bigint(reading.high), factory.createStringLiteral(reading.type)],
+          ] as const)
+        : reading.kind === 'identifier'
+          ? ([
+              'encodedIdentifierRefusal',
+              '22003',
+              [factory.createStringLiteral(reading.type)],
+            ] as const)
+          : reading.kind === 'real'
+            ? (['encodedRealRefusal', '22003', []] as const)
+            : (['encodedUuidRefusal', '22P02', []] as const)
+    readers.add(reader)
+    const refused = factory.createIdentifier(`input${parameter}Refused`)
+    return [
+      constant(
+        refused,
+        factory.createCallExpression(factory.createIdentifier(reader), undefined, [text, ...args]),
+      ),
+      ...(reader === 'encodedUuidRefusal'
+        ? []
+        : [undecidedWhen(factory.createStrictEquality(refused, undefinedValue))]),
+      factory.createIfStatement(
+        factory.createStrictInequality(refused, factory.createNull()),
+        failure(
+          factory.createNewExpression(runtime('SqlError'), undefined, [
+            factory.createStringLiteral(code),
+            refused,
+          ]),
+        ),
+      ),
+    ]
+  }
   for (let parameter = 1; parameter <= lastChecked; parameter++) {
     const { domain, checked, notNull, within } = constraints(parameter)
+    if (!tableRead.has(parameter) && !domainRead.has(parameter) && !(domain && checked))
+      reading(parameter, ...typeReading(parameter))
     // A domain parameter whose checks are not run here, as where the column's type maps to
     // another value, may be refused by them.
     if (domain && checked && !domainRead.has(parameter)) reading(parameter, unread)
@@ -1630,25 +1715,48 @@ const renderWrapper = (
       break
     }
   }
-  // The tables' checks then run over the row.
-  for (const plan of stopped ? [] : checkedTables) {
-    const row = factory.createObjectLiteralExpression(
-      plan.columns.map(({ name, parameter }) =>
+  // The tables' checks then run over each row in turn, as the server checks the rows in order: a
+  // check undecided here before any rejects leaves the rest to the server, which may fail there.
+  checkedTables.forEach((plan, index) => {
+    if (stopped) return
+    // The row holds every column the statement gives the table's checks or its domains, a domain
+    // column's value too, which the row's checks meet first.
+    const given = [
+      ...plan.columns,
+      ...plan.domainColumns.filter(
+        (column) => !plan.columns.some((item) => item.name === column.name),
+      ),
+    ]
+    const row = factory.createObjectLiteralExpression([
+      ...given.map(({ name, parameter }) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
       ),
-    )
+      ...plan.nulls.map((name) =>
+        factory.createPropertyAssignment(factory.createStringLiteral(name), factory.createNull()),
+      ),
+    ])
+    const evaluated = factory.createIdentifier(`checked${index + 1}`)
     readStatements.push(
-      rejection(
+      constant(
+        evaluated,
         factory.createCallExpression(
-          factory.createIdentifier(
-            `validate${typeName(`${plan.table.schema}_${plan.table.name}`)}Checks`,
-          ),
+          checksOf(plan.table.schema, plan.table.name, 'Checks'),
           undefined,
           [row],
         ),
       ),
+      undecidedWhen(
+        factory.createCallExpression(factory.createIdentifier('checkUndecided'), undefined, [
+          evaluated,
+        ]),
+      ),
+      rejection(
+        factory.createCallExpression(factory.createIdentifier('checkFirstFailure'), undefined, [
+          evaluated,
+        ]),
+      ),
     )
-  }
+  })
   inputStatements.push(
     ...(readStatements.some((statement) => leaving.has(statement))
       ? [factory.createLabeledStatement(label, factory.createBlock(readStatements, true))]
@@ -1813,7 +1921,7 @@ const renderWrapper = (
       true,
     ),
   )
-  return { declaration, refusesBytes }
+  return { declaration, readers }
 }
 
 const outcome = (ok: boolean, name: 'value' | 'error', value: ts.Expression): ts.Statement =>

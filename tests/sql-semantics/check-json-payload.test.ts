@@ -246,14 +246,30 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     ): Result =>
       generated.evaluatePublicJsonTextInputsChecks({ source_text, expected_source, bypass })[0]
         .result
+    // Text beyond ASCII converts as the client and server encodings decide, neither declared here.
+    const beyond = (source: string) => /[^\u0000-\u007f]/u.test(source)
+    const converted = {
+      ok: false,
+      error: expect.objectContaining({
+        kind: 'database',
+        waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+      }),
+    }
+    expect(jsonInputForms.some(beyond)).toBe(true)
     for (const source of jsonInputForms)
-      expect(evaluateText(source)).toEqual({ ok: true, value: true })
+      expect(evaluateText(source), source).toEqual(
+        beyond(source) ? converted : { ok: true, value: true },
+      )
     for (const source of invalidJsonInputForms) {
-      expect(evaluateText(source)).toEqual({
-        ok: false,
-        error: expect.objectContaining({ kind: 'sql', code: '22P02' }),
-      })
-      expect(evaluateText(source, source, true)).toEqual({ ok: true, value: true })
+      expect(evaluateText(source), source).toEqual(
+        beyond(source)
+          ? converted
+          : { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22P02' }) },
+      )
+      // The server converts the text it reads whether or not the check casts it.
+      expect(evaluateText(source, source, true), source).toEqual(
+        beyond(source) ? converted : { ok: true, value: true },
+      )
     }
     expect(evaluateText('{}', '[]')).toEqual({ ok: true, value: false })
     expect(evaluateText(null)).toEqual({ ok: true, value: null })
@@ -368,6 +384,16 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     ]) {
       const text = JSON.stringify(document)
       const oracle = await oracleOf(text)
+      // Every check reads the document, whose text beyond ASCII the undeclared encodings decide.
+      if (beyond(text)) {
+        for (const expected_kind of [oracle.kind, 'wrong'])
+          expect(evaluate(document, expected_kind, oracle.source), text).toEqual({
+            shape: converted,
+            source: converted,
+            present: converted,
+          })
+        continue
+      }
       expect(evaluate(document, oracle.kind, oracle.source), text).toEqual(
         await serverCheckResults(pg, 'json_payloads', {
           document: text,

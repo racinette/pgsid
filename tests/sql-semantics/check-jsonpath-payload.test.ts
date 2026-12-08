@@ -27,13 +27,14 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
       CONSTRAINT guarded CHECK(CASE WHEN bypass THEN true ELSE path::text COLLATE "C" IS NOT DISTINCT FROM expected COLLATE "C" END),
       CONSTRAINT present CHECK(path IS NOT NULL))`)
     const catalog = await snapshotCatalog(pg)
-    // Reading non-ASCII text and regular expressions depends on the server encoding.
+    // Reading non-ASCII text depends on the client and server encodings, and regular expressions
+    // on the server's.
     const ts = renderTypescriptSchemaCheckArtifacts(
       catalog.tables,
       catalog.domains,
       catalog.domains,
       {
-        executionContext: { defaultCollation: 'C', serverEncoding: 'UTF8' },
+        executionContext: { defaultCollation: 'C', clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
       },
     )
     const go = renderGoSchemaArtifacts(
@@ -254,11 +255,11 @@ it('checks public JSONPath graph boundaries and preserves valid coerced values i
     expect(
       module.evaluatePublicPathPayloadsChecks({ path: '\ud800', expected: '$."a"', bypass: false }),
     ).toEqual(malformedInput('path'))
-    // How the session refuses a NUL byte depends on its client encoding, which is not declared.
+    // The session's UTF8 client encoding refuses a NUL byte before the input reads the text.
     for (const check of evaluate('\0'))
       expect(check.result).toEqual({
         ok: false,
-        error: expect.objectContaining({ kind: 'database' }),
+        error: expect.objectContaining({ kind: 'sql', code: '22021' }),
       })
     // Malformed text fails each check reading it with the server's own input error.
     for (const [path, error] of [

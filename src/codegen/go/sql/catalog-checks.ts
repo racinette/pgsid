@@ -19,6 +19,7 @@ import {
   catalogRoutedEntries,
   type CatalogRoute,
 } from '../../../sql-semantics/catalog-checks.js'
+import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
 import {
   catalogTemporalType,
   catalogArrayType,
@@ -1119,6 +1120,7 @@ export function renderGoSchemaCheckArtifacts(
               : []),
             ...(item.enum && !item.nullness
               ? [
+                  textEncoding(config.sql.codegen?.checks)[0]!,
                   go.composite(
                     go.slice(go.ident('string')),
                     item.enum.values.map((label) => go.string(label)),
@@ -1402,7 +1404,12 @@ export function renderGoSchemaCheckArtifacts(
           go.keyValue('failure', go.selector(go.ident('value'), 'Error')),
           ...(messaged ? [go.keyValue('message', go.ident('message'))] : []),
         ),
-        when('Unknown', go.keyValue('database', go.ident('true'))),
+        // A text's reading the encodings decide names them.
+        when(
+          'Unknown',
+          go.keyValue('database', go.ident('true')),
+          ...(messaged ? [go.keyValue('message', go.ident('message'))] : []),
+        ),
         when('Unimplemented', go.keyValue('unsupported', go.ident('true'))),
         go.return(go.ident('value'), go.ident('nil')),
       ],
@@ -1476,23 +1483,31 @@ export function renderGoSchemaCheckArtifacts(
       },
     )
     const validate = `Validate${goName(group.name)}${suffix}`
+    const stages = [
+      ...domainEvaluations,
+      evaluation(
+        go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
+        group.kind === 'domain' ? { domain: group.source } : 'table',
+      ),
+    ]
     const declarations: GoDeclaration[] = [
       go.function(
         validate,
         [{ names: ['input'], type: go.ident(group.inputType) }],
         [{ type: failureType }],
-        [
-          go.return(
-            go.call(go.ident('checkFirstFailure'), [
-              ...domainEvaluations,
-              evaluation(
-                go.call(go.ident(`Evaluate${goName(group.name)}${suffix}`), [input]),
-                group.kind === 'domain' ? { domain: group.source } : 'table',
-              ),
-            ]),
-          ),
-        ],
+        [go.return(go.call(go.ident('checkFirstFailure'), stages))],
       ),
+      // A statement's row, as its queries check it before sending.
+      ...(parameterReads && group.kind === 'table'
+        ? [
+            go.function(
+              `Read${goName(group.name)}Checks`,
+              [{ names: ['input'], type: go.ident(group.inputType) }],
+              [{ type: go.ident('error') }],
+              [go.return(go.call(go.ident('checkRowReading'), stages))],
+            ),
+          ]
+        : []),
     ]
     // A complete row is the schema's struct of the table, each column given as its value or NULL.
     const table =
@@ -1808,7 +1823,28 @@ export function renderGoSchemaCheckArtifacts(
               ]),
             ),
           ])
-        if (route.kind === 'unknown') return node([go.keyValue('unknown', go.ident('true'))])
+        if (route.kind === 'unknown')
+          return node([
+            go.keyValue(
+              'unknown',
+              go.address(
+                go.composite(go.ident('CheckEvaluation'), [
+                  go.keyValue(
+                    'owner',
+                    go.string(`${route.relation.schema}.${route.relation.name}`),
+                  ),
+                  go.keyValue('constraint', go.string(route.relation.name)),
+                  go.keyValue(
+                    'failure',
+                    go.call(go.selector(go.ident('pgsid'), 'NewUndecidedDatabase'), [
+                      go.string(unknownRouteMessage(route)),
+                      go.ident('nil'),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+          ])
         return node([
           go.keyValue(
             'partitions',
@@ -1844,12 +1880,22 @@ export function renderGoSchemaCheckArtifacts(
             ? [
                 go.keyValue(
                   'undecided',
-                  literal(
-                    evaluationsType,
-                    checked(
-                      route.undecided.checks.map((check) => check.plan),
-                      { name: '', named: false },
-                    ),
+                  go.address(
+                    go.composite(go.ident('checkShared'), [
+                      go.keyValue(
+                        'owner',
+                        go.string(
+                          `${route.undecided.relation.schema}.${route.undecided.relation.name}`,
+                        ),
+                      ),
+                      go.keyValue(
+                        'constraints',
+                        go.composite(
+                          go.slice(go.ident('string')),
+                          route.undecided.checks.map((check) => go.string(check.plan.name)),
+                        ),
+                      ),
+                    ]),
                   ),
                 ),
               ]
@@ -1935,6 +1981,7 @@ ${
 ${rustGroup.source ? goCheckInputErrorSource : ''}
 ${goCheckValidationSource}
 ${parameterReads || publicConverters.has('checkPublicTextValue') ? goTextRefusalSource : ''}
+${parameterReads || publicConverters.has('checkPublicTextValue') || rustGroup.source ? goTextEncodingSource : ''}
 ${parameterReads ? goParameterTextSource : ''}
 ${groups.some((group) => group.routing) ? goCheckRouteSource : ''}`,
       declarations: checkDeclarations,
@@ -2055,31 +2102,70 @@ func checkMalformed(input string) error { return pgsid.NewConversionError(&Check
 `
 
 // The server stops at the first check that rejects, in the order it checks them: one that is false,
-// or one whose evaluation raises an error. A NULL or undecided check does not reject here: the
-// server decides it. An evaluation refusing a supplied input no server input reads ends the
-// validation with that conversion error, and a row no partition takes with that failure. A value
-// read as a domain is reported naming that domain, however deep the domain declaring the check
-// lies; a row's own checks naming the relation the row is checked in, as the server prints both,
-// the relation unqualified, or naming none where that relation is undecided.
+// or one whose evaluation raises an error. A NULL check does not reject; an undecided one does not
+// reject here, nor does any after it: the server decides it, and may fail there first. An
+// evaluation refusing a supplied input no server input reads ends the validation with that
+// conversion error, and a row no partition takes with that failure. A value read as a domain is
+// reported naming that domain, however deep the domain declaring the check lies; a row's own
+// checks naming the relation the row is checked in, as the server prints both, the relation
+// unqualified, or naming none where that relation is undecided.
 const goCheckValidationSource = `type checkStage struct {
   domain string
   evaluate func() ([]CheckEvaluation, error)
 }
-func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
-  for _, stage := range stages {
+// checkWalk is the first check of the stages that rejects, and false where one undecided here
+// comes before any does. The server reads every value given before a table's checks run, so where
+// the walk ends at one of those, a later reading that fails rejects the row instead, where no later
+// reading is undecided here.
+func checkWalk(stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
+  for index, stage := range stages {
     checks, err := stage.evaluate()
-    if err != nil { return err.(pgsid.CheckValidationFailure) }
-    for _, check := range checks {
+    if err != nil { return err.(pgsid.CheckValidationFailure), true }
+    for at, check := range checks {
       value, failure := check.Result()
-      if sql, ok := failure.(*pgsid.SQLError); ok { return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
-      if failure == nil && value.Valid && !value.V {
-        if stage.domain != "" { return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"") }
-        if !check.named { return pgsid.NewUnnamedCheckViolation(check.owner, check.constraint) }
-        return pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \\"" + check.relation + "\\" violates check constraint \\"" + check.constraint + "\\"")
+      var ended pgsid.CheckValidationFailure
+      decided := true
+      if sql, ok := failure.(*pgsid.SQLError); ok {
+        ended = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
+      } else if failure != nil {
+        decided = false
+      } else if !value.Valid || value.V {
+        continue
+      } else if stage.domain != "" {
+        ended = pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + stage.domain + " violates check constraint \\"" + check.constraint + "\\"")
+      } else if !check.named {
+        ended = pgsid.NewUnnamedCheckViolation(check.owner, check.constraint)
+      } else {
+        ended = pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \\"" + check.relation + "\\" violates check constraint \\"" + check.constraint + "\\"")
       }
+      if stage.domain != "" || check.read { return ended, decided }
+      return checkReadsFirst(ended, decided, checks[at+1:], stages[index+1:])
     }
   }
-  return nil
+  return nil, true
+}
+// checkReadsFirst is the first of the readings left that fails, where none is undecided here, or
+// the walk's end.
+func checkReadsFirst(ended pgsid.CheckValidationFailure, decided bool, checks []CheckEvaluation, stages []checkStage) (pgsid.CheckValidationFailure, bool) {
+  var refused pgsid.CheckValidationFailure
+  for {
+    for _, check := range checks {
+      if !check.read || check.failure == nil { continue }
+      sql, ok := check.failure.(*pgsid.SQLError)
+      if !ok { return ended, decided }
+      if refused == nil { refused = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql) }
+    }
+    if len(stages) == 0 { break }
+    var err error
+    if checks, err = stages[0].evaluate(); err != nil { return err.(pgsid.CheckValidationFailure), true }
+    stages = stages[1:]
+  }
+  if refused != nil { return refused, true }
+  return ended, decided
+}
+func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
+  failure, _ := checkWalk(stages...)
+  return failure
 }
 // A table's checks, each naming the relation the row is checked in, or none.
 func checkRelation(relation string, named bool, checks []CheckEvaluation) []CheckEvaluation {
@@ -2156,20 +2242,24 @@ func (*parameterUndecided) Error() string { return "the server's reading of the 
 const goTextRefusalSource = `// checkTextRefusal is where the server refuses text it converts from the client's encoding before
 // any input function reads it: at a NUL byte or bytes that are no UTF-8, with the server's
 // message, which names the bytes from the refused one that its lead byte says the character takes,
-// as many as remain. Under a UTF8 client, characters beyond ASCII ahead of the refused byte convert
-// to the server encoding first, which may refuse one of them instead unless it is UTF8 too; then,
-// and under a client encoding not declared UTF8, the session decides the text.
+// as many as remain. Characters beyond ASCII ahead of the refused byte convert to the server
+// encoding, which may refuse one it lacks unless it is UTF8 too; under a client encoding not
+// declared UTF8 they are other characters, and a refused byte is named in another message. The
+// session then decides the text, and the message names the encodings it depends on.
 func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string, decided bool) {
   refused := -1
+  beyond := false
   for index := 0; index < len(value); {
     character, width := utf8.DecodeRuneInString(value[index:])
     if character == 0 || character == utf8.RuneError && width == 1 { refused = index; break }
+    beyond = beyond || character >= utf8.RuneSelf
     index += width
   }
-  if refused < 0 { return "", true }
-  if !clientUtf8 { return "", false }
-  for index := 0; index < refused && !serverUtf8; index++ {
-    if value[index] >= 0x80 { return "", false }
+  switch {
+  case beyond && !clientUtf8 && !serverUtf8: return checkBothEncodings, false
+  case beyond && !clientUtf8, refused >= 0 && !clientUtf8: return checkClientEncoding, false
+  case beyond && !serverUtf8: return checkServerEncoding, false
+  case refused < 0: return "", true
   }
   lead, width := value[refused], 1
   switch {
@@ -2185,6 +2275,23 @@ func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string
 }
 `
 
+// The encodings a reading of text depends on where they are not declared UTF8, as an undecided
+// reading names them, with the settings that would decide it.
+const goTextEncodingSource = `const (
+  checkClientEncoding = "the client encoding, which is not declared UTF8"
+  checkServerEncoding = "the server encoding, which is not declared UTF8"
+  checkBothEncodings = "the client and server encodings, which are not declared UTF8"
+)
+func checkEncodingWaits(encodings string) []string {
+  switch encodings {
+  case checkClientEncoding: return []string{"sql.codegen.checks.clientEncoding"}
+  case checkServerEncoding: return []string{"sql.codegen.checks.serverEncoding"}
+  case checkBothEncodings: return []string{"sql.codegen.checks.clientEncoding", "sql.codegen.checks.serverEncoding"}
+  }
+  return nil
+}
+`
+
 // A statement's parameter pgx sends as a string, read the way the server converts its text.
 const goParameterTextSource = `// ParameterReading is the server's reading of a statement's parameters, in order, before the
 // statement runs. Once reading one is undecided here the server may fail it, so nothing after that
@@ -2197,6 +2304,19 @@ func (r *ParameterReading) Check(err error) error {
   if r.undecided { return nil }
   return err
 }
+// checkRowReading is the error a statement fails with before it is sent where a row it writes fails
+// its validation, or errParameterUndecided where the server decides that: a check undecided here
+// comes before any rejects, or the violation is in a relation the validation leaves undecided,
+// which the server's message names.
+func checkRowReading(stages ...checkStage) error {
+  failure, decided := checkWalk(stages...)
+  if violation, ok := failure.(*pgsid.CheckViolation); !decided || ok && !violation.Named() { return errParameterUndecided }
+  if failure == nil { return nil }
+  return failure
+}
+// NullCheckValueOf is NULL as the input field given takes it, for a column a statement writes as
+// NULL.
+func NullCheckValueOf[T any](CheckOptional[T]) CheckOptional[T] { return NullCheckValue[T]() }
 // Null leaves the reading undecided where pgx sends the value as NULL, which a domain's NOT NULL
 // refuses.
 func (r *ParameterReading) Null(value any) {
@@ -2224,15 +2344,17 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
   if message != "" { return pgsid.NewSQLError("22021", message) }
   return nil
 }
-// ParameterPart is how the server reads a part of an array or composite parameter: through a
-// receive function that converts the part's text from the client's encoding, one that reads it
-// without refusing anything pgx sends, or one that may refuse it, a NULL aside; as a domain's
-// value; or as the parts of an array or a record, in the order the server reads them.
+// ParameterPart is how the server reads a parameter or a part of an array or composite one:
+// through a receive function that converts the part's text from the client's encoding, one that
+// reads it without refusing anything pgx sends, or one that may refuse it, a NULL aside; as an
+// enum's label; as a domain's value; or as the parts of an array or a record, in the order the
+// server reads them.
 type ParameterPart struct {
   kind byte
   characters int
   parts []ParameterPart
   fields []string
+  labels []string
   domain, printed string
   notNull, checked bool
 }
@@ -2250,6 +2372,9 @@ func ParameterFixed() ParameterPart { return ParameterPart{kind: 'f'} }
 func ParameterOther() ParameterPart { return ParameterPart{kind: 'o'} }
 // ParameterUnread is a part whose reading may fail before its receive function reads it.
 func ParameterUnread() ParameterPart { return ParameterPart{kind: 'u'} }
+// ParameterLabel is an enum's label, whose text the server converts, then looks up among the
+// labels: a captured one is found, and another may have been added since.
+func ParameterLabel(labels ...string) ParameterPart { return ParameterPart{kind: 'e', labels: labels} }
 // ParameterChecked is a part read as part is, whose value may be refused after that, NULL too.
 func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
 // ParameterDomain is a domain's value, by the domain's quoted name and as the server prints it: the
@@ -2319,7 +2444,7 @@ func parameterPlain(native reflect.Value) bool {
 // dimensions only above parts that are not.
 func (p ParameterPart) slices() bool {
   switch p.kind {
-  case 't', 'r': return false
+  case 't', 'e', 'r': return false
   case 'c', 'd': return p.parts[0].slices()
   }
   return true
@@ -2377,11 +2502,14 @@ func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (err
       if !binary && !parameterTextWindow(text) { return nil, false }
       return pgsid.NewSQLError("22021", message), true
     }
-    for index := 0; index < len(text) && !serverUtf8; index++ {
-      if text[index] >= 0x80 { return nil, false }
-    }
     if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters { return nil, false }
     return nil, true
+  case 'e':
+    if failure, decided := ParameterText(-1).read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    for _, label := range p.labels {
+      if native.String() == label { return nil, true }
+    }
+    return nil, false
   case 'a':
     element := p.parts[0]
     lengths := []int{}
@@ -2434,46 +2562,117 @@ func parameterTextWindow(text string) bool {
 `
 
 // Tuple routing through a partitioned table: at each level the first partition whose test of its
-// bound is true takes the row, else the level's otherwise; a test only the database or nothing
-// decides leaves the partition undecided, and the row then meets the checks every partition below
-// shares, where no partition failure is possible there.
+// bound is true takes the row, else the level's otherwise. A test only the database or nothing
+// decides leaves the partition undecided: the row may land in any partition whose test is not
+// false up to the first that is true, or the otherwise where none is, and its outcome is the one
+// every such partition gives, a violation naming no relation, and the table where the check is
+// one every partition shares. Where they differ, or where the level does not let them be compared,
+// the row meets the reads that fail in the first, as the server reads every value before it routes
+// the row, then the undecided test, which leaves the rest undecided. A level whose partitions are
+// not all known leaves the row undecided, as its test.
 const goCheckRouteSource = `type checkRoute struct {
   partitions []checkPartition
   otherwise *checkRoute
-  undecided func() ([]CheckEvaluation, error)
+  undecided *checkShared
   checks func() ([]CheckEvaluation, error)
   rejected *pgsid.CheckPartitionFailure
-  unknown bool
+  unknown *CheckEvaluation
 }
 type checkPartition struct {
   accepts func() (CheckEvaluation, error)
   route *checkRoute
 }
+// The checks every partition below a level shares, by name, and the level's table, which owns them.
+type checkShared struct {
+  owner string
+  constraints []string
+}
+func (s *checkShared) has(constraint string) bool {
+  for _, name := range s.constraints {
+    if name == constraint { return true }
+  }
+  return false
+}
 func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
   if route.checks != nil { return route.checks() }
   if route.rejected != nil { return nil, route.rejected }
-  if route.unknown { return nil, nil }
-  undecided := false
+  if route.unknown != nil { return []CheckEvaluation{*route.unknown}, nil }
+  var undecided *CheckEvaluation
+  failed, taken := false, false
+  var candidates []*checkRoute
   for _, partition := range route.partitions {
     accepted, err := partition.accepts()
     if err != nil { return nil, err }
     value, failure := accepted.Result()
     if failure != nil {
-      undecided = true
+      if undecided == nil { undecided = &accepted }
+      if _, sql := failure.(*pgsid.SQLError); sql { failed = true }
+      candidates = append(candidates, partition.route)
     } else if value.Valid && value.V {
-      return checkRouted(partition.route)
+      if undecided == nil { return checkRouted(partition.route) }
+      candidates = append(candidates, partition.route)
+      taken = true
+      break
     }
   }
-  if !undecided { return checkRouted(route.otherwise) }
-  if route.undecided == nil { return nil, nil }
-  return route.undecided()
+  if undecided == nil { return checkRouted(route.otherwise) }
+  if !taken { candidates = append(candidates, route.otherwise) }
+  test := *undecided
+  if _, sql := test.failure.(*pgsid.SQLError); sql {
+    test.failure = pgsid.NewUndecidedDatabase("Which partition takes the row is undecided here.", nil)
+  }
+  test.relation, test.named = "", false
+  if route.undecided == nil || failed { return []CheckEvaluation{test}, nil }
+  var first []CheckEvaluation
+  var firstErr error
+  var key string
+  same := true
+  for index, candidate := range candidates {
+    checks, err := checkRouted(candidate)
+    if _, conversion := err.(*pgsid.ConversionError); conversion { return nil, err }
+    outcome, decided := checkRouteOutcome(checks, err, route.undecided)
+    if index == 0 { first, firstErr, key = checks, err, outcome }
+    if !decided || outcome != key { same = false }
+  }
+  if same {
+    if firstErr != nil { return nil, firstErr }
+    for index := range first {
+      if route.undecided.has(first[index].constraint) { first[index].owner = route.undecided.owner }
+      first[index].relation, first[index].named = "", false
+    }
+    return first, nil
+  }
+  var reads []CheckEvaluation
+  for _, check := range first {
+    if check.read && check.failure != nil {
+      check.relation, check.named = "", false
+      reads = append(reads, check)
+    }
+  }
+  return append(reads, test), nil
 }
-// CheckRejection is the error a statement writing a row through a partitioned table fails with
-// before it is sent: the validation's failure, or nil where that is a violation in a relation the
-// validation leaves undecided, which the server then reports naming it.
-func CheckRejection(failure pgsid.CheckValidationFailure) error {
-  if violation, ok := failure.(*pgsid.CheckViolation); failure == nil || ok && !violation.Named() { return nil }
-  return failure
+// checkRouteOutcome is what a partition gives a row, comparable with another's: the first check
+// that rejects it, by what the server's message says, the owner aside for a check every partition
+// shares; the read whose failure rejects it; no partition taking it; or none; false where a check
+// undecided here comes first.
+func checkRouteOutcome(checks []CheckEvaluation, err error, shared *checkShared) (string, bool) {
+  if failure, ok := err.(*pgsid.CheckPartitionFailure); ok { return "partition\\x00" + failure.Owner() + "\\x00" + failure.Error(), true }
+  for _, check := range checks {
+    value, failure := check.Result()
+    if failure == nil && !(value.Valid && !value.V) { continue }
+    if failure == nil {
+      owner := check.owner
+      if shared.has(check.constraint) { owner = "" }
+      return "false\\x00" + owner + "\\x00" + check.constraint, true
+    }
+    sql, ok := failure.(*pgsid.SQLError)
+    if !ok { return "", false }
+    if check.read { return "read\\x00" + sql.SQLState() + "\\x00" + sql.Message(), true }
+    owner := check.owner
+    if shared.has(check.constraint) { owner = "" }
+    return "error\\x00" + owner + "\\x00" + check.constraint + "\\x00" + sql.SQLState() + "\\x00" + sql.Message(), true
+  }
+  return "pass", true
 }
 `
 
@@ -2495,6 +2694,9 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEva
   return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
+  if read.database && read.message != "" {
+    return pgsid.NewUndecidedDatabase("How the server converts the text given for " + read.input + " depends on " + read.message + ".", checkEncodingWaits(read.message))
+  }
   if read.database {
     return pgsid.NewUndecidedDatabase("How the server reads the value given for " + read.input + " depends on the database or the session.", nil)
   }
@@ -3415,13 +3617,18 @@ func checkRustNullness[T any](field CheckOptional[T]) checkruntime.BoolValue {
   if !input.Certain { return checkruntime.BoolUnknown() }
   return checkruntime.MakeBoolValue(input.Value.Value)
 }
-func checkRustEnum[T any](field CheckOptional[T], labels []string) checkruntime.EnumValue {
+// A captured label is one the server encoding holds, so it converts from a UTF8 client; under
+// another client encoding its bytes beyond ASCII are other characters.
+func checkRustEnum[T any](field CheckOptional[T], clientUtf8 bool, labels []string) checkruntime.EnumValue {
   if !field.set { return checkruntime.EnumUnknown() }
   input := checkInputText(field)
   if !input.Certain { return checkruntime.EnumUnresolved(2) }
   if !input.Value.Valid { return checkruntime.EnumNull() }
   for order, label := range labels {
     if label == input.Value.Value {
+      for index := 0; index < len(label) && !clientUtf8; index++ {
+        if label[index] >= 0x80 { return checkruntime.EnumUnknown() }
+      }
       return checkruntime.MakeEnumValue(order)
     }
   }

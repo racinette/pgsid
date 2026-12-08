@@ -215,11 +215,21 @@ describe('zod v4 table schemas', () => {
     const month = checked.safeParse({ ...paid, paid_at: '2024-13-01' })
     expect(month.success).toBe(false)
     expect(month.error!.issues[0]!.params).toMatchObject({ code: '22008' })
-    // Left-out columns leave the checks reading them undecided.
+    // Left-out columns leave the checks reading them undecided, and every check the server runs
+    // after the first of those: the domain columns' first, then the table's by name.
     const partial = zod.withPaymentsChecks(
       (zod['paymentsInsertSchema'] as unknown as { partial(): never }).partial(),
     ) as unknown as (typeof zod)[string]
     expect(partial.safeParse({ status: 'open' }).success).toBe(true)
-    expect(partial.safeParse({ kind: 'paid', paid_at: null }).success).toBe(false)
+    expect(partial.safeParse({ kind: 'paid', paid_at: null }).success).toBe(true)
+    expect(
+      partial.safeParse({
+        tier: null,
+        score: null,
+        amount: numeric('1'),
+        kind: 'paid',
+        paid_at: null,
+      }).success,
+    ).toBe(false)
   })
 })

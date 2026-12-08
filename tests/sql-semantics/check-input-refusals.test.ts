@@ -37,11 +37,12 @@ const texts = { ascii: 'a' + nul + 'b', wide: 'é' + nul, plain: 'é' } as const
 const refused = { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22021' }) }
 const unknown = { ok: false, error: expect.objectContaining({ kind: 'database' }) }
 const passed = { ok: true, value: true }
-// The text a NUL byte makes the server refuse, by what is declared of the session.
+// The text a NUL byte makes the server refuse, by what is declared of the session. Text beyond
+// ASCII converts as the encodings decide, unless both are declared UTF8.
 const expected: Record<string, Record<keyof typeof texts, object>> = {
   utf8: { ascii: refused, wide: refused, plain: passed },
-  client: { ascii: refused, wide: unknown, plain: passed },
-  undeclared: { ascii: unknown, wide: unknown, plain: passed },
+  client: { ascii: refused, wide: unknown, plain: unknown },
+  undeclared: { ascii: unknown, wide: unknown, plain: unknown },
 }
 
 it('refuses text holding a NUL byte as the server does in every target, where the session decides it', async () => {

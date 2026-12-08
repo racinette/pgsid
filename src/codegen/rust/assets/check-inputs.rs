@@ -44,12 +44,14 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 
 /// How a given value's reading fails every check that reads it, before any check runs: with the
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
-/// the database decides it, or with a value the evaluator does not read.
+/// the database decides it, or as the server encoding decides its text, or with a value the
+/// evaluator does not read.
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
     Rejected(Rejection),
     Database,
+    Encoding,
     Unsupported,
 }
 
@@ -135,6 +137,13 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
                 waits: Vec::new(),
                 reason: format!("How the server reads the value given for {} depends on the database or the session.", read.input),
             },
+            Fault::Encoding => Decision::Database {
+                waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
+                reason: format!(
+                    "How the server converts the text given for {} depends on the server encoding, which is not declared UTF8.",
+                    read.input
+                ),
+            },
             Fault::Unsupported => {
                 Decision::Unsupported(format!("The evaluator does not read the value given for {}.", read.input))
             }
@@ -203,26 +212,132 @@ pub fn reported(decided: Vec<Decided>) -> Vec<super::super::CheckEvaluation> {
 }
 
 /// Where a row written through a partitioned table is checked: in the relation tuple routing
-/// sends it to, by the checks of that relation, or in one left undecided here, by the checks every
-/// relation it may land in shares; or rejected before any check with the server's message.
+/// sends it to, by the checks of that relation, or in one left undecided here, naming none; or
+/// rejected before any check with the server's message.
 pub enum Routed {
     Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
     Rejected { owner: &'static str, message: &'static str },
 }
 
+/// A level of tuple routing whose tests leave the partition undecided: the first test undecided
+/// here, the routes the row may land in by their place among the level's, its otherwise last, and
+/// whether a test's evaluation fails, which leaves them not to be compared.
+pub struct Undecided {
+    test: super::super::CheckEvaluation,
+    candidates: Vec<usize>,
+    failed: bool,
+}
+
 /// The partition a level of tuple routing picks from its partitions' tests of their bounds: the
 /// first whose test is true; none where every test is false or NULL, so the level's DEFAULT
-/// partition, if any, takes the row; undecided where a test is.
-pub fn route_level(tests: Vec<super::super::CheckEvaluation>) -> Option<Option<usize>> {
-    let mut undecided = false;
-    for (index, test) in tests.iter().enumerate() {
-        match test.result {
-            Ok(Some(true)) => return Some(Some(index)),
+/// partition, if any, takes the row; or, where a test is undecided here, every partition whose
+/// test is not false up to the first that is true, or the otherwise where none is.
+pub fn route_level(tests: Vec<super::super::CheckEvaluation>) -> Result<Option<usize>, Undecided> {
+    let otherwise = tests.len();
+    let mut undecided: Option<super::super::CheckEvaluation> = None;
+    let mut candidates = Vec::new();
+    let mut failed = false;
+    for (index, test) in tests.into_iter().enumerate() {
+        match &test.result {
+            Ok(Some(true)) => {
+                return match undecided {
+                    None => Ok(Some(index)),
+                    Some(first) => {
+                        candidates.push(index);
+                        Err(Undecided { test: first, candidates, failed })
+                    }
+                };
+            }
             Ok(_) => {}
-            Err(_) => undecided = true,
+            Err(failure) => {
+                failed |= matches!(failure, super::super::CheckFailure::Sql(_));
+                candidates.push(index);
+                if undecided.is_none() {
+                    undecided = Some(test);
+                }
+            }
         }
     }
-    if undecided { None } else { Some(None) }
+    match undecided {
+        None => Ok(None),
+        Some(test) => {
+            candidates.push(otherwise);
+            Err(Undecided { test, candidates, failed })
+        }
+    }
+}
+
+// What a partition gives a row, comparable with another's: the first check that rejects it, the
+// owner aside for a check every partition shares; no partition taking it; or none.
+#[derive(PartialEq)]
+enum Outcome {
+    Pass,
+    Check(Option<&'static str>, &'static str, Result<Option<bool>, super::super::CheckFailure>),
+    Partition(&'static str, &'static str),
+}
+
+// None where a check undecided here comes first.
+fn routed_outcome(routed: &Routed, shared: &[&'static str]) -> Option<Outcome> {
+    let evaluations = match routed {
+        Routed::Rejected { owner, message } => return Some(Outcome::Partition(*owner, *message)),
+        Routed::Checks(_, evaluations) => evaluations,
+    };
+    for evaluation in evaluations {
+        match &evaluation.result {
+            Ok(Some(false)) | Err(super::super::CheckFailure::Sql(_)) => {
+                let owner = if shared.contains(&evaluation.constraint) { None } else { Some(evaluation.owner) };
+                return Some(Outcome::Check(owner, evaluation.constraint, evaluation.result.clone()));
+            }
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+    Some(Outcome::Pass)
+}
+
+/// Where a row whose partition `level` leaves undecided is checked: as every partition it may
+/// land in, from `routes`, the level's in order with its otherwise last, checks it, where they
+/// give the same, naming no relation, and naming `owner` for a check of `shared`, which every
+/// partition below shares; else by the undecided test, which leaves the rest undecided. `shared`
+/// is None where the outcomes may not be compared.
+pub fn routed_undecided(
+    level: Undecided,
+    owner: &'static str,
+    shared: Option<Vec<&'static str>>,
+    routes: Vec<Routed>,
+) -> Routed {
+    let Undecided { mut test, candidates, failed } = level;
+    if let Err(super::super::CheckFailure::Sql(_)) = test.result {
+        test.result = Err(super::super::CheckFailure::Database {
+            waits: Vec::new(),
+            reason: "Which partition takes the row is undecided here.".to_owned(),
+        });
+    }
+    let shared = match shared {
+        Some(shared) if !failed => shared,
+        _ => return Routed::Checks(None, vec![test]),
+    };
+    let mut reached: Vec<Routed> =
+        routes.into_iter().enumerate().filter(|(index, _)| candidates.contains(index)).map(|(_, routed)| routed).collect();
+    let outcomes: Vec<Option<Outcome>> = reached.iter().map(|routed| routed_outcome(routed, &shared)).collect();
+    if reached.is_empty() || outcomes.iter().any(|outcome| outcome.is_none() || *outcome != outcomes[0]) {
+        return Routed::Checks(None, vec![test]);
+    }
+    match reached.remove(0) {
+        Routed::Checks(_, evaluations) => Routed::Checks(
+            None,
+            evaluations
+                .into_iter()
+                .map(|mut evaluation| {
+                    if shared.contains(&evaluation.constraint) {
+                        evaluation.owner = owner;
+                    }
+                    evaluation
+                })
+                .collect(),
+        ),
+        rejected => rejected,
+    }
 }
 
 /// The checks a routed row meets, none where it is rejected first.
@@ -252,18 +367,29 @@ fn read_message(error: SqlError) -> String {
     sql_error_message(error).message.to_owned()
 }
 
-/// The server validates text in the session's UTF8 client encoding before any input function
-/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the
-/// server encoding first, which may refuse one of them instead unless the server is UTF8 too.
+/// The server converts text from the session's UTF8 client encoding before any input function
+/// reads it, and refuses a NUL byte there. Characters beyond ASCII ahead of it convert to the server
+/// encoding, which may refuse one it lacks unless it is UTF8 too: the text is then undecided.
 fn nul_refusal(value: &str, server_utf8: bool) -> Option<TextValue> {
-    let nul = value.find('\0')?;
-    if server_utf8 || value[..nul].is_ascii() {
-        Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
-    } else {
-        Some(TextValue::Unknown)
+    let converted = match value.find('\0') {
+        Some(nul) => &value[..nul],
+        None => value,
+    };
+    if !server_utf8 && !converted.is_ascii() {
+        return Some(TextValue::Unknown);
+    }
+    value.find('\0').map(|_| TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)))
+}
+
+/// A given text's reading: undecided only where the server encoding decides its conversion.
+pub fn text_fault(value: &TextValue) -> Option<Fault> {
+    match value {
+        TextValue::Error(error) => Some(Fault::Error(*error)),
+        TextValue::Unknown => Some(Fault::Encoding),
+        TextValue::Unimplemented => Some(Fault::Unsupported),
+        _ => None,
     }
 }
-/// Text another type's input reads, refused as any text sent is.
 pub fn text(value: &str, server_utf8: bool) -> TextValue {
     nul_refusal(value, server_utf8).unwrap_or_else(|| make_text_value(value))
 }

@@ -124,6 +124,9 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEva
 	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: true}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
+	if read.database && read.message != "" {
+		return pgsid.NewUndecidedDatabase("How the server converts the text given for "+read.input+" depends on "+read.message+".", checkEncodingWaits(read.message))
+	}
 	if read.database {
 		return pgsid.NewUndecidedDatabase("How the server reads the value given for "+read.input+" depends on the database or the session.", nil)
 	}
@@ -250,29 +253,69 @@ type checkStage struct {
 	evaluate func() ([]CheckEvaluation, error)
 }
 
-func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
-	for _, stage := range stages {
+func checkWalk(stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
+	for index, stage := range stages {
 		checks, err := stage.evaluate()
 		if err != nil {
-			return err.(pgsid.CheckValidationFailure)
+			return err.(pgsid.CheckValidationFailure), true
 		}
-		for _, check := range checks {
+		for at, check := range checks {
 			value, failure := check.Result()
+			var ended pgsid.CheckValidationFailure
+			decided := true
 			if sql, ok := failure.(*pgsid.SQLError); ok {
-				return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
+				ended = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
+			} else if failure != nil {
+				decided = false
+			} else if !value.Valid || value.V {
+				continue
+			} else if stage.domain != "" {
+				ended = pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain "+stage.domain+" violates check constraint \""+check.constraint+"\"")
+			} else if !check.named {
+				ended = pgsid.NewUnnamedCheckViolation(check.owner, check.constraint)
+			} else {
+				ended = pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \""+check.relation+"\" violates check constraint \""+check.constraint+"\"")
 			}
-			if failure == nil && value.Valid && !value.V {
-				if stage.domain != "" {
-					return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain "+stage.domain+" violates check constraint \""+check.constraint+"\"")
-				}
-				if !check.named {
-					return pgsid.NewUnnamedCheckViolation(check.owner, check.constraint)
-				}
-				return pgsid.NewCheckViolation(check.owner, check.constraint, "new row for relation \""+check.relation+"\" violates check constraint \""+check.constraint+"\"")
+			if stage.domain != "" || check.read {
+				return ended, decided
 			}
+			return checkReadsFirst(ended, decided, checks[at+1:], stages[index+1:])
 		}
 	}
-	return nil
+	return nil, true
+}
+func checkReadsFirst(ended pgsid.CheckValidationFailure, decided bool, checks []CheckEvaluation, stages []checkStage) (pgsid.CheckValidationFailure, bool) {
+	var refused pgsid.CheckValidationFailure
+	for {
+		for _, check := range checks {
+			if !check.read || check.failure == nil {
+				continue
+			}
+			sql, ok := check.failure.(*pgsid.SQLError)
+			if !ok {
+				return ended, decided
+			}
+			if refused == nil {
+				refused = pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql)
+			}
+		}
+		if len(stages) == 0 {
+			break
+		}
+		var err error
+		if checks, err = stages[0].evaluate(); err != nil {
+			return err.(pgsid.CheckValidationFailure), true
+		}
+		stages = stages[1:]
+	}
+	if refused != nil {
+		return refused, true
+	}
+	return ended, decided
+}
+func checkFirstFailure(stages ...checkStage) pgsid.CheckValidationFailure {
+	failure, _ := checkWalk(stages...)
+	return failure
 }
 func checkRelation(relation string, named bool, checks []CheckEvaluation) []CheckEvaluation {
 	for index := range checks {
@@ -354,6 +397,24 @@ type parameterUndecided struct{}
 
 func (*parameterUndecided) Error() string {
 	return "the server's reading of the parameter is undecided"
+}
+
+const (
+	checkClientEncoding = "the client encoding, which is not declared UTF8"
+	checkServerEncoding = "the server encoding, which is not declared UTF8"
+	checkBothEncodings  = "the client and server encodings, which are not declared UTF8"
+)
+
+func checkEncodingWaits(encodings string) []string {
+	switch encodings {
+	case checkClientEncoding:
+		return []string{"sql.codegen.checks.clientEncoding"}
+	case checkServerEncoding:
+		return []string{"sql.codegen.checks.serverEncoding"}
+	case checkBothEncodings:
+		return []string{"sql.codegen.checks.clientEncoding", "sql.codegen.checks.serverEncoding"}
+	}
+	return nil
 }
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {

@@ -291,16 +291,25 @@ describe('catalog CHECK lowering', () => {
           (item) => item.constraint === 'enabled_equal',
         )?.result,
       ).toEqual({ ok: true, value: null })
-      for (const [email, expected] of [
-        ['', false],
-        ['😀', true],
-      ] as const) {
-        const row = generated.evaluatePublicRegulatedChecks({ email }) as typeof result
-        expect(row.find((item) => item.constraint === 'email_length')?.result).toEqual({
-          ok: true,
-          value: expected,
-        })
-      }
+      expect(
+        (generated.evaluatePublicRegulatedChecks({ email: '' }) as typeof result).find(
+          (item) => item.constraint === 'email_length',
+        )?.result,
+      ).toEqual({ ok: true, value: false })
+      // Text beyond ASCII converts between encodings neither of which is declared here.
+      expect(
+        (generated.evaluatePublicRegulatedChecks({ email: '😀' }) as typeof result).find(
+          (item) => item.constraint === 'email_length',
+        )?.result,
+      ).toEqual({
+        ok: false,
+        error: {
+          kind: 'database',
+          waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+          message:
+            'How the server converts the text given for email depends on the client and server encodings, which are not declared UTF8.',
+        },
+      })
       expect(result.find((item) => item.constraint === 'id_positive')?.result).toEqual({
         ok: false,
         error: expect.objectContaining({ kind: 'database' }),
@@ -965,7 +974,7 @@ func main() {
   }
   if err := json.NewEncoder(os.Stdout).Encode(results); err != nil { panic(err) }
   failures := []bool{}
-  for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}} {
+  for _, input := range []PublicRegulatedCheckInput{{}, {Email: KnownCheckValue(ptr("b"))}, {Email: KnownCheckValue(ptr("a"))}, {Email: KnownCheckValue((*string)(nil))}, {Id: KnownCheckValue(int64(-1))}, {Amount: KnownCheckValue(ptr(int32(-1)))}} {
     failures = append(failures, ValidatePublicRegulatedChecks(input) != nil)
   }
   if err := json.NewEncoder(os.Stdout).Encode(failures); err != nil { panic(err) }
@@ -989,7 +998,9 @@ func main() {
         ).toEqual(
           tsResults.map((row) => row.find((item) => item.constraint === constraint)?.result),
         )
-      expect(JSON.parse(failuresLine!)).toEqual([false, true, false, false, true])
+      // The checks named first read the amount, so a row that omits it is the server's to check,
+      // and one whose amount fails is rejected.
+      expect(JSON.parse(failuresLine!)).toEqual([false, false, false, false, false, true])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -1074,7 +1085,9 @@ func TestPartialCheckInputs(t *testing.T) {
   nullEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{})}
   if err := validate(nullEmail); err != nil { t.Fatal(err) }
   badEmail := PublicRegulatedCheckInput{Email: KnownCheckValue(pgsid.Null[string]{V: "b", Valid: true})}
-  if err := validate(badEmail); err == nil { t.Fatal("expected CHECK failure") }
+  if err := validate(badEmail); err != nil { t.Fatal(err) }
+  negative := PublicRegulatedCheckInput{Amount: KnownCheckValue(pgsid.Null[int32]{V: -1, Valid: true})}
+  if err := validate(negative); err == nil { t.Fatal("expected CHECK failure") }
 }
 `,
       )
@@ -1224,37 +1237,37 @@ func TestPartialCheckInputs(t *testing.T) {
           return { rows: [], rowCount: 1 }
         },
       }
-      expect(await module.exports['insertRegulated']!(db, { email: 'b', amount: 1 })).toMatchObject(
-        {
-          ok: false,
-          error: { kind: 'sql', code: '23514', constraint: 'email_format' },
-        },
-      )
-      expect(queries).toBe(0)
+      // The privilege check, which only the database decides, comes before the email's by name:
+      // the server may fail there first, so a false email check is the server's to report.
+      expect(await module.exports['insertRegulated']!(db, { email: 'b', amount: 1 })).toEqual({
+        ok: true,
+        value: undefined,
+      })
+      expect(queries).toBe(1)
       expect(
         await module.exports['insertRegulated']!(db, { email: 'a', amount: -1 }),
       ).toMatchObject({
         ok: false,
         error: { kind: 'sql', code: '23514', constraint: 'amount_minus' },
       })
-      expect(queries).toBe(0)
+      expect(queries).toBe(1)
       expect(
         await module.exports['insertRegulated']!(db, { email: 'a', amount: 2147483647 }),
       ).toMatchObject({
         ok: false,
         error: { kind: 'sql', code: '22003', message: expect.stringContaining('out of range') },
       })
-      expect(queries).toBe(0)
+      expect(queries).toBe(1)
       expect(await module.exports['insertRegulated']!(db, { email: 'a', amount: 1 })).toEqual({
         ok: true,
         value: undefined,
       })
-      expect(queries).toBe(1)
+      expect(queries).toBe(2)
       expect(await module.exports['insertRegulated']!(db, { email: null, amount: 1 })).toEqual({
         ok: true,
         value: undefined,
       })
-      expect(queries).toBe(2)
+      expect(queries).toBe(3)
     } finally {
       await rm(typesDirectory, { recursive: true, force: true })
     }
@@ -1306,7 +1319,7 @@ func TestPartialCheckInputs(t *testing.T) {
     })
     expect(goQuery.diagnostics).toEqual([])
     const [queryDeclarations] = await goDeclarations([goQuery.types!])
-    expect(queryDeclarations!.qualified).toContain('pgsidpgx.ValidatePublicRegulatedChecks')
+    expect(queryDeclarations!.qualified).toContain('pgsidpgx.ReadPublicRegulatedChecks')
     const directory = await mkdtemp(join(tmpdir(), 'pgsid-query-check-'))
     try {
       const helperDir = join(directory, 'pgsid', 'pgx')
@@ -1373,24 +1386,24 @@ func TestCheckBeforeExec(t *testing.T) {
   queries := &Queries{db: db}
   bad := "b"
   positive := int32(1)
-  err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &bad, Amount: &positive})
-  if err == nil || db.calls != 0 { t.Fatalf("bad: %v, calls: %d", err, db.calls) }
-  if check, ok := err.(*pgsid.CheckViolation); !ok || check.SQLState() != "23514" {
-    t.Fatalf("unexpected error: %T %v", err, err)
+  // The privilege check only the database decides comes before the email's by name.
+  if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &bad, Amount: &positive}); err != nil || db.calls != 1 {
+    t.Fatalf("bad: %v, calls: %d", err, db.calls)
   }
   good := "a"
   negative := int32(-1)
-  if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &good, Amount: &negative}); err == nil {
-    t.Fatal("negative amount passed CHECK")
+  err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &good, Amount: &negative})
+  if check, ok := err.(*pgsid.CheckViolation); !ok || check.SQLState() != "23514" || check.Constraint() != "amount_minus" {
+    t.Fatalf("negative amount: %T %v", err, err)
   }
-  if db.calls != 0 { t.Fatalf("queries after failure: %d", db.calls) }
+  if db.calls != 1 { t.Fatalf("queries after failure: %d", db.calls) }
   if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{Email: &good, Amount: &positive}); err != nil {
     t.Fatal(err)
   }
   if err := queries.InsertRegulated(context.Background(), InsertRegulatedParams{}); err != nil {
     t.Fatal(err)
   }
-  if db.calls != 2 { t.Fatalf("calls: %d", db.calls) }
+  if db.calls != 3 { t.Fatalf("calls: %d", db.calls) }
 }
 `,
       )

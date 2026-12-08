@@ -33,7 +33,8 @@ shapes check too: a column a value leaves out leaves the checks reading it
 undecided, and only a check that comes out FALSE or raises reports an issue,
 with the constraint and its SQLSTATE in `params`. Each such check reports its
 own issue, not only the first the server would report, so one parse lists
-everything to fix. A value of the right shape
+everything to fix, up to a check that is undecided: the server may fail there
+first, so no check after it reports one. A value of the right shape
 that the server's input rejects, such as month 13 in a date, fails the checks
 that read it with the server's error. Refinements run once the fields parse.
 

@@ -789,13 +789,13 @@ func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,
     await generated.insertEntry(db, raw)
     expect(captured).toEqual([raw.entry, raw.domain_entry, raw.reference])
     // Generated queries send only text they produced themselves, so a driver object, or the
-    // evaluator's own ACL value, is rejected before the server; CHECK prevalidation reads the
-    // public value first.
+    // evaluator's own ACL value, is rejected before the server; the parameter's text is read
+    // first, as the server reads every parameter before any check.
     captured = []
     const opaque = { driver: 'acl', text: raw.entry }
     await expect(
       generated.insertEntry(db, { entry: opaque, domain_entry: raw.entry, reference: raw.entry }),
-    ).rejects.toThrow(new TypeError('CHECK input entry holds a malformed value'))
+    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed text value'))
     await expect(
       generated.insertEntry(db, {
         entry: {
@@ -805,7 +805,7 @@ func TestPortableACLInputs(t *testing.T){v:=checkruntime.MakeAclitemValue(1,2,2,
         domain_entry: raw.entry,
         reference: raw.entry,
       }),
-    ).rejects.toThrow(new TypeError('CHECK input entry holds a malformed value'))
+    ).rejects.toThrow(new TypeError('Parameter entry holds a malformed text value'))
     expect(captured).toEqual([])
     // A driver failure without a SQLSTATE comes back as a failed result that keeps the original.
     const failure = new Error('database ACL rejection')

@@ -50,16 +50,16 @@ const part = (name: string, args: GoExpression[] = []): GoExpression =>
   go.call(go.selector(go.ident('pgsidpgx'), name), args)
 
 /**
- * How the server reads the parts of an array or composite parameter, as its receive functions
- * read the binary form pgx sends, and whether pgx sends that form; null for a parameter that is
- * neither, or whose type was not described.
+ * How the server reads a parameter, as its receive functions read the binary form pgx sends, part
+ * by part for an array or composite, and whether pgx sends that form; null for a parameter whose
+ * type was not described.
  */
 export function goParameterParts(
   oid: number | undefined,
   types: readonly DescribedType[],
   catalog: CatalogSnapshot,
   config: Config,
-): { part: GoExpression; binary: boolean } | null {
+): { part: GoExpression; binary: boolean; container: boolean } | null {
   const described = new Map(types.map((type) => [type.oid, type]))
   let container = false
   let binary = true
@@ -149,8 +149,12 @@ export function goParameterParts(
             ])
       }
       case 'enum':
-        // enum_recv converts the label's text, then looks it up.
-        return part('ParameterChecked', [part('ParameterText', [go.number(-1)])])
+        // enum_recv converts the label's text, then looks it up: a captured label is found, and
+        // another may have been added since.
+        return part(
+          'ParameterLabel',
+          type.labels.map((label) => go.string(label)),
+        )
       case 'base': {
         const known = PGX_DEFAULT_TYPES.get(type.oid)
         if (known === undefined || pgxTextOnly.has(known)) binary = false
@@ -170,7 +174,7 @@ export function goParameterParts(
     binary = false
     return other()
   }
-  if (oid === undefined) return null
+  if (oid === undefined || !described.has(oid)) return null
   const result = read(oid, -1, new Set())
-  return container ? { part: result, binary } : null
+  return { part: result, binary, container }
 }

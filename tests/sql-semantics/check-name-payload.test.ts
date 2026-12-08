@@ -56,16 +56,29 @@ it('validates SQL-coerced name strings and defers invalid encodings without impo
           })
           .map((c: { constraint: string; result: unknown }) => [c.constraint, c.result]),
       )
-    for (const value of ['', 'alpha', 'é😀', 'a '.repeat(60)])
+    for (const value of ['', 'alpha', 'a '.repeat(60)])
       expect(evaluate(value)).toEqual({
-        wire: /[^\x00-\x7f]/u.test(value)
-          ? { ok: false, error: expect.objectContaining({ kind: 'database' }) }
-          : { ok: true, value: true },
+        wire: { ok: true, value: true },
         same: { ok: true, value: true },
         rendered: { ok: true, value: true },
         present: { ok: true, value: true },
         absent: { ok: true, value: false },
       })
+    // Text beyond ASCII converts as the client and server encodings decide, neither declared here.
+    const converted = {
+      ok: false,
+      error: expect.objectContaining({
+        kind: 'database',
+        waits: ['sql.codegen.checks.clientEncoding', 'sql.codegen.checks.serverEncoding'],
+      }),
+    }
+    expect(evaluate('é😀')).toEqual({
+      wire: converted,
+      same: converted,
+      rendered: converted,
+      present: converted,
+      absent: converted,
+    })
     expect(evaluate('alpha', 'beta', 'beta').same).toEqual({ ok: true, value: false })
     expect(Object.values(evaluate(undefined, 'valid', 'valid'))).toEqual(
       Array.from({ length: 5 }, () => ({

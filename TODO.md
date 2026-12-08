@@ -113,15 +113,22 @@ again on every run.
       domain violation can be reported where the server raises reading that parameter. Send instead.
 - [ ] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
       not transformExpr's: int4pl('1x', '99999999999'::int4) gives 22P02 where the server gives 22003.
-- [ ] A row's table checks: an undecided check ahead of a false one reports the false one, where the
+- [x] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
-- [ ] A parameter no check reads is taken as read even where its type's input may refuse what the driver
+- [x] A parameter no check reads is taken as read even where its type's input may refuse what the driver
       sends (TypeScript: an out-of-range integer, a malformed uuid, an enum label; Go: an enum label, a
       time past the timestamp range), so a later check can reject where the server fails that
       parameter. Decide per type or send.
-- [ ] Text beyond ASCII is taken as converting where the client or server encoding is not declared
+- [x] Text beyond ASCII is taken as converting where the client or server encoding is not declared
       UTF8, though conversion may refuse a character the other encoding lacks (22P05); this affects the
       CHECK runtimes and the parameter text read.
+- [ ] A validator reports a decided table failure even when a later input's reading is undecided, though
+      the server reads every value before any check and may fail that reading first; within a domain's
+      stage, the order of input readings against the domain's checks (parameter order) is not modelled.
+- [ ] A check whose planning the evaluator leaves undecided sits among the verdicts by name, though the
+      server plans every check before any verdict and may fail there first.
+- [ ] A NOT NULL column written as NULL gets 23502 from the server before any check, but a validator may
+      report a check instead.
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
@@ -266,7 +273,8 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] XPath number text is ported from the libxml2 that PGlite ships; whether other libxml2 releases
       format numbers the same is not verified (if not, it is a platform fact to name).
 - [x] The declared regex character profile is read by every regex function, not only `substring`.
-- [ ] A declarable server encoding, so text whose validity depends on it can be decided.
+- [x] A declarable server encoding, so text whose validity depends on it can be decided. (UTF8; the
+      evaluator computes text only in UTF8.)
 - [x] Reading an ACL entry's role names and receiving a name in binary form use the proven
       identifier length every server keeps whole when no limit is declared, as name input now does.
 - [x] textcat's size check takes its operands' characters, so in TypeScript a text with more
@@ -339,6 +347,16 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
       over very long texts cost about half a microsecond a character.
+- [ ] Rust validators stop at an undecided or failing table check even where a later input's reading
+      fails first (TypeScript and Go report it); evaluations need to mark which failures are readings.
+- [ ] UPDATE prevalidation stops at a check reading a column the UPDATE leaves alone, and at a domain
+      column it leaves out (never read through its domain); checks reading only unchanged columns of a
+      validated constraint could pass.
+- [ ] A database-dependent function given NULL (has_table_privilege(NULL, ...)) stays undecided even
+      where strictness makes it NULL, and now stops every later check.
+- [ ] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
+      network types and containers; Go likewise for timestamp, date, json and others.
+- [ ] Server encodings other than UTF8 (SQL_ASCII, LATIN1) cannot be declared.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

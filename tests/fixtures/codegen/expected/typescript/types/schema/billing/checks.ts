@@ -115,14 +115,20 @@ export type CheckValidationResult = {
 function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
     if (!evaluated.ok)
         return evaluated;
-    for (const evaluation of evaluated.value) {
+    const failed = (evaluation: CheckEvaluation): CheckValidationResult | undefined => {
         const { owner, constraint, result, read } = evaluation;
-        if (result.ok) {
-            if (result.value === false)
-                return { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } };
-        }
-        else if (result.error.kind === "sql")
-            return { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } };
+        if (result.ok)
+            return result.value === false ? { ok: false, error: "domain" in evaluation ? { kind: "violation", owner, constraint, domain: evaluation.domain } : { kind: "violation", owner, constraint, relation: evaluation.relation } } : undefined;
+        return result.error.kind === "sql" ? { ok: false, error: { kind: "evaluation", owner, constraint, error: result.error, ...(read === undefined ? {} : { read }) } } : { ok: true, value: undefined };
+    };
+    for (const [index, evaluation] of evaluated.value.entries()) {
+        const failure = failed(evaluation);
+        if (failure === undefined)
+            continue;
+        if (evaluation.read !== undefined || "domain" in evaluation)
+            return failure;
+        const reads = evaluated.value.slice(index + 1).filter(later => later.read !== undefined && !later.result.ok);
+        return reads.length > 0 && reads.every(later => !later.result.ok && later.result.error.kind === "sql") ? failed(reads[0]!)! : failure;
     }
     return { ok: true, value: undefined };
 }

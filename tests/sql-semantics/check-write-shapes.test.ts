@@ -34,7 +34,10 @@ MERGE INTO ledger USING incoming s ON ledger.id = s.id WHEN MATCHED THEN UPDATE 
 const seed = `INSERT INTO ledger VALUES (1, 5, 'one', NULL); INSERT INTO incoming VALUES (1, 7), (2, 8);`
 
 // `local` is the constraint the generated query rejects before sending; `server` is what PostgreSQL
-// answers for the same statement, which differs only where no row would be written.
+// answers for the same statement, which differs only where no row would be written. A row an UPDATE
+// changes keeps the stored label, which filled_label reads ahead of positive_amount by name: the
+// server may fail there first, so such a row's checks are the server's, and a MERGE that may update
+// a row is sent.
 const cases: {
   query: string
   params: Record<string, unknown>
@@ -117,14 +120,14 @@ const cases: {
     query: 'UpdateAmount',
     params: { amount: 0, id: 99 },
     values: [0, 99],
-    local: 'positive_amount',
+    local: null,
     server: null,
   },
   {
     query: 'UpdateAmount',
     params: { amount: 0, id: 1 },
     values: [0, 1],
-    local: 'positive_amount',
+    local: null,
     server: 'positive_amount',
   },
   {
@@ -159,21 +162,21 @@ const cases: {
     query: 'MergeIncoming',
     params: { matched_amount: -1, inserted_amount: 1, label: 'm' },
     values: [-1, 1, 'm'],
-    local: 'positive_amount',
+    local: null,
     server: 'positive_amount',
   },
   {
     query: 'MergeIncoming',
     params: { matched_amount: 1, inserted_amount: 0, label: 'm' },
     values: [1, 0, 'm'],
-    local: 'positive_amount',
+    local: null,
     server: 'positive_amount',
   },
   {
     query: 'MergeIncoming',
     params: { matched_amount: 1, inserted_amount: 1, label: '' },
     values: [1, 1, ''],
-    local: 'filled_label',
+    local: null,
     server: 'filled_label',
   },
   {
@@ -323,6 +326,13 @@ func expectRejected(t *testing.T, name, constraint string, run func(*Queries) er
   t.Fatalf("%s: got %v after %d calls, want %s before executing", name, err, db.calls, constraint)
  }
 }
+// A write whose row the server may fail at a check undecided here is sent.
+func expectSent(t *testing.T, name string, run func(*Queries) error) {
+ db := &recordingDB{}
+ if err := run(New(db)); err != nil || db.calls != 1 {
+  t.Fatalf("%s: got %v after %d calls, want it sent", name, err, db.calls)
+ }
+}
 func TestWriteShapes(t *testing.T) {
  ctx := context.Background()
  empty, label := "", "x"
@@ -334,13 +344,13 @@ func TestWriteShapes(t *testing.T) {
  expectRejected(t, "conflict update", "filled_label", func(q *Queries) error {
   return q.Upsert(ctx, UpsertParams{Id: 20, Amount: 3, Label: &label, Replacement: &empty})
  })
- expectRejected(t, "zero-row update", "positive_amount", func(q *Queries) error {
+ expectSent(t, "zero-row update", func(q *Queries) error {
   return q.UpdateAmount(ctx, UpdateAmountParams{Amount: 0, Id: &missing})
  })
  expectRejected(t, "multiple assignment", "filled_label", func(q *Queries) error {
   return q.UpdatePair(ctx, UpdatePairParams{Amount: 2, Label: &empty, Id: &missing})
  })
- expectRejected(t, "merge insert", "positive_amount", func(q *Queries) error {
+ expectSent(t, "merge insert", func(q *Queries) error {
   return q.MergeIncoming(ctx, MergeIncomingParams{MatchedAmount: 1, InsertedAmount: 0, Label: &label})
  })
  db := &recordingDB{}

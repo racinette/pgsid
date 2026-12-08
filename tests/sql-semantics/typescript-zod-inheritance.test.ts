@@ -165,12 +165,14 @@ describe('zod shapes of a table with inheritance children', () => {
       expect(await server(stored[world], sql, params), caseName(assignment)).toBe('accepted')
       expect(checked.safeParse(assignment).success, caseName(assignment)).toBe(true)
     }
-    // A check every relation shares rejects, as the child storing the row does.
-    const shared = update('p', { v: 0 })
+    // A check every relation shares rejects, as the child storing the row does, once the domain
+    // column the server checks first is given.
+    const shared = update('p', { v: 0, d: 1 })
     expect(await server(stored.c, shared.sql, shared.params)).toBe(
       'new row for relation "c" violates check constraint "p_all"',
     )
-    expect(checked.safeParse({ v: 0 }).error!.issues).toMatchObject([
+    expect(checked.safeParse({ v: 0 }).success).toBe(true)
+    expect(checked.safeParse({ v: 0, d: 1 }).error!.issues).toMatchObject([
       {
         message: 'new row violates check constraint "p_all"',
         params: { code: '23514', constraint: 'p_all', relation: null },
@@ -201,7 +203,8 @@ describe('zod shapes of a table with inheritance children', () => {
         `INSERT INTO p (${columns.join(', ')}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
         Object.values(row) as Value[],
       )
-      const parsedInsert = insert.safeParse(row)
+      // A column the INSERT leaves out is NULL.
+      const parsedInsert = insert.safeParse({ v: null, d: null, ...row })
       expect(reported(parsedInsert) === 'accepted', `INSERT ${caseName(row)}`).toBe(
         inserted === 'accepted',
       )
@@ -219,8 +222,16 @@ describe('zod shapes of a table with inheritance children', () => {
           updated,
         )
     }
-    // A NO INHERIT check binds the table's own rows.
-    expect(reported(only.safeParse({ v: 5 }))).toEqual([
+    // A NO INHERIT check binds the table's own rows. A column left out leaves the checks reading
+    // it to the server, and every check after them: a domain column's first, as an INSERT reads it
+    // through the domain from a default the refinement does not know.
+    expect(reported(only.safeParse({ v: 5 }))).toBe('accepted')
+    expect(reported(only.safeParse({ v: 5, d: 1 }))).toBe('accepted')
+    const own = update('ONLY p', { k: 'a', v: 5, d: 1 })
+    expect(await server(stored.p, own.sql, own.params)).toBe(
+      'new row for relation "p" violates check constraint "p_own"',
+    )
+    expect(reported(only.safeParse({ k: 'a', v: 5, d: 1 }))).toEqual([
       'new row for relation "p" violates check constraint "p_own"',
     ])
   }, 300_000)

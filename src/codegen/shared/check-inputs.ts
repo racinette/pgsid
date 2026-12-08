@@ -81,6 +81,9 @@ export interface CheckInputPlan {
   relation: CheckRelation
   // The parameters the table's CHECKs read, by the column each is written to.
   columns: readonly { name: string; parameter: number }[]
+  // The columns the table's CHECKs or their domains' read that the statement writes as NULL, a NOT
+  // NULL one aside, which the server refuses before any check.
+  nulls: readonly string[]
   // The parameters written to a column whose domain has CHECKs, in column order.
   domainColumns: readonly { name: string; parameter: number }[]
 }
@@ -569,13 +572,26 @@ export function planCheckInputs(
     const columns = parameterColumns(plan.table, plan.columns, catalog, inputMode)
     const domainColumns = parameterColumns(plan.table, plan.domainColumns, catalog, inputMode)
     if (!columns.length && !domainColumns.length) continue
-    const key = JSON.stringify([plan.operation, plan.relation, columns, domainColumns])
+    const nulls = [
+      ...new Map(
+        [...plan.domainColumns, ...plan.columns].map((item) => [item.name, item]),
+      ).values(),
+    ].flatMap(({ name, source }) => {
+      const column = plan.table.columns.find((item) => item.name === name)!
+      return source.kind === 'sql-null' &&
+        !column.notNull &&
+        takesColumn(column, catalog, inputMode)
+        ? [name]
+        : []
+    })
+    const key = JSON.stringify([plan.operation, plan.relation, columns, domainColumns, nulls])
     if (!plans.has(key))
       plans.set(key, {
         table: plan.table,
         operation: plan.operation,
         relation: plan.relation,
         columns,
+        nulls,
         domainColumns,
       })
   }
@@ -660,53 +676,62 @@ const parameterColumns = (
   written.flatMap(({ name, source }) => {
     if (source.kind !== 'parameter') return []
     const column = table.columns.find((column) => column.name === name)!
-    // A target whose parameters take a public value converts it for the evaluator itself, and
-    // leaves to the database a column whose public value its CHECK adapter does not read yet.
-    const mode = inputMode(column)
-    if (mode === 'public') return [{ name, parameter: source.number }]
-    if (mode === 'skip') return []
-    if (
-      catalogArrayType(
-        column.typeName,
-        column.typeOid,
-        catalog?.domains ?? [],
-        catalog?.enums ?? [],
-        catalog?.rangeTypes ?? [],
-        undefined,
-        catalog?.compositeTypeGraph,
-      )
-    )
-      return []
-    if (catalogVectorType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogTemporalType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogPointType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogLineType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogLsegType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogMoneyType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogTsvectorType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogTsqueryType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogAclitemType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogXidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogCidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogPgLsnType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogInternalCharType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogTidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogXid8Type(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogSnapshotType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogRangeType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogMultirangeType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogJsonType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogJsonbType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogXmlType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogJsonpathType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogOidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogPolygonType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogPathType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogCircleType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalogBoxType(column.typeName, column.typeOid, catalog?.domains ?? [])) return []
-    if (catalog && inputNeedsCoercion(column, catalog)) return []
-    return [{ name, parameter: source.number }]
+    return takesColumn(column, catalog, inputMode) ? [{ name, parameter: source.number }] : []
   })
+
+// Whether the target's CHECK input reads a written column's value.
+const takesColumn = (
+  column: ColumnInfo,
+  catalog: CatalogSnapshot | undefined,
+  inputMode: (column: ColumnInfo) => 'public' | 'skip' | undefined,
+): boolean => {
+  // A target whose parameters take a public value converts it for the evaluator itself, and
+  // leaves to the database a column whose public value its CHECK adapter does not read yet.
+  const mode = inputMode(column)
+  if (mode === 'public') return true
+  if (mode === 'skip') return false
+  if (
+    catalogArrayType(
+      column.typeName,
+      column.typeOid,
+      catalog?.domains ?? [],
+      catalog?.enums ?? [],
+      catalog?.rangeTypes ?? [],
+      undefined,
+      catalog?.compositeTypeGraph,
+    )
+  )
+    return false
+  if (catalogVectorType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogTemporalType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogPointType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogLineType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogLsegType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogMoneyType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogTsvectorType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogTsqueryType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogAclitemType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogXidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogCidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogPgLsnType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogInternalCharType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogTidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogXid8Type(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogSnapshotType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogRangeType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogMultirangeType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogJsonType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogJsonbType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogXmlType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogJsonpathType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogOidType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogPolygonType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogPathType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogCircleType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalogBoxType(column.typeName, column.typeOid, catalog?.domains ?? [])) return false
+  if (catalog && inputNeedsCoercion(column, catalog)) return false
+  return true
+}
 
 /**
  * What the enforced CHECKs of the written tables say about a statement's

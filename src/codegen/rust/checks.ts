@@ -7,6 +7,7 @@ import {
   type CatalogCheckGroup,
   type CatalogRoute,
 } from '../../sql-semantics/catalog-checks.js'
+import { unknownRouteMessage } from '../../sql-semantics/partition-routing.js'
 import { portableCheckAtoms } from '../shared/check-atom-support.js'
 import type { CheckExecutionContext } from '../shared/check-rust-evaluator.js'
 import {
@@ -510,12 +511,19 @@ export function rustCheckItems(
         { pattern: { kind: 'wild' }, body: rust.ident('None') },
       ],
     })
-    return container(input, rustType)
-      ? rust.call(valueExpression('evaluator', 'checks', 'container_fault'), rust.ref_(value), {
+    if (container(input, rustType))
+      return rust.call(
+        valueExpression('evaluator', 'checks', 'container_fault'),
+        rust.ref_(value),
+        {
           kind: 'closure',
           parameters: [{ pattern: rust.binding('value') }],
           body: valueFault(rust.ident('value')),
-        })
+        },
+      )
+    // A given text is undecided only where the server encoding decides its conversion.
+    return rustType === 'TextValue'
+      ? rust.call(valueExpression('evaluator', 'checks', 'text_fault'), rust.ref_(value))
       : valueFault(rust.ref_(value))
   }
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
@@ -687,12 +695,34 @@ export function rustCheckItems(
   // meets there.
   const checksModule = (...segments: string[]) =>
     valueExpression('evaluator', 'checks', ...segments)
-  const routedChecks = (plans: readonly object[], relation: string | null): RustExpression =>
+  const routedChecks = (plans: readonly object[], relation: string): RustExpression =>
     rust.call(
       checksModule('Routed', 'Checks'),
-      relation === null ? rust.ident('None') : rust.call(rust.ident('Some'), rust.string(relation)),
+      rust.call(rust.ident('Some'), rust.string(relation)),
       reported(rust.macro('vec', ...plans.map((item) => evaluation(plan!.routed.get(item)!)))),
     )
+  const routedType = rust.path(...subject.values, 'evaluator', 'checks', 'Routed')
+  const routeMethods: {
+    kind: 'fn'
+    name: string
+    receiver: '&self'
+    parameters: []
+    result: typeof routedType
+    body: RustStatement[]
+  }[] = []
+  const routeMethod = (node: CatalogRoute): RustExpression => {
+    const method = {
+      kind: 'fn' as const,
+      name: `route_${routeMethods.length + 1}`,
+      receiver: '&self' as const,
+      parameters: [] as [],
+      result: routedType,
+      body: [] as RustStatement[],
+    }
+    routeMethods.push(method)
+    method.body = [rust.return(route(node))]
+    return rust.method(rust.ident('self'), method.name)
+  }
   const route = (node: CatalogRoute): RustExpression => {
     if (node.kind === 'leaf')
       return routedChecks(
@@ -708,12 +738,40 @@ export function rustCheckItems(
           { name: 'message', value: rust.string(node.message) },
         ],
       }
-    if (node.kind === 'unknown') return routedChecks([], null)
+    if (node.kind === 'unknown')
+      return rust.call(
+        checksModule('Routed', 'Checks'),
+        rust.ident('None'),
+        reported(
+          rust.macro(
+            'vec',
+            rust.call(
+              checksModule('evaluation'),
+              rust.string(`${node.relation.schema}.${node.relation.name}`),
+              rust.string(node.relation.name),
+              {
+                kind: 'struct',
+                path: [...subject.values, 'evaluator', 'checks', 'Decision', 'Database'],
+                fields: [
+                  { name: 'waits', value: rust.call(path('Vec', 'new')) },
+                  {
+                    name: 'reason',
+                    value: rust.method(rust.string(unknownRouteMessage(node)), 'to_owned'),
+                  },
+                ],
+              },
+            ),
+          ),
+        ),
+      )
     const chosen = (index: RustPattern): RustPattern => ({
       kind: 'tuple-struct',
-      path: ['Some'],
-      items: [index],
+      path: ['Ok'],
+      items: [{ kind: 'tuple-struct', path: ['Some'], items: [index] }],
     })
+    // Each route below the level is a method of its own, which every arm reaching it calls.
+    const below = node.partitions.map(({ route: next }) => routeMethod(next))
+    const otherwise = routeMethod(node.otherwise)
     return {
       kind: 'match',
       value: rust.call(
@@ -744,19 +802,35 @@ export function rustCheckItems(
         ),
       ),
       arms: [
-        ...node.partitions.map(({ route: next }, index) => ({
-          pattern: chosen(chosen({ kind: 'literal', value: rust.number(index) })),
-          body: route(next),
+        ...below.map((body, index) => ({
+          pattern: chosen({ kind: 'literal', value: rust.number(index) }),
+          body,
         })),
-        { pattern: chosen({ kind: 'wild' }), body: route(node.otherwise) },
         {
-          pattern: { kind: 'path', path: ['None'] } as RustPattern,
-          body: node.undecided
-            ? routedChecks(
-                node.undecided.checks.map((check) => check.plan),
-                null,
-              )
-            : routedChecks([], null),
+          pattern: { kind: 'tuple-struct', path: ['Ok'], items: [{ kind: 'wild' }] } as RustPattern,
+          body: otherwise,
+        },
+        {
+          pattern: {
+            kind: 'tuple-struct',
+            path: ['Err'],
+            items: [rust.binding('level')],
+          } as RustPattern,
+          body: rust.call(
+            checksModule('routed_undecided'),
+            rust.ident('level'),
+            rust.string(`${node.relation.schema}.${node.relation.name}`),
+            node.undecided
+              ? rust.call(
+                  rust.ident('Some'),
+                  rust.macro(
+                    'vec',
+                    ...node.undecided.checks.map((check) => rust.string(check.plan.name)),
+                  ),
+                )
+              : rust.ident('None'),
+            rust.macro('vec', ...below, otherwise),
+          ),
         },
       ],
     }
@@ -849,24 +923,37 @@ export function rustCheckItems(
                 name: 'route',
                 receiver: '&self' as const,
                 parameters: [],
-                result: rust.path(...subject.values, 'evaluator', 'checks', 'Routed'),
+                result: routedType,
                 body: [rust.return(route(routing))],
               },
+              ...routeMethods,
             ]
           : []),
         validate(
           'validate',
           'The first CHECK of the table the columns fail, as the server would report it.',
           [
+            // A column's domain checks come first, as the server reads the column's value; one
+            // undecided here leaves every later check to the server, which may fail there first.
             ...owner.domains.map((item) =>
-              rust.expression(
-                rust.try(
-                  rust.call(
-                    valueExpression('validate_domain_checks'),
-                    rust.string(item.domain),
-                    domainEvaluation(item),
+              rust.if(
+                {
+                  kind: 'unary',
+                  operator: '!',
+                  operand: rust.try(
+                    rust.call(
+                      valueExpression('domain_checks_decided'),
+                      rust.string(item.domain),
+                      domainEvaluation(item),
+                    ),
                   ),
-                ),
+                },
+                [
+                  rust.expression({
+                    kind: 'return',
+                    value: rust.call(rust.ident('Ok'), { kind: 'tuple', items: [] }),
+                  }),
+                ],
               ),
             ),
             rust.return(

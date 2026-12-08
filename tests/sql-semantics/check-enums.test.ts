@@ -243,7 +243,9 @@ describe('catalog enum CHECKs', () => {
       }
       cases.push({ name, table, row, results })
     }
-    const options = { enums: catalog.enums }
+    // A label beyond ASCII reaches the server as the client's encoding reads its bytes, which is
+    // declared UTF8, as PGlite's session is.
+    const options = { enums: catalog.enums, executionContext: { clientEncoding: 'UTF8' as const } }
     const ts = renderTypescriptSchemaCheckArtifacts([table], catalog.domains, [], options)
     await writeFile(join(directory, 'package.json'), '{"type":"module"}\n')
     await writeFile(join(directory, 'checks.ts'), ts.checks)
@@ -333,7 +335,7 @@ describe('catalog enum CHECKs', () => {
       const root = join(directory, nulls)
       await mkdir(root)
       const config = parseConfigString(
-        `schema: schema.sql\nsql:\n  codegen:\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
+        `schema: schema.sql\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8 }\n    go:\n      nulls: ${nulls}\n      schema: { outDir: schema }\n`,
       )
       const generated = renderGoSchemaArtifacts(
         catalog,

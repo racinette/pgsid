@@ -314,11 +314,26 @@ describe('generated queries', () => {
         ).rejects.toMatchObject({ code: '23514', constraint })
         await db.exec('ROLLBACK')
       }
-      const sent = counted()
+      // The row's area, which the statement leaves NULL, fails the table's check named first.
+      const rejected = counted()
       expect(
-        await insertItem(sent.db, { id: 1, label: 'a', amount: 1, cells: [1], body: sized }),
-      ).toEqual({ ok: true, value: undefined })
-      expect(sent.sent.count).toBe(1)
+        await insertItem(rejected.db, { id: 1, label: 'a', amount: 1, cells: [1], body: sized }),
+      ).toEqual({
+        ok: false,
+        error: expect.objectContaining({ kind: 'sql', code: '23514', constraint: 'drawn' }),
+      })
+      expect(rejected.sent.count).toBe(0)
+      await db.exec('BEGIN')
+      await expect(
+        db.query('INSERT INTO items (id, label, amount, cells, body) VALUES ($1, $2, $3, $4, $5)', [
+          1,
+          'a',
+          1,
+          '{1}',
+          (sized as { text: string }).text,
+        ]),
+      ).rejects.toMatchObject({ code: '23514', constraint: 'drawn' })
+      await db.exec('ROLLBACK')
     }
   })
 

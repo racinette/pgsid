@@ -101,7 +101,13 @@ func TestPublicValuesStillValidate(t *testing.T) {
  changed:="(0,126)"
  input.Expected=pgsid.KnownCheckValue(&wire)
  input.Position=pgsid.KnownCheckValue(&changed)
- if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("changed tuple pointer kept the old wire bytes")}
+ // The heap lookup, named ahead of the wire check, is the server's, and it may fail there first.
+ if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err!=nil {t.Fatal("a check after the undecided heap lookup decided the row",err)}
+ wireChecks:=0
+ for _,check:=range func() []pgsid.CheckEvaluation {r, e := pgsid.EvaluatePublicHeapPointerWritesChecks(input); if e != nil {panic(e)}; return r}() {
+  if check.Constraint()=="position_wire" {wireChecks++;if value,failure:=check.Result(); failure!=nil||!value.Valid||value.V {t.Fatal("changed tuple pointer kept the old wire bytes")}}
+ }
+ if wireChecks!=1 {t.Fatal("missing tuple-pointer wire constraint")}
  outOfRange:="(4294967296,1)"
  input.Position=pgsid.KnownCheckValue(&outOfRange)
  if err:=pgsid.ValidatePublicHeapPointerWritesChecks(input);err==nil {t.Fatal("out-of-range tuple pointer was accepted")}

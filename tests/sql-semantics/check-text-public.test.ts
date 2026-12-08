@@ -151,6 +151,8 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
+    # PGlite's session converts text between UTF8 encodings, which text beyond ASCII depends on.
+    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }
     typescript:
       schema: { outDir: generated/schema }
       queries:

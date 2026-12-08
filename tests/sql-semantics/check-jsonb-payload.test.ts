@@ -155,7 +155,12 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
       // PGlite's server is built against musl, whose memcmp magnitude jsonb_cmp returns for strings.
       {
         enums: catalog.enums,
-        executionContext: { defaultCollation: 'C', serverEncoding: 'UTF8', mathLibrary: 'musl' },
+        executionContext: {
+          defaultCollation: 'C',
+          clientEncoding: 'UTF8',
+          serverEncoding: 'UTF8',
+          mathLibrary: 'musl',
+        },
       },
     )
     const deferred = renderTypescriptSchemaCheckArtifacts(
@@ -1184,10 +1189,17 @@ it('validates public JSONB logical payloads, rejects malformed graphs and preser
         bypass: false,
       }),
     ).toEqual(malformedInput('source_text'))
-    // Without a declared UTF8 client encoding, the session's encoding decides how a NUL is refused.
+    // With UTF8 declared for both encodings, a NUL is refused as the server refuses it.
+    await expect(pg.query('SELECT $1::jsonb', ['"a\0b"'])).rejects.toMatchObject({
+      code: '22021',
+    })
     expect(evaluateText('"a\0b"')).toEqual({
       ok: false,
-      error: expect.objectContaining({ kind: 'database' }),
+      error: expect.objectContaining({
+        kind: 'sql',
+        code: '22021',
+        message: 'invalid byte sequence for encoding "UTF8": 0x00',
+      }),
     })
     const evaluate = (
       document: unknown,

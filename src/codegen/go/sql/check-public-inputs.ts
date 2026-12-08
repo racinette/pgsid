@@ -128,10 +128,11 @@ func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, 
   checkPublicTextValue: {
     dependencies: [],
     source: `// Raw bytes reach the server as sent, which converts them from the client's encoding before any
-// input function reads them, refusing some there.
+// input function reads them, refusing some there; where the encodings decide that, the value is
+// undecided and the message names them.
 func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string) {
   message, decided := checkTextRefusal(value, clientUtf8, serverUtf8)
-  if !decided { return checkruntime.TextUnknown(), "" }
+  if !decided { return checkruntime.TextUnknown(), message }
   if message == "" { return checkruntime.MakeTextValue(value), "" }
   return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}, message
 }`,

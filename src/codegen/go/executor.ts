@@ -29,6 +29,9 @@ export interface GoCheckInputPlan extends CheckInputPlan {
     value: GoExpression
   }[]
   domains: readonly { domain: DomainInfo; parameter: number; name: string; value: GoExpression }[]
+  // The parameters of domain columns the table's checks do not read, as the table's input takes
+  // them.
+  rowDomains: readonly { name: string; value: GoExpression }[]
 }
 
 const id = go.ident
@@ -193,7 +196,10 @@ export function goExecutorDeclaration(
   encodings: {
     readonly clientUtf8: boolean
     readonly serverUtf8: boolean
-    readonly parts?: ReadonlyMap<number, { readonly part: GoExpression; readonly binary: boolean }>
+    readonly parts?: ReadonlyMap<
+      number,
+      { readonly part: GoExpression; readonly binary: boolean; readonly container: boolean }
+    >
     // The catalog's domains, which the parameters' types may be or hold.
     readonly domains?: readonly DomainInfo[]
   } = {
@@ -446,25 +452,6 @@ export function goExecutorDeclaration(
     const item = parameterFields[parameter - 1]
     if (!item?.names?.[0]) continue
     const value = member('params', item.names[0])
-    const parts = encodings.parts?.get(parameter)
-    reading(
-      parameter,
-      checked(
-        parts
-          ? go.call(member('pgsidpgx', 'CheckParameterParts'), [
-              value,
-              parts.part,
-              id(parts.binary ? 'true' : 'false'),
-              id(encodings.clientUtf8 ? 'true' : 'false'),
-              id(encodings.serverUtf8 ? 'true' : 'false'),
-            ])
-          : go.call(member('pgsidpgx', 'CheckParameterText'), [
-              value,
-              id(encodings.clientUtf8 ? 'true' : 'false'),
-              id(encodings.serverUtf8 ? 'true' : 'false'),
-            ]),
-      ),
-    )
     const {
       domain,
       checked: constrained,
@@ -475,6 +462,33 @@ export function goExecutorDeclaration(
       analysis.description?.types,
       encodings.domains ?? [],
     )
+    const described = encodings.parts?.get(parameter)
+    // A parameter no check reads is read by its type's receive function all the same, which may
+    // refuse what pgx sends: as the parts of a container are.
+    const untouched = !tableRead.has(parameter) && !domainRead.has(parameter) && !constrained
+    const parts = described?.container || untouched ? described : undefined
+    reading(
+      parameter,
+      parts
+        ? checked(
+            go.call(member('pgsidpgx', 'CheckParameterParts'), [
+              value,
+              parts.part,
+              id(parts.binary ? 'true' : 'false'),
+              id(encodings.clientUtf8 ? 'true' : 'false'),
+              id(encodings.serverUtf8 ? 'true' : 'false'),
+            ]),
+          )
+        : untouched
+          ? go.expression(go.call(go.selector(readingState, 'Given'), [value]))
+          : checked(
+              go.call(member('pgsidpgx', 'CheckParameterText'), [
+                value,
+                id(encodings.clientUtf8 ? 'true' : 'false'),
+                id(encodings.serverUtf8 ? 'true' : 'false'),
+              ]),
+            ),
+    )
     // A domain parameter whose checks are not run here, as where its Go type is not the one they
     // take, may be refused by them.
     if (domain && constrained && !domainRead.has(parameter)) reading(parameter, unread)
@@ -483,7 +497,7 @@ export function goExecutorDeclaration(
       reading(parameter, go.expression(go.call(go.selector(readingState, 'Null'), [value])))
     // A value holding a constrained domain's value within it, which no walk of its parts reads, is
     // read through that domain's input, which may refuse it, unless a table's checks read it.
-    else if (!domain && within && !parts && !tableRead.has(parameter))
+    else if (!domain && within && !described?.container && !tableRead.has(parameter))
       reading(parameter, go.expression(go.call(go.selector(readingState, 'Given'), [value])))
   }
   for (const plan of tablePlans)
@@ -522,26 +536,35 @@ export function goExecutorDeclaration(
       break
     }
   }
-  // The tables' checks then run over the row. A table's checks given none of its columns decide
-  // nothing, nor those of a row whose relation only the stored data decides, as the server names
-  // that relation in a violation and runs its checks.
+  // The tables' checks then run over each row in turn, as the server checks the rows in order: a
+  // check undecided here before any rejects, or a violation in a partition the parameters do not
+  // decide, which the server's message names, leaves the rest to the server. A table's checks
+  // given none of its columns decide nothing, nor those of a row whose relation only the stored
+  // data decides, as the server names that relation in a violation and runs its checks.
   const tableStatements: GoStatement[] = (stopped ? [] : tablePlans).map((plan) => {
-    const values = go.composite(
-      member('pgsidpgx', `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`),
-      plan.columns.map(({ name: column, value }) =>
+    const input = member(
+      'pgsidpgx',
+      `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`,
+    )
+    // A column the statement writes as NULL takes NULL as its input field's type does.
+    const values = go.composite(input, [
+      ...[...plan.columns, ...plan.rowDomains].map(({ name: column, value }) =>
         go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value])),
       ),
-    )
-    const validation = go.call(
-      member('pgsidpgx', `Validate${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
-      [values],
-    )
-    // A row routed to a partition its parameters do not decide may violate a check every
-    // partition shares, which the server reports naming the partition.
+      ...plan.nulls.map((column) =>
+        go.keyValue(
+          goName(column),
+          go.call(member('pgsidpgx', 'NullCheckValueOf'), [
+            go.selector(go.composite(input, []), goName(column)),
+          ]),
+        ),
+      ),
+    ])
     return checked(
-      plan.table.relkind === 'p'
-        ? go.call(member('pgsidpgx', 'CheckRejection'), [validation])
-        : validation,
+      go.call(
+        member('pgsidpgx', `Read${goName(`${plan.table.schema}_${plan.table.name}`)}Checks`),
+        [values],
+      ),
     )
   })
   const readStatements: GoStatement[] = [

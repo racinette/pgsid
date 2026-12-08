@@ -12,9 +12,12 @@ export type Relation = { readonly schema: string; readonly name: string }
 
 export type RouteNode<Predicate, Checks> =
   // A partitioned table: the first partition whose test is true takes the row, else `otherwise`.
-  // Where a test is undecided the partition is too, and the row then meets only `undecided`: the
-  // checks every partition below shares, or null where a partition failure is also possible or a
-  // foreign partition below checks nothing.
+  // Where a test is undecided the partition is too, and the row may land in any partition whose
+  // test is not false up to the first that is true, or `otherwise` where none is: the row's
+  // outcome is decided where every such partition gives the same. `undecided` holds the checks
+  // every partition below shares, which a violation found alike in each names the table for; null
+  // where the outcomes may not be compared: a partition failure is also possible, a foreign
+  // partition below checks nothing, or computing the key may raise an error.
   | {
       readonly kind: 'level'
       readonly relation: Relation
@@ -29,8 +32,14 @@ export type RouteNode<Predicate, Checks> =
   | { readonly kind: 'leaf'; readonly relation: Relation; readonly checks: Checks }
   // The server rejects the row before any check, with this message.
   | { readonly kind: 'rejected'; readonly relation: Relation; readonly message: string }
-  // A partition outside the captured catalog, of which nothing is known.
-  | { readonly kind: 'unknown' }
+  // A partition outside the captured catalog, of which nothing is known: one of the relation's, or
+  // the relation itself where its ancestors are not captured.
+  | { readonly kind: 'unknown'; readonly relation: Relation }
+
+// Why a row routed into a partition outside the captured catalog meets checks only the database
+// knows.
+export const unknownRouteMessage = (route: { readonly relation: Relation }): string =>
+  `Partitions of ${route.relation.schema}.${route.relation.name} are not in the captured catalog; the database decides where the row lands.`
 
 const string = (sval: string): Node => ({ String: { sval } }) as Node
 const names = (...parts: string[]): Node[] => parts.map(string)
@@ -338,7 +347,7 @@ export function partitionRoute<Predicate, Checks>(
     const key = table.partitionKey
     const partitions = partitionsOf(table)
     if (!key || partitions.length !== key.partitionCount)
-      return { route: { kind: 'unknown' }, rejects: true }
+      return { route: { kind: 'unknown', relation: relationOf(table) }, rejects: true }
     const keys = routingKeys(table, key)
     let rejects = false
     const routes = partitions.map((partition) => {
@@ -411,7 +420,7 @@ export function partitionRoute<Predicate, Checks>(
   const ancestors: TableInfo[] = []
   for (let bound = target.partitionBound; bound;) {
     const parent = find(bound.parent)
-    if (!parent) return { kind: 'unknown' }
+    if (!parent) return { kind: 'unknown', relation: relationOf(target) }
     ancestors.unshift(parent)
     bound = parent.partitionBound
   }

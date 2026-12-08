@@ -142,14 +142,19 @@ describe('CHECK list and range validators', () => {
   afterAll(async () => pg.close())
 
   it('runs PostgreSQL list and range semantics through validators', async () => {
-    const typescript = renderTypescriptSchemaCheckArtifacts([table], [], [], {})
+    // PGlite's session converts text between UTF8 encodings, which text beyond ASCII depends on.
+    const typescript = renderTypescriptSchemaCheckArtifacts([table], [], [], {
+      executionContext: { clientEncoding: 'UTF8', serverEncoding: 'UTF8' },
+    })
     const go = renderGoSchemaCheckArtifacts(
       [table],
       'checks',
       [],
       [],
       catalog,
-      parseConfigString('schema: schema.sql\nsql:\n  codegen:\n    go: {}\n'),
+      parseConfigString(
+        'schema: schema.sql\nsql:\n  codegen:\n    checks: { clientEncoding: UTF8, serverEncoding: UTF8 }\n    go: {}\n',
+      ),
       undefined,
       'predicate-production',
     )

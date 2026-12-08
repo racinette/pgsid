@@ -105,12 +105,14 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 
 /// How a given value's reading fails every check that reads it, before any check runs: with the
 /// error the server's input raises or a domain's rejection of one of its parts, undecided as only
-/// the database decides it, or with a value the evaluator does not read.
+/// the database decides it, or as the server encoding decides its text, or with a value the
+/// evaluator does not read.
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
     Rejected(Rejection),
     Database,
+    Encoding,
     Unsupported,
 }
 
@@ -196,6 +198,13 @@ fn read_fault(reads: &[Read]) -> Option<Decision> {
             Fault::Database => Decision::Database {
                 waits: Vec::new(),
                 reason: format!("How the server reads the value given for {} depends on the database or the session.", read.input),
+            },
+            Fault::Encoding => Decision::Database {
+                waits: vec!["sql.codegen.checks.serverEncoding".to_owned()],
+                reason: format!(
+                    "How the server converts the text given for {} depends on the server encoding, which is not declared UTF8.",
+                    read.input
+                ),
             },
             Fault::Unsupported => {
                 Decision::Unsupported(format!("The evaluator does not read the value given for {}.", read.input))

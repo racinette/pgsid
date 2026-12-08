@@ -121,8 +121,8 @@ against its domain as it reads it. Validating the same input gives what the
 server would answer: success, or the first check that rejects it, as a
 violation naming the check's owner and constraint when the check is false, or
 as the server's SQL error when evaluating it raises one. True and NULL pass, and so does a check only the database
-decides or the evaluator does not support, since the server decides it. The
-validation result has the runtime's result shape, so it goes wherever the
+decides or the evaluator does not support, with every check after it, since the
+server decides it and may fail there first. The validation result has the runtime's result shape, so it goes wherever the
 runtime takes a result. A table's validation takes the columns given, leaving an omitted one to
 the database, or a complete row, whose type requires every column as a value or
 NULL, so a row missing one does not compile. Query prevalidation is that
