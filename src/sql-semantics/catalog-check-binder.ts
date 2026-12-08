@@ -13484,7 +13484,11 @@ function bindCatalogCheckTree(
       : result
   }
   const deploymentFunction = (node: unknown): boolean => {
-    const names = strings(fields(fields(node)?.['FuncCall'])?.['funcname'])
+    const call = fields(fields(node)?.['FuncCall'])
+    const selected = call ? rowFieldBindings?.get(call) : undefined
+    if (selected?.kind === 'function')
+      return selected.names.length > 1 && selected.names[0] !== 'pg_catalog'
+    const names = strings(call?.['funcname'])
     if (!names || names.length > 2 || (names.length === 2 && names[0] === 'pg_catalog'))
       return false
     if (names.length === 2) return true
@@ -13493,14 +13497,41 @@ function bindCatalogCheckTree(
   }
   const runtimeOpaque = (node: unknown): boolean => {
     const wrapper = fields(node)
-    return runtimeCandidates(fields(wrapper?.['NullTest'])?.['arg'] ?? node) !== null
+    return runtimeCall(fields(wrapper?.['NullTest'])?.['arg'] ?? node) !== null
   }
-  // The builtins a call over plain operands may resolve to, where every one is stable or
-  // volatile; null otherwise.
-  const runtimeCandidates = (subject: unknown): typeof callables | null => {
+  // A stable or volatile pg_catalog builtin call over plain operands that resolves cleanly without
+  // parse-time failure; null otherwise.
+  const runtimeCall = (
+    subject: unknown,
+  ): {
+    readonly candidates: typeof callables
+    readonly chosen: (typeof callables)[number] | null
+    readonly boundArgs: readonly Bound[]
+    readonly types: readonly (ScalarType | null)[]
+    readonly args: readonly unknown[]
+  } | null => {
     const call = fields(fields(subject)?.['FuncCall'])
     const names = strings(call?.['funcname'])
-    if (!call || !names || names.length > 2 || (names.length === 2 && names[0] !== 'pg_catalog'))
+    if (
+      !call ||
+      !names ||
+      names.length > 2 ||
+      (names.length === 2 && names[0] !== 'pg_catalog') ||
+      call['agg_order'] ||
+      call['agg_filter'] ||
+      call['agg_star'] ||
+      call['agg_distinct'] ||
+      call['over'] ||
+      call['agg_within_group']
+    )
+      return null
+    // A call captured as a field, cast, or non-pg_catalog routine is not a builtin call.
+    const selected = rowFieldBindings?.get(call)
+    if (
+      selected &&
+      (selected.kind !== 'function' ||
+        (selected.names.length > 1 && selected.names[0] !== 'pg_catalog'))
+    )
       return null
     const args = call['args'] ?? []
     if (!Array.isArray(args)) return null
@@ -13521,6 +13552,17 @@ function bindCatalogCheckTree(
       )
     }
     if (!args.every(atomic)) return null
+    const unknownConstant = args.some((arg) => {
+      const direct = fields(fields(arg)?.['A_Const'])
+      if (direct) return direct['isnull'] === true || fields(direct['sval']) !== undefined
+      const cast = fields(fields(arg)?.['TypeCast']),
+        castNames = strings(fields(cast?.['typeName'])?.['names'])
+      return (
+        castNames !== null &&
+        ['unknown', 'pg_catalog.unknown'].includes(castNames.join('.')) &&
+        fields(fields(cast?.['arg'])?.['A_Const']) !== undefined
+      )
+    })
     const candidates = callables.filter(
       ({ item }) =>
         item.kind === 'function' &&
@@ -13532,41 +13574,114 @@ function bindCatalogCheckTree(
             args.length <= item.args.length) ||
           (item.variadic !== null && args.length >= item.args.length - 1)),
     )
-    return candidates.length > 0 &&
-      candidates.every(
-        ({ item }) => item.volatility !== 'i' && !settingOnlyStableNames.has(item.name),
+    if (
+      candidates.length === 0 ||
+      !candidates.every(
+        ({ item }) =>
+          item.volatility !== 'i' &&
+          !settingOnlyStableNames.has(item.name) &&
+          // An untyped unknown literal or NULL fails polymorphic resolution at parse time (42804).
+          (!unknownConstant || item.args.every((arg) => catalogScalarType(arg) !== null)),
       )
-      ? candidates
-      : null
+    )
+      return null
+    const fixedConcrete =
+      !call['func_variadic'] &&
+      candidates.every(
+        ({ item }) =>
+          item.kind === 'function' &&
+          item.variadic === null &&
+          item.args.length === args.length &&
+          item.args.every(
+            (arg) => catalogScalarType(arg) !== null && builtinTypeResolution(arg) !== null,
+          ),
+      )
+    if (!fixedConcrete) return { candidates, chosen: null, boundArgs: [], types: [], args }
+    const priorObstacles = { ...unboundObstacles, waits: [...unboundObstacles.waits] }
+    const priorInputs = new Set(inputs)
+    const restore = (): null => {
+      unboundObstacles = priorObstacles
+      inputs.clear()
+      for (const name of priorInputs) inputs.add(name)
+      return null
+    }
+    const boundArgs = args.map((arg) => bind(arg))
+    if (boundArgs.some((arg) => !arg.value && !arg.literal)) return restore()
+    const types = boundArgs.map((arg) => boundType(arg))
+    let matching = candidates.filter(({ item }) =>
+      item.args.every((param, index) => {
+        const actual = types[index] ?? null
+        return actual === null || actual === param || builtinCast(actual, param)?.context === 'i'
+      }),
+    )
+    if (matching.length === 0) return restore()
+    if (matching.length > 1) {
+      const exact = matching.map(({ item }) =>
+        item.args.reduce((count, param, index) => count + (types[index] === param ? 1 : 0), 0),
+      )
+      const best = Math.max(...exact)
+      matching = matching.filter((_, index) => exact[index] === best)
+    }
+    if (matching.length > 1) {
+      const unknownPositions = types.flatMap((actual, index) => (actual === null ? [index] : []))
+      if (unknownPositions.length === 0) return restore()
+      const preferences = unknownPositions.map((index) => {
+        const resolutions = matching.map(({ item }) => builtinTypeResolution(item.args[index]!)!)
+        const categories = new Set(resolutions.map((resolution) => resolution.category))
+        const category = categories.has('S')
+          ? 'S'
+          : categories.size === 1
+            ? [...categories][0]
+            : null
+        const hasPreferred = resolutions.some(
+          (resolution) => resolution.category === category && resolution.preferred,
+        )
+        return { resolutions, category, hasPreferred }
+      })
+      if (preferences.some(({ category }) => category === null)) return restore()
+      matching = matching.filter((_, position) =>
+        preferences.every(({ resolutions, category, hasPreferred }) => {
+          const resolution = resolutions[position]!
+          return resolution.category === category && (!hasPreferred || resolution.preferred)
+        }),
+      )
+    }
+    if (matching.length !== 1) return restore()
+    const chosen = matching[0]!
+    for (let index = 0; index < args.length; index++) {
+      const arg = args[index]!
+      const param = chosen.item.args[index]!
+      const constant =
+        fields(fields(arg)?.['A_Const']) ??
+        fields(fields(fields(fields(arg)?.['TypeCast'])?.['arg'])?.['A_Const'])
+      if (constant && constant['isnull'] !== true) {
+        const actual = types[index] ?? null
+        // An untyped string constant coerced to a non-text type, or a typed constant needing a
+        // cast, may fail while parsing or planning before runtime.
+        if (actual === null ? param !== 'pg_catalog.text' : actual !== param) return restore()
+      }
+    }
+    return { candidates, chosen, boundArgs, types, args }
   }
-  // A call the database computes, of a function every builtin it may resolve to declares strict
-  // over the arguments as written and of one result type: NULL where an argument is NULL, which
+  // A call the database computes, resolving uniquely to a strict builtin over concrete parameter
+  // types with the same result type across all candidates: NULL where an argument is NULL, which
   // the executor returns for a strict function without calling it (and evaluate_function folds a
   // NULL constant argument to while planning), and the database's value otherwise. Null for any
   // other call.
   const strictRuntimeCall = (node: unknown): Bound | null => {
-    const call = fields(fields(node)?.['FuncCall'])
-    const args = call?.['args'] ?? []
-    const candidates = runtimeCandidates(node)
-    if (!call || !Array.isArray(args) || candidates === null || call['func_variadic']) return null
+    const resolved = runtimeCall(node)
+    if (!resolved || resolved.chosen === null) return null
+    const { candidates, boundArgs, args } = resolved
     const result = candidates[0]!.item.result
-    if (
-      !candidates.every(
-        ({ item }) =>
-          item.kind === 'function' &&
-          item.strict &&
-          item.variadic === null &&
-          item.args.length === args.length &&
-          item.result === result,
-      )
-    )
-      return null
+    if (!candidates.every(({ item }) => item.strict && item.result === result)) return null
     const type = catalogScalarType(result)
     const none = type === null ? null : literalValue({ kind: 'null', value: null }, type)
     if (type === null || none === null) return null
     const nullValue: Bound = { type, value: { kind: 'certain', expression: none } }
     const tested: EvalExpression[] = []
-    for (const arg of args) {
+    for (let index = 0; index < args.length; index++) {
+      const arg = args[index]!
+      const bound = boundArgs[index]!
       const constant =
         fields(fields(arg)?.['A_Const']) ??
         fields(fields(fields(fields(arg)?.['TypeCast'])?.['arg'])?.['A_Const'])
@@ -13574,9 +13689,8 @@ function bindCatalogCheckTree(
         if (constant['isnull'] === true) return nullValue
         continue
       }
-      const operand = bind(arg).value
-      if (!operand) return null
-      tested.push(operand)
+      if (!bound.value) return null
+      tested.push(bound.value)
     }
     const unknown: EvalExpression = {
       kind: 'uncertain',

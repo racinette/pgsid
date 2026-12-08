@@ -107,3 +107,37 @@ it('decides a strict call the database computes where an argument is NULL', asyn
     await rm(directory, { recursive: true, force: true })
   }
 }, 300_000)
+
+it('leaves unresolvable, polymorphic-unknown, and parse-failing calls undecided instead of folding NULL', async () => {
+  const pg = await PGlite.create()
+  try {
+    await pg.exec('CREATE TABLE strict_bad(d date)')
+    const catalog = await snapshotCatalog(pg)
+    const table = catalog.tables.find((item) => item.name === 'strict_bad')!
+    const bad: readonly (readonly [string, string])[] = [
+      ['to_jsonb(NULL) IS NULL', '42804'],
+      ["to_jsonb('ambiguous') IS NULL", '42804'],
+      ['has_table_privilege(d, NULL) IS NULL', '42883'],
+      ["pg_advisory_lock('not_an_int', NULL) IS NULL", '22P02'],
+    ]
+    for (const [sql, code] of bad) {
+      await expect(
+        pg.query(`SELECT (${sql}) FROM (SELECT DATE '2020-01-01' AS d) strict_bad`),
+        sql,
+      ).rejects.toMatchObject({ code })
+      const plan = lowerTableCheck(
+        table,
+        { name: 'bad', type: 'check', definition: `CHECK (${sql})` },
+        catalog.enums,
+        catalog.domains,
+        'source',
+      )!
+      expect(plan.expression, sql).toMatchObject({ kind: 'uncertain' })
+      expect('preparation' in plan.expression ? plan.expression.preparation : undefined, sql).toBe(
+        undefined,
+      )
+    }
+  } finally {
+    await pg.close()
+  }
+}, 120_000)
