@@ -113,7 +113,7 @@ again on every run.
       domain violation can be reported where the server raises reading that parameter. Send instead.
 - [x] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
       not transformExpr's: int4pl('1x', '99999999999'::int4) gives 22P02 where the server gives 22003.
-- [ ] Preparing a CHECK checks EXECUTE on each function it calls (ExecInitFunc, object_aclcheck): a role
+- [x] Preparing a CHECK checks EXECUTE on each function it calls (ExecInitFunc, object_aclcheck): a role
       without it (pg_read_file, pg_current_logfile are revoked from PUBLIC; a deployment may revoke its
       own) fails every row with 42501 before any verdict. No target models this: name the privilege as a
       session fact for every function not executable by PUBLIC, or take a declared role.
@@ -391,6 +391,10 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] Inside one level of a domain the planning order is not known; undecided checks there lead the failing
       ones. Go's Evaluate*Checks keeps readings at their check's place, where TypeScript and Rust move them
       first.
+- [ ] EXECUTE on a CHECK's functions: the SQL-function expansion's own check does not read the declared
+      role; functions in partition key expressions and bounds are not checked; calls that planning may
+      rewrite stay undecided even when the declared role is refused; an aggregate's support functions in a
+      text body (run as the aggregate's owner) are not walked.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

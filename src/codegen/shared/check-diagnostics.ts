@@ -582,6 +582,11 @@ export function checkDatabaseHints(
   if (waitsOnSession(expression, 'schema-privilege'))
     message +=
       " A schema a SQL function body kept as text names, or its search path lists, is searched only where the session's current user may use it, which a generated check does not have."
+  if (waitsOnSession(expression, 'execute-privilege'))
+    message +=
+      context.role === undefined
+        ? " A function the CHECK calls may be executed only by roles granted EXECUTE on it, and the server checks the session's current user before any check's verdict, which sql.codegen.checks.role declares."
+        : ' A function the CHECK calls may be executed only by roles granted EXECUTE on it, and the catalog does not tell whether the declared sql.codegen.checks.role, or the owner a function runs its body as, holds it, nor which call the server checks first.'
   if (waitsOnSession(expression, 'plan-cache'))
     message +=
       " A SQL function's query runs a custom plan or its generic plan as the session's plan cache chooses by the function's earlier calls, and the two may compute its value differently."

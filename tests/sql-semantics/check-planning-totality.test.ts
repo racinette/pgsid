@@ -14,7 +14,10 @@ import type { CheckResult } from '../support/check-server-results.js'
 // A CHECK the evaluator leaves wholly to the database is planned by the server before any
 // verdict. Where no part its planner computes can fail, the verdicts named before it come first;
 // where one may, it stands before them. pg_current_logfile is neither strict nor immutable, so
-// none of these CHECKs is computed here; each table's a_rejects refuses n = 0.
+// none of these CHECKs is computed here; each table's a_rejects refuses n = 0. The server runs
+// as postgres, a superuser, which may execute pg_current_logfile, revoked from PUBLIC; the
+// checks are planned as that role.
+const superuser = { role: 'postgres' }
 const tables = {
   bare: 'pg_current_logfile(t) IS NULL',
   computed: 'pg_current_logfile(t || (1 + 1)::text) IS NULL',
@@ -63,7 +66,17 @@ const server = async (table: string): Promise<string> => {
 
 it('keeps a CHECK no part of whose planning can fail among the verdicts, as the server does', async () => {
   const relations = catalog.tables.filter((table) => table.schema === 'public')
-  const groups = serverCheckGroups(relations, catalog.domains, [])
+  expect((await pg.query('SELECT current_user AS role')).rows).toEqual([superuser])
+  const groups = serverCheckGroups(relations, catalog.domains, [], [], [], undefined, superuser)
+  // A role not declared may not execute it, which the server checks before any verdict.
+  for (const group of serverCheckGroups(relations, catalog.domains, []))
+    expect(
+      group.checks.map((check) => [check.plan.name, plannedFirst(check.plan)]),
+      group.source.name,
+    ).toEqual([
+      ['b_database', true],
+      ['a_rejects', false],
+    ])
   for (const name of Object.keys(tables)) {
     const message = await server(name)
     const group = groups.find((item) => item.source.name === name)!
@@ -101,7 +114,9 @@ it('validates rows in that order in generated TypeScript', async () => {
   try {
     const generated = await importTypescriptChecks(
       directory,
-      renderTypescriptSchemaCheckArtifacts(relations, catalog.domains, []),
+      renderTypescriptSchemaCheckArtifacts(relations, catalog.domains, [], {
+        executionContext: superuser,
+      }),
     )
     for (const name of Object.keys(tables)) {
       const title = name[0]!.toUpperCase() + name.slice(1)

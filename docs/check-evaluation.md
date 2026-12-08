@@ -61,6 +61,19 @@ for every row even in an arm that is never selected. A body written as text has
 its literals made the same way when the call is planned, before the planner
 decides whether to expand it.
 
+Preparing a constraint also checks that the session's current user may execute
+each function it calls, before any verdict, and fails every row with the
+server's permission error where it may not. A function revoked from PUBLIC
+leaves every constraint that may call it undecided, ahead of every verdict,
+until the project declares the role its writes run as. The catalog's roles
+then decide it, memberships whose privileges are inherited included: a role
+holding every such privilege leaves the constraints as they are, and a role
+refused one fails where planning keeps the stored expression as it is, so that
+the calls are checked in its order. A call planning may rewrite, expand or
+drop, a body a function runs as its owner, and a role the catalog lacks or that
+may own the database stay undecided. A domain's constraint fails this way only
+where no other constraint of the domain may fail while it is planned.
+
 ## Generated evaluators
 
 Supported constraints are lowered to a small Rust program. Maintained Rust

@@ -8,6 +8,7 @@ import { restoreStoredArrayConstants } from './array-constant-sites.js'
 import type { Node } from 'libpg-query'
 import { parseIfSql, parseSync } from '../sql-parser.js'
 import type {
+  CheckExecution,
   ConstraintInfo,
   DomainInfo,
   EnumInfo,
@@ -16,7 +17,7 @@ import type {
   RangeTypeInfo,
   CompositeTypeGraph,
 } from '../catalog/types.js'
-import type { EvalBoolExpression } from './check-expressions.js'
+import type { EvalBoolExpression, Wait } from './check-expressions.js'
 import { bindCatalogCheck, type CheckColumn, type RowFieldBinding } from './catalog-check-binder.js'
 import {
   alignStoredRowCoercions,
@@ -60,6 +61,8 @@ type BoundPart = Pick<PlanningPart, 'computed'> & {
 // `parsed`: bound from the definition as written, which the server parses, not from the tree the
 // catalog stores.
 type BoundCheck = CatalogCheckPlan & {
+  // What preparing the CHECK asks of the role that runs it.
+  readonly execution?: CheckExecution
   readonly withFacts?: EvalBoolExpression
   // The columns the binding with parse facts reads, where it binds what the other does not.
   readonly withFactsInputs?: readonly string[]
@@ -190,6 +193,62 @@ function plannedChecks(
   return result.map((plan, index) => totally(checks[index]!, plan))
 }
 
+// Whether the role that runs a CHECK's calls holds EXECUTE on each that PUBLIC may not execute:
+// granted where it holds every one; denied, naming the function, where the calls are met in a
+// told order and the first it does not hold is one the catalog refuses it; undecided where the
+// role is not declared, the catalog does not tell it (a role it does not hold, or one that may own
+// the database, which pg_database_owner's privileges then reach) or the order is not told.
+export function executeDecision(
+  execution: CheckExecution | undefined,
+  role: string | undefined,
+): 'granted' | 'undecided' | { readonly denied: string } {
+  for (const requirement of execution?.functions ?? []) {
+    const runner = requirement.runsAs ?? role
+    if (runner !== undefined && requirement.granted.includes(runner)) continue
+    const refused =
+      runner !== undefined && requirement.refused.includes(runner) && !requirement.databaseOwner
+    return refused && execution!.ordered ? { denied: requirement.function } : 'undecided'
+  }
+  return 'granted'
+}
+
+const executePrivilege: Wait = { kind: 'session-state', state: 'execute-privilege' }
+
+// A CHECK whose calls' privileges are undecided: the server checks them as it prepares the CHECK,
+// before any verdict, and fails every row with 42501 where the role lacks one.
+const privilegeUndecided = (plan: CatalogCheckPlan): CatalogCheckPlan => ({
+  name: plan.name,
+  inputs: plan.inputs,
+  expression: { kind: 'uncertain', reason: 'context', waits: [executePrivilege] },
+})
+
+// The plans that fail on a privilege the role lacks, each with the plan that leaves it undecided.
+const deniedPlans = new WeakMap<CatalogCheckPlan, CatalogCheckPlan>()
+
+// A CHECK as the privileges of its calls leave it: ExecInitFunc fails the first call the role may
+// not execute (aclcheck_error) once planning, which then computes nothing, is done.
+function privileged(
+  execution: CheckExecution | undefined,
+  plan: CatalogCheckPlan,
+  role: string | undefined,
+): CatalogCheckPlan {
+  const decision = executeDecision(execution, role)
+  if (decision === 'granted') return plan
+  if (decision === 'undecided') return privilegeUndecided(plan)
+  const denied: CatalogCheckPlan = {
+    name: plan.name,
+    inputs: plan.inputs,
+    expression: {
+      kind: 'parse-error',
+      state: '42501',
+      message: `permission denied for function ${decision.denied}`,
+    },
+    planning: 'fails',
+  }
+  deniedPlans.set(denied, privilegeUndecided(plan))
+  return denied
+}
+
 // PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
 const byName = (left: { name: string }, right: { name: string }): number =>
   Buffer.compare(Buffer.from(left.name), Buffer.from(right.name))
@@ -244,7 +303,7 @@ type CheckConstraint = Pick<
   | 'tsqueryConstants'
   | 'xmlConstants'
 > &
-  Partial<Pick<ConstraintInfo, 'enforced'>>
+  Partial<Pick<ConstraintInfo, 'enforced' | 'execution'>>
 
 const names = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) return null
@@ -560,6 +619,31 @@ export function lowerTableCheck(
 }
 
 function boundTableCheck(
+  table: CheckTable,
+  constraint: CheckConstraint,
+  enums: readonly EnumInfo[] = [],
+  domains: readonly DomainInfo[] = [],
+  literalOrigin: 'source' | 'stored' = 'stored',
+  rangeTypes: readonly RangeTypeInfo[] = [],
+  compositeGraph?: CompositeTypeGraph,
+  sourceDefinition?: string,
+  functions: readonly FunctionInfo[] = [],
+): BoundCheck | null {
+  const bound = bindTableCheck(
+    table,
+    constraint,
+    enums,
+    domains,
+    literalOrigin,
+    rangeTypes,
+    compositeGraph,
+    sourceDefinition,
+    functions,
+  )
+  return bound && constraint.execution ? { ...bound, execution: constraint.execution } : bound
+}
+
+function bindTableCheck(
   table: CheckTable,
   constraint: CheckConstraint,
   enums: readonly EnumInfo[] = [],
@@ -1247,7 +1331,7 @@ export function catalogCheckGroups(
   }
   // Every CHECK and every partition's test is planned in one batch, whose rounds compute the
   // constants of all of them.
-  const bound = [
+  const bound: readonly BoundCheck[] = [
     ...new Set([
       ...groups.flatMap((group) => group.checks.map((check) => check.plan)),
       ...[...tableChecks.values()].flatMap((checks) => checks.map((check) => check.plan)),
@@ -1266,7 +1350,12 @@ export function catalogCheckGroups(
     functions,
     ...(compositeGraph ? { compositeGraph } : {}),
   }).forEach((plan, index) => plans.set(unplanned[index]!, plan))
-  const planned = new Map(bound.map((plan) => [plan, plans.get(plan)!] as const))
+  const planned = new Map(
+    bound.map(
+      (plan) =>
+        [plan, privileged(plan.execution, plans.get(plan)!, executionContext.role)] as const,
+    ),
+  )
   // The server prepares every CHECK before it evaluates any: a table's in the order of their
   // names, a domain's the domain's own first, then each base domain's. A CHECK that fails there is
   // the result before any verdict. The verdicts then come a table's in the order of their names, a
@@ -1275,7 +1364,25 @@ export function catalogCheckGroups(
   const order = (group: { kind: 'table' | 'domain'; checks: readonly Entry[] }): Entry[] => {
     const cached = ordered.get(group.checks)
     if (cached) return cached
-    const checks = group.checks.map((check) => ({ ...check, plan: planned.get(check.plan)! }))
+    let checks = group.checks.map((check) => ({ ...check, plan: planned.get(check.plan)! }))
+    // A domain's checks are all planned before any is prepared, in an order not told here, and
+    // prepared base domain first, so a privilege one is refused decides the value only where it
+    // is the only one and no other check may fail while planned.
+    const denied = checks.filter((check) => deniedPlans.has(check.plan))
+    if (
+      group.kind === 'domain' &&
+      denied.length > 0 &&
+      (denied.length > 1 ||
+        checks.some(
+          ({ plan }) =>
+            !deniedPlans.has(plan) &&
+            (plan.planning === 'fails' ||
+              (plan.expression.kind === 'uncertain' && plan.planning !== 'total')),
+        ))
+    )
+      checks = checks.map((check) =>
+        deniedPlans.has(check.plan) ? { ...check, plan: deniedPlans.get(check.plan)! } : check,
+      )
     const layer = (check: (typeof checks)[number]): number =>
       checks.findIndex((item) => item.owner === check.owner)
     const failing = checks.filter((check) => check.plan.planning === 'fails')

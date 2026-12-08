@@ -183,7 +183,34 @@ export interface StoredArrayConstructorContext {
   }[]
 }
 
+// EXECUTE on a function PUBLIC may not execute, which preparing a CHECK asks of the role that runs
+// the call: the session's current user, or the owner of the SECURITY DEFINER function whose body
+// makes it. `granted` and `refused` are the catalog's roles has_function_privilege answers for,
+// superusers and inherited memberships included; `databaseOwner` is whether pg_database_owner
+// holds it, which a role owning the database inherits.
+export interface ExecuteRequirement {
+  /** The function's name as the server's permission error prints it. */
+  function: string
+  granted: readonly string[]
+  refused: readonly string[]
+  databaseOwner: boolean
+  /** The role the call runs as; null for the session's current user. */
+  runsAs: string | null
+}
+
+export interface CheckExecution {
+  /**
+   * Whether planning leaves the stored tree as it is, so that `functions` lists its calls in the
+   * order the server checks them, each before its arguments; otherwise they are every call the
+   * CHECK may make, in no told order.
+   */
+  ordered: boolean
+  functions: readonly ExecuteRequirement[]
+}
+
 export interface ConstraintInfo {
+  /** For a CHECK that may call a function PUBLIC may not execute: what preparing it asks. */
+  execution?: CheckExecution
   arrayConstants?: StoredArrayConstantContext
   tsqueryConstants?: StoredTsqueryConstantContext
   tsvectorConstants?: StoredTsvectorConstantContext
@@ -751,6 +778,7 @@ export interface DomainInfo {
     arrayConstants?: StoredArrayConstantContext
     name: string
     definition: string
+    execution?: CheckExecution
     tsqueryConstants?: StoredTsqueryConstantContext
     tsvectorConstants?: StoredTsvectorConstantContext
     xmlConstants?: StoredXmlConstantContext

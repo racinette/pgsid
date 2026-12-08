@@ -436,6 +436,9 @@ export const codegenSchema = z
         xpathRecursionLimit: z.number().int().min(1).max(2147483647).optional(),
         xpathPowerOfTenBits: xpathPowerOfTenBitsSchema.optional(),
         clientEncoding: z.literal('UTF8').optional(),
+        // The role the writes run as, the session's current user, whose EXECUTE on the functions
+        // a CHECK calls the server checks before any verdict.
+        role: z.string().min(1).optional(),
       })
       .strict()
       .refine(

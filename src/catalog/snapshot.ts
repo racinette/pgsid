@@ -1,4 +1,5 @@
 import { readStoredRowFunctions } from './stored-row-functions.js'
+import { readCheckExecutions } from './check-execution.js'
 import type { StoredRowExpressionInput } from './stored-row-expressions.js'
 import { tsqueryContainerTypes } from './tsquery-container-constants.js'
 import { tsqueryConstantTypes } from './tsquery-constant-storage.js'
@@ -869,6 +870,16 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     ...constraintRows.map((c) => c.coercion_tree),
     ...domainRows.flatMap((d) => (d.check_exprs ?? []).map((c) => c.coercion_tree)),
   ].filter((source): source is string => !!source)
+  const checkRows = constraintRows.filter((c) => c.contype === 'c'),
+    domainCheckRows = domainRows.flatMap((d) => d.check_exprs ?? []),
+    executions = await readCheckExecutions(pg, [
+      ...checkRows.map((c) => ({ tree: c.coercion_tree, relation: c.conrelid })),
+      ...domainCheckRows.map((c) => ({ tree: c.coercion_tree, relation: null })),
+    ]),
+    checkExecutions = new Map<object, ConstraintInfo['execution']>([
+      ...checkRows.map((c, at) => [c, executions[at]] as const),
+      ...domainCheckRows.map((c, at) => [c, executions[checkRows.length + at]] as const),
+    ])
   const rowTrees = coercionTrees.filter((source) =>
     /\{(?:ROWEXPR|FUNCEXPR|ROWCOMPAREEXPR)\b/u.test(source),
   )
@@ -1072,7 +1083,9 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       typeIdentities,
       rowIdentities,
     )
+    const execution = checkExecutions.get(con)
     const ci: ConstraintInfo = {
+      ...(execution ? { execution } : {}),
       ...(arrayConstants ? { arrayConstants } : {}),
       ...(tsvectorConstants ? { tsvectorConstants } : {}),
       ...(tsqueryConstants ? { tsqueryConstants } : {}),
@@ -1473,9 +1486,11 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
           typeIdentities,
           rowIdentities,
         )
+        const execution = checkExecutions.get(check)
         return {
           name: check.name,
           definition: check.definition,
+          ...(execution ? { execution } : {}),
           ...(arrayConstants ? { arrayConstants } : {}),
           ...(tsvectorConstants ? { tsvectorConstants } : {}),
           ...(tsqueryConstants ? { tsqueryConstants } : {}),
