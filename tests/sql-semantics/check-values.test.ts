@@ -689,7 +689,10 @@ it('leaves a text past the engine’s longest string to the database, as a value
   const sqls = refused.map(([sql]) => sql)
   expect(run(sqls)).toEqual(refused.map(([sql, code]) => [sql, { kind: 'error', code }]))
   expect(folded(sqls)).toEqual(
-    refused.map(([sql, code]) => [sql, { kind: 'Error', value: { state: parseInt(code, 36) } }]),
+    refused.map(([sql, code]) => [
+      sql,
+      { kind: 'Error', value: { state: parseInt(code, 36), message: '' } },
+    ]),
   )
 }, 180_000)
 
@@ -741,7 +744,7 @@ for (const [sql, expected] of longTexts)
 it('decides textcat past MaxAllocSize from the operands’ lengths, folded', async () => {
   await answered()
   expect(evaluateBound([entryOf("repeat('€', 179000000) || repeat('€', 179000000)")])).toEqual([
-    { kind: 'Error', value: { state: parseInt('XX000', 36) } },
+    { kind: 'Error', value: { state: parseInt('XX000', 36), message: '' } },
   ])
 }, 240_000)
 

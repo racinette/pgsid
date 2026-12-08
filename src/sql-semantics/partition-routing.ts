@@ -17,10 +17,13 @@ export type RouteNode<Predicate, Checks> =
   // outcome is decided where every such partition gives the same. `undecided` holds the checks
   // every partition below shares, which a violation found alike in each names the table for; null
   // where the outcomes may not be compared: a partition failure is also possible, a foreign
-  // partition below checks nothing, or computing the key may raise an error.
+  // partition below checks nothing, or computing the key may raise an error. `keys` computes the
+  // expression keys before any bound is compared, an error it raises failing the row before any
+  // check; null where every key is a column.
   | {
       readonly kind: 'level'
       readonly relation: Relation
+      readonly keys: Predicate | null
       readonly partitions: readonly {
         readonly accepts: Predicate
         readonly route: RouteNode<Predicate, Checks>
@@ -166,23 +169,23 @@ const routingKeys = (table: TableInfo, key: PartitionKeyInfo): Key[] | null => {
   return keys
 }
 
-// FormPartitionKeyDatum computes every key before any bound is compared, so a key whose expression
-// raises an error fails the row whichever bound it meets. A test reading the keys first raises it
-// wherever a bound's comparisons would stop short of that key.
+// FormPartitionKeyDatum computes every key, in key order, before any bound is compared, so a key
+// whose expression raises an error fails the row whichever bound it meets. The count of NULLs
+// among them computes each and is never false.
+const computed = (keys: readonly Key[]): Node =>
+  operator(
+    '>=',
+    call(
+      ['pg_catalog', 'num_nulls'],
+      keys.map((item) => item.computed),
+    ),
+    integer(0),
+  )
+
+// A test reading the keys first raises a key's error wherever a bound's comparisons would stop
+// short of that key.
 const computedFirst = (key: PartitionKeyInfo, keys: readonly Key[], test: Node): Node =>
-  key.expressions === null
-    ? test
-    : logic('AND_EXPR', [
-        operator(
-          '>=',
-          call(
-            ['pg_catalog', 'num_nulls'],
-            keys.map((item) => item.computed),
-          ),
-          integer(0),
-        ),
-        test,
-      ])
+  key.expressions === null ? test : logic('AND_EXPR', [computed(keys), test])
 
 // The support function's comparison of a bound datum with the row's key value, in the order
 // FunctionCall2Coll passes them: the datum first.
@@ -318,8 +321,9 @@ const quoted = (name: string): string => `"${name}"`
 // that is itself a partition first meets its ancestors' routing, as ExecFindPartition checks the
 // target's partition constraint before it routes: a row that routing from the top does not bring
 // to the target fails that constraint. `test` makes a partition's test of its bound, null where
-// the evaluator does not read the key, and `checks` the checks of a relation. A route without a
-// check anywhere is null too.
+// the evaluator does not read the key, and, given the partitioned table as its partition, the
+// computation of the table's expression keys; `checks` makes the checks of a relation. A route
+// without a check anywhere is null too.
 export function partitionRoute<Predicate, Checks>(
   target: TableInfo,
   tables: readonly TableInfo[],
@@ -392,14 +396,15 @@ export function partitionRoute<Predicate, Checks>(
       route: {
         kind: 'level',
         relation: relationOf(table),
+        keys: key.expressions === null ? null : test(table, table, keys && computed(keys)),
         partitions: bounds.map(({ partition, route, spec }) => ({
           accepts: test(table, partition, expression(spec)),
           route,
         })),
         otherwise,
         // A foreign partition below shares no check: the server checks no row it routes there.
-        // An expression key that raises an error leaves its test undecided too, where the server
-        // fails the row before any check.
+        // An expression key whose computation is undecided here leaves its test undecided too,
+        // where the server may fail the row before any check.
         undecided: rejects || table.foreignInTree || key.expressions !== null ? null : own,
       },
       rejects,

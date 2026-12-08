@@ -49,7 +49,10 @@ A row written through a partitioned table whose given values leave its
 partition undecided may land in any partition they allow. Its validation
 reports what every such partition would answer where they all answer alike,
 naming no relation, and decides nothing where they differ, since a partition's
-own check may come first.
+own check may come first. Routing computes each partitioned table's expression
+keys once the row's values are read and before any bound is compared, so an
+error a key raises rejects the row with that error, before any NOT NULL
+constraint or check.
 
 Generated queries validate before sending the statement: each parameter
 assigned to a column of a domain with CHECKs against that domain, in column

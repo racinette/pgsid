@@ -5,7 +5,8 @@ import { PGlite } from '@electric-sql/pglite'
 const output = process.argv[2]
 if (!output) throw new Error('usage: check.ts GENERATED_TS')
 const generated = await import(pathToFileURL(output).href)
-const state = (kind: string) => (kind === 'Error' ? { kind, value: { state: 3452591 } } : { kind })
+const state = (kind: string) =>
+  kind === 'Error' ? { kind, value: { state: 3452591, message: '' } } : { kind }
 
 const open = generated.makeTextValue('open')
 const cases = [
@@ -74,7 +75,7 @@ const cases = [
     'Unknown',
   ],
   [
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     generated.makeTextValue('abc'),
     generated.makeTextValue('a'),
     open,
@@ -82,7 +83,7 @@ const cases = [
   ],
   [
     generated.makeInt4Value(-1),
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     generated.makeTextValue('a'),
     open,
     'False',
@@ -126,14 +127,14 @@ const cases = [
     generated.makeInt4Value(1),
     generated.makeTextValue('abc'),
     generated.makeTextValue('a'),
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     'Error',
   ],
   [
     generated.makeInt4Value(-1),
     generated.makeTextValue('abc'),
     generated.makeTextValue('('),
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     'False',
   ],
 ] as const

@@ -23,15 +23,29 @@ const nameList = (value: unknown): string[] | null => {
   return parts.every((part): part is string => typeof part === 'string') ? parts : null
 }
 
+// A routine of the deployment's a call may name, as the planner reads it.
+export interface PlanningRoutine {
+  // pg_proc.provolatile is immutable: a call over constants is computed (evaluate_function).
+  readonly immutable: boolean
+  readonly strict: boolean
+  // Its parameters' count, and the trees of the default expressions of the last of them, which
+  // expand_function_arguments inserts for a call that omits them.
+  readonly parameters: number
+  readonly defaults: readonly unknown[]
+}
+
 // What the catalog tells of the names a stored CHECK spells, and the type the server gives a
 // closed part of it.
 export interface PlanningNames {
   // Whether a type name may name a domain that holds a CHECK: the server plans that domain's
   // checks as it prepares a coercion to it.
   checkedDomain(names: readonly string[]): boolean
-  // Whether a function name may name a routine of the deployment, whose body the planner may
-  // inline or whose defaults and parameters it may compute.
-  deploymentRoutine(names: readonly string[]): boolean
+  // The routines of the deployment a function name may name; null where the planner may expand
+  // one in place or rewrite it through a planner support function, or that is not told.
+  routines(names: readonly string[]): readonly PlanningRoutine[] | null
+  // The types the deployment's own casts take a value of the given type, or of any type for null,
+  // to in the given context.
+  casts(type: string | null, context: 'i' | 'a'): readonly string[]
   // The type a closed part of the tree has, null where it is not told.
   typeOf(node: unknown): string | null
 }
@@ -42,9 +56,10 @@ export interface PlanningNames {
 type Reduction = 'none' | 'null' | 'bool' | 'any'
 
 // The coercion the node above an operand applies to its value: none; an implicit cast, as an
-// operator's or a function's operand takes; an assignment cast, as a subscript takes; the cast to
-// a named type, as an explicit cast of an ARRAY coerces each element; or one not told here.
-type Coercion = 'none' | 'i' | 'a' | { readonly typeName: unknown } | 'untold'
+// operator's or a function's operand takes; an assignment cast, as a subscript takes; one to
+// boolean in assignment context, as coerce_to_boolean applies to a condition; the cast to a named
+// type, as an explicit cast of an ARRAY coerces each element; or one not told here.
+type Coercion = 'none' | 'i' | 'a' | 'boolean' | { readonly typeName: unknown } | 'untold'
 
 type Part =
   | {
@@ -94,19 +109,28 @@ const typeNameOf = (type: string): unknown => {
 // or its type's input and output: an implicit cast where the context is implicit, an implicit or
 // an assignment cast where it is assignment (find_coercion_pathway). An array is cast element by
 // element (an ArrayCoerceExpr). A cast to the type itself applies a type modifier, which neither
-// context gives.
-const castTargets = (type: string, context: 'i' | 'a'): string[] => {
+// context gives. The deployment's own casts are read as the catalog gives them.
+const castTargets = (
+  type: string,
+  context: 'i' | 'a',
+  deployment: PlanningNames['casts'],
+): { readonly target: string; readonly deployment: boolean }[] => {
   const element = type.startsWith('array:') ? type.slice('array:'.length) : null
   const source = element ?? type
-  return Object.values(PG18_BUILTIN_CASTS).flatMap((cast) =>
-    cast.source === source &&
-    cast.target !== source &&
-    cast.method !== 'b' &&
-    (cast.context === 'i' || (context === 'a' && cast.context === 'a'))
-      ? [element === null ? cast.target : `${cast.target}[]`]
-      : [],
-  )
+  return [
+    ...Object.values(PG18_BUILTIN_CASTS).flatMap((cast) =>
+      cast.source === source &&
+      cast.target !== source &&
+      cast.method !== 'b' &&
+      (cast.context === 'i' || (context === 'a' && cast.context === 'a'))
+        ? [{ target: cast.target, deployment: false }]
+        : [],
+    ),
+    ...deployment(source, context).map((target) => ({ target, deployment: true })),
+  ].map((cast) => (element === null ? cast : { ...cast, target: `${cast.target}[]` }))
 }
+
+const bool = 'pg_catalog.bool'
 
 const nullTest = (arg: unknown): unknown => ({
   NullTest: { arg, nulltesttype: 'IS_NULL' },
@@ -168,7 +192,7 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
     if (typeName && (typeNames === null || names.checkedDomain(typeNames))) untold()
     if (tag === 'FuncCall') {
       const routine = nameList(body['funcname'])
-      if (routine === null || names.deploymentRoutine(routine)) untold()
+      if (routine === null || names.routines(routine) === null) untold()
     }
     for (const [key, child] of Object.entries(body)) if (key !== 'typeName') scan(child)
   }
@@ -208,22 +232,49 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
         parts?.push({ root: nullTest({ TypeCast: { arg: node, typeName: coercion.typeName } }) })
         return
       }
-      // A NULL constant is cast to NULL uncomputed: every builtin cast's function, and the input
-      // and output functions its I/O casts call, are strict.
-      if (form === 'typed' && nullLiteral(node)) return
       if (parts === null) return
+      if (coercion === 'boolean' && !castToBoolean()) return
+      const context = coercion === 'boolean' ? 'a' : coercion
+      if (form === 'typed' && nullLiteral(node) && !deploymentCast(context)) return
       const type = names.typeOf(node)
       if (type === null) return untold()
-      for (const target of castTargets(type, coercion))
-        parts.push({ root: nullTest({ TypeCast: { arg: node, typeName: typeNameOf(target) } }) })
+      if (coercion === 'boolean' && type === bool) return
+      for (const cast of castTargets(type, context, names.casts))
+        if (
+          (coercion !== 'boolean' || cast.target === bool) &&
+          // A NULL constant is cast to NULL uncomputed by PostgreSQL's casts: every builtin
+          // cast's function, and the input and output functions its I/O casts call, are strict.
+          (cast.deployment || form !== 'typed' || !nullLiteral(node))
+        )
+          parts.push({
+            root: nullTest({ TypeCast: { arg: node, typeName: typeNameOf(cast.target) } }),
+          })
     }
+    // Whether a cast of the deployment's may coerce a value of a type not told here.
+    const deploymentCast = (context: 'i' | 'a', target?: string): boolean =>
+      names.casts(null, context).some((item) => target === undefined || item === target)
+    // Whether any cast coerces a value to boolean in assignment context.
+    const castToBoolean = (): boolean =>
+      deploymentCast('a', bool) ||
+      Object.values(PG18_BUILTIN_CASTS).some(
+        (cast: { readonly target: string; readonly context: string; readonly method: string }) =>
+          cast.target === bool && cast.context !== 'e' && cast.method !== 'b',
+      )
     // A constant an open part may become, as the node above it takes it.
     const coerceOpen = (reduction: Reduction, coercion: Coercion): void => {
-      if (coercion === 'none' || reduction === 'none' || reduction === 'null') return
+      if (coercion === 'none' || reduction === 'none') return
+      if (coercion === 'boolean') {
+        if (reduction !== 'bool' && castToBoolean()) folds()
+        return
+      }
+      if (reduction === 'null') {
+        if ((coercion === 'i' || coercion === 'a') && deploymentCast(coercion)) folds()
+        return
+      }
       if (
         reduction === 'bool' &&
         (coercion === 'i' || coercion === 'a') &&
-        castTargets('pg_catalog.bool', coercion).length === 0
+        castTargets(bool, coercion, names.casts).length === 0
       )
         return
       folds()
@@ -279,13 +330,13 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
           return open(body['arg'])
         case 'BoolExpr':
           return list(body['args'])
-            .map((arg) => visit(arg, 'none'))
+            .map((arg) => visit(arg, 'boolean'))
             .some(settled)
             ? 'bool'
             : 'none'
         case 'NullTest':
         case 'BooleanTest': {
-          const operand = visit(body['arg'], 'none')
+          const operand = visit(body['arg'], tag === 'BooleanTest' ? 'boolean' : 'none')
           const row =
             tagOf(body['arg']) === 'RowExpr' &&
             list(bodyOf(body['arg'])['args']).some((field) => closed(field))
@@ -303,7 +354,7 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
           let blocked = false
           for (const item of list(body['args'])) {
             const when = bodyOf(item)
-            const condition = visit(when['expr'], subject === undefined ? 'none' : 'i')
+            const condition = visit(when['expr'], subject === undefined ? 'boolean' : 'i')
             const result = visit(when['result'], 'i')
             if (blocked) continue
             // A simple CASE compares an operand that reads a column, which only a NULL folds.
@@ -334,13 +385,33 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
         case 'MinMaxExpr':
           return computed(list(body['args']).map((arg) => visit(arg, 'i')))
         case 'FuncCall': {
-          const operands = list(body['args']).map((arg) => visit(arg, 'i'))
+          const args = list(body['args'])
+          const operands = args.map((arg) => visit(arg, 'i'))
+          const name = nameList(body['funcname']) ?? []
+          const routines = names.routines(name) ?? untold()
+          // expand_function_arguments inserts the defaults of the parameters a call omits, each
+          // a closed expression; with a named argument, which those are is not told here, so
+          // every default is taken.
+          const named = args.some((arg) => tagOf(arg) === 'NamedArgExpr')
+          for (const routine of routines) {
+            const first = routine.parameters - routine.defaults.length
+            routine.defaults.forEach((tree, at) => {
+              if (named || first + at >= args.length) operands.push(visit(tree, 'none'))
+            })
+          }
           // A builtin inlines its SQL body over the operands, constants among them.
-          const candidates = builtinFunctions(nameList(body['funcname']) ?? [])
-          if (candidates.some((item) => item.sqlBody) && operands.some(settled)) folds()
+          const builtins = builtinFunctions(name)
+          if (builtins.some((item) => item.sqlBody) && operands.some(settled)) folds()
+          const candidates = [
+            ...builtins.map((item) => ({
+              immutable: item.volatility === 'i',
+              strict: item.strict,
+            })),
+            ...routines,
+          ]
           // A call that is not immutable is never computed while planning (evaluate_function),
           // though a strict one over a NULL constant folds to NULL.
-          if (candidates.length > 0 && candidates.every((item) => item.volatility !== 'i'))
+          if (candidates.length > 0 && candidates.every((item) => !item.immutable))
             return operands.some(mayBeNull) && candidates.some((item) => item.strict)
               ? 'null'
               : 'none'
@@ -425,7 +496,7 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
             }
       return 'none'
     }
-    visit(root, 'none')
+    visit(root, 'boolean')
   }
   const parts: PlanningPart[] = []
   try {

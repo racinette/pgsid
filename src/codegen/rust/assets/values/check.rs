@@ -112,7 +112,7 @@ pub struct CheckEvaluation {
 
 /// The error the server would raise for a row: a check that is false, for the row or for a value
 /// read as a domain, or one whose evaluation fails; or a row written through a partitioned table
-/// that no partition takes.
+/// that no partition takes, or whose partition key's computation fails.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckError {
     /// A check false for a row of `relation`, named as the server's message names it, unqualified,
@@ -132,13 +132,17 @@ pub enum CheckError {
     /// partition written to refuses, which the server rejects before any check with `message`;
     /// `owner` is the table it names, qualified.
     Partition { owner: &'static str, message: &'static str },
+    /// A row written through a partitioned table whose expression key raises `error` as tuple
+    /// routing computes it, which fails the row before any check; `owner` is the table whose key
+    /// it is, qualified.
+    PartitionKey { owner: &'static str, error: SqlError },
 }
 
 impl CheckError {
     pub fn sqlstate(&self) -> &str {
         match self {
             Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => "23514",
-            Self::Evaluation { error, .. } | Self::NotNull { error, .. } => error.code(),
+            Self::Evaluation { error, .. } | Self::NotNull { error, .. } | Self::PartitionKey { error, .. } => error.code(),
         }
     }
 }
@@ -159,14 +163,14 @@ impl fmt::Display for CheckError {
             Self::Evaluation { constraint, error, .. } => {
                 write!(formatter, "check constraint \"{constraint}\" fails to evaluate: {error}")
             }
-            Self::NotNull { error, .. } => formatter.write_str(error.message()),
+            Self::NotNull { error, .. } | Self::PartitionKey { error, .. } => formatter.write_str(error.message()),
         }
     }
 }
 impl Error for CheckError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Evaluation { error, .. } | Self::NotNull { error, .. } => Some(error),
+            Self::Evaluation { error, .. } | Self::NotNull { error, .. } | Self::PartitionKey { error, .. } => Some(error),
             Self::Violation { .. } | Self::DomainViolation { .. } | Self::Partition { .. } => None,
         }
     }

@@ -172,7 +172,7 @@ describe('CHECK PostgreSQL Unicode data foundation', () => {
       for (const count of [-1n, 268435455n, 2147483647n, 9223372036854775807n])
         expect(functions.unicodeAllocationSize(count)).toEqual({
           kind: 'Error',
-          value: { state: 56966976 },
+          value: { state: 56966976, message: '' },
         })
 
       const lines =

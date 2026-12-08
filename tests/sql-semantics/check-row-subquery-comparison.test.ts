@@ -47,9 +47,16 @@ const forms = [
 // The planner folds a comparison with a NULL constant and puts it after those over a column, so
 // the first value read, and whether the initplan runs at all, differ from the comparison as
 // written.
+// A subquery whose references to the row vanish in its own constant folding is an initplan, as
+// build_subplan decides from what is left: no row read, the comparison is still computed. One
+// whose references stay compares each row as it reads it, and none here.
 const plannedOnly = [
   '(NULL::int4, 10 / (width - 1)) = (SELECT 1, 2 UNION ALL SELECT 3, 4)',
   '(NULL::int4, NULL::int4) = (SELECT 1, 2 UNION ALL SELECT 3, 4)',
+  '(width, 10 / (width - 1)) = (SELECT 1, 2 WHERE false AND width > 0)',
+  '(width, 10 / (width - 1)) = (SELECT 1, 2 WHERE width > 0 AND 1 > 2)',
+  '(width, 10 / (width - 1)) = (SELECT CASE WHEN true THEN 1 ELSE width END, 2 WHERE false)',
+  '(width, 10 / (width - 1)) = (SELECT 1, 2 WHERE width > 0 AND width < 0)',
 ]
 const widths = [0, 1, 2, 3]
 

@@ -33,12 +33,17 @@ import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-s
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
 import { computedResult, planBound } from '../query/expression-evaluation.js'
-import type { PlanningCatalog } from './expression-simplification.js'
+import type { PlanningCatalog, PlanningError } from './expression-simplification.js'
 import { snapshotRoutineResolver } from './sql-function-bodies.js'
 import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import { partitionRoute, type RouteNode } from './partition-routing.js'
-import { planningParts, type PlanningAnalysis, type PlanningPart } from './check-planning-parts.js'
+import {
+  planningParts,
+  type PlanningAnalysis,
+  type PlanningPart,
+  type PlanningRoutine,
+} from './check-planning-parts.js'
 
 export interface CatalogCheckPlan {
   name: string
@@ -72,8 +77,20 @@ type BoundCheck = CatalogCheckPlan & {
   readonly planningParts?: {
     readonly parts: readonly BoundPart[]
     readonly folds: PlanningAnalysis['folds']
+    // The domains the CHECK coerces to, each of whose CHECKs, and those of the domains beneath it,
+    // the server plans as it prepares the coercion.
+    readonly domains: readonly DomainInfo[]
   } | null
 }
+
+// Whether the server plans a CHECK before it reaches any CHECK's verdict and may fail there: one
+// whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
+// computes may fail.
+export const planningFirst = (plan: CatalogCheckPlan): boolean =>
+  plan.planning === 'fails' || (plan.expression.kind === 'uncertain' && plan.planning !== 'total')
+
+// The error each plan whose planning fails raises.
+const planningErrors = new WeakMap<CatalogCheckPlan, PlanningError>()
 
 // The engines CHECK constants are computed with, one per declared context: what one learns of a
 // closed expression holds for every later one.
@@ -89,13 +106,96 @@ export function checkEngine(context: CheckExecutionContext): EvaluatorEngine {
   return engine
 }
 
+// Whether a role holds EXECUTE on a routine PUBLIC may not execute, as the catalog's roles tell
+// it for the CHECKs that may call it: the role the writes run as for the session's current user,
+// or the owner a body runs as; undefined where those do not agree or do not tell it, as for a
+// routine of a name another routine shares.
+function executableBy(
+  checks: readonly BoundCheck[],
+  role: string | undefined,
+  functions: readonly FunctionInfo[],
+): PlanningCatalog['executable'] {
+  const requirements = checks.flatMap((check) => check.execution?.functions ?? [])
+  return (identity, user) => {
+    const runner = user ?? role
+    const name = functions.find((routine) => routine.identity === identity)?.name
+    if (runner === undefined || name === undefined) return undefined
+    const named = requirements.filter((item) => item.function === name)
+    if (named.length === 0) return undefined
+    if (named.every((item) => item.granted.includes(runner))) return true
+    if (named.every((item) => item.refused.includes(runner) && !item.databaseOwner)) return false
+    return undefined
+  }
+}
+
+// Whether planning the CHECKs of a domain and of every domain beneath it cannot fail, as
+// preparing a coercion to the domain plans them (load_domaintype_info); `visiting` are the domains
+// whose planning plans this one's, which a coercion back to one of them would never end.
+const domainTotals = new WeakMap<DomainInfo, Map<string, boolean>>()
+function domainPlanningTotal(
+  domain: DomainInfo,
+  domains: readonly DomainInfo[],
+  context: CheckExecutionContext,
+  catalog: Omit<PlanningCatalog, 'domains'>,
+  visiting: ReadonlySet<DomainInfo>,
+): boolean {
+  if (visiting.has(domain)) return false
+  const key = JSON.stringify(context)
+  const known = domainTotals.get(domain)?.get(key)
+  if (known !== undefined) return known
+  const chain: DomainInfo[] = []
+  for (
+    let layer: DomainInfo | undefined = domain;
+    layer && !chain.includes(layer);
+    layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+  )
+    chain.push(layer)
+  const bound = chain.flatMap((layer) =>
+    layer.checks.map((check) =>
+      boundDomainCheck(
+        {
+          ...layer,
+          collationIsC: domain.collationIsC,
+          collationDeterministic: domain.collationDeterministic,
+          collationIsDefault: domain.collationIsDefault,
+          collationOid: domain.collationOid,
+        },
+        check,
+        catalog.enums,
+        domains,
+        catalog.rangeTypes,
+        catalog.compositeGraph,
+        catalog.functions,
+      ),
+    ),
+  )
+  const total =
+    bound.every((check) => check !== null) &&
+    plannedChecks(
+      bound as BoundCheck[],
+      domains,
+      context,
+      catalog,
+      new Set([...visiting, domain]),
+    ).every((plan) => !planningFirst(plan))
+  let totals = domainTotals.get(domain)
+  if (!totals) domainTotals.set(domain, (totals = new Map()))
+  totals.set(key, total)
+  return total
+}
+
 function plannedChecks(
   checks: readonly BoundCheck[],
   domains: readonly DomainInfo[],
   context: CheckExecutionContext,
   catalog: Omit<PlanningCatalog, 'domains'>,
+  visiting: ReadonlySet<DomainInfo> = new Set(),
 ): CatalogCheckPlan[] {
   const engine = checkEngine(context)
+  catalog = {
+    ...catalog,
+    executable: executableBy(checks, context.role, catalog.functions ?? []),
+  }
   // A CHECK the binding leaves to the database is planned where the binding with parse facts
   // resolves more of it, such as a call of a routine of the deployment's.
   const planning = checks.flatMap((check, index) =>
@@ -164,7 +264,10 @@ function plannedChecks(
     plan.planning === undefined &&
     check.planningParts != null &&
     check.planningParts.parts.every((part) => total.has(part)) &&
-    !check.planningParts.folds((computed) => !present.has(computed))
+    !check.planningParts.folds((computed) => !present.has(computed)) &&
+    check.planningParts.domains.every((domain) =>
+      domainPlanningTotal(domain, domains, context, catalog, visiting),
+    )
       ? { ...plan, planning: 'total' }
       : plan
   planning.forEach(({ index }, at) => {
@@ -189,6 +292,7 @@ function plannedChecks(
       ...(resolved && check.withFactsInputs ? { inputs: check.withFactsInputs } : {}),
       ...(plan.kind === 'raises' ? { planning: 'fails' as const } : {}),
     }
+    if (plan.kind === 'raises') planningErrors.set(result[index]!, plan.error)
   })
   return result.map((plan, index) => totally(checks[index]!, plan))
 }
@@ -222,6 +326,16 @@ const privilegeUndecided = (plan: CatalogCheckPlan): CatalogCheckPlan => ({
   expression: { kind: 'uncertain', reason: 'context', waits: [executePrivilege] },
 })
 
+const storedOrder: Wait = { kind: 'session-state', state: 'constraint-order' }
+
+// A domain CHECK whose planning fails where another of its level fails otherwise, which of the
+// two the server plans first being the order their rows are stored in.
+const storedOrderUndecided = (plan: CatalogCheckPlan): CatalogCheckPlan => ({
+  name: plan.name,
+  inputs: plan.inputs,
+  expression: { kind: 'uncertain', reason: 'context', waits: [storedOrder] },
+})
+
 // The plans that fail on a privilege the role lacks, each with the plan that leaves it undecided.
 const deniedPlans = new WeakMap<CatalogCheckPlan, CatalogCheckPlan>()
 
@@ -246,6 +360,10 @@ function privileged(
     planning: 'fails',
   }
   deniedPlans.set(denied, privilegeUndecided(plan))
+  planningErrors.set(denied, {
+    code: '42501',
+    message: `permission denied for function ${decision.denied}`,
+  })
   return denied
 }
 
@@ -303,7 +421,7 @@ type CheckConstraint = Pick<
   | 'tsqueryConstants'
   | 'xmlConstants'
 > &
-  Partial<Pick<ConstraintInfo, 'enforced' | 'execution'>>
+  Partial<Pick<ConstraintInfo, 'enforced' | 'execution' | 'planningFacts'>>
 
 const names = (value: unknown): string[] | null => {
   if (!Array.isArray(value)) return null
@@ -547,6 +665,15 @@ function domainHoldsCheck(domain: DomainInfo, domains: readonly DomainInfo[]): b
   return false
 }
 
+// The tree of an expression the catalog renders, undefined where it does not parse as one.
+const expressionTree = (text: string): unknown => {
+  const statement = fields(fields(parseIfSql(`SELECT ${text}`)?.stmts?.[0]?.stmt)?.['SelectStmt'])
+  const targets = statement?.['targetList']
+  return Array.isArray(targets) && targets.length === 1
+    ? fields(fields(targets[0])?.['ResTarget'])?.['val']
+    : undefined
+}
+
 const checkStatement = (definition: string): string =>
   `ALTER TABLE _pgsid_check_host ADD CONSTRAINT _pgsid_check ${definition}`
 
@@ -628,6 +755,8 @@ function boundTableCheck(
   compositeGraph?: CompositeTypeGraph,
   sourceDefinition?: string,
   functions: readonly FunctionInfo[] = [],
+  // The routines a call its planning reads may name, where the binding is given none of them.
+  planningFunctions: readonly FunctionInfo[] = functions,
 ): BoundCheck | null {
   const bound = bindTableCheck(
     table,
@@ -639,6 +768,7 @@ function boundTableCheck(
     compositeGraph,
     sourceDefinition,
     functions,
+    planningFunctions,
   )
   return bound && constraint.execution ? { ...bound, execution: constraint.execution } : bound
 }
@@ -653,6 +783,7 @@ function bindTableCheck(
   compositeGraph?: CompositeTypeGraph,
   sourceDefinition?: string,
   functions: readonly FunctionInfo[] = [],
+  planningFunctions: readonly FunctionInfo[] = functions,
 ): BoundCheck | null {
   if (constraint.type !== 'check') throw new Error('Expected a table CHECK constraint')
   const routines = functions.length > 0 ? snapshotRoutineResolver(functions, ['public']) : undefined
@@ -944,20 +1075,70 @@ function bindTableCheck(
         result,
         { parseFacts, ...(parseFacts && routines ? { routines } : {}) },
       )
+    const facts = constraint.planningFacts
+    if (facts?.expands) return null
+    const coerced = (facts?.domains ?? []).map((oid) =>
+      domains.find((domain) => domain.oid === oid),
+    )
+    if (coerced.some((domain) => domain === undefined)) return null
     const analysis = planningParts(root, {
+      // Without the stored tree's facts, a type name stands for any domain of its name.
       checkedDomain: (names) =>
+        facts === undefined &&
         domains.some(
           (domain) =>
             domain.name === names.at(-1) &&
             (names.length === 1 || domain.schema === names.at(-2)) &&
             domainHoldsCheck(domain, domains),
         ),
-      deploymentRoutine: (names) =>
-        names.at(-2) !== 'pg_catalog' &&
-        functions.some(
+      routines: (names) => {
+        if (names.at(-2) === 'pg_catalog') return []
+        const named = planningFunctions.filter(
           (routine) =>
             routine.name === names.at(-1) &&
             (names.length === 1 || routine.schema === names.at(-2)),
+        )
+        if (named.length === 0) return []
+        // A routine simplify_function may expand in place (inline_function's conditions on
+        // pg_proc) or rewrite through its planner support function is not examined here.
+        if (
+          facts === undefined ||
+          named.some(
+            (routine) =>
+              routine.support !== null ||
+              (routine.language === 'sql' &&
+                !routine.isProcedure &&
+                !routine.isAggregate &&
+                !routine.isWindow &&
+                !routine.securityDefiner &&
+                !routine.returnsSet &&
+                routine.returnType !== 'record' &&
+                routine.config === null),
+          )
+        )
+          return null
+        const routines: PlanningRoutine[] = []
+        for (const routine of named) {
+          const inputs = routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table')
+          const first = inputs.findIndex((arg) => arg.hasDefault)
+          const defaults = (first < 0 ? [] : inputs.slice(first)).map((arg) =>
+            arg.defaultExpr === null ? undefined : expressionTree(arg.defaultExpr),
+          )
+          if (defaults.some((tree) => tree === undefined)) return null
+          routines.push({
+            immutable: routine.volatile === 'immutable',
+            strict: routine.strict,
+            parameters: inputs.length,
+            defaults,
+          })
+        }
+        return routines
+      },
+      casts: (type, context) =>
+        (facts?.casts ?? []).flatMap((cast) =>
+          (type === null || cast.source === type) && (cast.context === 'i' || context === 'a')
+            ? [cast.target]
+            : [],
         ),
       // A literal of no other type takes the type the parser gives it alone, as COALESCE's
       // only argument does.
@@ -974,6 +1155,7 @@ function bindTableCheck(
           withFacts: bindPart(part.root, 'check', true).expression,
         })),
         folds: analysis.folds,
+        domains: (coerced as DomainInfo[]).filter((domain) => domainHoldsCheck(domain, domains)),
       }
     )
   }
@@ -1071,6 +1253,7 @@ function boundDomainCheck(
   domains: readonly DomainInfo[] = [],
   rangeTypes: readonly RangeTypeInfo[] = [],
   compositeGraph?: CompositeTypeGraph,
+  functions: readonly FunctionInfo[] = [],
 ): BoundCheck | null {
   return boundTableCheck(
     {
@@ -1093,6 +1276,9 @@ function boundDomainCheck(
     'stored',
     rangeTypes,
     compositeGraph,
+    undefined,
+    [],
+    functions,
   )
 }
 
@@ -1308,6 +1494,7 @@ export function catalogCheckGroups(
             domains,
             rangeTypes,
             compositeGraph,
+            functions,
           ),
         )
         return plan
@@ -1373,26 +1560,51 @@ export function catalogCheckGroups(
       group.kind === 'domain' &&
       denied.length > 0 &&
       (denied.length > 1 ||
-        checks.some(
-          ({ plan }) =>
-            !deniedPlans.has(plan) &&
-            (plan.planning === 'fails' ||
-              (plan.expression.kind === 'uncertain' && plan.planning !== 'total')),
-        ))
+        checks.some(({ plan }) => !deniedPlans.has(plan) && planningFirst(plan)))
     )
       checks = checks.map((check) =>
         deniedPlans.has(check.plan) ? { ...check, plan: deniedPlans.get(check.plan)! } : check,
       )
     const layer = (check: (typeof checks)[number]): number =>
       checks.findIndex((item) => item.owner === check.owner)
-    const failing = checks.filter((check) => check.plan.planning === 'fails')
-    const verdicts = checks.filter((check) => check.plan.planning !== 'fails')
     if (group.kind === 'table') {
+      const failing = checks.filter((check) => check.plan.planning === 'fails')
+      const verdicts = checks.filter((check) => check.plan.planning !== 'fails')
       failing.sort((left, right) => byName(left.plan, right.plan))
       verdicts.sort((left, right) => byName(left.plan, right.plan))
-    } else
-      verdicts.sort((left, right) => layer(right) - layer(left) || byName(left.plan, right.plan))
-    const result = [...failing, ...verdicts]
+      const result = [...failing, ...verdicts]
+      ordered.set(group.checks, result)
+      return result
+    }
+    // load_domaintype_info plans the domain's own checks first, then each base domain's, each
+    // level's as the scan of pg_constraint by contypid meets their rows: in the order they are
+    // stored, which the catalog does not keep. Those whose planning is undecided may fail first
+    // within their level; where several of a level fail with errors that differ, which comes
+    // first is that stored order.
+    const planning: Entry[] = []
+    for (const owner of [...new Set(checks.map((check) => check.owner))]) {
+      const own = checks
+        .filter((check) => check.owner === owner && planningFirst(check.plan))
+        .sort((left, right) => byName(left.plan, right.plan))
+      const failing = own.filter((check) => check.plan.planning === 'fails')
+      const first = failing[0] && planningErrors.get(failing[0].plan)
+      const agreeing =
+        first !== undefined &&
+        failing.every((check) => {
+          const error = planningErrors.get(check.plan)
+          return error?.code === first.code && error.message === first.message
+        })
+      planning.push(
+        ...own.filter((check) => check.plan.planning !== 'fails'),
+        ...(failing.length > 1 && !agreeing
+          ? failing.map((check) => ({ ...check, plan: storedOrderUndecided(check.plan) }))
+          : failing),
+      )
+    }
+    const verdicts = checks
+      .filter((check) => !planningFirst(check.plan))
+      .sort((left, right) => layer(right) - layer(left) || byName(left.plan, right.plan))
+    const result = [...planning, ...verdicts]
     ordered.set(group.checks, result)
     return result
   }
@@ -1405,6 +1617,10 @@ export function catalogCheckGroups(
     if (route.kind !== 'level') return route
     return {
       ...route,
+      keys: route.keys && {
+        partition: route.keys.partition,
+        plan: route.keys.plan && planned.get(route.keys.plan)!,
+      },
       partitions: route.partitions.map((partition) => ({
         accepts: {
           partition: partition.accepts.partition,
@@ -1426,12 +1642,13 @@ export function catalogCheckGroups(
   }))
 }
 
-// What a group runs beyond its own checks, each once in the order its route meets it: the tests
-// of the partitions' bounds and the checks of the relations a row may land in.
+// What a group runs beyond its own checks, each once in the order its route meets it: the
+// computation of a level's expression keys, the tests of the partitions' bounds and the checks of
+// the relations a row may land in.
 export type CatalogRoutedEntry =
   | ({ kind: 'table' } & CatalogCheckGroup['checks'][number])
   | {
-      kind: 'partition'
+      kind: 'partition' | 'partition-key'
       owner: string
       source: { schema: string; name: string }
       plan: CatalogCheckPlan
@@ -1451,17 +1668,20 @@ export function catalogRoutedEntries(group: CatalogCheckGroup): CatalogRoutedEnt
   const visit = (route: CatalogRoute): void => {
     if (route.kind === 'leaf') checks(route.checks)
     if (route.kind !== 'level') return
-    for (const { accepts, route: next } of route.partitions) {
+    for (const { accepts, route: next, kind } of [
+      ...(route.keys ? [{ accepts: route.keys, route: null, kind: 'partition-key' as const }] : []),
+      ...route.partitions.map((partition) => ({ ...partition, kind: 'partition' as const })),
+    ]) {
       if (accepts.plan && !seen.has(accepts.plan)) {
         seen.add(accepts.plan)
         entries.push({
-          kind: 'partition',
+          kind,
           owner: `${accepts.partition.schema}.${accepts.partition.name}`,
           source: accepts.partition,
           plan: accepts.plan,
         })
       }
-      visit(next)
+      if (next) visit(next)
     }
     visit(route.otherwise)
     if (route.undecided) checks(route.undecided)

@@ -154,7 +154,7 @@ pub fn sql__pg_catalog__oid__h1d6(left: Int8Value) -> OidValue {
     if let Int8Value::Error(error) = left { return OidValue::Error(error); };
     if left == Int8Value::Null { return OidValue::Null; };
     if let Int8Value::Value(value) = left {
-        if value < 0i64 || value > 4294967295i64 { return OidValue::Error(SqlError { state: SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE }); };
+        if value < 0i64 || value > 4294967295i64 { return OidValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE)); };
         return make_oid_value(value);
     };
     oid_unresolved(unresolved_flavor)

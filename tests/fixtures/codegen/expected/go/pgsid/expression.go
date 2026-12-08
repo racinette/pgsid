@@ -158,6 +158,35 @@ func (e *CheckPartitionFailure) Owner() string {
 func (e *CheckPartitionFailure) isCheckValidationFailure() {
 }
 
+type CheckPartitionKeyFailure struct {
+	owner string
+	err   *SQLError
+}
+
+func NewCheckPartitionKeyFailure(owner string, err *SQLError) *CheckPartitionKeyFailure {
+	if owner == "" {
+		panic("pgsid: a partition key failure without its owner")
+	}
+	if err == nil {
+		panic("pgsid: a partition key failure without its error")
+	}
+	return &CheckPartitionKeyFailure{owner: owner, err: err}
+}
+func (e *CheckPartitionKeyFailure) Error() string {
+	return e.err.message
+}
+func (e *CheckPartitionKeyFailure) SQLState() string {
+	return e.err.code
+}
+func (e *CheckPartitionKeyFailure) Owner() string {
+	return e.owner
+}
+func (e *CheckPartitionKeyFailure) Unwrap() error {
+	return e.err
+}
+func (e *CheckPartitionKeyFailure) isCheckValidationFailure() {
+}
+
 type NotNullViolation struct{ owner, column, message string }
 
 func NewNotNullViolation(owner, column, message string) *NotNullViolation {

@@ -469,11 +469,11 @@ assert.equal(
 assert.deepEqual(
   tsGroup.evaluateCheckPublicTableCheckRustBoundPrefixGuardHmvou({
     kind: 'Error',
-    value: { state: 3452591 },
+    value: { state: 3452591, message: '' },
   }),
   {
     kind: 'Error',
-    value: { state: 3452591 },
+    value: { state: 3452591, message: '' },
   },
 )
 assert.equal(
@@ -486,11 +486,11 @@ assert.equal(
 )
 assert.deepEqual(
   tsGroup.evaluateCheckPublicTableCheckRustBoundNestedCheckHklip(
-    { kind: 'Error', value: { state: 3452547 } },
+    { kind: 'Error', value: { state: 3452547, message: '' } },
     tsGroup.makeInt4Value(0),
     tsGroup.textNull(),
   ),
-  { kind: 'Error', value: { state: 3452547 } },
+  { kind: 'Error', value: { state: 3452547, message: '' } },
 )
 assert.equal(
   tsGroup.evaluateCheckPublicTableCheckRustBoundConditionalCheckHcion(
@@ -506,7 +506,7 @@ assert.deepEqual(
     tsGroup.makeInt4Value(2147483647),
     tsGroup.textNull(),
   ),
-  { kind: 'Error', value: { state: 3452547 } },
+  { kind: 'Error', value: { state: 3452547, message: '' } },
 )
 assert.equal(
   tsGroup.evaluateCheckPublicTableCheckRustBoundConditionalCheckHcion(
@@ -641,7 +641,7 @@ assert.equal(
 assert.equal(
   tsModule.evaluateCheck(
     tsModule.makeInt4Value(0),
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     tsModule.makeTextValue('abc'),
   ).kind,
   'Error',
@@ -649,21 +649,21 @@ assert.equal(
 assert.equal(
   tsModule.evaluateCheck(tsModule.makeInt4Value(1), tsModule.makeBoolValue(true), {
     kind: 'Error',
-    value: { state: 3452591 },
+    value: { state: 3452591, message: '' },
   }).kind,
   'Error',
 )
 assert.equal(
   tsModule.evaluateCheck(tsModule.makeInt4Value(0), tsModule.makeBoolValue(true), {
     kind: 'Error',
-    value: { state: 3452591 },
+    value: { state: 3452591, message: '' },
   }).kind,
   'False',
 )
 assert.equal(
   tsModule.evaluateCheck(
     tsModule.makeInt4Value(1),
-    { kind: 'Error', value: { state: 3452591 } },
+    { kind: 'Error', value: { state: 3452591, message: '' } },
     tsModule.makeTextValue('abc'),
   ).kind,
   'True',

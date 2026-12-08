@@ -86,12 +86,13 @@ type CheckOutcome struct {
 }
 
 type SqlError struct {
-	State int
+	State   int
+	Message string
 }
 
 func MakeSqlError(state int) SqlError {
 	state = langruntime.CheckedIndex(state)
-	return SqlError{State: state}
+	return SqlError{State: state, Message: ""}
 }
 
 type SqlErrorDescription struct {
@@ -185,6 +186,9 @@ const sqlErrorJsonObject = 3452664
 const sqlErrorJsonSingleton = 3452660
 
 func SqlErrorMessage(error SqlError) SqlErrorDescription {
+	if error.Message != "" {
+		return SqlErrorDescription{Message: error.Message}
+	}
 	if error.State == sqlErrorDatatypeMismatch {
 		return SqlErrorDescription{Message: "could not convert row type"}
 	}

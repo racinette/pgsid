@@ -395,7 +395,7 @@ describe('portable Rust CHECK timestamptz', () => {
     for (const payload of [-211813488000000001n, 9223371331200000000n])
       expect(runtime.makeTimestamptzValue(payload)).toEqual({
         kind: 'Error',
-        value: { state: Number.parseInt('22008', 36) },
+        value: { state: Number.parseInt('22008', 36), message: '' },
       })
     for (const [start, finish, accepted] of [
       ['2000-01-01 00:00:00+00', '2000-01-01 00:00:00.000001+00', true],
@@ -476,7 +476,7 @@ describe('portable Rust CHECK timestamptz', () => {
         b: runtime.makeTimestamptzValue(0n),
         flag: runtime.makeBoolValue(true),
       })[first.constraint],
-    ).toEqual({ kind: 'Error', value: { state: Number.parseInt('22008', 36) } })
+    ).toEqual({ kind: 'Error', value: { state: Number.parseInt('22008', 36), message: '' } })
     expect(evaluateChronology({ started_at: epoch2000, finished_at: null })[0].result).toEqual({
       ok: true,
       value: true,

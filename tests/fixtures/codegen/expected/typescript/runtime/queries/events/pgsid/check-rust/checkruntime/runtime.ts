@@ -176,9 +176,10 @@ export function checkRequirementMessage(reason: number): TextValue {
 }
 export interface SqlError {
     readonly state: number;
+    readonly message: string;
 }
 export function equalSqlError(left: SqlError, right: SqlError): boolean {
-    return left.state === right.state;
+    return left.state === right.state && left.message === right.message;
 }
 export interface SqlErrorDescription {
     message: string;
@@ -227,6 +228,9 @@ const sqlErrorJsonNumber = 3452663;
 const sqlErrorJsonObject = 3452664;
 const sqlErrorJsonSingleton = 3452660;
 export function sqlErrorMessage(error: SqlError): SqlErrorDescription {
+    if (!(error.message === "")) {
+        return { message: error.message };
+    }
     if (error.state === sqlErrorDatatypeMismatch) {
         return { message: "could not convert row type" };
     }

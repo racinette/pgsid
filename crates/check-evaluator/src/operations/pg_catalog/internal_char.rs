@@ -77,7 +77,7 @@ pub fn sql__pg_catalog__char__ame0(input: Int4Value) -> InternalCharValue {
     if let Int4Value::Error(error) = input { return InternalCharValue::Error(error); };
     if input == Int4Value::Null { return InternalCharValue::Null; };
     if let Int4Value::Value(value) = input {
-        if value < -128 || value > 127 { return InternalCharValue::Error(SqlError { state: SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE }); };
+        if value < -128 || value > 127 { return InternalCharValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE)); };
         if value < 0 { return make_internal_char_value(value + 256); };
         return make_internal_char_value(value);
     };

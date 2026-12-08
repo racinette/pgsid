@@ -93,9 +93,10 @@ export type Row = Record<string, Input>
 // path and content (paths are trimmed), so suites sharing a runtime reuse its compiled packages,
 // while each suite keeps its own directory.
 export const goParityModule = 'pgsidparity'
+// An error's message is the server's where the error carries one, as one raised while parsing does.
 export type Outcome =
   | { kind: 'True' | 'False' | 'Null' | 'Unknown' | 'Unimplemented' }
-  | { kind: 'Error'; value: { state: number } }
+  | { kind: 'Error'; value: { state: number; message?: string } }
 
 export async function runCheckParity(
   directory: string,
@@ -559,7 +560,7 @@ export async function runCheckParity(
     const checkIndex = new Map(checkNames.map((name, index) => [name, index]))
     const outcomeCode = (outcome: Outcome): string =>
       outcome.kind === 'Error'
-        ? `E${outcome.value.state}`
+        ? `E${outcome.value.state}${outcome.value.message ? `:${Buffer.from(outcome.value.message).toString('hex')}` : ''}`
         : outcome.kind === 'Unimplemented'
           ? 'I'
           : outcome.kind[0]!
@@ -682,7 +683,12 @@ ${originReport ? '        parity_origins_take();\n' : ''}        let result = st
             Ok(CheckOutcome::Null) => "N".to_string(),
             Ok(CheckOutcome::Unknown) => "U".to_string(),
             Ok(CheckOutcome::Unimplemented) => "I".to_string(),
-            Ok(CheckOutcome::Error(error)) => format!("E{}", error.state),
+            Ok(CheckOutcome::Error(error)) if error.message.is_empty() => format!("E{}", error.state),
+            Ok(CheckOutcome::Error(error)) => format!(
+                "E{}:{}",
+                error.state,
+                error.message.bytes().map(|byte| format!("{:02x}", byte)).collect::<String>()
+            ),
             Err(_) => "panic".to_string(),
         };
 ${
@@ -863,6 +869,9 @@ func runParityCase(runner func(*parityTables, []int) checkruntime.CheckOutcome, 
 	case checkruntime.CheckOutcomeUnimplemented:
 		return "I"
 	default:
+		if actual.Error.Message != "" {
+			return fmt.Sprintf("E%d:%x", actual.Error.State, actual.Error.Message)
+		}
 		return "E" + strconv.Itoa(actual.Error.State)
 	}
 }
@@ -919,7 +928,13 @@ func TestChecksMatchPostgres(t *testing.T) {
           ),
         )
         .join(', ')
-      const rustExpected = `CheckOutcome::${fixture.expected.kind}${fixture.expected.kind === 'Error' ? `(make_sql_error(${fixture.expected.value.state}))` : ''}`
+      const rustExpected = `CheckOutcome::${fixture.expected.kind}${
+        fixture.expected.kind !== 'Error'
+          ? ''
+          : fixture.expected.value.message
+            ? `(SqlError { state: ${fixture.expected.value.state}, message: ${rustStringLiteral(fixture.expected.value.message)} })`
+            : `(make_sql_error(${fixture.expected.value.state}))`
+      }`
       const rustAssertion = `{let actual=${check.entryName}(${args});let error=match actual {CheckOutcome::Error(error)=>error.state,_=>0};assert!(actual == ${rustExpected}, "${fixture.name} ${index}: unknown={} false={} null={} true={} error={}", actual==CheckOutcome::Unknown,actual==CheckOutcome::False,actual==CheckOutcome::Null,actual==CheckOutcome::True,error);}`
       if (check.inputs.some((input) => input.type.startsWith('composite:'))) {
         const name = `checks_fixture_${index}`
@@ -937,6 +952,9 @@ func TestChecksMatchPostgres(t *testing.T) {
                 'Error',
                 go.composite(go.selector(go.ident('checkruntime'), 'SqlError'), [
                   go.keyValue('State', go.number(fixture.expected.value.state)),
+                  ...(fixture.expected.value.message
+                    ? [go.keyValue('Message', go.string(fixture.expected.value.message))]
+                    : []),
                 ]),
               ),
             ]
@@ -1266,9 +1284,18 @@ func TestChecksMatchPostgres(t *testing.T) {
           : value
       }),
     )
+    // An error handed in as an input comes back as given; one the evaluator raises holds a
+    // message, empty where the SQLSTATE's message is the server's.
+    const comparable = (outcome: Outcome): Outcome =>
+      outcome.kind === 'Error'
+        ? {
+            kind: 'Error',
+            value: { state: outcome.value.state, message: outcome.value.message ?? '' },
+          }
+        : outcome
     assert.deepEqual(
-      result,
-      fixture.typescript ?? fixture.expected,
+      comparable(result as Outcome),
+      comparable(fixture.typescript ?? fixture.expected),
       `${fixture.name}: ${JSON.stringify(fixture.row, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))}`,
     )
   }

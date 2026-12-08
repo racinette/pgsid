@@ -554,7 +554,7 @@ export function renderGoSchemaCheckArtifacts(
         expression: portableCheckAtoms(plan.expression),
         identity: {
           schema: group.source.schema,
-          kind: kind === 'partition' ? kind : group.kind,
+          kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
           owner: group.source.name,
           constraint: plan.name,
           declaredOn: { schema: source.schema, owner: source.name },
@@ -2052,7 +2052,16 @@ export function renderGoSchemaCheckArtifacts(
               ),
             ),
           ])
+        const keys = (plan: object): GoExpression => {
+          const statements: GoStatement[] = []
+          const computed = evaluated(plan, statements, go.composite(resultType))
+          return literal(
+            [{ type: resultType }, { type: go.ident('error') }],
+            [...statements, go.return(computed, go.ident('nil'))],
+          )
+        }
         return node([
+          ...(route.keys?.plan ? [go.keyValue('keys', keys(route.keys.plan))] : []),
           go.keyValue(
             'partitions',
             go.composite(
@@ -2948,8 +2957,10 @@ func checkGiven[T any](nulls map[string]bool, column string, field CheckOptional
 // the row meets the undecided test, which leaves the rest undecided. The server reads every value
 // before it routes the row, so a reading that fails or is undecided in any such partition decides
 // the row, which meets those readings first. A level whose partitions are not all known leaves the
-// row undecided, as its test.
+// row undecided, as its test. A level's expression keys are computed before any bound is compared,
+// and an error that raises fails the row.
 const goCheckRouteSource = `type checkRoute struct {
+  keys func() (CheckEvaluation, error)
   partitions []checkPartition
   otherwise *checkRoute
   undecided *checkShared
@@ -2976,6 +2987,11 @@ func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
   if route.checks != nil { return route.checks() }
   if route.rejected != nil { return nil, route.rejected }
   if route.unknown != nil { return []CheckEvaluation{*route.unknown}, nil }
+  if route.keys != nil {
+    keys, err := route.keys()
+    if err != nil { return nil, err }
+    if sql, ok := keys.failure.(*pgsid.SQLError); ok && keys.read == "" { return nil, pgsid.NewCheckPartitionKeyFailure(keys.owner, sql) }
+  }
   var undecided *CheckEvaluation
   failed, taken := false, false
   var candidates []*checkRoute
@@ -3035,10 +3051,11 @@ func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
 }
 // checkRouteOutcome is what a partition gives a row whose values all read, comparable with
 // another's: the first constraint that rejects it, by what the server's message says, the owner
-// aside for a check every partition shares; no partition taking it; or none; false where a check
-// undecided here comes first.
+// aside for a check every partition shares; no partition taking it, or its key failing to
+// compute; or none; false where a check undecided here comes first.
 func checkRouteOutcome(checks []CheckEvaluation, err error, shared *checkShared) (string, bool) {
   if failure, ok := err.(*pgsid.CheckPartitionFailure); ok { return "partition\\x00" + failure.Owner() + "\\x00" + failure.Error(), true }
+  if failure, ok := err.(*pgsid.CheckPartitionKeyFailure); ok { return "key\\x00" + failure.Owner() + "\\x00" + failure.SQLState() + "\\x00" + failure.Error(), true }
   for _, check := range checks {
     value, failure := check.Result()
     if failure == nil && !(value.Valid && !value.V) { continue }

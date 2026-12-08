@@ -12638,7 +12638,7 @@ export function emitCheckRustEvaluator(
         })
       const name = fresh('parse_error_result')
       const lines = block()
-      lines.let(name, invoke('check_sql_error', int(parseInt(node.state, 36))))
+      lines.let(name, invoke('check_sql_error', int(parseInt(node.state, 36)), str(node.message)))
       return { block: lines, name, inputs: new Set() }
     }
     if (node.kind === 'uncertain') {

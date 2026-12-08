@@ -61,12 +61,19 @@ export type CheckPartitionFailure = {
     readonly owner: string;
     readonly message: string;
 };
+export type CheckPartitionKeyFailure = {
+    readonly kind: "partition-key";
+    readonly owner: string;
+    readonly error: Extract<CheckFailure, {
+        readonly kind: "sql";
+    }>;
+};
 export type CheckEvaluations = {
     readonly ok: true;
     readonly value: readonly CheckEvaluation[];
 } | {
     readonly ok: false;
-    readonly error: CheckInputError | CheckPartitionFailure;
+    readonly error: CheckInputError | CheckPartitionFailure | CheckPartitionKeyFailure;
 };
 function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | CheckEvaluations)[], label: {
     readonly domain: string;
@@ -106,7 +113,7 @@ export type CheckValidationFailure = {
     }>;
     readonly read?: string;
     readonly column?: string;
-} | CheckPartitionFailure | CheckInputError;
+} | CheckPartitionFailure | CheckPartitionKeyFailure | CheckInputError;
 export type CheckValidationResult = {
     readonly ok: true;
     readonly value: void;

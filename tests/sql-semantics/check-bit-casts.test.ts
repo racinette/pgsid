@@ -347,7 +347,7 @@ describe('Rust CHECK bit casts and width coercion', () => {
         'false AND source::char(0) IS NULL',
         '(a::bit(0))::bit(83886081) IS NULL',
       ])
-    const failing: { name: string; sql: string; state: string }[] = []
+    const failing: { name: string; sql: string; state: string; message: string }[] = []
     for (const [index, sql] of forms.entries()) {
       let failure: { code: string; message: string } | null = null
       try {
@@ -372,7 +372,12 @@ describe('Rust CHECK bit casts and width coercion', () => {
         sql,
         { kind: 'parse-error', state: failure.code, message: failure.message },
       ])
-      failing.push({ name: `modifier_${index}`, sql, state: failure.code })
+      failing.push({
+        name: `modifier_${index}`,
+        sql,
+        state: failure.code,
+        message: failure.message,
+      })
     }
     expect(failing.length).toBe(forms.length - bitCasts(0).length - characterCasts(0).length - 2)
     const group = prepareCheckRustGroup(
@@ -410,10 +415,10 @@ describe('Rust CHECK bit casts and width coercion', () => {
       'modifierchecks',
       group,
       failing.map(({ name }) => name),
-      failing.map(({ name, state }) => ({
+      failing.map(({ name, state, message }) => ({
         name,
         row,
-        expected: { kind: 'Error', value: { state: parseInt(state, 36) } },
+        expected: { kind: 'Error', value: { state: parseInt(state, 36), message } },
       })),
     )
   }, 180000)

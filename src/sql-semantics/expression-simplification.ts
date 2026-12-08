@@ -1,5 +1,11 @@
 import type { EvalBoolExpression, Wait } from './check-expressions.js'
-import type { CollationFact, EvalExpression, InputForm, OmittedNode } from './eval-expressions.js'
+import type {
+  CollationFact,
+  EvalExpression,
+  InputForm,
+  OmittedNode,
+  RowSet,
+} from './eval-expressions.js'
 import {
   domainElementDefinition,
   domainElementType,
@@ -344,6 +350,9 @@ type SimplifiedNode =
       readonly type: string
       readonly sublink: Extract<EvalExpression, { kind: 'sublink' }>
       readonly comparison: Simplified | null
+      // A ROWCOMPARE the binding takes as correlated whose references to a query around it all
+      // vanish in its own constant folding, which build_subplan then makes an initplan.
+      readonly initPlan?: true
       readonly origins: Origins
     }
   | {
@@ -439,6 +448,9 @@ export type PlanningCatalog = {
   readonly compositeGraph?: CompositeTypeGraph
   // The deployment's routines, which a call names by identity.
   readonly functions?: readonly FunctionInfo[]
+  // Whether a role holds EXECUTE on a routine PUBLIC may not execute: the given one, or the
+  // session's current user for null; undefined where that is not told.
+  readonly executable?: (identity: string, user: string | null) => boolean | undefined
 }
 
 export type SimplificationFacts = {
@@ -454,6 +466,8 @@ export type SimplificationFacts = {
     columns: readonly CheckColumn[],
     context?: BodyContext,
   ) => { readonly expression: IrNode; readonly type: string | null } | null
+  // Whether a role holds EXECUTE on a routine PUBLIC may not execute, as the catalog tells it.
+  readonly executable?: PlanningCatalog['executable']
 }
 
 // Where a SQL function body is bound.
@@ -477,6 +491,7 @@ export function catalogSimplificationFacts(
   catalog: PlanningCatalog & { readonly resolve?: RoutineResolver } = {},
 ): SimplificationFacts {
   return {
+    ...(catalog.executable ? { executable: catalog.executable } : {}),
     support(identity) {
       const routine = routines.get(identity)
       if (routine) return routine.support
@@ -2184,6 +2199,85 @@ type BodyScope = {
   readonly planCacheMode: PlanCacheMode | null
 }
 
+// The names a subquery's rows give their own values: its columns, an expanded call's column, its
+// aggregates' results, its sort keys' inputs, and its arms'.
+function rowSetNames(rows: RowSet): Set<string> {
+  const names = new Set(rows.columns.map((column) => column.name))
+  if (rows.expand) names.add(rows.expand.column.name)
+  for (const aggregate of rows.aggregates ?? []) names.add(aggregate.name)
+  for (const key of rows.order?.keys ?? []) for (const input of key.inputs) names.add(input)
+  for (const arm of rows.union ?? []) for (const name of rowSetNames(arm)) names.add(name)
+  return names
+}
+
+// The expressions a subquery's planning simplifies.
+function rowSetExpressions(rows: RowSet): EvalExpression[] {
+  const source = (from: RowSet['source']): EvalExpression[] =>
+    from.kind === 'rows'
+      ? from.rows.flat()
+      : from.kind === 'series'
+        ? [from.start, from.finish, from.step]
+        : [from.array]
+  return [
+    ...source(rows.source),
+    ...(rows.expand ? source(rows.expand.source) : []),
+    ...(rows.filter ? [rows.filter] : []),
+    ...(rows.aggregates ?? []).flatMap((aggregate) => [
+      ...(aggregate.initial ? [aggregate.initial] : []),
+      ...aggregate.arguments,
+    ]),
+    ...(rows.limit ? [rows.limit.offset, rows.limit.count].flatMap((item) => item ?? []) : []),
+    ...(rows.order ? [...rows.order.extras, ...rows.order.keys.map((key) => key.comparison)] : []),
+    ...(rows.junk ?? []),
+    ...rows.targets,
+    ...(rows.union ?? []).flatMap(rowSetExpressions),
+  ]
+}
+
+// The inputs of a query around it a subquery's rows read, its own subqueries' included.
+function outerNames(rows: RowSet): Set<string> {
+  const own = rowSetNames(rows)
+  const found = new Set<string>()
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit)
+    if (!node || typeof node !== 'object') return
+    const record = node as Record<string, unknown>
+    if (record['kind'] === 'sublink' && record['rows']) {
+      for (const name of outerNames(record['rows'] as RowSet)) if (!own.has(name)) found.add(name)
+      const combine = record['combine'] as { comparison?: unknown } | undefined
+      visit(combine?.comparison)
+      return
+    }
+    if (
+      record['kind'] === 'input' &&
+      typeof record['name'] === 'string' &&
+      !own.has(record['name'])
+    )
+      found.add(record['name'])
+    Object.values(record).forEach(visit)
+  }
+  rowSetExpressions(rows).forEach(visit)
+  return found
+}
+
+// Whether a simplified tree still reads one of the given inputs: as a column it keeps, or inside
+// a subquery it keeps as bound.
+function readsOuter(node: unknown, outer: ReadonlySet<string>): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsOuter(item, outer))
+  if (!node || typeof node !== 'object') return false
+  const record = node as Record<string, unknown>
+  if ((record['kind'] === 'var' || record['kind'] === 'param') && outer.has(String(record['name'])))
+    return true
+  if (record['kind'] === 'sublink' && 'sublink' in record) {
+    const bound = record['sublink'] as Extract<EvalExpression, { kind: 'sublink' }>
+    if ([...outerNames(bound.rows)].some((name) => outer.has(name))) return true
+    return readsOuter(record['comparison'], outer)
+  }
+  return Object.entries(record).some(
+    ([key, value]) => key !== 'origins' && key !== 'facts' && readsOuter(value, outer),
+  )
+}
+
 class Simplifier {
   private caseValue: Simplified | null = null
   // Bound nodes whose COLLATE stands where the bound tree has it: where the parser coerced the
@@ -3487,7 +3581,7 @@ class Simplifier {
     const user = this.runningUser(sql)
     const scope = this.bodyScope(settings)
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
-    if (!executableByEveryone(sql.acl))
+    if (!executableByEveryone(sql.acl) && this.facts.executable?.(identity, this.user) !== true)
       return {
         kind: 'undecided',
         reason: 'execute-privilege',
@@ -3659,8 +3753,13 @@ class Simplifier {
     )
       return kept
     if (this.active.includes(identity)) return kept
-    if (!executableByEveryone(sql.acl))
-      return undecided('execute-privilege', `whether the session may execute ${identity}`)
+    // inline_function expands only a function the current user may execute.
+    if (!executableByEveryone(sql.acl)) {
+      const executable = this.facts.executable?.(identity, this.user)
+      if (executable === false) return kept
+      if (executable === undefined)
+        return undecided('execute-privilege', `whether the session may execute ${identity}`)
+    }
     if (type === null) return undecided('catalog-fact', 'the type of a SQL function call')
     const bound = this.boundBody(metadata, sql, args, type, facts)
     if (!('body' in bound)) return bound
@@ -6060,11 +6159,20 @@ class Simplifier {
         for (const name of added) this.params.delete(name)
       }
     }
+    const initPlan = node.sublink === 'rowcompare' && !node.initPlan && this.uncorrelated(node.rows)
+    if (initPlan === null)
+      return this.unknown(
+        node.type,
+        'unported-node',
+        "whether a subquery's references to a query around it remain once it is planned",
+        [node],
+      )
     const result: Simplified = {
       kind: 'sublink',
       type: node.type,
       sublink: node,
       comparison,
+      ...(initPlan ? { initPlan } : {}),
       origins: [node],
       facts:
         node.sublink === 'expr' || node.sublink === 'array'
@@ -6073,6 +6181,39 @@ class Simplifier {
     }
     this.sublinks.push(result)
     return result
+  }
+
+  // Whether a subquery reads no value of a query around it once its own expressions are
+  // simplified: subquery_planner's preprocess_expression folds them before
+  // SS_replace_correlation_vars makes a parameter of each outer reference left, whose absence
+  // makes the subplan an initplan (build_subplan). False where one is left; null where one is
+  // left that a constant not computed here, or a computation that fails, may remove.
+  private uncorrelated(rows: RowSet): boolean | null {
+    const outer = outerNames(rows)
+    if (outer.size === 0) return true
+    const planner = new Simplifier(
+      this.engine,
+      this.facts,
+      this.active,
+      this.searchPath,
+      false,
+      this.user,
+      this.settings,
+      this.planCacheMode,
+    )
+    try {
+      const left = rowSetExpressions(rows).some((expression) =>
+        readsOuter(planner.simplify(expression), outer),
+      )
+      if (!left) return true
+    } catch (error) {
+      if (!(error instanceof PlanningFailed)) throw error
+      return null
+    }
+    return planner.untold.length > 0 ||
+      planner.evaluations.some((evaluation) => evaluation.answer.kind !== 'value')
+      ? null
+      : false
   }
 
   // A cast the parser builds as a CoerceViaIO, which it does where the cast catalog names no

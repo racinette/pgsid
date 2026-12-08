@@ -737,13 +737,15 @@ export class Lowering {
     const bound = kindOf(own, 'sublink')
     if (bound === null) throw new Unlowerable('a subquery without its bound node')
     const plain = this.plain(bound)
-    if (node.comparison === null) return plain
-    if (bound.combine === undefined || plain.combine === undefined)
+    // A subquery its own planning leaves uncorrelated runs as an initplan.
+    const kept = node.initPlan && !plain.initPlan ? { ...plain, initPlan: true as const } : plain
+    if (node.comparison === null) return kept
+    if (bound.combine === undefined || kept.combine === undefined)
       throw new Unlowerable('a subquery comparison without its bound node')
     const comparison = this.lower(node.comparison, bound.combine.comparison, 'scalar')
-    return comparison === plain.combine.comparison
-      ? plain
-      : { ...plain, combine: { ...plain.combine, comparison: comparison as EvalExpression } }
+    return comparison === kept.combine.comparison
+      ? kept
+      : { ...kept, combine: { ...kept.combine, comparison: comparison as EvalExpression } }
   }
 
   private call(node: CallNode, own: IrNode | undefined): IrNode {

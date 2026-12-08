@@ -208,9 +208,26 @@ export interface CheckExecution {
   functions: readonly ExecuteRequirement[]
 }
 
+// What planning a CHECK reads of the deployment's own objects, from the tree the catalog stores
+// for it.
+export interface CheckPlanningFacts {
+  /** The domains the tree coerces to, by OID: preparing a coercion plans its domains' CHECKs. */
+  domains: readonly number[]
+  /**
+   * Whether planning may expand in place, or rewrite through a planner support function, a
+   * function or an operator of the deployment's the tree calls, or applies a cast of the
+   * deployment's to or from an array type.
+   */
+  expands: boolean
+  /** The deployment's own casts, not PostgreSQL's, whose implicit coercions the tree applies. */
+  casts: readonly { source: string; target: string; context: 'i' | 'a' }[]
+}
+
 export interface ConstraintInfo {
   /** For a CHECK that may call a function PUBLIC may not execute: what preparing it asks. */
   execution?: CheckExecution
+  /** For a CHECK read from the catalog: what planning it reads of the deployment's objects. */
+  planningFacts?: CheckPlanningFacts
   arrayConstants?: StoredArrayConstantContext
   tsqueryConstants?: StoredTsqueryConstantContext
   tsvectorConstants?: StoredTsvectorConstantContext
@@ -779,6 +796,7 @@ export interface DomainInfo {
     name: string
     definition: string
     execution?: CheckExecution
+    planningFacts?: CheckPlanningFacts
     tsqueryConstants?: StoredTsqueryConstantContext
     tsvectorConstants?: StoredTsvectorConstantContext
     xmlConstants?: StoredXmlConstantContext

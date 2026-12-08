@@ -56,13 +56,16 @@ pub enum CheckOutcome {
     Error(SqlError),
 }
 
+// An error the server raises: its SQLSTATE, and the server's message where the error says more
+// than the SQLSTATE does; empty where the SQLSTATE's message is the server's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,
+    pub message: &'static str,
 }
 
 pub fn make_sql_error(state: u32) -> SqlError {
-    SqlError { state: state }
+    SqlError { state: state, message: "" }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,6 +160,7 @@ const SQL_ERROR_JSON_OBJECT: u32 = 3452664;
 const SQL_ERROR_JSON_SINGLETON: u32 = 3452660;
 
 pub fn sql_error_message(error: SqlError) -> SqlErrorDescription<'static> {
+    if error.message != "" { return SqlErrorDescription { message: error.message }; }
     if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type" }; }
     if error.state == SQL_ERROR_ZERO_LENGTH_CHARACTER_STRING {
         return SqlErrorDescription { message: "zero-length character string" };

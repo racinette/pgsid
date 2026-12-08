@@ -96,6 +96,9 @@ describe('CHECK SQL error diagnostics', () => {
         runtime.sqlErrorMessage(runtime.makeSqlError(parseInt(state, 36))).message,
         state,
       ).toBe(message)
+    // An error that carries the server's message, as one raised while parsing does, gives it.
+    const carried = { state: parseInt('42501', 36), message: 'permission denied for function f' }
+    expect(runtime.sqlErrorMessage(carried).message).toBe(carried.message)
     const root = await mkdtemp(join(tmpdir(), 'pgsid-check-diagnostics-'))
     try {
       await writeFile(join(root, 'runtime.go'), generated.go)
@@ -106,13 +109,14 @@ describe('CHECK SQL error diagnostics', () => {
 import "testing"
 func TestConditions(t *testing.T) {
 ${conditions.map(([state, message]) => `if value := SqlErrorMessage(MakeSqlError(${parseInt(state, 36)})); value.Message != ${JSON.stringify(message)} { t.Fatalf("${state}: %s", value.Message) }`).join('\n')}
+if value := SqlErrorMessage(SqlError{State: ${carried.state}, Message: ${JSON.stringify(carried.message)}}); value.Message != ${JSON.stringify(carried.message)} { t.Fatalf("carried: %s", value.Message) }
 }
 `,
       )
       await writeFile(
         join(root, 'diagnostics.rs'),
         source +
-          `\n#[test] fn conditions() {\n${conditions.map(([state, message]) => `assert_eq!(sql_error_message(make_sql_error(${parseInt(state, 36)})).message, ${JSON.stringify(message)});`).join('\n')}\n}\n`,
+          `\n#[test] fn conditions() {\n${conditions.map(([state, message]) => `assert_eq!(sql_error_message(make_sql_error(${parseInt(state, 36)})).message, ${JSON.stringify(message)});`).join('\n')}\nassert_eq!(sql_error_message(SqlError { state: ${carried.state}, message: ${JSON.stringify(carried.message)} }).message, ${JSON.stringify(carried.message)});\n}\n`,
       )
       const run = promisify(execFile)
       await run('go', ['test', './...'], {

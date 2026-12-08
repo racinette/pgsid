@@ -117,6 +117,13 @@ again on every run.
       without it (pg_read_file, pg_current_logfile are revoked from PUBLIC; a deployment may revoke its
       own) fails every row with 42501 before any verdict. No target models this: name the privilege as a
       session fact for every function not executable by PUBLIC, or take a declared role.
+- [ ] A row routing rejects (no partition, or a key error) is checked only against the readings of its
+      domain and key columns: a value only a partition's checks read, whose reading fails, is reported
+      after the rejection, though the server reads every value first.
+- [ ] Go's Evaluate*Checks keeps an input's reading at its check's place, where TypeScript and Rust move
+      readings first: in world 012 (encoded_counts_unicode_syntax) Go reports encoded_bulk_count where the
+      others report encoded_small_count; and Go names an undecided encoding reading with the general
+      reason, not which encoding is undeclared (encoded_labels_unicode). check-worlds fails on these.
 - [x] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
 - [x] A parameter no check reads is taken as read even where its type's input may refuse what the driver
@@ -304,7 +311,7 @@ expression handled and another not; the suites mostly take one feature at a time
       failing cast (the parser may read it first), or where failures with different messages stand in
       separate branches; deciding these needs the parser's order of reading literals. Query folding
       does not take such an error yet.
-- [ ] The targets give an error the server raises while parsing with the evaluator's general message, not
+- [x] The targets give an error the server raises while parsing with the evaluator's general message, not
       the server's text: the crate's error value carries only the SQLSTATE.
 - [x] An expression with more than one literal is left unbound where a node holding one is not put in the
       parser's order (subscripts, nested ARRAY, rows, IN of bare strings, subquery parts are now ordered).
@@ -331,7 +338,7 @@ expression handled and another not; the suites mostly take one feature at a time
       on are left. A generated function could declare the generic plan instead.
 - [x] A partition key that is an expression is not routed yet, so a violation through its table names
       no partition.
-- [ ] An expression partition key whose evaluation raises an error leaves the row to the server, which
+- [x] An expression partition key whose evaluation raises an error leaves the row to the server, which
       fails it with that error before any check: give that error (a new failure kind in every target's
       routing).
 - [x] The binder refuses a COLLATE inside a variadic "any" argument (num_nulls(x COLLATE "C")).
@@ -364,7 +371,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
       over very long texts cost about half a microsecond a character.
-- [ ] Rust validators stop at an undecided or failing table check even where a later input's reading
+- [x] Rust validators stop at an undecided or failing table check even where a later input's reading
       fails first (TypeScript and Go report it); evaluations need to mark which failures are readings.
 - [ ] UPDATE prevalidation stops at a check reading a column the UPDATE leaves alone, and at a domain
       column it leaves out (never read through its domain); checks reading only unchanged columns of a
@@ -378,30 +385,36 @@ expression handled and another not; the suites mostly take one feature at a time
       undecided for every row, since such a check might fail while the server plans it: tell which checks
       cannot fail while planned (no constant part that can fail), so they keep their place among the
       verdicts.
-- [ ] Telling whether an undecided check's planning can fail takes implicit casts from PostgreSQL 18.6's
+- [x] Telling whether an undecided check's planning can fail takes implicit casts from PostgreSQL 18.6's
       built-in pg_cast and operators as built-ins: user-defined implicit casts and user operators backed
       by inlinable SQL functions are not read; a cast to a domain with CHECKs, a call of the deployment's
       routine, and node kinds outside the ported set are taken as able to fail.
+- [ ] Telling whether an undecided check's planning can fail does not examine the body of a SQL function
+      planning may expand in place (or one with a planner support function); node kinds outside the ported
+      set are taken as able to fail.
 - [ ] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
-      place, though a failure there is the server's planning failure.
+      place, though a failure there is the server's planning failure (needs the evaluator emitter and the
+      generators to compute those parts at the planning position).
 - [ ] Validators read only values some evaluated check reads; inputs no check reads (and those only a
       partition the row cannot land in reads) are not read, so the server may fail those first. A
       default's own computation (an exhausted sequence) is not read; a default's NULL-ness is decided only
       for constants, the session clock, identity and never-NULL builtins.
-- [ ] Inside one level of a domain the planning order is not known; undecided checks there lead the failing
-      ones. Go's Evaluate*Checks keeps readings at their check's place, where TypeScript and Rust move them
-      first.
-- [ ] EXECUTE on a CHECK's functions: the SQL-function expansion's own check does not read the declared
-      role; functions in partition key expressions and bounds are not checked; calls that planning may
-      rewrite stay undecided even when the declared role is refused; an aggregate's support functions in a
-      text body (run as the aggregate's owner) are not walked.
-- [ ] A row compared with a subquery whose references to the row vanish in the subquery's own constant
+- [ ] A domain level's CHECKs are planned in stored order, which no validator has: two failing with
+      different errors are undecided (constraint-order).
+- [ ] EXECUTE on a CHECK's functions: functions in partition key expressions and bounds are not checked;
+      calls that planning may rewrite stay undecided even when the declared role is refused.
+- [x] A row compared with a subquery whose references to the row vanish in the subquery's own constant
       folding (WHERE false AND width > 0) is taken as correlated; build_subplan decides from what remains
       after folding.
-- [ ] Errors the server raises while parsing a WITH (mutual recursion 0A000, badly formed recursion
+- [x] Errors the server raises while parsing a WITH (mutual recursion 0A000, badly formed recursion
       42P19) or a window frame (no in_range 0A000, not one ORDER BY key 42P20, rejected window copies)
       leave the expression undecided; a typed RANGE offset is not checked against the in_range functions;
       a string offset is undecided for a key ordered with USING or duplicate keys the server merges.
+- [ ] A DEFAULT partition alone at its level has no partition constraint, so the snapshot captures no bound
+      and routing through its table is left to the database.
+- [ ] Errors the evaluator raises while computing a value carry the general message of their SQLSTATE
+      (22003 "numeric value out of range" where the server says "integer out of range"); carry the
+      server's message per raising site.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

@@ -1268,10 +1268,11 @@ const renderWrapper = (
   // value is read as, qualified, or the relation the row is checked in, unqualified, and the check;
   // a check whose evaluation raises as that error, which names no check where reading an input
   // raised it, as the server reads a parameter before any check; a row no partition takes with the
-  // server's message; or an input no driver sends, naming it, or the parameter where the input is
-  // one. A violation in a relation the validation leaves undecided, as where a row's partition
-  // depends on a column the statement does not set, is the server's to report, and nothing after
-  // it is checked: the statement is sent. The failure is bound to a name of its own, which each
+  // server's message, or whose partition key raises an error, with that error; or an input no
+  // driver sends, naming it, or the parameter where the input is one. A violation in a relation
+  // the validation leaves undecided, as where a row's partition depends on a column the statement
+  // does not set, is the server's to report, and nothing after it is checked: the statement is
+  // sent. The failure is bound to a name of its own, which each
   // test narrows.
   const rejection = (call: ts.Expression, parameter?: string): ts.Statement => {
     const validation = factory.createIdentifier('validation')
@@ -1369,6 +1370,16 @@ const renderWrapper = (
                   factory.createNewExpression(runtime('SqlError'), undefined, [
                     factory.createStringLiteral('23514'),
                     field('message'),
+                    field('owner'),
+                  ]),
+                ),
+              ),
+              factory.createIfStatement(
+                kind('partition-key'),
+                failure(
+                  factory.createNewExpression(runtime('SqlError'), undefined, [
+                    factory.createPropertyAccessExpression(field('error'), 'code'),
+                    factory.createPropertyAccessExpression(field('error'), 'message'),
                     field('owner'),
                   ]),
                 ),

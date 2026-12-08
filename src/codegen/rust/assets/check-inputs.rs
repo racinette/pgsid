@@ -279,10 +279,23 @@ pub fn checks_alone(evaluations: Vec<super::super::CheckEvaluation>) -> Vec<supe
 
 /// Where a row written through a partitioned table is checked: in the relation tuple routing
 /// sends it to, by the checks of that relation, or in one left undecided here, naming none; or
-/// rejected before any check with the server's message.
+/// rejected before any check with the server's message; or failed before any check by the error
+/// computing the expression keys of the partitioned table `owner` raises.
 pub enum Routed {
     Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
     Rejected { owner: &'static str, message: &'static str },
+    KeyFailed { owner: &'static str, error: super::super::SqlError },
+}
+
+/// How computing a level's expression keys fails the row, before any bound is compared: with the
+/// error it raises. One whose computation is undecided here leaves undecided the tests of the
+/// bounds, which compute the keys first.
+pub fn key_failure(keys: Decided) -> Option<Routed> {
+    let keys = report(keys);
+    match keys.result {
+        Err(super::super::CheckFailure::Sql(error)) if keys.read.is_none() => Some(Routed::KeyFailed { owner: keys.owner, error }),
+        _ => None,
+    }
 }
 
 /// A level of tuple routing whose tests leave the partition undecided: the first test undecided
@@ -334,18 +347,21 @@ pub fn route_level(tests: Vec<super::super::CheckEvaluation>) -> Result<Option<u
 }
 
 // What a partition gives a row, comparable with another's: the first check that rejects it, the
-// owner aside for a check every partition shares; no partition taking it; or none.
+// owner aside for a check every partition shares; no partition taking it; the error computing a
+// level's keys raises; or none.
 #[derive(PartialEq)]
 enum Outcome {
     Pass,
     Check(Option<&'static str>, &'static str, Result<Option<bool>, super::super::CheckFailure>),
     Partition(&'static str, &'static str),
+    Key(&'static str, super::super::SqlError),
 }
 
 // None where a check undecided here comes first.
 fn routed_outcome(routed: &Routed, shared: &[&'static str]) -> Option<Outcome> {
     let evaluations = match routed {
         Routed::Rejected { owner, message } => return Some(Outcome::Partition(*owner, *message)),
+        Routed::KeyFailed { owner, error } => return Some(Outcome::Key(*owner, error.clone())),
         Routed::Checks(_, evaluations) => evaluations,
     };
     for evaluation in evaluations {
@@ -389,7 +405,7 @@ pub fn routed_undecided(
             Routed::Checks(_, evaluations) => {
                 evaluations.iter().filter(|evaluation| evaluation.read.is_some() && evaluation.result.is_err()).cloned().collect()
             }
-            Routed::Rejected { .. } => Vec::new(),
+            Routed::Rejected { .. } | Routed::KeyFailed { .. } => Vec::new(),
         })
         .collect();
     let shared = match shared {
@@ -425,8 +441,8 @@ pub fn routed_undecided(
 // takes. The server reads every value of a row before the row meets its relation's constraints, in
 // the order of the columns given, a domain column's checked against its domain as it is read; so a
 // result that is the reading of a value stands in that value's place, those undecided here first,
-// as every check reads the same value. A row no partition takes is rejected once its values are
-// read.
+// as every check reads the same value. A row no partition takes, or whose partition key's
+// computation fails, is rejected once its values are read.
 type Met = (super::super::CheckEvaluation, Option<&'static str>);
 fn row_met(
     columns: &[&'static str],
@@ -436,6 +452,7 @@ fn row_met(
     let (relation, own, rejected) = match row {
         Routed::Checks(relation, evaluations) => (relation, evaluations, None),
         Routed::Rejected { owner, message } => (None, Vec::new(), Some(super::super::CheckError::Partition { owner, message })),
+        Routed::KeyFailed { owner, error } => (None, Vec::new(), Some(super::super::CheckError::PartitionKey { owner, error })),
     };
     let reading = |evaluation: &super::super::CheckEvaluation, column: &str, domain: bool| {
         evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)
@@ -519,7 +536,7 @@ pub fn validate_row(
 pub fn routed_evaluations(routed: Routed) -> Vec<super::super::CheckEvaluation> {
     match routed {
         Routed::Checks(_, evaluations) => evaluations,
-        Routed::Rejected { .. } => Vec::new(),
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Vec::new(),
     }
 }
 
@@ -528,6 +545,7 @@ pub fn validate_routed(routed: Routed) -> Result<(), super::super::CheckError> {
     match routed {
         Routed::Checks(relation, evaluations) => super::super::validate_routed_checks(relation, evaluations),
         Routed::Rejected { owner, message } => Err(super::super::CheckError::Partition { owner, message }),
+        Routed::KeyFailed { owner, error } => Err(super::super::CheckError::PartitionKey { owner, error }),
     }
 }
 

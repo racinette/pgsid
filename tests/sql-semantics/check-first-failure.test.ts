@@ -394,6 +394,14 @@ fn main() {
     );
     let ascii = XCheckInput { s: CheckValue::Value("abcd".to_owned()) }.validate();
     assert!(matches!(ascii, Err(CheckError::Violation { constraint: "s_short", .. })), "ASCII text: {ascii:?}");
+    // A value whose reading fails, past a check only the database decides.
+    let refused = RCheckInput { u: CheckValue::Value("a\\0b".to_owned()) }.validate();
+    assert!(
+        matches!(&refused, Err(CheckError::Evaluation { constraint: "b_short", error, .. }) if error.code() == "22021" && error.message() == "invalid byte sequence for encoding \\"UTF8\\": 0x00"),
+        "a reading that fails past an undecided check: {refused:?}"
+    );
+    let past = RCheckInput { u: CheckValue::Value("abcd".to_owned()) }.validate();
+    assert!(past.is_ok(), "a false check past an undecided one: {past:?}");
     println!("ok");
 }
 `,

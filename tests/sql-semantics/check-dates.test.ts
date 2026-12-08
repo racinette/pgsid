@@ -385,7 +385,10 @@ describe('portable Rust CHECK dates', () => {
           await expect(
             pg.query('SELECT make_date($1,$2,$3)', [year, month, day]),
           ).rejects.toMatchObject({ code: '22008' })
-          expect(result).toEqual({ kind: 'Error', value: { state: Number.parseInt('22008', 36) } })
+          expect(result).toEqual({
+            kind: 'Error',
+            value: { state: Number.parseInt('22008', 36), message: '' },
+          })
         }
       }
     }
@@ -405,7 +408,7 @@ describe('portable Rust CHECK dates', () => {
     for (const payload of [-2451546, 2145031949])
       expect(runtime.makeDateValue(payload)).toEqual({
         kind: 'Error',
-        value: { state: Number.parseInt('22008', 36) },
+        value: { state: Number.parseInt('22008', 36), message: '' },
       })
     for (const nulls of ['pointers', 'structs']) {
       const root = join(directory, nulls)

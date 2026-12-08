@@ -70,10 +70,15 @@ export type Wait =
   // What the session holds when a routine of the deployment's runs: the search path a body kept
   // as text is parsed under, its temporary schema, which a type name there is looked up in first,
   // whether its current user may use a schema such a body names, or which of its plans the plan
-  // cache runs the body's query with; or whether its current user may execute a function a CHECK
-  // calls.
+  // cache runs the body's query with; whether its current user may execute a function a CHECK
+  // calls; or the order the database stores a domain's CHECKs in, which it plans them in.
   | {
       kind: 'session-state'
       state:
-        'search-path' | 'temporary-schema' | 'schema-privilege' | 'plan-cache' | 'execute-privilege'
+        | 'search-path'
+        | 'temporary-schema'
+        | 'schema-privilege'
+        | 'plan-cache'
+        | 'execute-privilege'
+        | 'constraint-order'
     }

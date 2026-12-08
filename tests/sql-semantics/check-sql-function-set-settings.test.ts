@@ -718,6 +718,15 @@ it('raises where a kept call runs the error parsing its body raises', async () =
       await pg.exec(`CREATE TABLE null_${name}(a int4, CHECK((${check}) IS NULL))`)
     }
     const catalog = await snapshotCatalog(pg)
+    // The body's parse error fails with the server's message; a literal's failure carries its
+    // SQLSTATE's.
+    const parsed = 'type modifier is not allowed for type "counted"'
+    expect(
+      await pg.query('INSERT INTO kept VALUES (5)').then(
+        () => null,
+        (error: { message: string }) => error.message,
+      ),
+    ).toBe(parsed)
     const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
       names: string[] = [],
       fixtures: { name: string; row: Row; expected: Outcome }[] = []
@@ -741,7 +750,10 @@ it('raises where a kept call runs the error parsing its body raises', async () =
           fixtures.push({
             name: `${name}_${origin}`,
             row: { a: value === null ? { kind: 'Null' } : { kind: 'Value', value } },
-            expected: expected(answers[at]!),
+            expected:
+              answers[at] === '42601'
+                ? { kind: 'Error', value: { state: parseInt('42601', 36), message: parsed } }
+                : expected(answers[at]!),
           }),
         )
       }

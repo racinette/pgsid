@@ -1,5 +1,6 @@
 import { readStoredRowFunctions } from './stored-row-functions.js'
 import { readCheckExecutions } from './check-execution.js'
+import { readCheckPlanning } from './check-planning.js'
 import type { StoredRowExpressionInput } from './stored-row-expressions.js'
 import { tsqueryContainerTypes } from './tsquery-container-constants.js'
 import { tsqueryConstantTypes } from './tsquery-constant-storage.js'
@@ -879,6 +880,14 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
     checkExecutions = new Map<object, ConstraintInfo['execution']>([
       ...checkRows.map((c, at) => [c, executions[at]] as const),
       ...domainCheckRows.map((c, at) => [c, executions[checkRows.length + at]] as const),
+    ]),
+    plannings = await readCheckPlanning(pg, [
+      ...checkRows.map((c) => ({ tree: c.coercion_tree, relation: c.conrelid })),
+      ...domainCheckRows.map((c) => ({ tree: c.coercion_tree, relation: null })),
+    ]),
+    checkPlannings = new Map<object, ConstraintInfo['planningFacts']>([
+      ...checkRows.map((c, at) => [c, plannings[at]] as const),
+      ...domainCheckRows.map((c, at) => [c, plannings[checkRows.length + at]] as const),
     ])
   const rowTrees = coercionTrees.filter((source) =>
     /\{(?:ROWEXPR|FUNCEXPR|ROWCOMPAREEXPR)\b/u.test(source),
@@ -1084,8 +1093,10 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
       rowIdentities,
     )
     const execution = checkExecutions.get(con)
+    const planningFacts = checkPlannings.get(con)
     const ci: ConstraintInfo = {
       ...(execution ? { execution } : {}),
+      ...(planningFacts ? { planningFacts } : {}),
       ...(arrayConstants ? { arrayConstants } : {}),
       ...(tsvectorConstants ? { tsvectorConstants } : {}),
       ...(tsqueryConstants ? { tsqueryConstants } : {}),
@@ -1487,10 +1498,12 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
           rowIdentities,
         )
         const execution = checkExecutions.get(check)
+        const planningFacts = checkPlannings.get(check)
         return {
           name: check.name,
           definition: check.definition,
           ...(execution ? { execution } : {}),
+          ...(planningFacts ? { planningFacts } : {}),
           ...(arrayConstants ? { arrayConstants } : {}),
           ...(tsvectorConstants ? { tsvectorConstants } : {}),
           ...(tsqueryConstants ? { tsqueryConstants } : {}),

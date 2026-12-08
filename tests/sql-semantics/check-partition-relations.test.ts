@@ -20,7 +20,9 @@ import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 // ONLY changes no row, so it meets no table check, while a domain parameter is still checked as the
 // server binds it. A key that is an expression routes by the expression's value over the row, which
 // the server computes for every key before it compares any bound: one that raises an error fails the
-// row before any check, which the targets leave to the server.
+// row before any check, with that error, which the targets give by its SQLSTATE: an error the
+// evaluator raises computing a value carries its SQLSTATE's message, where the server's names the
+// type.
 const schema = `CREATE TABLE r (k int, v int, CONSTRAINT parent_ok CHECK (v > 0)) PARTITION BY RANGE (k);
 CREATE TABLE r1 PARTITION OF r (CONSTRAINT a_leaf CHECK (v < 100)) FOR VALUES FROM (0) TO (10);
 CREATE TABLE r2 PARTITION OF r FOR VALUES FROM (10) TO (20) PARTITION BY LIST (v);
@@ -194,9 +196,8 @@ const cases: Case[] = [
   ...grid([0, 5, 50, 200, null], [-1, 0, 5, 1073741824, null]).map(([a, b]): Case => ({
     statement: 'InsertEr',
     params: { a, b },
-    ...(b === 1073741824 ? { sent: true as const } : {}),
   })),
-  { statement: 'InsertEr', params: { a: 2147483647, b: 1 }, sent: true },
+  { statement: 'InsertEr', params: { a: 2147483647, b: 1 } },
   // An inheritance parent: an INSERT stores the row in the parent, an UPDATE checks a child's row
   // in the child, and ONLY keeps to the parent's rows.
   { statement: 'InsertP', params: { v: 0 } },
@@ -392,15 +393,18 @@ const typescriptParams = (item: Case): Record<string, unknown> =>
     ]),
   )
 
-// A validation's failure as the server's message, or 'accepted'.
+// A validation's failure as the server's message, an error other than a violation with its
+// SQLSTATE first, or 'accepted'.
 type Failure =
   | { kind: 'violation'; constraint: string; relation?: string | null; domain?: string }
   | { kind: 'partition'; message: string }
+  | { kind: 'partition-key'; error: { code: string; message: string } }
   | { kind: 'evaluation'; error: { message: string } }
 const reported = (result: { ok: boolean; error?: Failure }): string => {
   if (result.ok) return 'accepted'
   const failure = result.error!
   if (failure.kind === 'partition') return failure.message
+  if (failure.kind === 'partition-key') return `${failure.error.code} ${failure.error.message}`
   if (failure.kind === 'evaluation') return failure.error.message
   expect(failure.relation).not.toBeNull()
   return `new row for relation "${failure.relation}" violates check constraint "${failure.constraint}"`
@@ -410,6 +414,9 @@ const validated = cases.filter((item) => statements[item.statement].table !== nu
 // What a table's validation of a case reports: the server's message, or nothing where it decides
 // nothing.
 const validation = (item: Case): string | undefined => (item.sent ? 'accepted' : server.get(item))
+// A result as it is compared: an error other than a violation by its SQLSTATE.
+const compared = (text: string | undefined): string | undefined =>
+  text !== undefined && /^[0-9A-Z]{5} /u.test(text) ? text.slice(0, 5) : text
 const pascal = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
 
 it("validates a TypeScript row and refines a zod shape with the server's relation", async () => {
@@ -423,24 +430,34 @@ it("validates a TypeScript row and refines a zod shape with the server's relatio
       schema: unknown,
       write?: 'insert' | 'update',
     ) => {
-      safeParse(value: unknown): { success: boolean; error?: { issues: { message: string }[] } }
+      safeParse(value: unknown): {
+        success: boolean
+        error?: { issues: { message: string; params?: { code?: string } }[] }
+      }
     }
   >
   for (const item of validated) {
     const table = pascal(statements[item.statement].table!)
     expect(
-      reported(checks[`validatePublic${table}Checks`]!(typescriptParams(item))),
+      compared(reported(checks[`validatePublic${table}Checks`]!(typescriptParams(item)))),
       caseName(item),
-    ).toBe(validation(item))
+    ).toBe(compared(validation(item)))
     const shape = z.object(
       Object.fromEntries(Object.keys(item.params).map((name) => [name, z.unknown()])),
     )
     // Each validated row is stored in the table written, as an INSERT's is.
     const parsed = zod[`with${table}Checks`]!(shape, 'insert').safeParse(typescriptParams(item))
+    const issue = parsed.error?.issues[0]
     expect(
-      parsed.success ? 'accepted' : parsed.error!.issues[0]!.message,
+      parsed.success
+        ? 'accepted'
+        : compared(
+            issue!.params?.code === undefined || issue!.params.code === '23514'
+              ? issue!.message
+              : `${issue!.params.code} ${issue!.message}`,
+          ),
       `zod ${caseName(item)}`,
-    ).toBe(validation(item))
+    ).toBe(compared(validation(item)))
   }
   // A key left out leaves the partition undecided: a check every partition shares is still
   // violated, naming no relation, and a level that may also reject the row decides nothing.
@@ -502,7 +519,9 @@ it("rejects a TypeScript query's row with the server's relation, or sends it", a
         typescriptParams(item),
       )
     })
-    expect(result.ok ? 'accepted' : message(result.error), caseName(item)).toBe(server.get(item))
+    expect(compared(result.ok ? 'accepted' : message(result.error)), caseName(item)).toBe(
+      compared(server.get(item)),
+    )
     // A row the validation rejects never reaches the server.
     expect(calls, caseName(item)).toBe(server.get(item) === 'accepted' || item.sent ? 1 : 0)
   }
@@ -546,6 +565,9 @@ func pointer[T any](value T) *T { return &value }
 func message(failure error) string {
 	if failure == nil {
 		return "accepted"
+	}
+	if keyed, ok := failure.(*pgsid.CheckPartitionKeyFailure); ok {
+		return keyed.SQLState() + " " + keyed.Error()
 	}
 	return failure.Error()
 }
@@ -646,6 +668,9 @@ func TestQueries(t *testing.T) {
 		result := "sent"
 		if !failure.IsNil() {
 			result = failure.Interface().(error).Error()
+			if coded, ok := failure.Interface().(interface{ SQLState() string }); ok && coded.SQLState() != "23514" {
+				result = coded.SQLState() + " " + result
+			}
 			if db.calls != 0 {
 				t.Fatalf("case %d: a rejected write was sent", index)
 			}
@@ -691,15 +716,17 @@ it("validates a Go row and rejects a Go query's with the server's relation, or s
     string
   >
   for (const item of validated)
-    expect(validations[String(cases.indexOf(item))], caseName(item)).toBe(validation(item))
+    expect(compared(validations[String(cases.indexOf(item))]), caseName(item)).toBe(
+      compared(validation(item)),
+    )
   const queried = JSON.parse(await readFile(env.PGSID_QUERIES, 'utf8')) as Record<string, string>
   let run = 0
   for (const [index, item] of cases.entries()) {
     const result = queried[String(index)]
     if (result === undefined) continue
     run++
-    expect(result, caseName(item)).toBe(
-      server.get(item) === 'accepted' || item.sent ? 'sent' : server.get(item),
+    expect(compared(result), caseName(item)).toBe(
+      compared(server.get(item) === 'accepted' || item.sent ? 'sent' : server.get(item)),
     )
   }
   // Only a NULL for a parameter whose Go type has none leaves a case out.
@@ -733,6 +760,7 @@ use db::public::*;
 fn show(index: usize, result: Result<(), CheckError>) {
     match result {
         Ok(()) => println!("{index}\\taccepted"),
+        Err(CheckError::PartitionKey { error, .. }) => println!("{index}\\t{} {}", error.code(), error.message()),
         Err(error) => println!("{index}\\t{error}"),
     }
 }
@@ -762,7 +790,9 @@ ${lines.join('\n')}
         .map((line) => line.split('\t') as [string, string]),
     )
     for (const item of validated)
-      expect(printed.get(String(cases.indexOf(item))), caseName(item)).toBe(validation(item))
+      expect(compared(printed.get(String(cases.indexOf(item)))), caseName(item)).toBe(
+        compared(validation(item)),
+      )
   },
   1_000_000,
 )

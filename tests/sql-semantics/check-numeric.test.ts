@@ -591,7 +591,7 @@ describe('portable Rust CHECK numeric comparisons', () => {
       ['22023', 'invalid parameter value'],
       ['XX000', 'internal error'],
     ]) {
-      const failure = { kind: 'Error', value: { state: parseInt(code!, 36) } }
+      const failure = { kind: 'Error', value: { state: parseInt(code!, 36), message: '' } }
       expect(() => evaluation(failure, one)).toThrow(TypeError)
       const outcome = rows(failure).equal as { kind: string; value: { state: number } }
       expect(outcome).toEqual(failure)

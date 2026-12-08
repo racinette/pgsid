@@ -1,6 +1,6 @@
 use pgsid_check_evaluator::{
-    array_from_coerced_tree, ArrayDimension, ArrayElement, ArrayPayload, ArrayValue, BoolValue,
-    SqlError,
+    array_from_coerced_tree, make_sql_error, ArrayDimension, ArrayElement, ArrayPayload,
+    ArrayValue, BoolValue, SqlError,
 };
 
 fn payload(element_type: &str, element_kind: i32, elements: Vec<ArrayElement>) -> ArrayPayload {
@@ -96,14 +96,14 @@ fn nested_states_keep_outer_shape_null_bitmap_and_first_error() {
     let inner = payload(
         "pg_catalog.int4",
         2,
-        vec![ArrayElement::Error(SqlError { state: 3452582 })],
+        vec![ArrayElement::Error(make_sql_error(3452582))],
     );
     let outer = payload(
         "domain:group",
         41,
         vec![
             ArrayElement::Array(inner),
-            ArrayElement::Error(SqlError { state: 1 }),
+            ArrayElement::Error(make_sql_error(1)),
         ],
     );
     assert!(matches!(
@@ -112,7 +112,7 @@ fn nested_states_keep_outer_shape_null_bitmap_and_first_error() {
             "domain:group\0pg_catalog.int4",
             ")\u{2}"
         ),
-        ArrayValue::Error(SqlError { state: 3452582 })
+        ArrayValue::Error(SqlError { state: 3452582, .. })
     ));
     let mut malformed = payload("pg_catalog.int4", 2, vec![ArrayElement::Int4(10)]);
     malformed.dimensions[0].length = 2;

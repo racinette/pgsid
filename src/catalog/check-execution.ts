@@ -15,6 +15,8 @@ type Routine = {
   readonly owner: string
   readonly support: boolean
   readonly nargs: number
+  // An aggregate's support functions, which run as its owner.
+  readonly aggregated: readonly number[]
 }
 
 type Operator = { readonly code: number; readonly negator: number | null }
@@ -68,7 +70,8 @@ function sourceNames(source: string): { functions: Set<string>; operators: Set<s
 // evaluate_expr's as its planning computes a call), with which roles of the catalog hold it as
 // has_function_privilege decides. Planning may expand a SQL function in place, whose body's calls
 // are then checked as the CHECK's, or the function runs its body as the session's user or, where
-// it is SECURITY DEFINER, its owner; it inserts a function's default arguments; NOT turns an
+// it is SECURITY DEFINER, its owner, and an aggregate it calls runs its support functions as the
+// aggregate's owner; it inserts a function's default arguments; NOT turns an
 // operator into its negator; a cast to a domain prepares the domain's checks; a virtual generated
 // column is replaced by its expression. A body kept as text is resolved only when it runs, so
 // every function and operator of a name it calls is taken, and every function an operator, a
@@ -130,8 +133,11 @@ export async function readCheckExecutions(
         virtual.set(`${row.relation}:${row.attnum}`, expression)
         if (expression !== null) pendingTrees.push(expression)
       }
-    while (pendingTrees.length || pendingSources.length) {
-      const functionIds = new Set<number>()
+    // An aggregate's support functions, read in the round after the aggregate.
+    const supports = new Set<number>()
+    while (pendingTrees.length || pendingSources.length || supports.size) {
+      const functionIds = new Set<number>(supports)
+      supports.clear()
       const operatorIds = new Set<number>()
       const typeIds = new Set<number>()
       const functionNames = new Set<string>()
@@ -247,13 +253,19 @@ export async function readCheckExecutions(
             owner: string
             support: boolean
             nargs: number
+            aggregated: number[]
           }>(
             `SELECT p.oid::int8 AS oid, l.lanname = 'sql' AS sql,
                CASE WHEN l.lanname = 'sql' THEN p.prosqlbody::text END AS body,
                CASE WHEN l.lanname = 'sql' AND p.prosqlbody IS NULL THEN p.prosrc END AS source,
                p.proargdefaults::text AS defaults, p.prosecdef AS definer,
                pg_catalog.pg_get_userbyid(p.proowner)::text AS owner,
-               p.prosupport <> 0 AS support, p.pronargs::int4 AS nargs
+               p.prosupport <> 0 AS support, p.pronargs::int4 AS nargs,
+               ARRAY(SELECT f::int8 FROM pg_catalog.pg_aggregate a,
+                       unnest(ARRAY[a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
+                                    a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn,
+                                    a.aggmfinalfn]::oid[]) f
+                     WHERE a.aggfnoid = p.oid AND f <> 0) AS aggregated
              FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
              WHERE p.oid = ANY($1::oid[])`,
             [[...functionIds]],
@@ -270,7 +282,9 @@ export async function readCheckExecutions(
             owner: row.owner,
             support: row.support,
             nargs: row.nargs,
+            aggregated: row.aggregated.map(Number),
           })
+          for (const id of row.aggregated.map(Number)) if (!routines.has(id)) supports.add(id)
           if (body !== null) pendingTrees.push(body)
           if (defaults !== null) pendingTrees.push(defaults)
           if (row.source !== null) pendingSources.push(row.source)
@@ -313,6 +327,8 @@ export async function readCheckExecutions(
       const routine = routines.get(id)
       if (routine === undefined) return
       if (routine.defaults !== null) walk(routine.defaults, runsAs, null)
+      // ExecInitAgg checks an aggregate's support functions as the aggregate's owner.
+      for (const support of routine.aggregated) callRoutine(support, routine.owner)
       if (!routine.sql) return
       const runner = routine.definer ? routine.owner : runsAs
       if (routine.body !== null) walk(routine.body, runner, null)

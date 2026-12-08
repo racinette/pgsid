@@ -85,7 +85,7 @@ it('fails as the server parses type modifiers it does not take, in Rust and both
         catalog.rangeTypes,
         catalog.compositeTypeGraph,
       )!.expression
-    const failing: { name: string; sql: string; state: string }[] = []
+    const failing: { name: string; sql: string; state: string; message: string }[] = []
     const states = new Set<string>()
     for (const [index, sql] of forms.entries()) {
       let failure: { code: string; message: string } | null = null
@@ -106,7 +106,12 @@ it('fails as the server parses type modifiers it does not take, in Rust and both
         { kind: 'parse-error', state: failure.code, message: failure.message },
       ])
       states.add(failure.code)
-      failing.push({ name: `modifier_${index}`, sql, state: failure.code })
+      failing.push({
+        name: `modifier_${index}`,
+        sql,
+        state: failure.code,
+        message: failure.message,
+      })
     }
     expect([...states].sort()).toEqual(['22003', '22023', '22P02', '42601'])
     expect(failing.length).toBe(forms.length - 4)
@@ -130,10 +135,11 @@ it('fails as the server parses type modifiers it does not take, in Rust and both
       'modifierparse',
       group,
       failing.map(({ name }) => name),
-      failing.map(({ name, state }) => ({
+      // Each fails with the server's message.
+      failing.map(({ name, state, message }) => ({
         name,
         row,
-        expected: { kind: 'Error', value: { state: parseInt(state, 36) } },
+        expected: { kind: 'Error', value: { state: parseInt(state, 36), message } },
       })),
     )
   } finally {
@@ -192,7 +198,9 @@ it('reads the literals before a failing modifier in the order the parser reads t
         catalog.rangeTypes,
         catalog.compositeTypeGraph,
       )!.expression
-    const states: string[] = []
+    // Each form's error: the modifier's with the server's message, or a literal's, whose message
+    // is its SQLSTATE's.
+    const errors: { state: number; message?: string }[] = []
     for (const [index, sql] of forms.entries()) {
       let failure: { code: string; message: string } | null = null
       try {
@@ -206,9 +214,12 @@ it('reads the literals before a failing modifier in the order the parser reads t
       expect([sql, expression.kind]).toEqual([sql, 'parse-error'])
       if (expression.kind !== 'parse-error') continue
       // A failure other than the modifier's is a literal's the parser reads before it.
-      if (expression.state !== failure!.code || expression.message !== failure!.message)
-        expect([sql, (expression.literals?.length ?? 0) > 0]).toEqual([sql, true])
-      states.push(failure!.code)
+      const parsed = expression.state === failure!.code && expression.message === failure!.message
+      if (!parsed) expect([sql, (expression.literals?.length ?? 0) > 0]).toEqual([sql, true])
+      errors.push({
+        state: parseInt(failure!.code, 36),
+        ...(parsed ? { message: failure!.message } : {}),
+      })
     }
     const group = prepareCheckRustGroup(
       forms.map((sql, index) => ({
@@ -238,7 +249,7 @@ it('reads the literals before a failing modifier in the order the parser reads t
       forms.map((_, index) => ({
         name: `order_${index}`,
         row,
-        expected: { kind: 'Error', value: { state: parseInt(states[index]!, 36) } },
+        expected: { kind: 'Error', value: errors[index]! },
       })),
     )
   } finally {

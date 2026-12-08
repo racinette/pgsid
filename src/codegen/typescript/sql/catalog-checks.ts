@@ -325,7 +325,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         ),
         identity: {
           schema: group.source.schema,
-          kind: kind === 'partition' ? kind : group.kind,
+          kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
           owner: group.source.name,
           constraint: plan.name,
           declaredOn: { schema: source.schema, owner: source.name },
@@ -1699,6 +1699,12 @@ export function renderTypescriptSchemaCheckArtifacts(
         ])
       return literal([
         [
+          'keys',
+          route.keys?.plan
+            ? thunk(evaluation({ plan: route.keys.plan }, entries, results))
+            : factory.createNull(),
+        ],
+        [
           'partitions',
           factory.createArrayLiteralExpression(
             route.partitions.map(({ accepts, route: next }) =>
@@ -2915,8 +2921,12 @@ export type CheckInputError = { readonly kind: 'conversion'; readonly input: str
 // partition written to refuses: the server rejects it with this message before any check. The
 // owner is the table the message names, qualified.
 export type CheckPartitionFailure = { readonly kind: 'partition'; readonly owner: string; readonly message: string }
+// A row written through a partitioned table whose expression key raises an error as tuple routing
+// computes it, which fails the row before any check. The owner is the table whose key it is,
+// qualified.
+export type CheckPartitionKeyFailure = { readonly kind: 'partition-key'; readonly owner: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }> }
 // Every check's result, in the order the server checks them, or what leaves nothing to check.
-export type CheckEvaluations = { readonly ok: true; readonly value: readonly CheckEvaluation[] } | { readonly ok: false; readonly error: CheckInputError | CheckPartitionFailure }
+export type CheckEvaluations = { readonly ok: true; readonly value: readonly CheckEvaluation[] } | { readonly ok: false; readonly error: CheckInputError | CheckPartitionFailure | CheckPartitionKeyFailure }
 // The results of checks and of groups of them in order, ending at the first input no driver sends;
 // a check of the group's own names the domain or the relation the label gives.
 function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | CheckEvaluations)[], label: { readonly domain: string } | { readonly relation: string | null }): CheckEvaluations {
@@ -2932,12 +2942,14 @@ function checkEvaluations(items: readonly (CheckEvaluated | CheckInputError | Ch
 }
 // Why the server rejects a row: a check that is false, or one whose evaluation raises an error,
 // naming the input where reading it raised the error, or the column where a NOT NULL constraint
-// refused its NULL; a row no partition takes; or why nothing reaches the server.
+// refused its NULL; a row no partition takes, or whose partition key fails to compute; or why
+// nothing reaches the server.
 export type CheckValidationFailure =
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly domain: string }
   | { readonly kind: 'violation'; readonly owner: string; readonly constraint: string; readonly relation: string | null }
   | { readonly kind: 'evaluation'; readonly owner: string; readonly constraint: string; readonly error: Extract<CheckFailure, { readonly kind: 'sql' }>; readonly read?: string; readonly column?: string }
   | CheckPartitionFailure
+  | CheckPartitionKeyFailure
   | CheckInputError
 export type CheckValidationResult = { readonly ok: true; readonly value: void } | { readonly ok: false; readonly error: CheckValidationFailure }
 // The first check that rejects, in the order the server checks them, as the server stops there. A
@@ -2963,8 +2975,8 @@ function checkFirstFailure(evaluated: CheckEvaluations): CheckValidationResult {
 const typescriptCheckRowSource = `// Results in the order the server meets them: \`before\`, then each value read in the order given,
 // a domain column's checked against its domain as it is read, then \`after\`. A result that is
 // the reading of a value stands in that value's place, those undecided here first, as every check
-// reads the same value. A value no driver sends leaves nothing to check; a row no partition takes
-// is rejected once its values are read.
+// reads the same value. A value no driver sends leaves nothing to check; a row no partition takes,
+// or whose partition key fails to compute, is rejected once its values are read.
 function checkReadFirst(before: CheckEvaluations, columns: readonly (readonly [string, CheckEvaluations | null])[], after: CheckEvaluations): CheckEvaluations {
   const stages = columns.flatMap(([, stage]) => (stage === null ? [] : [stage]))
   for (const evaluated of [before, ...stages, after]) if (!evaluated.ok && evaluated.error.kind === 'conversion') return evaluated
@@ -3008,9 +3020,10 @@ function checkNotNull(row: object, owner: string, constraint: string, name: stri
 // that fails or is undecided in any such partition decides the row, which meets those readings
 // then the undecided test; so does a row whose partitions differ, or whose level does not let them
 // be compared, which the undecided test leaves undecided. A level whose partitions are not all
-// known leaves the row undecided, as its test.
+// known leaves the row undecided, as its test. A level's expression keys are computed before any
+// bound is compared, and an error that raises fails the row.
 const typescriptCheckRouteSource = `type CheckRoute =
-  | { readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
+  | { readonly keys: (() => CheckEvaluated | CheckInputError) | null; readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
   | { readonly checks: () => CheckEvaluations }
   | { readonly rejected: CheckPartitionFailure }
   | { readonly unknown: () => CheckEvaluated }
@@ -3018,6 +3031,9 @@ function checkRoute(route: CheckRoute): CheckEvaluations {
   if ('checks' in route) return route.checks()
   if ('rejected' in route) return { ok: false, error: route.rejected }
   if ('unknown' in route) return { ok: true, value: [{ ...route.unknown(), relation: null }] }
+  const computed = route.keys?.()
+  if (computed !== undefined && 'kind' in computed) return { ok: false, error: computed }
+  if (computed !== undefined && !computed.result.ok && computed.result.error.kind === 'sql' && computed.read === undefined) return { ok: false, error: { kind: 'partition-key', owner: computed.owner, error: computed.result.error } }
   let undecided: CheckEvaluated | undefined
   let failed = false
   let taken = false
@@ -3055,8 +3071,8 @@ function checkRoute(route: CheckRoute): CheckEvaluations {
 }
 // What a partition gives a row whose values all read, comparable with another's: the first
 // constraint that rejects it, by what the server's message says, the owner aside for a check every
-// partition shares; no partition taking it; or none; undefined where a check undecided here comes
-// first.
+// partition shares; no partition taking it, or its key failing to compute; or none; undefined
+// where a check undecided here comes first.
 function checkRouteOutcome(evaluated: CheckEvaluations, shared: readonly string[]): string | undefined {
   if (!evaluated.ok) return JSON.stringify(['partition', evaluated.error])
   for (const evaluation of evaluated.value) {

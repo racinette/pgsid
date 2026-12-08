@@ -104,6 +104,10 @@ it('reads the literals of an expression in the order the parser reads them', asy
       "EXISTS (SELECT sum(1) OVER w FROM (SELECT 1) s WINDOW w AS (ORDER BY '2020-01-01'::date + width RANGE '1 xx' PRECEDING)) OR '1x'::int4 IS NULL",
       "EXISTS (SELECT sum(1) OVER (v RANGE '1 xx' PRECEDING) FROM (SELECT 1) s WINDOW v AS (ORDER BY '2020-01-01'::date + width)) OR '1x'::int4 IS NULL",
       "EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE BETWEEN '1' PRECEDING AND '2' FOLLOWING)) OR '1x'::int4 IS NULL",
+      // A key ordered USING an ordering operator, and a key written twice, which
+      // transformSortClause keeps once.
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width USING > RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width, width NULLS FIRST RANGE '99999999999' PRECEDING)) OR '1x'::int4 IS NULL",
       // A row compared with a subquery: the subquery, then the row's fields, pair by pair.
       "('1x', width) = (SELECT 1, 2) OR '99999999999'::int4 IS NULL",
       "(width, '1x') = (SELECT '99999999999'::int4, 2)",
@@ -201,11 +205,13 @@ it('reads the literals of an expression in the order the parser reads them', asy
   }
 }, 300_000)
 
-// A recursive WITH whose queries reference each other, or reference themselves where
-// checkWellFormedRecursion does not allow it, and a RANGE frame offset over a key type without an
-// in_range function, fail while the server parses them, which the binder does not decide: the
-// expression is undecided where the parser reads another literal beside them.
-it('leaves an expression undecided where the order of its literals is not told', async () => {
+// A WITH clause whose queries share a name, or a recursive one whose queries reference each other
+// or reference themselves where checkWellFormedRecursion does not allow it, fails as
+// transformWithClause begins; a window definition transformWindowDefinitions rejects, or a RANGE
+// frame offset no in_range function takes, fails as the window is analysed. Each is the server's
+// error for the expression, after the literals the parser reads before it, wherever the rest
+// stands; a relation looked up before it is not told here, so the expression stays undecided.
+it('decides the errors the server raises while it parses a WITH clause or a window', async () => {
   const pg = await PGlite.create()
   try {
     await pg.exec('CREATE TABLE literal_unordered(width int4)')
@@ -221,33 +227,55 @@ it('leaves an expression undecided where the order of its literals is not told',
         catalog.rangeTypes,
         catalog.compositeTypeGraph,
       )!.expression
-    for (const [sql, code] of [
-      [
-        "EXISTS (WITH RECURSIVE a AS (SELECT '1x'::int4 FROM b), b AS (SELECT 1 FROM a) SELECT 1) OR '99999999999'::int4 IS NULL",
-        '0A000',
-      ],
-      [
-        "EXISTS (WITH RECURSIVE r(n) AS (SELECT n FROM r UNION ALL SELECT '1x'::int4) SELECT 1) OR '99999999999'::int4 IS NULL",
-        '42P19',
-      ],
-      [
-        "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r LEFT JOIN r s USING (n)) SELECT 1) OR '99999999999'::int4 IS NULL",
-        '42P19',
-      ],
-      [
-        "EXISTS (SELECT sum(width) OVER (ORDER BY width::text RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
-        '0A000',
-      ],
-      [
-        "EXISTS (SELECT sum(width) OVER (ORDER BY width, width + 1 RANGE '1x' PRECEDING)) OR '99999999999'::int4 IS NULL",
-        '42P20',
-      ],
-    ] as const) {
-      await expect(
-        pg.query(`PREPARE unordered AS SELECT (${sql}) FROM literal_unordered`),
-      ).rejects.toMatchObject({ code })
-      expect([sql, lower(sql)]).toEqual([sql, { kind: 'uncertain' }])
+    const after = " OR '99999999999'::int4 IS NULL"
+    const forms = [
+      "EXISTS (WITH RECURSIVE a AS (SELECT '1x'::int4 FROM b), b AS (SELECT 1 FROM a) SELECT 1)",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT n FROM r UNION ALL SELECT '1x'::int4) SELECT 1)",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r LEFT JOIN r s USING (n)) SELECT 1)",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT (SELECT n FROM r)) SELECT 1)",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 UNION ALL SELECT n FROM r ORDER BY 1) SELECT 1)",
+      "EXISTS (WITH RECURSIVE r(n) AS (SELECT '1x'::int4 INTERSECT SELECT n FROM r) SELECT 1)",
+      "EXISTS (WITH a AS (SELECT '1x'::int4), a AS (SELECT 1) SELECT 1)",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width::text RANGE '1x' PRECEDING))",
+      "EXISTS (SELECT sum(width) OVER (ORDER BY width, width + 1 RANGE '1x' PRECEDING))",
+      'EXISTS (SELECT sum(width) OVER (ORDER BY width RANGE 1.5 PRECEDING))',
+      "EXISTS (SELECT sum(width) OVER (GROUPS '1x' PRECEDING))",
+      'EXISTS (SELECT sum(width) OVER w)',
+      "EXISTS (SELECT sum(1) OVER w FROM (SELECT 1) s WINDOW w AS (), w AS (ORDER BY '1x'::int4))",
+      'EXISTS (SELECT sum(1) OVER w FROM (SELECT 1) s WINDOW v AS (ORDER BY 1), w AS (v PARTITION BY 2))',
+      'EXISTS (SELECT sum(1) OVER w FROM (SELECT 1) s WINDOW v AS (ORDER BY 1), w AS (v ORDER BY 2))',
+      'EXISTS (SELECT sum(1) OVER (v) FROM (SELECT 1) s WINDOW v AS (ROWS 1 PRECEDING))',
+      "EXISTS (SELECT sum(1) OVER (u) FROM (SELECT 1) s WINDOW v AS (ORDER BY 1)) OR '1x'::int4 IS NULL",
+    ]
+    const states = new Set<string>()
+    for (const form of forms) {
+      const sql = form + after
+      const error = await pg
+        .query(`PREPARE unordered AS SELECT (${sql}) FROM literal_unordered`)
+        .then(
+          () => null,
+          (cause: { code: string; message: string }) => cause,
+        )
+      states.add(error!.code)
+      // The decimal offset is read as make_const meets it, before the error.
+      expect([sql, lower(sql)]).toMatchObject([
+        sql,
+        { kind: 'parse-error', state: error!.code, message: error!.message },
+      ])
     }
+    expect([...states].sort()).toEqual(['0A000', '42704', '42712', '42P19', '42P20'])
+    // A literal the parser reads first is read before the error.
+    const read = `'99999999999'::int4 IS NULL OR ${forms[0]}`
+    await expect(pg.query(`PREPARE read_first AS SELECT (${read})`)).rejects.toMatchObject({
+      code: '22003',
+    })
+    expect(lower(read)).toMatchObject({ kind: 'parse-error', state: '0A000', literals: [{}] })
+    // A relation looked up before the error, which may itself not exist.
+    const relation = `EXISTS (SELECT 1 FROM literal_unordered, (${forms[0]!.slice('EXISTS '.length)}) s)${after}`
+    await expect(
+      pg.query(`PREPARE relation AS SELECT (${relation}) FROM literal_unordered`),
+    ).rejects.toMatchObject({ code: '0A000' })
+    expect(lower(relation)).toEqual({ kind: 'uncertain' })
     // One literal has no order to tell.
     expect(lower("'1x' IN (width)").kind).not.toBe('uncertain')
   } finally {

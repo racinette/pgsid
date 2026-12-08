@@ -49,7 +49,7 @@ function pgsidDomain(evaluate: (row: never) => PgsidCheckEvaluations, value: unk
 type PgsidCheckResult = { readonly ok: true; readonly value: boolean | null } | { readonly ok: false; readonly error: { readonly kind: string; readonly code?: string; readonly message: string } }
 type PgsidCheckEvaluations =
   | { readonly ok: true; readonly value: readonly ({ constraint: string; result: PgsidCheckResult; read?: string; column?: string } & ({ domain: string } | { relation: string | null }))[] }
-  | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } }
+  | { readonly ok: false; readonly error: { readonly kind: 'conversion'; readonly input: string; readonly message: string } | { readonly kind: 'partition'; readonly message: string } | { readonly kind: 'partition-key'; readonly error: { readonly code: string; readonly message: string } } }
 // A violation's message names the relation the row is checked in, which for a row written through
 // a partitioned table is the partition it lands in; where that is undecided the issue names none,
 // and its relation parameter is null.
@@ -58,6 +58,7 @@ function pgsidChecked<S extends z.ZodType>(schema: S, evaluate: (row: never) => 
     const evaluated = evaluate(row as never)
     if (!evaluated.ok) {
       if (evaluated.error.kind === 'partition') context.addIssue({ code: 'custom', message: evaluated.error.message, params: { code: '23514' } })
+      else if (evaluated.error.kind === 'partition-key') context.addIssue({ code: 'custom', message: evaluated.error.error.message, params: { code: evaluated.error.error.code } })
       else context.addIssue({ code: 'custom', message: evaluated.error.message, path: [evaluated.error.input] })
       return
     }
@@ -97,7 +98,7 @@ function pgsidInherited(evaluated: PgsidCheckEvaluations, unshared: readonly str
 // A row an UPDATE may change in a foreign table is handed to its wrapper, which the server neither
 // checks nor routes: only the domains' checks, applied as each value is coerced, bind it.
 function pgsidDomainsOnly(evaluated: PgsidCheckEvaluations): PgsidCheckEvaluations {
-  if (!evaluated.ok) return evaluated.error.kind === 'partition' ? { ok: true, value: [] } : evaluated
+  if (!evaluated.ok) return evaluated.error.kind === 'conversion' ? evaluated : { ok: true, value: [] }
   return { ok: true, value: evaluated.value.filter((check) => 'domain' in check) }
 }`
 

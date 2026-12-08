@@ -40,10 +40,10 @@ pub fn xid8_from_text(input: TextValue) -> Xid8Value {
         if digits == false {
             // A bare hexadecimal or binary prefix is read by the server C library's strtoull.
             if radix == 16i64 && start == end { return xid8_unresolved(resolution_context(unresolved_flavor)); };
-            return Xid8Value::Error(SqlError { state: OID_INPUT_INVALID });
+            return Xid8Value::Error(make_sql_error(OID_INPUT_INVALID));
         };
-        if overflow { return Xid8Value::Error(SqlError { state: SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE }); };
-        if start != end { return Xid8Value::Error(SqlError { state: OID_INPUT_INVALID }); };
+        if overflow { return Xid8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE)); };
+        if start != end { return Xid8Value::Error(make_sql_error(OID_INPUT_INVALID)); };
         if high >= 2147483648i64 { high = high - 4294967296i64; };
         let mut bits = high * 4294967296i64 + units;
         if negative && bits != -9223372036854775808i64 { bits = 0i64 - bits; };

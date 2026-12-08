@@ -126,6 +126,7 @@ it('the server reads every value, then refuses NULL, then plans every check, the
   expect(await server('INSERT INTO r3 VALUES ($1, $2)', [0, 'é'])).toBe(
     'new row for relation "r3" violates check constraint "a_pos"',
   )
+  expect(await server('INSERT INTO r3 VALUES ($1, $2)', [0, 'a\0b'])).toBe(nulByte)
   // Planning z_boom computes boom(0) before the verdict of a_pos.
   expect(await server('INSERT INTO pl VALUES ($1)', [0])).toBe('division by zero')
   // NOT NULL constraints, in column order, before any check.
@@ -175,6 +176,10 @@ it('reports TypeScript failures in the server order, and refines zod alike', asy
   expect(checks['validatePublicR3Checks']!({ n: 0, s: 'e' })).toMatchObject({
     ok: false,
     error: { kind: 'violation', constraint: 'a_pos' },
+  })
+  expect(checks['validatePublicR3Checks']!({ n: 0, s: 'a\0b' })).toMatchObject({
+    ok: false,
+    error: { kind: 'evaluation', constraint: 'b_short', read: 's', error: { message: nulByte } },
   })
   // A check whose planning is undecided here comes before every verdict.
   expect(checks['validatePublicPlChecks']!({ n: 0 })).toEqual(undecided)
@@ -299,6 +304,9 @@ func TestFailureOrder(t *testing.T) {
 	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: KnownCheckValue(pointer(int32(0))), S: KnownCheckValue(pointer("é"))}); failure != nil {
 		t.Errorf("a check before an undecided reading: %v", failure)
 	}
+	if failure := ValidatePublicR3Checks(PublicR3CheckInput{N: KnownCheckValue(pointer(int32(0))), S: KnownCheckValue(pointer("a\\x00b"))}); !errors.As(failure, &sql) || sql.SQLState() != "22021" {
+		t.Errorf("a false check before a reading that fails: %v", failure)
+	}
 	if failure := ValidatePublicPlChecks(PublicPlCheckInput{N: KnownCheckValue(pointer(int32(0)))}); failure != nil {
 		t.Errorf("a verdict after an undecided planning: %v", failure)
 	}
@@ -406,6 +414,13 @@ fn main() {
     assert!(
         matches!(domain, Err(CheckError::DomainViolation { constraint: "dpos_positive", .. })),
         "a domain's check before a reading: {domain:?}"
+    );
+    let undecided = R3CheckInput { n: CheckValue::Value(0), s: CheckValue::Value("é".to_owned()) }.validate();
+    assert!(undecided.is_ok(), "a check before an undecided reading: {undecided:?}");
+    let refused = R3CheckInput { n: CheckValue::Value(0), s: CheckValue::Value("a\\0b".to_owned()) }.validate();
+    assert!(
+        matches!(&refused, Err(CheckError::Evaluation { constraint: "b_short", error, .. }) if error.code() == "22021" && error.message() == ${JSON.stringify(nulByte)}),
+        "a false check before a reading that fails: {refused:?}"
     );
     let planned = PlCheckInput { n: CheckValue::Value(0) }.validate();
     assert!(planned.is_ok(), "a verdict after an undecided planning: {planned:?}");

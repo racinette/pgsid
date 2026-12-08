@@ -320,7 +320,7 @@ describe('catalog enum CHECKs', () => {
       )
     }
     const targetState = (state: State) =>
-      state.kind === 'Error' ? { kind: 'Error', value: { state: state.state } } : state
+      state.kind === 'Error' ? { kind: 'Error', value: { state: state.state, message: '' } } : state
     for (const item of fixtures) {
       const name = item.name
         .replace('sql__pg_catalog__', '')
@@ -414,8 +414,8 @@ fn enum_checks() {
             assert!(sql__pg_catalog__enum_ne__tph2(left, right) == inequality);
         }
     }
-    let error = SqlError { state: ${Number.parseInt('22003', 36)} };
-    let other_error = SqlError { state: ${Number.parseInt('22P02', 36)} };
+    let error = SqlError { state: ${Number.parseInt('22003', 36)}, message: "" };
+    let other_error = SqlError { state: ${Number.parseInt('22P02', 36)}, message: "" };
     for operation in [sql__pg_catalog__enum_eq__w63e, sql__pg_catalog__enum_ne__tph2] {
         assert!(operation(EnumValue::Unknown, EnumValue::Null) == BoolValue::Unknown);
         assert!(operation(EnumValue::Null, EnumValue::Unknown) == BoolValue::Unknown);

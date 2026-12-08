@@ -103,7 +103,8 @@ func (e *ConversionError) isCheckValidationFailure() {}
 
 // CheckValidationFailure is why the server rejects a value or a row before storing it:
 // *CheckViolation, *CheckEvaluationFailure, *NotNullViolation, *CheckPartitionFailure for a row no
-// partition takes, or *ConversionError for a value its Go type holds but PostgreSQL cannot.
+// partition takes, *CheckPartitionKeyFailure for a row whose partition key fails to compute, or
+// *ConversionError for a value its Go type holds but PostgreSQL cannot.
 //
 //sumtype:decl
 type CheckValidationFailure interface {
@@ -170,6 +171,34 @@ func (e *CheckPartitionFailure) Error() string             { return e.message }
 func (e *CheckPartitionFailure) SQLState() string          { return "23514" }
 func (e *CheckPartitionFailure) Owner() string             { return e.owner }
 func (e *CheckPartitionFailure) isCheckValidationFailure() {}
+
+// CheckPartitionKeyFailure is a row written through a partitioned table whose expression key
+// raises an error as tuple routing computes it, which fails the row before any CHECK: the table
+// whose key it is, qualified, and the error.
+type CheckPartitionKeyFailure struct {
+	owner string
+	err   *SQLError
+}
+
+// NewCheckPartitionKeyFailure panics on an empty owner or a nil error, since such a failure is a
+// table's key's error.
+func NewCheckPartitionKeyFailure(owner string, err *SQLError) *CheckPartitionKeyFailure {
+	if owner == "" {
+		panic("pgsid: a partition key failure without its owner")
+	}
+	if err == nil {
+		panic("pgsid: a partition key failure without its error")
+	}
+	return &CheckPartitionKeyFailure{owner: owner, err: err}
+}
+
+func (e *CheckPartitionKeyFailure) Error() string    { return e.err.message }
+func (e *CheckPartitionKeyFailure) SQLState() string { return e.err.code }
+func (e *CheckPartitionKeyFailure) Owner() string    { return e.owner }
+
+// Unwrap returns the *SQLError computing the key raised.
+func (e *CheckPartitionKeyFailure) Unwrap() error             { return e.err }
+func (e *CheckPartitionKeyFailure) isCheckValidationFailure() {}
 
 // NotNullViolation is a NULL a NOT NULL constraint refuses, which the server reports before any
 // CHECK of the row: the relation whose column holds it, or the domain the value is read as,

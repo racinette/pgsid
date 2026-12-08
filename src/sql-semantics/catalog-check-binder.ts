@@ -1,4 +1,6 @@
 import { isTextFormatCallable } from './text-format-callables.js'
+import { PG18_TYPE_NAMES } from '../postgres/builtins/type-names.generated.js'
+import { PG18_BTREE_IN_RANGE } from '../postgres/builtins/btree-in-range.generated.js'
 import {
   parsedLiteral,
   parsedLiterals,
@@ -108,6 +110,7 @@ import {
   builtinMetadata,
   builtinTypeResolution,
   builtinBtreeComparisons,
+  builtinCallables,
   builtinBtreeInRange,
   builtinTypeIO,
   builtinTypeComparison,
@@ -2743,8 +2746,8 @@ function bindCatalogValueTree(
 }
 
 // A tree whose binding met errors the server raises while it parses: the one it raises first,
-// after the literals the parser reads before it, where every other part binds and the order is
-// told; otherwise not bound.
+// after the literals the parser reads before it, where every part analysed before it binds and
+// the order is told; otherwise not bound.
 function parseFailed<T extends { expression: EvalBoolExpression; inputs: readonly string[] }>(
   root: unknown,
   failures: ReadonlyMap<unknown, ParseFailure>,
@@ -2758,9 +2761,9 @@ function parseFailed<T extends { expression: EvalBoolExpression; inputs: readonl
       record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(unbound))
     )
   }
-  const order = unbound(bound.expression)
-    ? null
-    : (parseOrder(root, failures, bound.expression, bindPart) ?? firstParseFailure(root, failures))
+  const order =
+    parseOrder(root, failures, bound.expression, bindPart) ??
+    (unbound(bound.expression) ? null : firstParseFailure(root, failures))
   const first = order?.failure ? { failure: order.failure, literals: order.literals } : null
   return {
     ...bound,
@@ -2889,29 +2892,47 @@ function withReferences(
 }
 
 // Where a recursive reference stands, as checkWellFormedRecursionWalker tells it: only in the
-// recursive term, outside a subquery, the nullable side of an outer join, and INTERSECT ALL or
-// EXCEPT, is it allowed.
-type RecursionContext = 'ok' | 'elsewhere'
+// recursive term, outside a subquery, the nullable side of an outer join, INTERSECT ALL and
+// EXCEPT, is it allowed; each other place has the message recursion_errormsgs gives it.
+type RecursionContext = 'ok' | 'nonrecursive' | 'subquery' | 'outer join' | 'INTERSECT' | 'EXCEPT'
 
-// Whether a recursive WITH query's references to itself, `name`, stand where
-// checkWellFormedRecursionWalker allows them, counting them in `count`; false where it raises
-// an error.
-function wellFormedRecursion(
+const invalidRecursion = (message: string): ParseFailure => ({ state: '42P19', message })
+const notImplemented = (message: string): ParseFailure => ({ state: '0A000', message })
+
+// The error checkWellFormedRecursionWalker raises over a node for the recursive query `name`,
+// counting the references it allows in `count`; null where it raises none. `inner` are the names
+// of the WITH clauses inside the query that capture a reference, innermost first.
+function recursionFailure(
   node: unknown,
   name: string,
   context: RecursionContext,
   inner: readonly (readonly string[])[],
   count: { references: number },
-): boolean {
-  const walk = (child: unknown, within = context): boolean =>
-    wellFormedRecursion(child, name, within, inner, count)
-  if (Array.isArray(node)) return node.every((item) => walk(item))
+): ParseFailure | null {
+  const walk = (child: unknown, within = context, names = inner): ParseFailure | null =>
+    recursionFailure(child, name, within, names, count)
+  const each = (values: readonly unknown[], within = context, names = inner) => {
+    for (const value of values) {
+      const failure = walk(value, within, names)
+      if (failure) return failure
+    }
+    return null
+  }
+  if (Array.isArray(node)) return each(node)
   const record = fields(node)
-  if (!record) return true
+  if (!record) return null
   const relation = unqualifiedRelation(record)
   if (relation !== null) {
-    if (inner.some((names) => names.includes(relation)) || relation !== name) return true
-    return context === 'ok' && ++count.references <= 1
+    if (inner.some((names) => names.includes(relation)) || relation !== name) return null
+    if (context === 'ok')
+      return ++count.references > 1
+        ? invalidRecursion(`recursive reference to query "${name}" must not appear more than once`)
+        : null
+    return invalidRecursion(
+      context === 'nonrecursive'
+        ? `recursive reference to query "${name}" must not appear within its non-recursive term`
+        : `recursive reference to query "${name}" must not appear within ${context === 'subquery' ? 'a subquery' : context === 'outer join' ? 'an outer join' : context}`,
+    )
   }
   if (typeof record['ctename'] === 'string') return walk(record['ctequery'])
   const statement = fields(record['SelectStmt'])
@@ -2926,24 +2947,30 @@ function wellFormedRecursion(
       const visible: string[] = present(withClause['recursive']) ? [...names] : []
       within = [visible, ...inner]
       for (const [at, cte] of ctes.entries()) {
-        if (!wellFormedRecursion(cte?.['ctequery'], name, context, within, count)) return false
+        const failure = walk(cte?.['ctequery'], context, within)
+        if (failure) return failure
         if (!present(withClause['recursive'])) visible.push(names[at]!)
       }
     }
-    const rest = (child: unknown, at = context): boolean =>
-      wellFormedRecursion(child, name, at, within, count)
+    // checkWellFormedSelectStmt.
+    const rest = Object.entries(record).flatMap(([key, value]) =>
+      key === 'withClause' ? [] : [value],
+    )
     const op = record['op']
     if (context !== 'ok' || op === 'SETOP_NONE' || op === 'SETOP_UNION')
-      return Object.entries(record).every(([key, value]) => key === 'withClause' || rest(value))
+      return each(rest, context, within)
     const tail = () =>
-      ['sortClause', 'limitOffset', 'limitCount', 'lockingClause'].every((key) => rest(record[key]))
-    if (op === 'SETOP_INTERSECT') {
-      const arms = record['all'] === true ? 'elsewhere' : context
-      return rest(record['larg'], arms) && rest(record['rarg'], arms) && tail()
-    }
+      each(
+        ['sortClause', 'limitOffset', 'limitCount', 'lockingClause'].map((key) => record[key]),
+        context,
+        within,
+      )
+    const all = record['all'] === true
+    if (op === 'SETOP_INTERSECT')
+      return each([record['larg'], record['rarg']], all ? 'INTERSECT' : context, within) ?? tail()
     return (
-      rest(record['larg'], record['all'] === true ? 'elsewhere' : context) &&
-      rest(record['rarg'], 'elsewhere') &&
+      walk(record['larg'], all ? 'EXCEPT' : context, within) ??
+      walk(record['rarg'], 'EXCEPT', within) ??
       tail()
     )
   }
@@ -2951,70 +2978,135 @@ function wellFormedRecursion(
   if (join) {
     // The nullable side of an outer join may not hold the reference.
     const type = join['jointype']
-    const left = type === 'JOIN_FULL' || type === 'JOIN_RIGHT' ? 'elsewhere' : context
-    const right = type === 'JOIN_FULL' || type === 'JOIN_LEFT' ? 'elsewhere' : context
-    return walk(join['larg'], left) && walk(join['rarg'], right) && walk(join['quals'])
+    const outer = context === 'ok' ? 'outer join' : context
+    const left = type === 'JOIN_FULL' || type === 'JOIN_RIGHT' ? outer : context
+    const right = type === 'JOIN_FULL' || type === 'JOIN_LEFT' ? outer : context
+    return walk(join['larg'], left) ?? walk(join['rarg'], right) ?? walk(join['quals'])
   }
   const subLink = fields(record['SubLink'])
-  if (subLink) return walk(subLink['subselect'], 'elsewhere') && walk(subLink['testexpr'])
-  return Object.values(record).every((value) => walk(value))
+  if (subLink) return walk(subLink['subselect'], 'subquery') ?? walk(subLink['testexpr'])
+  return each(Object.values(record))
 }
 
-// The order transformWithClause analyses a recursive WITH clause's queries in: makeDependencyGraph
-// finds the queries each references, and TopologicalSort brings forward, at each position, the
-// first query whose references are all before it, swapping it with the one there. Null where
-// it raises an error before analysing any: two queries that reference each other, or a query
-// that references itself not as checkWellFormedRecursion requires.
-function recursiveWithOrder(ctes: readonly unknown[]): unknown[] | null {
+// The error transformWithClause raises before it analyses any of a WITH clause's queries: a name
+// given twice; for a recursive one, two queries that reference each other (TopologicalSort) or a
+// query that references itself not as checkWellFormedRecursion requires, met in the order the
+// sort gives. Otherwise the order it analyses the queries in: as written, or for a recursive one,
+// as makeDependencyGraph finds the queries each references and TopologicalSort brings forward, at
+// each position, the first query whose references are all before it, swapping it with the one
+// there.
+function withClauseOrder(
+  ctes: readonly unknown[],
+  recursive: boolean,
+): { readonly order: unknown[] } | { readonly failure: ParseFailure } {
   const expressions = ctes.map((cte) => fields(fields(cte)?.['CommonTableExpr']))
   const names = expressions.map((cte) => String(cte?.['ctename']))
-  const recursive = names.map(() => false)
+  for (const [at, name] of names.entries())
+    if (names.indexOf(name, at + 1) >= 0)
+      return {
+        failure: { state: '42712', message: `WITH query name "${name}" specified more than once` },
+      }
+  if (!recursive) return { order: [...ctes] }
+  const self = names.map(() => false)
   const sorted = expressions.map((cte, id) => {
     const depends = new Set<number>()
     withReferences(cte?.['ctequery'], [], (name) => {
       const at = names.indexOf(name)
-      if (at === id) recursive[id] = true
+      if (at === id) self[id] = true
       else if (at >= 0) depends.add(at)
     })
     return { cte: ctes[id], id, depends }
   })
   for (let position = 0; position < sorted.length; position++) {
     const free = sorted.findIndex((item, at) => at >= position && item.depends.size === 0)
-    if (free < 0) return null
+    if (free < 0)
+      return { failure: notImplemented('mutual recursion between WITH items is not implemented') }
     ;[sorted[position], sorted[free]] = [sorted[free]!, sorted[position]!]
     for (const item of sorted.slice(position + 1)) item.depends.delete(sorted[position]!.id)
   }
-  // checkWellFormedRecursion: a self-referencing query is a UNION, without ORDER BY, OFFSET,
-  // LIMIT or locking atop it, whose WITH clause and non-recursive term do not reference it and
-  // whose recursive term references it once.
-  for (const [id, cte] of expressions.entries()) {
-    if (!recursive[id]) continue
-    const statement = fields(fields(cte?.['ctequery'])?.['SelectStmt'])
-    if (!statement || statement['op'] !== 'SETOP_UNION') return null
+  // checkWellFormedRecursion: a self-referencing query is a UNION, whose WITH clause does not
+  // reference it, without ORDER BY, OFFSET, LIMIT or locking atop it, whose non-recursive term
+  // does not reference it and whose recursive term references it once.
+  for (const { id } of sorted) {
+    if (!self[id]) continue
     const name = names[id]!
-    const outside = { references: 0 }
+    const query = fields(expressions[id]?.['ctequery'])
+    const statement = fields(query?.['SelectStmt'])
+    if (!statement)
+      return {
+        failure: invalidRecursion(
+          `recursive query "${name}" must not contain data-modifying statements`,
+        ),
+      }
+    if (statement['op'] !== 'SETOP_UNION')
+      return {
+        failure: invalidRecursion(
+          `recursive query "${name}" does not have the form non-recursive-term UNION [ALL] recursive-term`,
+        ),
+      }
+    const count = { references: 0 }
     const withClause = fields(statement['withClause'])
-    if (withClause && !wellFormedRecursion(withClause['ctes'], name, 'elsewhere', [], outside))
-      return null
-    if (
-      ['sortClause', 'limitOffset', 'limitCount', 'lockingClause'].some((key) =>
-        present(statement[key]),
-      )
-    )
-      return null
-    if (!wellFormedRecursion(statement['larg'], name, 'elsewhere', [], outside)) return null
-    const term = { references: 0 }
-    if (!wellFormedRecursion(statement['rarg'], name, 'ok', [], term) || term.references !== 1)
-      return null
+    const inWith = withClause && recursionFailure(withClause['ctes'], name, 'subquery', [], count)
+    if (inWith) return { failure: inWith }
+    const decoration = (
+      [
+        ['sortClause', 'ORDER BY'],
+        ['limitOffset', 'OFFSET'],
+        ['limitCount', 'LIMIT'],
+        ['lockingClause', 'FOR UPDATE/SHARE'],
+      ] as const
+    ).find(([key]) => present(statement[key]))
+    if (decoration)
+      return { failure: notImplemented(`${decoration[1]} in a recursive query is not implemented`) }
+    const failure =
+      recursionFailure(statement['larg'], name, 'nonrecursive', [], { references: 0 }) ??
+      recursionFailure(statement['rarg'], name, 'ok', [], { references: 0 })
+    if (failure) return { failure }
   }
-  return sorted.map((item) => item.cte)
+  return { order: sorted.map((item) => item.cte) }
 }
 
-// FRAMEOPTION_ROWS and FRAMEOPTION_GROUPS among a window definition's frame options, and
-// FRAMEOPTION_DEFAULTS, a window without a frame clause.
-const frameRows = 0x4,
+// FRAMEOPTION_RANGE, FRAMEOPTION_ROWS, FRAMEOPTION_GROUPS, FRAMEOPTION_START_OFFSET and
+// FRAMEOPTION_END_OFFSET among a window definition's frame options, and FRAMEOPTION_DEFAULTS, a
+// window without a frame clause.
+const frameRange = 0x2,
+  frameRows = 0x4,
   frameGroups = 0x8,
+  frameStartOffset = 0x800 | 0x2000,
+  frameEndOffset = 0x1000 | 0x4000,
   frameDefaults = 0x422
+
+// The B-tree family and input type a RANGE frame's ORDER BY key is ordered by.
+type RangeOrdering = { readonly family: string; readonly input: string }
+
+// The in_range functions a B-tree family registers for an input type, in the order of their
+// offset types' OIDs; null where no class of the family has that input type.
+const builtinBtreeInRanges = (family: string, input: string) =>
+  Object.values(PG18_BTREE_IN_RANGE).find(
+    (entry) => entry.family === family && entry.input === input,
+  )?.inRange ?? null
+
+// A raw tree without the positions of its nodes in the text.
+const withoutLocations = (node: unknown): unknown => {
+  if (Array.isArray(node)) return node.map(withoutLocations)
+  const record = fields(node)
+  return record
+    ? Object.fromEntries(
+        Object.entries(record)
+          .filter(([key]) => key !== 'location')
+          .map(([key, value]) => [key, withoutLocations(value)]),
+      )
+    : node
+}
+
+// Whether can_coerce_type coerces a value of one builtin scalar type to another in an implicit
+// context: the same type, or an implicit cast of pg_cast; null for a type that is not a builtin
+// scalar.
+const implicitlyCoercible = (source: string, target: string): boolean | null => {
+  if (source === target) return true
+  if (!(source in PG18_TYPE_NAMES) || source.startsWith('array:')) return null
+  return builtinCast(source, target)?.context === 'i'
+}
 
 // The operator forms transformExpr builds through make_op, or make_scalar_array_op and
 // make_distinct_op, which coerce both operands once both are analysed.
@@ -3088,6 +3180,17 @@ function parseOrder(
   const windows: unknown[][] = []
   let failure: ParseFailure | null = null
   let refused = false
+  // The parts analysed whole before the failure, each with the FROM lists it stands in, and the
+  // casts around it, whose target types transformTypeCast resolves before their operands; and
+  // whether a relation was looked up before it.
+  const completed: { node: unknown; scope: readonly unknown[][] }[] = []
+  const casts: unknown[] = []
+  let around: unknown[] = []
+  let relations = false
+  const fail = (raised: ParseFailure): void => {
+    failure = raised
+    around = [...casts]
+  }
   // A part as the output of the FROM lists of the subqueries it stands in, innermost last.
   const inScope = (inner: unknown, within: readonly unknown[][]): unknown =>
     within.reduceRight<unknown>(
@@ -3145,6 +3248,12 @@ function parseOrder(
   // Analyses the node, giving whether its value is a string literal its parent coerces.
   const walk = (node: unknown): boolean => {
     if (stopped()) return false
+    const mark = completed.length
+    const coerced = analyse(node)
+    if (!stopped()) completed.splice(mark, completed.length - mark, { node, scope })
+    return coerced
+  }
+  const analyse = (node: unknown): boolean => {
     const wrapper = fields(node)
     if (!wrapper) return false
     const constant = fields(wrapper['A_Const'])
@@ -3160,18 +3269,20 @@ function parseOrder(
     if (cast) {
       const failed = failing(node)
       if (failed) {
-        failure = failed
+        fail(failed)
         return false
       }
       const array = fields(fields(cast['arg'])?.['A_ArrayExpr'])
       const rowArg = fields(fields(cast['arg'])?.['RowExpr'])
       // transformArrayExpr coerces an ARRAY's elements as it completes, to the cast's element
       // type where the cast gives one; coerce_record_to_complex coerces a row's fields in turn.
+      casts.push(node)
       const coerced = array
         ? walkArray(array, cast['typeName'])
         : rowArg
           ? walkFields(rowArg)
           : walk(cast['arg'])
+      casts.pop()
       if (coerced && !stopped()) point(node)
       return false
     }
@@ -3319,10 +3430,21 @@ function parseOrder(
         // transformWindowFuncCall leaves a window of its own for transformWindowDefinitions; one
         // naming a window of the query adds nothing.
         if (!over || windows.length === 0) return unordered(node)
-        if (windowParts(over)) windows.at(-1)!.push(over)
+        if (windowParts(over) || over['refname'] !== undefined) windows.at(-1)!.push(over)
         let coerced = false
         for (const arg of args) coerced = walk(arg) || coerced
-        if (coerced && !stopped()) point({ FuncCall: { ...call, over: undefined } })
+        if (stopped()) return false
+        if (coerced) point({ FuncCall: { ...call, over: undefined } })
+        // A call over a window of the query's WINDOW clause finds it there once its arguments
+        // are analysed.
+        const name = over['name']
+        if (
+          over['refname'] === undefined &&
+          !windowParts(over) &&
+          typeof name === 'string' &&
+          !(windows.at(-1) as Fields[]).some((definition) => definition['name'] === name)
+        )
+          fail({ state: '42704', message: `window "${name}" does not exist` })
         return false
       }
       // make_fn_arguments coerces the arguments as written, a named one's value in its place and
@@ -3453,13 +3575,9 @@ function parseOrder(
       // in the order their references sort them, raising an error before any where it finds
       // none. analyzeCTE coerces a CYCLE clause's mark values to their common type before it
       // analyses the query.
-      const ctes = items(withClause['ctes'])
-      const order = present(withClause['recursive']) ? recursiveWithOrder(ctes) : ctes
-      if (order === null) {
-        refused = true
-        return
-      }
-      for (const cte of order) {
+      const analysis = withClauseOrder(items(withClause['ctes']), present(withClause['recursive']))
+      if ('failure' in analysis) return fail(analysis.failure)
+      for (const cte of analysis.order) {
         const expression = fields(fields(cte)?.['CommonTableExpr'])
         const cycle = fields(expression?.['cycle_clause'])
         if (cycle) {
@@ -3529,64 +3647,178 @@ function parseOrder(
     ['partitionClause', 'orderClause', 'startOffset', 'endOffset'].some((key) =>
       present(definition[key]),
     )
-  // transformWindowDefinitions: the ORDER BY, then PARTITION BY, then the frame's offsets, a
-  // ROWS or GROUPS offset coerced to int8 as it is analysed, a RANGE one to the offset type of an
-  // in_range function of the ORDER BY key's type.
+  // The window a definition copies: one of those before it of the name it names.
+  const copiedWindow = (definition: Fields, before: readonly Fields[]): Fields | undefined =>
+    before.find((other) => other['name'] === definition['refname'])
+  // The ORDER BY a window has: its own, or that of the window it copies.
+  const windowOrder = (definition: Fields, before: readonly Fields[]): unknown[] => {
+    if (present(definition['orderClause'])) return items(definition['orderClause'])
+    const copied =
+      definition['refname'] === undefined ? undefined : copiedWindow(definition, before)
+    return copied ? windowOrder(copied, before.slice(0, before.indexOf(copied))) : []
+  }
+  // transformWindowDefinitions, for each definition in turn: a name given before, or a window
+  // named for copying that is not defined before, is an error; then the ORDER BY and PARTITION
+  // BY are analysed; then a copy that overrides the copied window's PARTITION BY or ORDER BY, or
+  // copies one with a frame clause, is an error, as is a RANGE offset without exactly one ORDER BY
+  // key and GROUPS without an ORDER BY; then each offset is analysed, a ROWS or GROUPS one coerced
+  // to int8, a RANGE one to the offset type of the in_range function transformFrameOffset
+  // selects.
   const walkWindow = (definition: Fields, definitions: readonly Fields[]): void => {
+    const before = definitions.slice(0, definitions.indexOf(definition))
+    const windowing = (message: string): void => fail({ state: '42P20', message })
+    const name = definition['name'],
+      refname = definition['refname']
+    if (typeof name === 'string' && before.some((other) => other['name'] === name))
+      return windowing(`window "${name}" is already defined`)
+    const copied = refname === undefined ? undefined : copiedWindow(definition, before)
+    if (refname !== undefined && !copied)
+      return fail({ state: '42704', message: `window "${String(refname)}" does not exist` })
     for (const sort of items(definition['orderClause']))
       walk(fields(fields(sort)?.['SortBy'])?.['node'])
     for (const item of items(definition['partitionClause'])) walk(item)
-    const options = Number(definition['frameOptions'] ?? 0)
+    if (stopped()) return
+    if (copied) {
+      const copiedBefore = before.slice(0, before.indexOf(copied))
+      if (present(definition['partitionClause']))
+        return windowing(`cannot override PARTITION BY clause of window "${String(refname)}"`)
+      if (present(definition['orderClause']) && windowOrder(copied, copiedBefore).length > 0)
+        return windowing(`cannot override ORDER BY clause of window "${String(refname)}"`)
+      if (Number(copied['frameOptions'] ?? frameDefaults) !== frameDefaults)
+        return windowing(`cannot copy window "${String(refname)}" because it has a frame clause`)
+    }
+    const options = Number(definition['frameOptions'] ?? frameDefaults)
+    const order = windowOrder(definition, before)
+    let range: RangeOrdering | null = null
+    if (options & frameRange && options & (frameStartOffset | frameEndOffset)) {
+      const keys = sortKeyCount(order)
+      if (keys === null) return void (refused = true)
+      if (keys !== 1)
+        return windowing(
+          'RANGE with offset PRECEDING/FOLLOWING requires exactly one ORDER BY column',
+        )
+      range = rangeOrdering(fields(fields(order[0])?.['SortBy'])!)
+      if (range === null) return void (refused = true)
+    }
+    if (options & frameGroups && order.length === 0)
+      return windowing('GROUPS mode requires an ORDER BY clause')
     for (const key of ['startOffset', 'endOffset']) {
       const offset = definition[key]
-      if (offset === undefined || !walk(offset) || stopped()) continue
-      if (options & (frameRows | frameGroups)) point(castTo('int8', offset))
-      else {
-        const type = rangeOffsetType(definition, definitions)
-        if (type === null) refused = true
-        else point({ TypeCast: { arg: offset, typeName: { names: type, typemod: -1 } } })
+      if (offset === undefined || stopped()) continue
+      const unknown = walk(offset)
+      if (stopped()) return
+      if (options & (frameRows | frameGroups)) {
+        if (unknown) point(castTo('int8', offset))
+        continue
       }
+      if (range === null) return void (refused = true)
+      const selected = inRangeOffset(range, unknown ? null : offset)
+      if (selected === null) return void (refused = true)
+      if ('failure' in selected) return fail(selected.failure)
+      if (unknown)
+        point({
+          TypeCast: {
+            arg: offset,
+            typeName: { names: selected.name.map((sval) => ({ String: { sval } })), typemod: -1 },
+          },
+        })
     }
   }
-  // The type transformFrameOffset coerces a string RANGE offset to: the ORDER BY, the window's own
-  // or the one it copies from the window it names, holds one key, whose ordering operator's
-  // family and input type (the type's default B-tree class) select the in_range functions; the
-  // one whose offset type is that input type, where there is one, else the only one. Null where
-  // it raises an error, or the key is ordered by an operator USING names.
-  const rangeOffsetType = (
-    definition: Fields,
-    definitions: readonly Fields[],
-  ): { String: { sval: string } }[] | null => {
-    const named = definition['refname'] !== undefined
-    const copied = named
-      ? definitions.find((other) => other !== definition && other['name'] === definition['refname'])
-      : undefined
-    // Copying a window not defined or with a frame clause is an error, as is a PARTITION BY
-    // beside the copy, or an ORDER BY where the window copied has one.
-    if (
-      named &&
-      (!copied ||
-        Number(copied['frameOptions'] ?? frameDefaults) !== frameDefaults ||
-        present(definition['partitionClause']) ||
-        (present(definition['orderClause']) && present(copied['orderClause'])))
-    )
-      return null
-    const order = present(definition['orderClause'])
-      ? items(definition['orderClause'])
-      : items(copied?.['orderClause'])
-    const sort = order.length === 1 ? fields(fields(order[0])?.['SortBy']) : null
-    if (!sort || sort['sortby_dir'] === 'SORTBY_USING') return null
+  // How many keys transformSortClause leaves of an ORDER BY: addTargetToSortList drops a key
+  // whose expression and ordering operator an earlier key has. Two keys alike as written are one;
+  // an ascending and a descending one differ, as do two naming different columns or written as
+  // different kinds of node, neither a cast or a COLLATE the analysis may drop. Null where whether
+  // two are one is not told.
+  const sortKeyCount = (order: readonly unknown[]): number | null => {
+    const keys: { node: string; direction: string; tag: string | undefined; column?: string }[] = []
+    for (const item of order) {
+      const sort = fields(fields(item)?.['SortBy'])
+      if (!sort) return null
+      if (sort['sortby_dir'] === 'SORTBY_USING') return order.length === 1 ? 1 : null
+      const tag = Object.keys(fields(sort['node']) ?? {})[0]
+      const column = strings(fields(fields(sort['node'])?.['ColumnRef'])?.['fields'])?.at(-1)
+      keys.push({
+        node: literalKey(withoutLocations(sort['node'])),
+        direction: sort['sortby_dir'] === 'SORTBY_DESC' ? 'desc' : 'asc',
+        tag,
+        ...(column === undefined ? {} : { column }),
+      })
+    }
+    const kept = new Set(['TypeCast', 'CollateClause'])
+    const differ = (left: (typeof keys)[number], right: (typeof keys)[number]): boolean =>
+      left.direction !== right.direction ||
+      (left.column !== undefined && right.column !== undefined && left.column !== right.column) ||
+      (left.tag !== right.tag && !kept.has(left.tag ?? '') && !kept.has(right.tag ?? ''))
+    const distinct: typeof keys = []
+    for (const key of keys) {
+      if (distinct.some((other) => other.node === key.node && other.direction === key.direction))
+        continue
+      if (!distinct.every((other) => differ(other, key))) return null
+      distinct.push(key)
+    }
+    return distinct.length
+  }
+  // The B-tree family and input type the ORDER BY key's ordering operator gives, as
+  // get_ordering_op_properties reads them: the default class of the key's type, or the class of
+  // the operator USING names; null where that is not told.
+  const rangeOrdering = (sort: Fields): RangeOrdering | null => {
     const key = sort['node']
     const type = partType(key) ?? (scope.length > 0 ? partType(inScope(key, scope)) : null)
-    const opclass = type === null ? null : builtinTypeComparison(type)?.btreeClass
-    const support = opclass ? builtinBtreeInRange(opclass) : null
-    if (!support) return null
-    // An unknown offset coerces to every offset type, and the input type is preferred.
-    let selected: (typeof support.inRange)[number] | null = null
-    for (const entry of support.inRange) if (selected?.right !== support.input) selected = entry
-    if (selected === null || (support.inRange.length !== 1 && selected.right !== support.input))
+    if (type === null) return null
+    if (sort['sortby_dir'] !== 'SORTBY_USING') {
+      const opclass = builtinTypeComparison(type)?.btreeClass
+      const support = opclass ? builtinBtreeInRange(opclass) : null
+      return support && { family: support.family, input: support.input }
+    }
+    const operator = strings(sort['useOp'])
+    if (!operator || operator.length > 2 || (operator.length === 2 && operator[0] !== 'pg_catalog'))
       return null
-    return selected.rightName.map((sval) => ({ String: { sval } }))
+    const ordering = builtinBtreeComparisons(
+      `operator:${JSON.stringify(['pg_catalog', operator.at(-1)])}(${type},${type})`,
+    ).filter((row) => row.strategy === 1 || row.strategy === 5)
+    return ordering.length === 1 ? { family: ordering[0]!.family, input: type } : null
+  }
+  // The offset type transformFrameOffset coerces a RANGE offset to, or the error it raises: of
+  // the in_range functions the family registers for the input type, those the offset's type
+  // coerces to implicitly, an unknown one's to each, the one whose offset type is the offset's
+  // own, or for an unknown one the input type, preferred. `offset` is null for an unknown one.
+  // Null where that is not told.
+  const inRangeOffset = (
+    range: RangeOrdering,
+    offset: unknown,
+  ): { readonly name: readonly string[] } | { readonly failure: ParseFailure } | null => {
+    const support = builtinBtreeInRanges(range.family, range.input)
+    const column = PG18_TYPE_NAMES[range.input as keyof typeof PG18_TYPE_NAMES]
+    if (support === null || column === undefined) return null
+    const unsupported = (message: string): { failure: ParseFailure } => ({
+      failure: { state: '0A000', message: `RANGE with offset PRECEDING/FOLLOWING ${message}` },
+    })
+    if (support.length === 0) return unsupported(`is not supported for column type ${column}`)
+    const type =
+      offset === null
+        ? null
+        : (partType(offset) ?? (scope.length > 0 ? partType(inScope(offset, scope)) : null))
+    if (offset !== null && type === null) return null
+    const preferred = type ?? range.input
+    let selected: (typeof support)[number] | null = null
+    let matches = 0
+    for (const entry of support) {
+      const coerces = type === null ? true : implicitlyCoercible(type, entry.right)
+      if (coerces === null) return null
+      if (!coerces) continue
+      matches++
+      if (selected?.right !== preferred) selected = entry
+    }
+    const offsetName = type === null ? null : PG18_TYPE_NAMES[type as keyof typeof PG18_TYPE_NAMES]
+    if (selected === null || (matches !== 1 && selected.right !== preferred)) {
+      if (offsetName === undefined || offsetName === null) return null
+      return unsupported(
+        selected === null
+          ? `is not supported for column type ${column} and offset type ${offsetName}`
+          : `has multiple interpretations for column type ${column} and offset type ${offsetName}`,
+      )
+    }
+    return { name: selected.rightName }
   }
   // transformSetOperationTree: each query in turn, then each output column whose value in one of
   // them is a string, coerced to the type select_common_type gives the two, the left first.
@@ -3631,7 +3863,11 @@ function parseOrder(
   // which reads no literal.
   const walkFrom = (node: unknown, before: readonly unknown[] = []): void => {
     const item = fields(node)
-    if (!item || item['RangeVar']) return
+    if (!item) return
+    if (item['RangeVar']) {
+      relations = true
+      return
+    }
     const outer = scope
     const lateral = (): void => {
       if (before.length > 0) scope = [...outer, [...before]]
@@ -3710,6 +3946,50 @@ function parseOrder(
   }
   walk(root)
   if (refused || (failures.size > 0 && failure === null)) return null
+  // The server raises the failure only where nothing it analysed before fails: each part
+  // analysed whole binds, no relation was looked up, and each cast around it names a type.
+  if (failure !== null && holdsUnbound(whole)) {
+    if (relations) return null
+    const binds = (node: unknown, within: readonly unknown[][]) =>
+      bindPart(node) ?? (within.length > 0 ? bindPart(inScope(node, within)) : null)
+    for (const part of completed) {
+      // A literal is read where its point stands, or left for its parent to coerce.
+      if (fields(part.node)?.['A_Const'] || binds(part.node, part.scope) !== null) continue
+      // A window function's call, which binds nowhere alone, is found by its name and its
+      // arguments' types among the builtin aggregates and window functions.
+      const call = fields(fields(part.node)?.['FuncCall'])
+      const name = strings(call?.['funcname'])
+      if (!call || call['over'] === undefined || !name) return null
+      if (name.length > 2 || (name.length === 2 && name[0] !== 'pg_catalog')) return null
+      const types: string[] = []
+      for (const arg of items(call['args'])) {
+        // make_const gives an integer that fits int4.
+        const type = fields(fields(arg)?.['A_Const'])?.['ival']
+          ? 'pg_catalog.int4'
+          : (partType(arg) ?? (part.scope.length > 0 ? partType(inScope(arg, part.scope)) : null))
+        if (typeof type !== 'string') return null
+        types.push(type)
+      }
+      if (
+        !builtinCallables().some(
+          (callable) =>
+            callable.kind !== 'operator' &&
+            callable.kind !== 'function' &&
+            callable.schema === 'pg_catalog' &&
+            callable.name === name.at(-1) &&
+            callable.variadic === null &&
+            callable.args.length === types.length &&
+            callable.args.every((type, at) => implicitlyCoercible(types[at]!, type) === true),
+        )
+      )
+        return null
+    }
+    for (const cast of around) {
+      const typeName = fields(fields(cast)?.['TypeCast'])?.['typeName']
+      if (bindPart({ TypeCast: { arg: { A_Const: { isnull: true } }, typeName } }) === null)
+        return null
+    }
+  }
   // Each literal a point reads, as the whole holds it: the one alike in every field, or else the
   // only one of its kind over the same text, which the binding of a part may type with less of
   // the context the whole has.
@@ -3808,6 +4088,22 @@ function orderedLiterals<T extends { expression: EvalBoolExpression; inputs: rea
   rich: { whole: EvalBoolExpression; bindPart: (part: unknown) => EvalBoolExpression | null },
 ): T {
   const expression = bound.expression
+  // A part the binding leaves unbound may hold a literal the parser reads, which the order
+  // tells, or an error the server raises while it parses, which is then the outcome.
+  const hidden = holdsUnbound(rich.whole)
+  const read = hidden ? parseOrder(root, new Map(), rich.whole, rich.bindPart) : undefined
+  if (read?.failure)
+    return {
+      ...bound,
+      expression: {
+        kind: 'parse-error',
+        ...read.failure,
+        ...(read.literals.length
+          ? { literals: read.literals.map((literal) => withoutParseFacts(literal)) }
+          : {}),
+      },
+      inputs: [],
+    }
   if (
     expression.kind !== 'eval-scalar' &&
     expression.kind !== 'eval-boolean-logic' &&
@@ -3818,19 +4114,12 @@ function orderedLiterals<T extends { expression: EvalBoolExpression; inputs: rea
   const nodes = new Map<string, EvalExpression>()
   for (const literal of parsedLiterals(rich.whole).reverse())
     nodes.set(literalKey(literal), literal as EvalExpression)
-  // A part the binding leaves unbound may hold a literal the parser reads, which the order tells.
-  const unbound = (node: unknown): boolean => {
-    if (Array.isArray(node)) return node.some(unbound)
-    const record = fields(node)
-    return (
-      record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(unbound))
-    )
-  }
-  const hidden = unbound(rich.whole)
   const order =
-    nodes.size <= 1 && !hidden
-      ? { literals: [...nodes.values()] }
-      : parseOrder(root, new Map(), rich.whole, rich.bindPart)
+    read !== undefined
+      ? read
+      : nodes.size <= 1
+        ? { literals: [...nodes.values()] }
+        : parseOrder(root, new Map(), rich.whole, rich.bindPart)
   if (order === null) return { ...bound, expression: { kind: 'uncertain' }, inputs: [] }
   if (order.literals.length === 0) return bound
   // Each literal as this binding holds it where it stands in the tree, so that the tree reads the

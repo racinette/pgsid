@@ -542,7 +542,9 @@ describe('portable SQL floating-point values', () => {
         .positive8,
     ).toEqual({ kind: 'True' })
     expect(rows(error('22003')).positive4).toEqual(error('22003'))
-    expect(runtime.sqlErrorMessage({ state: parseInt('22003', 36) }).message).toBeTruthy()
+    expect(
+      runtime.sqlErrorMessage({ state: parseInt('22003', 36), message: '' }).message,
+    ).toBeTruthy()
     const failure = evaluate(1, 1, false).find((check) => check.constraint === 'guarded_divide')!
     expect(failure.result).toMatchObject({
       ok: false,

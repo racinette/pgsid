@@ -72,13 +72,13 @@ const input = (shape: Shape, state: State, index: number): unknown => {
           : shape === 'bool_pair_bool'
             ? generated.makeBoolValue(state.value)
             : generated.makeTextValue(state.value)
-  if (state.kind === 'Error') return { kind: 'Error', value: { state: state.state } }
+  if (state.kind === 'Error') return { kind: 'Error', value: { state: state.state, message: '' } }
   return { kind: state.kind }
 }
 const expected = (shape: Shape, state: State): unknown => {
   if (state.kind === 'Value')
     return { kind: 'Value', value: shape.endsWith('_int8') ? BigInt(state.value!) : state.value }
-  if (state.kind === 'Error') return { kind: 'Error', value: { state: state.state } }
+  if (state.kind === 'Error') return { kind: 'Error', value: { state: state.state, message: '' } }
   return { kind: state.kind }
 }
 for (const fixture of fixtures) {

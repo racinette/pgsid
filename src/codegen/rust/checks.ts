@@ -138,7 +138,7 @@ export function planRustChecks(
       expression: portableCheckAtoms(plan.expression),
       identity: {
         schema: group.source.schema,
-        kind: kind === 'partition' ? kind : group.kind,
+        kind: kind === 'table' || kind === 'domain' ? group.kind : kind,
         owner: group.source.name,
         constraint: plan.name,
         declaredOn: { schema: source.schema, owner: source.name },
@@ -864,7 +864,7 @@ export function rustCheckItems(
     // Each route below the level is a method of its own, which every arm reaching it calls.
     const below = node.partitions.map(({ route: next }) => routeMethod(next))
     const otherwise = routeMethod(node.otherwise)
-    return {
+    const level: RustExpression = {
       kind: 'match',
       value: rust.call(
         checksModule('route_level'),
@@ -924,6 +924,19 @@ export function rustCheckItems(
             rust.macro('vec', ...below, otherwise),
           ),
         },
+      ],
+    }
+    if (!node.keys?.plan) return level
+    // The keys are computed before any bound is compared; an error they raise fails the row.
+    return {
+      kind: 'match',
+      value: rust.call(checksModule('key_failure'), evaluation(plan!.routed.get(node.keys.plan)!)),
+      arms: [
+        {
+          pattern: { kind: 'tuple-struct', path: ['Some'], items: [rust.binding('failed')] },
+          body: rust.ident('failed'),
+        },
+        { pattern: { kind: 'wild' }, body: level },
       ],
     }
   }

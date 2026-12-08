@@ -13,6 +13,7 @@ import type { DescribedType } from '../../contract-gate.js'
 import {
   catalogCheckGroups,
   catalogRoutedEntries,
+  planningFirst,
   type CatalogCheckGroup,
   type CatalogCheckPlan,
   type CatalogRoute,
@@ -142,8 +143,7 @@ export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]
 // Whether the server plans a check before it reaches any check's verdict and may fail there: one
 // whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
 // computes may fail.
-export const plannedFirst = (plan: CatalogCheckPlan): boolean =>
-  plan.planning === 'fails' || (plan.expression.kind === 'uncertain' && plan.planning !== 'total')
+export const plannedFirst = planningFirst
 
 // PostgreSQL orders a relation's CHECKs by strcmp of their names, the bytes of their encoding.
 const byName = (
@@ -153,17 +153,15 @@ const byName = (
 
 // A group's checks in the order the server meets them. It plans every check before it reaches any
 // verdict: a table's in the order of their names, as ExecRelCheck prepares them for the first row;
-// a domain's as it loads the domain's constraints, in an order not told here, so those whose
-// planning is undecided here lead those whose planning fails. The verdicts follow in the group's
-// order.
+// a domain's in the order the group gives, as it loads the domain's constraints. The verdicts
+// follow in the group's order.
 const planningOrder = <Check extends { readonly plan: CatalogCheckPlan }>(
   kind: 'table' | 'domain',
   checks: readonly Check[],
 ): Check[] => {
-  const failing = checks.filter(({ plan }) => plan.planning === 'fails')
-  const undecided = checks.filter(({ plan }) => plannedFirst(plan) && plan.planning !== 'fails')
+  const planned = checks.filter(({ plan }) => plannedFirst(plan))
   return [
-    ...(kind === 'table' ? [...failing, ...undecided].sort(byName) : [...undecided, ...failing]),
+    ...(kind === 'table' ? planned.sort(byName) : planned),
     ...checks.filter(({ plan }) => !plannedFirst(plan)),
   ]
 }

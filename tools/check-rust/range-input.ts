@@ -25,6 +25,24 @@ import {
   type MultirangeInputPayload,
 } from './multirange-input.js'
 
+// The text of characters a translated runtime holds: an array of them, a view of a text (the text
+// itself), or the code points pushed to a vector.
+function charactersText(
+  characters:
+    | readonly string[]
+    | { readonly text: string }
+    | { readonly points: Uint16Array | Uint32Array; readonly length: number },
+): string {
+  if ('text' in characters) return characters.text
+  if ('points' in characters) {
+    let text = ''
+    for (let index = 0; index < characters.length; index++)
+      text += String.fromCodePoint(characters.points[index]!)
+    return text
+  }
+  return characters.join('')
+}
+
 export type RangeJsonbPayload = {
   characters: string[]
   nodes: {
@@ -140,7 +158,7 @@ export function rangeRustCell(cell: RangeInputCell): string {
           )
           .join(',')}}`,
     )
-    return `ArrayElement::Jsonb(JsonbPayload {characters:${rustStringLiteral(cell.value.characters.join(''))}.chars().collect(),nodes:vec![${nodes.join(',')}],root:${cell.value.root}})`
+    return `ArrayElement::Jsonb(JsonbPayload {characters:${rustStringLiteral(charactersText(cell.value.characters))}.chars().collect(),nodes:vec![${nodes.join(',')}],root:${cell.value.root}})`
   }
   const scalar = (value: string | number | bigint | boolean) =>
     typeof value === 'string'
@@ -185,7 +203,7 @@ export function rangeGoCell(cell: RangeInputCell): GoExpression {
         go.composite(runtime('JsonbPayload'), [
           go.keyValue(
             'Characters',
-            go.call(go.slice(go.ident('rune')), [go.string(cell.value.characters.join(''))]),
+            go.call(go.slice(go.ident('rune')), [go.string(charactersText(cell.value.characters))]),
           ),
           go.keyValue(
             'Nodes',

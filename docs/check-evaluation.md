@@ -15,7 +15,10 @@ that may fail: a computation over constants, or a cast of a constant to the
 type the node above it takes, not told to succeed. An undecided constraint
 without such a part keeps its place; the verdicts follow in the order of their
 names. A
-domain's come with its base domains' first. A value whose reading fails or is
+domain's come with its base domains' first. A domain plans its own CHECKs
+before each base domain's, each domain's in the order the database stores
+them, which no validator has: where two of one domain fail while planned with
+errors that differ, the value is undecided. A value whose reading fails or is
 undecided stands in its place among the readings, ahead of every constraint of
 the row.
 

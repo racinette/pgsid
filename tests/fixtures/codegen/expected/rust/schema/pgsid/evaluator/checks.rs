@@ -322,10 +322,12 @@ pub fn checks_alone(evaluations: Vec<super::super::CheckEvaluation>) -> Vec<supe
 
 /// Where a row written through a partitioned table is checked: in the relation tuple routing
 /// sends it to, by the checks of that relation, or in one left undecided here, naming none; or
-/// rejected before any check with the server's message.
+/// rejected before any check with the server's message; or failed before any check by the error
+/// computing the expression keys of the partitioned table `owner` raises.
 pub enum Routed {
     Checks(Option<&'static str>, Vec<super::super::CheckEvaluation>),
     Rejected { owner: &'static str, message: &'static str },
+    KeyFailed { owner: &'static str, error: super::super::SqlError },
 }
 
 // A row's results in the order the server meets them, each with the domain a value it checks is
@@ -333,8 +335,8 @@ pub enum Routed {
 // takes. The server reads every value of a row before the row meets its relation's constraints, in
 // the order of the columns given, a domain column's checked against its domain as it is read; so a
 // result that is the reading of a value stands in that value's place, those undecided here first,
-// as every check reads the same value. A row no partition takes is rejected once its values are
-// read.
+// as every check reads the same value. A row no partition takes, or whose partition key's
+// computation fails, is rejected once its values are read.
 type Met = (super::super::CheckEvaluation, Option<&'static str>);
 
 fn row_met(
@@ -345,6 +347,7 @@ fn row_met(
     let (relation, own, rejected) = match row {
         Routed::Checks(relation, evaluations) => (relation, evaluations, None),
         Routed::Rejected { owner, message } => (None, Vec::new(), Some(super::super::CheckError::Partition { owner, message })),
+        Routed::KeyFailed { owner, error } => (None, Vec::new(), Some(super::super::CheckError::PartitionKey { owner, error })),
     };
     let reading = |evaluation: &super::super::CheckEvaluation, column: &str, domain: bool| {
         evaluation.result.is_err() && evaluation.read.is_some_and(|read| domain || read == column)

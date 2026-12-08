@@ -120,9 +120,7 @@ pub fn timestamp_null() -> TimestampValue {
 
 pub fn make_timestamp_value(value: i64) -> TimestampValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestampValue::Error(SqlError {
-            state: TIMESTAMP_FIELD_OVERFLOW,
-        });
+        return TimestampValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
     }
     TimestampValue::Value(value)
 }
@@ -174,9 +172,7 @@ pub fn timestamptz_null() -> TimestamptzValue {
 
 pub fn make_timestamptz_value(value: i64) -> TimestamptzValue {
     if timestamp_microseconds_valid(value) == false {
-        return TimestamptzValue::Error(SqlError {
-            state: TIMESTAMP_FIELD_OVERFLOW,
-        });
+        return TimestamptzValue::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
     }
     TimestamptzValue::Value(value)
 }
@@ -288,9 +284,7 @@ pub fn date_null() -> DateValue {
 pub fn make_date_value(value: i32) -> DateValue {
     if value != -2147483647 - 1 && value != 2147483647 {
         if value < -2451545 || value >= 2145031949 {
-            return DateValue::Error(SqlError {
-                state: DATE_FIELD_OVERFLOW,
-            });
+            return DateValue::Error(make_sql_error(DATE_FIELD_OVERFLOW));
         }
     }
     DateValue::Value(value)
@@ -599,13 +593,16 @@ pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
     waits
 }
 
+// An error the server raises: its SQLSTATE, and the server's message where the error says more
+// than the SQLSTATE does; empty where the SQLSTATE's message is the server's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,
+    pub message: &'static str,
 }
 
 pub fn make_sql_error(state: u32) -> SqlError {
-    SqlError { state: state }
+    SqlError { state: state, message: "" }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -658,6 +655,7 @@ const SQL_ERROR_JSON_OBJECT: u32 = 3452664;
 const SQL_ERROR_JSON_SINGLETON: u32 = 3452660;
 
 pub fn sql_error_message(error: SqlError) -> SqlErrorDescription<'static> {
+    if error.message != "" { return SqlErrorDescription { message: error.message }; }
     if error.state == SQL_ERROR_DATATYPE_MISMATCH { return SqlErrorDescription { message: "could not convert row type" }; }
     if error.state == SQL_ERROR_ZERO_LENGTH_CHARACTER_STRING {
         return SqlErrorDescription { message: "zero-length character string" };
@@ -3958,9 +3956,10 @@ pub fn check_unresolved(flavor: i32) -> CheckOutcome {
     CheckOutcome::Unimplemented
 }
 
-// The outcome of an expression the server fails to parse: its error, whatever the row.
-pub fn check_sql_error(state: u32) -> CheckOutcome {
-    CheckOutcome::Error(make_sql_error(state))
+// The outcome of an expression the server fails to parse: its error, with the server's message,
+// whatever the row.
+pub fn check_sql_error(state: u32, message: &'static str) -> CheckOutcome {
+    CheckOutcome::Error(SqlError { state: state, message: message })
 }
 
 // A deferral guarded by a declared-context fact needs the database, unless an input it reached was
