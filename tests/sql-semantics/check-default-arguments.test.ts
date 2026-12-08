@@ -109,9 +109,13 @@ describe('CHECK catalog default arguments', () => {
     }
   })
 
-  it('defers unavailable or malformed defaults instead of guessing their values', () => {
+  it('defers unavailable defaults instead of guessing their values, and raises on malformed ones', () => {
     expect(builtinDefaultArguments({ ...normalization, defaultArguments: undefined })).toBeNull()
-    expect(builtinDefaultArguments({ ...normalization, defaultArguments: 'bad(' })).toBeNull()
+    // A builtin's defaults are the server's own text, parsed without a catch: text that does not
+    // parse is a defect of the catalog, not a default to defer.
+    expect(() => builtinDefaultArguments({ ...normalization, defaultArguments: 'bad(' })).toThrow(
+      'syntax error at end of input',
+    )
     expect(
       builtinDefaultArguments({ ...normalization, defaultArguments: "'NFC'::text; SELECT 1" }),
     ).toBeNull()
