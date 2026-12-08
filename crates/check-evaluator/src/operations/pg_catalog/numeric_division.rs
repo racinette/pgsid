@@ -71,7 +71,7 @@ fn numeric_division(left: NumericValue, right: NumericValue, mode: i32) -> Numer
                 return make_numeric_value("NaN");
             }
             if b_kind == 1 && numeric_var_signum(&divisor) == 0 {
-                return NumericValue::Error(make_sql_error(SQLSTATE_DIVISION_BY_ZERO));
+                return NumericValue::Error(make_sql_error_message(SQLSTATE_DIVISION_BY_ZERO, "division by zero"));
             }
             if a_kind != 1 {
                 if mode == 2 || b_kind != 1 {

@@ -19,10 +19,10 @@ pub fn sql__pg_catalog__int8pl__1v1h(left: Int8Value, right: Int8Value) -> Int8V
     if let Int8Value::Value(left_value) = left {
         if let Int8Value::Value(right_value) = right {
             if right_value > 0i64 && left_value > 9223372036854775807i64 - right_value {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             if right_value < 0i64 && left_value < -9223372036854775808i64 - right_value {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             return Int8Value::Value(left_value + right_value);
         }
@@ -51,10 +51,10 @@ pub fn sql__pg_catalog__int8mi__jasl(left: Int8Value, right: Int8Value) -> Int8V
     if let Int8Value::Value(left_value) = left {
         if let Int8Value::Value(right_value) = right {
             if right_value < 0i64 && left_value > 9223372036854775807i64 + right_value {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             if right_value > 0i64 && left_value < -9223372036854775808i64 + right_value {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             return Int8Value::Value(left_value - right_value);
         }
@@ -65,7 +65,7 @@ pub fn sql__pg_catalog__int8mi__jasl(left: Int8Value, right: Int8Value) -> Int8V
 pub fn sql__pg_catalog__int8um__cthl(input: Int8Value) -> Int8Value {
     if let Int8Value::Value(payload) = input {
         if payload == -9223372036854775808i64 {
-            return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
         }
         return Int8Value::Value(0i64 - payload);
     }
@@ -153,25 +153,25 @@ pub fn sql__pg_catalog__int8mul__6t1m(left: Int8Value, right: Int8Value) -> Int8
                 && right_value > 0i64
                 && left_value > 9223372036854775807i64 / right_value
             {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             if left_value > 0i64
                 && right_value < 0i64
                 && right_value < -9223372036854775808i64 / left_value
             {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             if left_value < 0i64
                 && right_value > 0i64
                 && left_value < -9223372036854775808i64 / right_value
             {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             if left_value < 0i64
                 && right_value < 0i64
                 && left_value < 9223372036854775807i64 / right_value
             {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             return Int8Value::Value(left_value * right_value);
         }
@@ -200,10 +200,10 @@ pub fn sql__pg_catalog__int8div__8s66(left: Int8Value, right: Int8Value) -> Int8
     if let Int8Value::Value(left_value) = left {
         if let Int8Value::Value(right_value) = right {
             if right_value == 0i64 {
-                return Int8Value::Error(make_sql_error(SQLSTATE_DIVISION_BY_ZERO));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_DIVISION_BY_ZERO, "division by zero"));
             }
             if left_value == -9223372036854775808i64 && right_value == -1i64 {
-                return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
             }
             return Int8Value::Value(left_value / right_value);
         }
@@ -232,7 +232,7 @@ pub fn sql__pg_catalog__int8mod__2t8f(left: Int8Value, right: Int8Value) -> Int8
     if let Int8Value::Value(left_value) = left {
         if let Int8Value::Value(right_value) = right {
             if right_value == 0i64 {
-                return Int8Value::Error(make_sql_error(SQLSTATE_DIVISION_BY_ZERO));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_DIVISION_BY_ZERO, "division by zero"));
             }
             if right_value == -1i64 {
                 return Int8Value::Value(0i64);

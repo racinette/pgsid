@@ -1,6 +1,6 @@
 fn interval_calendar_timestamp(day: i64, clock: i64) -> TimestampValue {
     if day < (-2451545i64) || day >= 106751983i64 {
-        return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+        return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     make_timestamp_value(day * 86400000000i64 + clock)
 }
@@ -40,7 +40,7 @@ fn interval_calendar_add(
                 if (special < 0 && timestamp == 9223372036854775807i64)
                     || (special > 0 && timestamp == (-9223372036854775808i64))
                 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 if special < 0 {
                     return make_timestamp_value(-9223372036854775808i64);
@@ -58,12 +58,12 @@ fn interval_calendar_add(
             };
             if span.months != 0 {
                 if timestamp < -211813488000000000i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 let calendar = temporal_calendar_from_julian(day + 2451545i64);
                 let mut month = (calendar.month as i64) + (span.months as i64);
                 if month < (-2147483648i64) || month > 2147483647i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 let mut year = calendar.year as i64;
                 if month > 12i64 {
@@ -101,7 +101,7 @@ fn interval_calendar_add(
             };
             if span.days != 0 {
                 if timestamp < -211813488000000000i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 day = day + (span.days as i64);
                 calendar_result = interval_calendar_timestamp(day, clock);
@@ -113,11 +113,11 @@ fn interval_calendar_add(
                 if (span.time > 0i64 && calendar_time > 9223372036854775807i64 - span.time)
                     || (span.time < 0i64 && calendar_time < (-9223372036854775808i64) - span.time)
                 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 let result = calendar_time + span.time;
                 if result == (-9223372036854775808i64) || result == 9223372036854775807i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 return make_timestamp_value(result);
             };
@@ -238,7 +238,7 @@ pub fn sql__pg_catalog__timestamp_mi__sntt(
             let low = -9223372036854775808i64;
             let high = 9223372036854775807i64;
             if (a == low && b == low) || (a == high && b == high) {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             if a == low || b == high {
                 return interval_infinity(-1);
@@ -247,7 +247,7 @@ pub fn sql__pg_catalog__timestamp_mi__sntt(
                 return interval_infinity(1);
             };
             if (b > 0i64 && a < low + b) || (b < 0i64 && a > high + b) {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             return sql__pg_catalog__justify_hours__kx1s(make_interval_value(0, 0, a - b));
         };

@@ -108,13 +108,13 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
     if let ArrayValue::Value(mapping) = mappings {
         if mapping.element_type.as_str() != "pg_catalog.text" || mapping.element_kind != 8 { return xpath_sql_unimplemented(); };
         if mapping.dimensions.len() != 0 && (mapping.dimensions.len() != 2 || mapping.dimensions[1].length != 2) {
-            return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_ARRAY));
+            return xpath_sql_error(make_sql_error_message(SQLSTATE_XML_NAMESPACE_ARRAY, "invalid array for XML namespace mapping"));
         };
         if (mapping.elements.len() as i32)%2 != 0 || (mapping.dimensions.len() == 0 && mapping.elements.len() != 0) { return xpath_sql_unimplemented(); };
         if known_path == false { return xpath_sql_unknown(XPATH_SQL_INPUT); };
-        if path.as_str() == "" { return xpath_sql_error(make_sql_error(SQLSTATE_INVALID_XPATH)); };
+        if path.as_str() == "" { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "empty XPath expression")); };
         if utf8 == false { return xpath_sql_unknown(XPATH_SQL_ENCODING); };
-        if partial_fragment { return xpath_sql_error(make_sql_error(SQLSTATE_INVALID_XML_DOCUMENT)); };
+        if partial_fragment { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "could not parse XML document")); };
         if known_input == false { return xpath_sql_unknown(XPATH_SQL_INPUT); };
         if rendered {
             let characters = XmlSource { characters: source.as_str().chars().collect() };
@@ -122,14 +122,14 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
             if declaration.valid == false { return xpath_sql_unknown(XPATH_SQL_STORAGE); };
         };
         let content = xml_query_content(source.as_str());
-        if xml_query_well_formed(content.as_str()) == false { return xpath_sql_error(make_sql_error(SQLSTATE_INVALID_XML_DOCUMENT)); };
+        if xml_query_well_formed(content.as_str()) == false { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "could not parse XML document")); };
         let document = xpath_document_parse(content.as_str()); let tree = document.tree; let graph = document.graph;
-        if graph.ids.valid == false || xml_query_names_valid(&tree) == false { return xpath_sql_error(make_sql_error(SQLSTATE_INVALID_XML_DOCUMENT)); };
+        if graph.ids.valid == false || xml_query_names_valid(&tree) == false { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "could not parse XML document")); };
         let mut namespaces = xpath_namespaces_empty(); let mut index: usize = 0;
         while index < mapping.elements.len() {
             let prefix = mapping.elements[index].clone(); let uri = mapping.elements[index+1].clone();
-            if let ArrayElement::Null = prefix { return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_NULL)); };
-            if let ArrayElement::Null = uri { return xpath_sql_error(make_sql_error(SQLSTATE_XML_NAMESPACE_NULL)); };
+            if let ArrayElement::Null = prefix { return xpath_sql_error(make_sql_error_message(SQLSTATE_XML_NAMESPACE_NULL, "neither namespace name nor URI may be null")); };
+            if let ArrayElement::Null = uri { return xpath_sql_error(make_sql_error_message(SQLSTATE_XML_NAMESPACE_NULL, "neither namespace name nor URI may be null")); };
             if let ArrayElement::Unimplemented = prefix { return xpath_sql_unimplemented(); };
             if let ArrayElement::Unimplemented = uri { return xpath_sql_unimplemented(); };
             let mut name = String::new(); let mut address = String::new(); let mut name_known = false; let mut uri_known = false;
@@ -141,7 +141,10 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
         }
         let program = xpath_compile_with_limit(path.as_str(),limit);
         let value = xpath_evaluate(&program,&tree,&graph,&namespaces,powers);
-        if value.state < 0 { return xpath_sql_error(make_sql_error(SQLSTATE_INVALID_XPATH)); };
+        if value.state < 0 {
+            if program.valid == false || program.budget.fault < 0 { return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "invalid XPath expression")); };
+            return xpath_sql_error(make_sql_error_message(SQLSTATE_INVALID_XPATH, "could not create XPath object"));
+        };
         if value.state != 0 { return xpath_sql_unknown(value.state); };
         let present = xpath_result_exists(&value);
         if serialize == false { return XPathSqlResult { state: 0, present, output: ArrayValue::Unknown }; };

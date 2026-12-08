@@ -129,7 +129,10 @@ pub fn sql__pg_catalog__int4__lp2l(input: BitValue) -> Int4Value {
     }
     if let BitValue::Value(value) = input {
         if bit_payload_length(value.as_str()) > 32 {
-            return Int4Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int4Value::Error(make_sql_error_message(
+                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                "integer out of range",
+            ));
         }
         let result: i64 = bit_integer_decode(value.as_str(), 32);
         return Int4Value::Value(result as i32);
@@ -152,7 +155,10 @@ pub fn sql__pg_catalog__int8__09r6(input: BitValue) -> Int8Value {
     }
     if let BitValue::Value(value) = input {
         if bit_payload_length(value.as_str()) > 64 {
-            return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int8Value::Error(make_sql_error_message(
+                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                "bigint out of range",
+            ));
         }
         return Int8Value::Value(bit_integer_decode(value.as_str(), 64));
     }

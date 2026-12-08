@@ -29,12 +29,43 @@ fn jsonpath_execution_numeric(
     make_numeric_value(text.as_str())
 }
 
+fn jsonpath_arithmetic_operand_error(kind: i32, left: bool) -> SqlError {
+    if left {
+        if kind == JSONPATH_NODE_ADD {
+            return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "left operand of jsonpath operator + is not a single numeric value");
+        };
+        if kind == JSONPATH_NODE_SUB {
+            return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "left operand of jsonpath operator - is not a single numeric value");
+        };
+        if kind == JSONPATH_NODE_MUL {
+            return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "left operand of jsonpath operator * is not a single numeric value");
+        };
+        if kind == JSONPATH_NODE_DIV {
+            return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "left operand of jsonpath operator / is not a single numeric value");
+        };
+        return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "left operand of jsonpath operator % is not a single numeric value");
+    };
+    if kind == JSONPATH_NODE_ADD {
+        return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "right operand of jsonpath operator + is not a single numeric value");
+    };
+    if kind == JSONPATH_NODE_SUB {
+        return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "right operand of jsonpath operator - is not a single numeric value");
+    };
+    if kind == JSONPATH_NODE_MUL {
+        return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "right operand of jsonpath operator * is not a single numeric value");
+    };
+    if kind == JSONPATH_NODE_DIV {
+        return make_sql_error_message(JSONPATH_EXEC_SINGLETON, "right operand of jsonpath operator / is not a single numeric value");
+    };
+    make_sql_error_message(JSONPATH_EXEC_SINGLETON, "right operand of jsonpath operator % is not a single numeric value")
+}
+
 fn jsonpath_arithmetic_binary(kind: i32, left: NumericValue, right: NumericValue) -> NumericValue {
     if let NumericValue::Null = left {
-        return NumericValue::Error(make_sql_error(JSONPATH_EXEC_SINGLETON));
+        return NumericValue::Error(jsonpath_arithmetic_operand_error(kind, true));
     };
     if let NumericValue::Null = right {
-        return NumericValue::Error(make_sql_error(JSONPATH_EXEC_SINGLETON));
+        return NumericValue::Error(jsonpath_arithmetic_operand_error(kind, false));
     };
     if kind == JSONPATH_NODE_ADD {
         return sql__pg_catalog__numeric_add__o3d7(left, right);

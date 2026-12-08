@@ -18,16 +18,21 @@ fn numeric_bucket(
     count: i32,
 ) -> Int4Value {
     let unresolved_flavor: i32 = 0;
-    if count <= 0
-        || numeric_var_kind(&operand_var) == 3
-        || numeric_var_kind(&bound1_var) != 1
-        || numeric_var_kind(&bound2_var) != 1
+    if count <= 0 {
+        return Int4Value::Error(make_sql_error_message(NUMERIC_BUCKET_INVALID_ARGUMENT, "count must be greater than zero"));
+    }
+    if numeric_var_kind(&operand_var) == 3
+        || numeric_var_kind(&bound1_var) == 3
+        || numeric_var_kind(&bound2_var) == 3
     {
-        return Int4Value::Error(make_sql_error(NUMERIC_BUCKET_INVALID_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(NUMERIC_BUCKET_INVALID_ARGUMENT, "operand, lower bound, and upper bound cannot be NaN"));
+    }
+    if numeric_var_kind(&bound1_var) != 1 || numeric_var_kind(&bound2_var) != 1 {
+        return Int4Value::Error(make_sql_error_message(NUMERIC_BUCKET_INVALID_ARGUMENT, "lower and upper bounds must be finite"));
     }
     let direction = numeric_bucket_order(&bound1_var, &bound2_var);
     if direction == 0 {
-        return Int4Value::Error(make_sql_error(NUMERIC_BUCKET_INVALID_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(NUMERIC_BUCKET_INVALID_ARGUMENT, "lower bound cannot equal upper bound"));
     }
     let start = numeric_bucket_order(&operand_var, &bound1_var);
     let end = numeric_bucket_order(&operand_var, &bound2_var);
@@ -36,7 +41,7 @@ fn numeric_bucket(
     }
     if (direction < 0 && end >= 0) || (direction > 0 && end <= 0) {
         if count == 2147483647 {
-            return Int4Value::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+            return Int4Value::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "integer out of range"));
         }
         return Int4Value::Value(count + 1);
     }
@@ -52,7 +57,7 @@ fn numeric_bucket(
     }
     if let Int8Value::Value(number) = integer {
         if number < 0i64 || number >= 2147483647i64 {
-            return Int4Value::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+            return Int4Value::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "integer out of range"));
         }
         let bucket = number as i32;
         return Int4Value::Value(bucket + 1);

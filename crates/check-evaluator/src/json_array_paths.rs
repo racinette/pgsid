@@ -175,7 +175,7 @@ fn parse_json_array_path_document(input: &str, utf8: bool) -> JsonArrayPathDocum
             break;
         };
         if token.syntax == JSON_SYNTAX_INVALID {
-            return json_array_path_empty(-2, make_sql_error(JSON_READ_INVALID_TEXT));
+            return json_array_path_empty(-2, make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
         };
         let mut decoded = TextValue::Null;
         if token.kind == JSON_READ_QUOTE {
@@ -228,7 +228,7 @@ fn parse_json_array_path_document(input: &str, utf8: bool) -> JsonArrayPathDocum
                 };
             } else if token.kind == JSON_READ_OBJECT_CLOSE || token.kind == JSON_READ_ARRAY_CLOSE {
                 if depth == 0 {
-                    return json_array_path_empty(-2, make_sql_error(JSON_READ_INVALID_TEXT));
+                    return json_array_path_empty(-2, make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                 };
                 let frame = frames[depth - 1];
                 nodes[frame.node] = json_array_path_node_end(nodes[frame.node], token.end);

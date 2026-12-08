@@ -57,16 +57,16 @@ fn interval_scaled(input: IntervalValue, factor: Float8Value, divide: bool) -> I
         if let Float8Value::Value(bits) = known_factor {
             let number = float8_number(bits);
             if divide && number == 0.0f64 {
-                return IntervalValue::Error(make_sql_error(INTERVAL_MATH_DIVISION_ZERO));
+                return IntervalValue::Error(make_sql_error_message(INTERVAL_MATH_DIVISION_ZERO, "division by zero"));
             };
             if number != number {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             let infinite_factor = number.abs() == float8_number(9218868437227405312i64);
             let special = interval_special(span);
             if special != 0 {
                 if (divide && infinite_factor) || (divide == false && number == 0.0f64) {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 if number < 0.0f64 {
                     return interval_infinity(0 - special);
@@ -76,7 +76,7 @@ fn interval_scaled(input: IntervalValue, factor: Float8Value, divide: bool) -> I
             if divide == false && infinite_factor {
                 let sign = interval_order(span, IntervalPayload { months: 0, days: 0, time: 0i64 });
                 if sign == 0 {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 if number * (sign as f64) < 0.0f64 {
                     return interval_infinity(-1);
@@ -93,7 +93,7 @@ fn interval_scaled(input: IntervalValue, factor: Float8Value, divide: bool) -> I
             };
             if month_number != month_number || month_number < -2147483648.0f64 || month_number >= 2147483648.0f64
                 || day_number != day_number || day_number < -2147483648.0f64 || day_number >= 2147483648.0f64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             let months = month_number as i32;
             let mut days = (day_number as i32) as i64;
@@ -103,27 +103,27 @@ fn interval_scaled(input: IntervalValue, factor: Float8Value, divide: bool) -> I
                 let carry = (seconds / 86400.0f64) as i32;
                 days = days + (carry as i64);
                 if days < (-2147483648i64) || days > 2147483647i64 {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 seconds = seconds - (carry as f64) * 86400.0f64;
             };
             days = days + ((month_days as i32) as i64);
             if days < (-2147483648i64) || days > 2147483647i64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             let time = interval_math_round(time_number + seconds * 1000000.0f64);
             if time != time || time < -9223372036854775808.0f64 || time >= 9223372036854775808.0f64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             let rounded = float8_integer(make_float8_value(time));
             if let Int8Value::Value(micros) = rounded {
                 let result = IntervalPayload { months, days: days as i32, time: micros };
                 if interval_special(result) != 0 {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 return make_interval_value(result.months, result.days, result.time);
             };
-            return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+            return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
         };
     };
     interval_unresolved(unresolved_flavor)
@@ -152,21 +152,21 @@ fn interval_justified(input: IntervalValue, mode: i32) -> IntervalValue {
             months = months + days / 30i64;
             days = days % 30i64;
             if months < (-2147483648i64) || months > 2147483647i64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
         };
         if mode != 1 {
             days = days + time / 86400000000i64;
             time = time % 86400000000i64;
             if days < (-2147483648i64) || days > 2147483647i64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
         };
         if mode != 0 {
             months = months + days / 30i64;
             days = days % 30i64;
             if months < (-2147483648i64) || months > 2147483647i64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             if months > 0i64 && (days < 0i64 || (mode == 2 && days == 0i64 && time < 0i64)) {
                 months = months - 1i64;
@@ -270,12 +270,12 @@ pub fn sql__pg_catalog__interval__drcl(input: IntervalValue, modifier: Int4Value
                 let offset = scale / 2i64;
                 if time >= 0i64 {
                     if time > 9223372036854775807i64 - offset {
-                        return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                        return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                     };
                     time = time + offset;
                 } else {
                     if time < (-9223372036854775808i64) + offset {
-                        return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                        return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                     };
                     time = time - offset;
                 };
@@ -335,19 +335,19 @@ pub fn sql__pg_catalog__make_interval__nlc1(
     let known_seconds = float8_semantic(seconds);
     if let Float8Value::Value(bits) = known_seconds { sec = float8_number(bits); }
     if sec != sec || sec.abs() == float8_number(9218868437227405312i64) {
-        return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+        return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
     };
     let mut result_months = (y as i64) * 12i64;
     let mut result_days = (w as i64) * 7i64;
     if result_months < (-2147483648i64) || result_months > 2147483647i64
         || result_days < (-2147483648i64) || result_days > 2147483647i64 {
-        return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+        return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
     };
     result_months = result_months + (mon as i64);
     result_days = result_days + (d as i64);
     if result_months < (-2147483648i64) || result_months > 2147483647i64
         || result_days < (-2147483648i64) || result_days > 2147483647i64 {
-        return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+        return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
     };
     let base_time = (h as i64) * 3600000000i64 + (min as i64) * 60000000i64;
     let scaled = sql__pg_catalog__float8mul__d3nd(seconds, make_float8_value(1000000.0f64));
@@ -357,12 +357,12 @@ pub fn sql__pg_catalog__make_interval__nlc1(
         if let Int8Value::Value(micros) = rounded {
             if (micros > 0i64 && base_time > 9223372036854775807i64 - micros)
                 || (micros < 0i64 && base_time < (-9223372036854775808i64) - micros) {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             };
             let result = IntervalPayload { months: result_months as i32, days: result_days as i32, time: base_time + micros };
-            if interval_special(result) != 0 { return IntervalValue::Error(make_sql_error(CLOCK_RANGE)); }
+            if interval_special(result) != 0 { return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range")); }
             return make_interval_value(result.months, result.days, result.time);
         };
     };
-    IntervalValue::Error(make_sql_error(CLOCK_RANGE))
+    IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"))
 }

@@ -14,7 +14,7 @@ fn temporal_range_clock_value(
     less: bool,
 ) -> BoolValue {
     if offset < 0i64 {
-        return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+        return BoolValue::Error(make_sql_error_message(INTEGER_INVALID_FRAME_SIZE, "invalid preceding or following size in window function"));
     };
     let mut boundary = base;
     if subtract {
@@ -50,7 +50,7 @@ fn temporal_range_timestamp_value(
         time: 0i64,
     };
     if interval_order(offset, zero) < 0 {
-        return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+        return BoolValue::Error(make_sql_error_message(INTEGER_INVALID_FRAME_SIZE, "invalid preceding or following size in window function"));
     };
     if interval_special(offset) > 0
         && ((subtract && base == 9223372036854775807i64)
@@ -88,7 +88,7 @@ fn temporal_range_interval_value(
         time: 0i64,
     };
     if interval_order(offset, zero) < 0 {
-        return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+        return BoolValue::Error(make_sql_error_message(INTEGER_INVALID_FRAME_SIZE, "invalid preceding or following size in window function"));
     };
     let special = interval_special(base);
     if interval_special(offset) > 0

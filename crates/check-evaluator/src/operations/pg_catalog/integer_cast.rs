@@ -39,7 +39,7 @@ pub fn sql__pg_catalog__int4__5ywh(input: Int8Value) -> Int4Value {
     }
     if let Int8Value::Value(payload) = input {
         if payload < -2147483648i64 || payload > 2147483647i64 {
-            return Int4Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int4Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "integer out of range"));
         }
         let narrowed = payload as i32;
         return Int4Value::Value(narrowed);
@@ -59,7 +59,7 @@ pub fn sql__pg_catalog__int2__gmpv(input: Int8Value) -> Int2Value {
     }
     if let Int8Value::Value(payload) = input {
         if payload < -32768i64 || payload > 32767i64 {
-            return Int2Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int2Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "smallint out of range"));
         }
         let narrowed = payload as i32;
         return Int2Value::Value(narrowed);

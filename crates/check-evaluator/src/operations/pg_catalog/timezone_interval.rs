@@ -1,7 +1,7 @@
 fn timezone_interval_rebuild(zone: &str, day: i64, clock: i64) -> TimestamptzValue {
     let unresolved_flavor: i32 = 0;
     if day < -2451552i64 || day > 106751989i64 {
-        return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+        return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     let local = day * 86400000000i64 + clock;
     let profile = session_timezone_profile(zone, local, true);
@@ -10,11 +10,11 @@ fn timezone_interval_rebuild(zone: &str, day: i64, clock: i64) -> TimestamptzVal
     };
     let adjustment = (profile.seconds as i64) * 1000000i64;
     if adjustment < 0i64 && local > 9223372036854775807i64 + adjustment {
-        return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+        return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     let result = local - adjustment;
     if result == -9223372036854775808i64 || result == 9223372036854775807i64 {
-        return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+        return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     make_timestamptz_value(result)
 }
@@ -36,7 +36,7 @@ fn timezone_interval_step(zone: &str, value: i64, months: i32, days: i32) -> Tim
         let calendar = temporal_calendar_from_julian(day + 2451545i64);
         let mut month = (calendar.month as i64) + (months as i64);
         if month < -2147483648i64 || month > 2147483647i64 {
-            return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         let mut year = calendar.year as i64;
         if month > 12i64 {
@@ -66,7 +66,7 @@ fn timezone_interval_step(zone: &str, value: i64, months: i32, days: i32) -> Tim
     if days != 0 {
         let julian = day + 2451545i64 + (days as i64);
         if julian < 0i64 || julian > 2147483647i64 {
-            return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         day = julian - 2451545i64;
     };
@@ -139,11 +139,11 @@ fn timezone_interval_add(
                 if (span.time > 0i64 && time > 9223372036854775807i64 - span.time)
                     || (span.time < 0i64 && time < -9223372036854775808i64 - span.time)
                 {
-                    return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 let result = time + span.time;
                 if result == -9223372036854775808i64 || result == 9223372036854775807i64 {
-                    return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 return make_timestamptz_value(result);
             };

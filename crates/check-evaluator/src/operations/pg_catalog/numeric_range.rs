@@ -10,7 +10,7 @@ fn numeric_range_values(
     let center_kind = numeric_var_kind(&base);
     let distance_kind = numeric_var_kind(&offset);
     if distance_kind == 3 || distance_kind == 0 || numeric_var_signum(&offset) < 0 {
-        return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+        return BoolValue::Error(make_sql_error_message(INTEGER_INVALID_FRAME_SIZE, "invalid preceding or following size in window function"));
     }
     if input_kind == 3 {
         return BoolValue::Value(center_kind == 3 || less == false);

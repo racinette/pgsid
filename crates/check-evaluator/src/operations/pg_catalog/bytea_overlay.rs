@@ -46,14 +46,20 @@ fn bytea_overlay(
         if let Int4Value::Value(start) = position {
             if let Int4Value::Value(supplied) = length {
                 if start <= 0 {
-                    return ByteaValue::Error(make_sql_error(BYTEA_SUBSTRING_ERROR));
+                    return ByteaValue::Error(make_sql_error_message(
+                        BYTEA_SUBSTRING_ERROR,
+                        "negative substring length not allowed",
+                    ));
                 }
                 let mut count = supplied;
                 if has_length == false {
                     count = bytea_payload_length(bytes.as_str());
                 }
                 if count > 0 && start > 2147483647 - count {
-                    return ByteaValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                    return ByteaValue::Error(make_sql_error_message(
+                        SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                        "integer out of range",
+                    ));
                 }
                 let end = start + count;
                 let prefix = bytea_substring(

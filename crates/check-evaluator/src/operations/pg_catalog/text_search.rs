@@ -189,11 +189,11 @@ fn text_overlay_value(
                         }
                     }
                     if start <= 0 {
-                        return TextValue::Error(make_sql_error(TEXT_SUBSTRING_ERROR));
+                        return TextValue::Error(make_sql_error_message(TEXT_SUBSTRING_ERROR, "negative substring length not allowed"));
                     }
                     let end = start as i64 + count as i64;
                     if end < -2147483648i64 || end > 2147483647i64 {
-                        return TextValue::Error(make_sql_error(TEXT_LENGTH_RANGE_ERROR));
+                        return TextValue::Error(make_sql_error_message(TEXT_LENGTH_RANGE_ERROR, "integer out of range"));
                     }
                     let first = text_substring_value(
                         TextValue::Value(text.clone()),
@@ -286,7 +286,7 @@ pub fn sql__pg_catalog__replace__gz9l(
                     };
                 }
                 if output_size > 1073741822i64 {
-                    return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
+                    return TextValue::Error(make_sql_error_message(TEXT_BUILD_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)"));
                 }
                 if output_size > 1073741819i64 {
                     return TextValue::Error(make_sql_error(TEXT_SEARCH_INTERNAL_ERROR));
@@ -343,7 +343,7 @@ pub fn sql__pg_catalog__split_part__doxr(
         if let TextValue::Value(pattern) = separator {
             if let Int4Value::Value(requested) = field {
                 if requested == 0 {
-                    return TextValue::Error(make_sql_error(TEXT_SEARCH_PARAMETER_ERROR));
+                    return TextValue::Error(make_sql_error_message(TEXT_SEARCH_PARAMETER_ERROR, "field position must not be zero"));
                 }
                 if text == "" {
                     return TextValue::Value(text);

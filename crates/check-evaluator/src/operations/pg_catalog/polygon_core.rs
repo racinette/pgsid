@@ -159,7 +159,7 @@ pub fn sql__pg_catalog__polygon__ddxi(input: PathValue) -> PolygonValue {
     };
     if let PathValue::Value(value) = input {
         if value.closed == false {
-            return PolygonValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+            return PolygonValue::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "open path cannot be converted to polygon"));
         };
         return make_polygon_points(PolygonPayload {
             points: value.points,

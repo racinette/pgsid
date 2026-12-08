@@ -21,7 +21,7 @@ import { renderGoSchemaArtifacts } from '../../src/codegen/go/schema.js'
 import { parseConfigString } from '../../src/config/loader.js'
 import { renderGoCheckTests, type GoCheckCase } from './check-codegen.js'
 import { internalCheckRows } from '../support/check-entries.js'
-import { entryResult } from '../support/check-server-results.js'
+import { comparableOutcome, entryResult } from '../support/check-server-results.js'
 import { evaluating } from './check-evaluations.js'
 
 const run = promisify(execFile)
@@ -301,7 +301,9 @@ it('admits projected dates through generated public row adapters and checked rec
         bypass: runtime.makeBoolValue(false),
       })
       for (const r of results)
-        expect(stored[r.constraint], `${zone} ${r.constraint}`).toEqual(r.outcome)
+        expect(comparableOutcome(stored[r.constraint]), `${zone} ${r.constraint}`).toEqual(
+          r.outcome,
+        )
       cases.push({
         name: zone + ':' + value,
         table: t,

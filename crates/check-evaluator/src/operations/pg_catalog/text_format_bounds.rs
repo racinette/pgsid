@@ -78,14 +78,14 @@ fn format_prepared_bounds(value: TextValue, width: i32) -> TextFormatBounds {
     };
     if let TextValue::Value(_) = value {
         if width == -2147483647 - 1 {
-            let error = make_sql_error(TEXT_FORMAT_RANGE_ERROR);
+            let error = make_sql_error_message(TEXT_FORMAT_RANGE_ERROR, "number is out of range");
             return format_error_bounds(error);
         };
     };
     if let TextValue::Value(text) = value {
         let bytes = text_build_octets(text.as_str());
         if bytes >= 1073741823i64 {
-            let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+            let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
             return format_error_bounds(error);
         };
         let mut size = bytes;
@@ -103,7 +103,7 @@ fn format_prepared_bounds(value: TextValue, width: i32) -> TextFormatBounds {
             };
         };
         if size >= 1073741823i64 {
-            let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+            let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
             return format_error_bounds(error);
         };
         return format_exact_bounds(size);
@@ -119,7 +119,7 @@ fn format_quoted_value(value: TextValue, conversion: i32, quote_all: i32) -> Tex
         if conversion == 76 {
             return make_text_value("NULL");
         };
-        let error = make_sql_error(TEXT_FORMAT_NULL_ERROR);
+        let error = make_sql_error_message(TEXT_FORMAT_NULL_ERROR, "null values cannot be formatted as an SQL identifier");
         return TextValue::Error(error);
     };
     if conversion == 73 {
@@ -195,7 +195,7 @@ fn format_append_output(
         minimum = minimum + facts.minimum;
         maximum = maximum + facts.maximum;
         if minimum >= 1073741823i64 {
-            let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+            let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
             status = CheckOutcome::Error(error);
         } else if maximum >= 1073741823i64 {
             status = CheckOutcome::Unknown;

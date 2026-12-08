@@ -29,7 +29,7 @@ pub fn series_int4_start(start: Int4Value, finish: Int4Value, step: Int4Value) -
         if let Int4Value::Value(last) = finish {
             if let Int4Value::Value(increment) = step {
                 if increment == 0 {
-                    return Int4Value::Error(make_sql_error(SERIES_INVALID_PARAMETER));
+                    return Int4Value::Error(make_sql_error_message(SERIES_INVALID_PARAMETER, "step size cannot equal zero"));
                 };
                 if (increment > 0 && first <= last) || (increment < 0 && first >= last) {
                     return Int4Value::Value(first);
@@ -84,7 +84,7 @@ pub fn series_int8_start(start: Int8Value, finish: Int8Value, step: Int8Value) -
         if let Int8Value::Value(last) = finish {
             if let Int8Value::Value(increment) = step {
                 if increment == 0i64 {
-                    return Int8Value::Error(make_sql_error(SERIES_INVALID_PARAMETER));
+                    return Int8Value::Error(make_sql_error_message(SERIES_INVALID_PARAMETER, "step size cannot equal zero"));
                 };
                 if (increment > 0i64 && first <= last) || (increment < 0i64 && first >= last) {
                     return Int8Value::Value(first);
@@ -180,7 +180,7 @@ pub fn limit_offset_value(offset: Int8Value) -> Int8Value {
     };
     if let Int8Value::Value(rows) = offset {
         if rows < 0i64 {
-            return Int8Value::Error(make_sql_error(LIMIT_INVALID_OFFSET));
+            return Int8Value::Error(make_sql_error_message(LIMIT_INVALID_OFFSET, "OFFSET must not be negative"));
         };
     };
     offset
@@ -190,7 +190,7 @@ pub fn limit_offset_value(offset: Int8Value) -> Int8Value {
 pub fn limit_count_value(count: Int8Value) -> Int8Value {
     if let Int8Value::Value(rows) = count {
         if rows < 0i64 {
-            return Int8Value::Error(make_sql_error(LIMIT_INVALID_COUNT));
+            return Int8Value::Error(make_sql_error_message(LIMIT_INVALID_COUNT, "LIMIT must not be negative"));
         };
     };
     count

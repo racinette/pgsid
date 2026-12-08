@@ -123,7 +123,7 @@ fn line_from_points(left: PointValue, right: PointValue, invalid: u32) -> LineVa
     if let PointValue::Value(first) = left {
         if let PointValue::Value(second) = right {
             if point_same_value(first, second) {
-                return LineValue::Error(make_sql_error(invalid));
+                return LineValue::Error(make_sql_error_message(invalid, "invalid line specification: must be two distinct points"));
             };
             return line_from_origin_slope(first, sql__pg_catalog__slope__xxph(left, right));
         };
@@ -244,7 +244,7 @@ fn line_parse_coefficients(source: &GeometryInputText, begin: usize) -> LineValu
     };
     let result = line_from_scalars(first, second, third);
     if result == LineValue::Unknown || result == LineValue::Unimplemented {
-        return LineValue::Error(make_sql_error(FLOAT_INPUT_INVALID));
+        return LineValue::Error(make_sql_error_message(FLOAT_INPUT_INVALID, "invalid line specification: A and B cannot both be zero"));
     };
     result
 }

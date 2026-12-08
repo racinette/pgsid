@@ -3,7 +3,7 @@ const JSON_BUILD_NULL_KEY: u32 = 3452548;
 
 fn json_build_key(input: JsonbInput) -> TextValue {
     if let JsonbInput::Null = input {
-        return TextValue::Error(make_sql_error(JSON_BUILD_NULL_KEY));
+        return TextValue::Error(make_sql_error_message(JSON_BUILD_NULL_KEY, "null value not allowed for object key"));
     };
     jsonb_build_key(input)
 }
@@ -36,7 +36,7 @@ fn json_build_layout(
             index += 1;
         }
         if object && odd {
-            return JsonValue::Error(make_sql_error(JSON_BUILD_PARAMETER));
+            return JsonValue::Error(make_sql_error_message(JSON_BUILD_PARAMETER, "argument list must have even number of elements"));
         };
         let mut complete = true;
         let mut output = String::new();

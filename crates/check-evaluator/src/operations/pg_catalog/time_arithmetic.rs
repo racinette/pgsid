@@ -41,7 +41,10 @@ fn clock_interval_value(left: TimeValue, right: IntervalValue, subtract: bool) -
     if let TimeValue::Value(clock) = left {
         if let IntervalValue::Value(span) = right {
             if interval_special(span) != 0 {
-                return TimeValue::Error(make_sql_error(CLOCK_RANGE));
+                if subtract {
+                    return TimeValue::Error(make_sql_error_message(CLOCK_RANGE, "cannot subtract infinite interval from time"));
+                }
+                return TimeValue::Error(make_sql_error_message(CLOCK_RANGE, "cannot add infinite interval to time"));
             }
             let mut result = clock_wrapped_add(clock, span.time);
             if subtract {
@@ -87,7 +90,7 @@ fn interval_binary_value(
             };
             if a_special != 0 || b_special != 0 {
                 if a_special != 0 && b_special != 0 && a_special != b_special {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 }
                 if a_special != 0 {
                     return interval_infinity(a_special);
@@ -105,19 +108,19 @@ fn interval_binary_value(
                 || days < (-2147483648i64)
                 || days > 2147483647i64
             {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             }
             if subtract {
                 if (b.time > 0i64 && a.time < (-9223372036854775808i64) + b.time)
                     || (b.time < 0i64 && a.time > 9223372036854775807i64 + b.time)
                 {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 }
             } else {
                 if (b.time > 0i64 && a.time > 9223372036854775807i64 - b.time)
                     || (b.time < 0i64 && a.time < (-9223372036854775808i64) - b.time)
                 {
-                    return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                    return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 }
             };
             let mut micros = 0i64;
@@ -132,7 +135,7 @@ fn interval_binary_value(
                 time: micros,
             };
             if interval_special(result) != 0 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
             }
             return IntervalValue::Value(result);
         };
@@ -302,7 +305,7 @@ pub fn sql__pg_catalog__time__akgc(input: IntervalValue) -> TimeValue {
     }
     if let IntervalValue::Value(span) = input {
         if interval_special(span) != 0 {
-            return TimeValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimeValue::Error(make_sql_error_message(CLOCK_RANGE, "cannot convert infinite interval to time"));
         }
         let mut clock = span.time % 86400000000i64;
         if clock < 0i64 {

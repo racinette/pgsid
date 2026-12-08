@@ -171,7 +171,10 @@ fn bytea_base64_decode(value: &str) -> ByteaValue {
                     } else if count == 3 {
                         end = 2;
                     } else {
-                        return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+                        return ByteaValue::Error(make_sql_error_message(
+                            BYTEA_ENCODING_ERROR,
+                            "unexpected \"=\" while decoding base64 sequence",
+                        ));
                     };
                 }
             } else {
@@ -196,7 +199,10 @@ fn bytea_base64_decode(value: &str) -> ByteaValue {
         }
     }
     if count != 0 {
-        return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+        return ByteaValue::Error(make_sql_error_message(
+            BYTEA_ENCODING_ERROR,
+            "invalid base64 end sequence",
+        ));
     }
     ByteaValue::Value(output)
 }
@@ -211,8 +217,14 @@ fn bytea_hex_decode(value: &str) -> ByteaValue {
         } else {
             let high = hex_digit(chars[index]);
             index += 1;
-            if high > 15 || index >= chars.len() {
+            if high > 15 {
                 return ByteaValue::Error(make_sql_error(BYTEA_ENCODING_ERROR));
+            }
+            if index >= chars.len() {
+                return ByteaValue::Error(make_sql_error_message(
+                    BYTEA_ENCODING_ERROR,
+                    "invalid hexadecimal data: odd number of digits",
+                ));
             }
             let low = hex_digit(chars[index]);
             index += 1;
@@ -282,7 +294,7 @@ fn bytea_escape_decoded_length(value: &str) -> Int8Value {
             index += 1;
             length = length + 1i64;
         } else {
-            return Int8Value::Error(make_sql_error(BYTEA_SYNTAX_ERROR));
+            return Int8Value::Error(make_sql_error_message(BYTEA_SYNTAX_ERROR, "invalid input syntax for type bytea"));
         };
     }
     Int8Value::Value(length)
@@ -305,12 +317,12 @@ fn bytea_escape_decode(value: &str) -> ByteaValue {
             let b = bytea_octal_digit(chars[index + 1]);
             let c = bytea_octal_digit(chars[index + 2]);
             if a > 3 || b > 7 || c > 7 {
-                return ByteaValue::Error(make_sql_error(BYTEA_SYNTAX_ERROR));
+                return ByteaValue::Error(make_sql_error_message(BYTEA_SYNTAX_ERROR, "invalid input syntax for type bytea"));
             }
             output = bytea_append_byte(output, a * 64 + b * 8 + c);
             index = index + 3;
         } else {
-            return ByteaValue::Error(make_sql_error(BYTEA_SYNTAX_ERROR));
+            return ByteaValue::Error(make_sql_error_message(BYTEA_SYNTAX_ERROR, "invalid input syntax for type bytea"));
         };
     }
     ByteaValue::Value(output)
@@ -370,7 +382,7 @@ pub fn sql__pg_catalog__encode__bvkp(input: ByteaValue, format: TextValue) -> Te
                 let length = bytea_payload_length(value.as_str());
                 let encoded = length as i64;
                 if bytea_codec_length_fits(encoded * 2i64) == false {
-                    return TextValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                    return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
                 return TextValue::Value(value);
             }
@@ -379,7 +391,7 @@ pub fn sql__pg_catalog__encode__bvkp(input: ByteaValue, format: TextValue) -> Te
                 let bytes = length as i64;
                 let encoded = bytea_base64_encoded_length(bytes);
                 if bytea_codec_length_fits(encoded) == false {
-                    return TextValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                    return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
                 let result = bytea_base64_encode(value.as_str());
                 return TextValue::Value(result);
@@ -387,7 +399,7 @@ pub fn sql__pg_catalog__encode__bvkp(input: ByteaValue, format: TextValue) -> Te
             if bytea_format_is(name.as_str(), "escape") {
                 let encoded = bytea_escape_encoded_length(value.as_str());
                 if bytea_codec_length_fits(encoded) == false {
-                    return TextValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                    return TextValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of encoding conversion is too large"));
                 }
                 let result = bytea_escape_encode(value.as_str());
                 return TextValue::Value(result);
@@ -423,14 +435,14 @@ pub fn sql__pg_catalog__decode__b6gt(input: TextValue, format: TextValue) -> Byt
             if bytea_format_is(name.as_str(), "hex") {
                 let bytes = bytea_codec_utf8_length(value.as_str());
                 if bytea_codec_length_fits(bytes / 2i64) == false {
-                    return ByteaValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                    return ByteaValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of decoding conversion is too large"));
                 }
                 return bytea_hex_decode(value.as_str());
             }
             if bytea_format_is(name.as_str(), "base64") {
                 let bytes = bytea_codec_utf8_length(value.as_str());
                 if bytea_codec_length_fits(bytes * 3i64 / 4i64) == false {
-                    return ByteaValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                    return ByteaValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of decoding conversion is too large"));
                 }
                 return bytea_base64_decode(value.as_str());
             }
@@ -441,7 +453,7 @@ pub fn sql__pg_catalog__decode__b6gt(input: TextValue, format: TextValue) -> Byt
                 }
                 if let Int8Value::Value(length) = estimate {
                     if bytea_codec_length_fits(length) == false {
-                        return ByteaValue::Error(make_sql_error(BYTEA_CODEC_LIMIT));
+                        return ByteaValue::Error(make_sql_error_message(BYTEA_CODEC_LIMIT, "result of decoding conversion is too large"));
                     }
                 }
                 return bytea_escape_decode(value.as_str());

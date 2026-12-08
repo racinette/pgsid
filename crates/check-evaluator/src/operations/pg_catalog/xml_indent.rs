@@ -122,14 +122,14 @@ pub fn xml_indent_utf8(input: XmlValue, document: bool, utf8: bool) -> TextValue
     if let XmlValue::NonNull(knowledge) = input {
         let checked = make_xml_knowledge(knowledge.document,knowledge.content);
         if let XmlValue::NonNull(actual) = checked {
-            if document && actual.document == BoolValue::Value(false) { return TextValue::Error(make_sql_error(SQLSTATE_NOT_XML_DOCUMENT)); };
+            if document && actual.document == BoolValue::Value(false) { return TextValue::Error(make_sql_error_message(SQLSTATE_NOT_XML_DOCUMENT, "not an XML document")); };
             if utf8 && actual.content == BoolValue::Value(true) && (document == false || actual.document == BoolValue::Value(true)) { return TextValue::NonNull; };
         };
         return text_unresolved(unresolved_flavor);
     };
     if let XmlValue::RenderedText(value) = input {
         if document && xml_text_encoding_available(value.as_str(),utf8) && xml_well_formed(value.as_str(),true) == false {
-            return TextValue::Error(make_sql_error(SQLSTATE_NOT_XML_DOCUMENT));
+            return TextValue::Error(make_sql_error_message(SQLSTATE_NOT_XML_DOCUMENT, "not an XML document"));
         };
         // The output function drops a declaration that gives only the default version or an
         // encoding. Indented content never writes one, and an indented document writes one exactly
@@ -141,7 +141,7 @@ pub fn xml_indent_utf8(input: XmlValue, document: bool, utf8: bool) -> TextValue
     };
     if let XmlValue::Value(value) = input {
         if xml_text_encoding_available(value.as_str(),utf8) == false { return text_unresolved(resolution_context(unresolved_flavor)); };
-        if xml_well_formed(value.as_str(),document) == false { return TextValue::Error(make_sql_error(SQLSTATE_NOT_XML_DOCUMENT)); };
+        if xml_well_formed(value.as_str(),document) == false { return TextValue::Error(make_sql_error_message(SQLSTATE_NOT_XML_DOCUMENT, "not an XML document")); };
         let tree = xml_tree_parse(value.as_str(),document,false);
         // The server's XML library orders a document's notation declarations.
         if tree.serialization_known == false { return text_unresolved(resolution_context(unresolved_flavor)); };

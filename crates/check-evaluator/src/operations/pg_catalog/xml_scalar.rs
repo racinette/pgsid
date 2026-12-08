@@ -82,7 +82,7 @@ pub fn xml_serialize_context(input: XmlValue, mode: i32, indent: bool, utf8: boo
         let document = xml_is_document_context(input.clone(),utf8);
         let mut valid = false;
         if let BoolValue::Value(value) = document {
-            if value == false { return TextValue::Error(make_sql_error(SQLSTATE_NOT_XML_DOCUMENT)); };
+            if value == false { return TextValue::Error(make_sql_error_message(SQLSTATE_NOT_XML_DOCUMENT, "not an XML document")); };
             valid = true;
         };
         if valid == false { let mut local_flavor_83_28: i32 = unresolved_flavor; if let BoolValue::Unknown = document { if local_flavor_83_28 < 1 { local_flavor_83_28 = 1; }; }; if let BoolValue::Unimplemented = document { local_flavor_83_28 = 2; }; return text_unresolved(local_flavor_83_28); };
@@ -110,9 +110,12 @@ pub fn xml_from_text_utf8(input: TextValue, document: bool) -> XmlValue {
     if let TextValue::Null = input { return XmlValue::Null; };
     if let TextValue::Value(value) = input {
         if xml_well_formed(value.as_str(), document) == false {
-            let mut state = SQLSTATE_INVALID_XML_CONTENT;
-            if document { state = SQLSTATE_INVALID_XML_DOCUMENT; };
-            return XmlValue::Error(make_sql_error(state));
+            if document { return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_DOCUMENT, "invalid XML document")); };
+            let source = XmlSource { characters: value.as_str().chars().collect() };
+            if xml_parse_declaration(&source, 0, false).valid == false {
+                return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_CONTENT, "invalid XML content: invalid XML declaration"));
+            };
+            return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_CONTENT, "invalid XML content"));
         };
         return make_xml_value(value.as_str());
     };
@@ -274,7 +277,7 @@ pub fn sql__pg_catalog__xmlcomment__8j57(input: TextValue) -> XmlValue {
         let mut index: usize = 0;
         while index < characters.len() {
             if characters[index] == '-' && (index + 1 == characters.len() || characters[index + 1] == '-') {
-                return XmlValue::Error(make_sql_error(SQLSTATE_INVALID_XML_COMMENT));
+                return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_COMMENT, "invalid XML comment"));
             };
             index += 1;
         }
@@ -302,7 +305,7 @@ pub fn sql__pg_catalog__xmlvalidate__bvje(input: XmlValue, schema: TextValue) ->
     let schema_null = text_is_null(schema);
     let mut condition_flavor_288_4: i32 = unresolved_flavor; if let BoolValue::Unknown = input_null { if condition_flavor_288_4 < 1 { condition_flavor_288_4 = 1; }; }; if let BoolValue::Unimplemented = input_null { condition_flavor_288_4 = 2; }; if let BoolValue::Unknown = schema_null { if condition_flavor_288_4 < 1 { condition_flavor_288_4 = 1; }; }; if let BoolValue::Unimplemented = schema_null { condition_flavor_288_4 = 2; }; if (input_null == BoolValue::Unknown || input_null == BoolValue::Unimplemented) || (schema_null == BoolValue::Unknown || schema_null == BoolValue::Unimplemented) { return bool_unresolved(condition_flavor_288_4); };
     if input_null == BoolValue::Value(true) || schema_null == BoolValue::Value(true) { return BoolValue::Null; };
-    BoolValue::Error(make_sql_error(SQLSTATE_XML_VALIDATION_UNSUPPORTED))
+    BoolValue::Error(make_sql_error_message(SQLSTATE_XML_VALIDATION_UNSUPPORTED, "xmlvalidate is not implemented"))
 }
 
 

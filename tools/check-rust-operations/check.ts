@@ -81,6 +81,11 @@ const expected = (shape: Shape, state: State): unknown => {
   if (state.kind === 'Error') return { kind: 'Error', value: { state: state.state, message: '' } }
   return { kind: state.kind }
 }
+// A fixture names an error's SQLSTATE alone, which is what an error is compared by.
+const comparable = (outcome: { kind: string; value?: { state?: number } }): unknown =>
+  outcome.kind === 'Error'
+    ? { kind: 'Error', value: { state: outcome.value?.state, message: '' } }
+    : outcome
 for (const fixture of fixtures) {
   const targetName = fixture.wrapper
     .split('_')
@@ -89,8 +94,10 @@ for (const fixture of fixtures) {
     .join('')
   for (const test of fixture.cases)
     assert.deepEqual(
-      generated[targetName](
-        ...test.inputs.map((state, index) => input(fixture.shape, state, index)),
+      comparable(
+        generated[targetName](
+          ...test.inputs.map((state, index) => input(fixture.shape, state, index)),
+        ),
       ),
       expected(fixture.shape, test.expected),
       fixture.functionName,

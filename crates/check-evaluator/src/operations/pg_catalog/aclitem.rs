@@ -96,7 +96,7 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
         // An undeclared encoding, or an undeclared identifier length limit a name may exceed,
         // leaves the role name unread.
         if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
-        if identifier.state == -2 { return AclitemValue::Error(make_sql_error(ACLITEM_NAME_TOO_LONG)); };
+        if identifier.state == -2 { return AclitemValue::Error(make_sql_error_message(ACLITEM_NAME_TOO_LONG, "identifier too long")); };
         let mut position = identifier.next;
         if position >= characters.len() || characters[position] != '=' {
             if identifier.value.as_str() != "group" && identifier.value.as_str() != "user" {
@@ -104,12 +104,12 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
             };
             identifier = aclitem_read_identifier(text.as_str(),position,limit,utf8);
             if identifier.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
-            if identifier.state == -2 { return AclitemValue::Error(make_sql_error(ACLITEM_NAME_TOO_LONG)); };
-            if identifier.value.as_str() == "" { return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT)); };
+            if identifier.state == -2 { return AclitemValue::Error(make_sql_error_message(ACLITEM_NAME_TOO_LONG, "identifier too long")); };
+            if identifier.value.as_str() == "" { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "missing name")); };
             position = identifier.next;
         };
         if position >= characters.len() || characters[position] != '=' {
-            return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT));
+            return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "missing \"=\" sign"));
         };
         position += 1;
         let mut scanning = true;
@@ -121,7 +121,7 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
             let character = characters[position];
             let code = character as i32;
             if (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || character == '*' {
-                if aclitem_mode_character(character) == false { return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT)); };
+                if aclitem_mode_character(character) == false { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "invalid mode character: must be one of \"arwdDxtXUCTcsAm\"")); };
                 if character == '*' {
                     grant_options = integer_bits_combine(grant_options, read, 1);
                 } else {
@@ -139,12 +139,12 @@ pub fn aclitem_from_text_context(input: TextValue, limit: i32, utf8: bool) -> Ac
         if position < characters.len() && characters[position] == '/' {
             let grantor = aclitem_read_identifier(text.as_str(),position + 1,limit,utf8);
             if grantor.state == -1 { return aclitem_unresolved(resolution_context(unresolved_flavor)); };
-            if grantor.state == -2 { return AclitemValue::Error(make_sql_error(ACLITEM_NAME_TOO_LONG)); };
-            if grantor.value.as_str() == "" { return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT)); };
+            if grantor.state == -2 { return AclitemValue::Error(make_sql_error_message(ACLITEM_NAME_TOO_LONG, "identifier too long")); };
+            if grantor.value.as_str() == "" { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "a name must follow the \"/\" sign")); };
             return aclitem_unresolved(resolution_context(unresolved_flavor));
         };
         while position < characters.len() && numeric_space(characters[position]) { position += 1; }
-        if position < characters.len() { return AclitemValue::Error(make_sql_error(ACLITEM_INVALID_TEXT)); };
+        if position < characters.len() { return AclitemValue::Error(make_sql_error_message(ACLITEM_INVALID_TEXT, "extra garbage at the end of the ACL specification")); };
         // Without a grantor the server records the bootstrap superuser, whose OID is fixed; an
         // empty grantee is PUBLIC.
         return make_aclitem_value(0i64, 10i64, privileges, grant_options);
@@ -366,11 +366,14 @@ pub fn sql__pg_catalog__aclcontains__90xb(input: ArrayValue, item: AclitemValue)
     if let ArrayValue::Null = input { return BoolValue::Null; };
     if item == AclitemValue::Null { return BoolValue::Null; };
     if let ArrayValue::Value(array) = input {
-        if array.element_kind != 46 || array.dimensions.len() != 1 {
-            return BoolValue::Error(make_sql_error(ACLITEM_INVALID_PARAMETER));
+        if array.element_kind != 46 {
+            return BoolValue::Error(make_sql_error_message(ACLITEM_INVALID_PARAMETER, "ACL array contains wrong data type"));
+        };
+        if array.dimensions.len() != 1 {
+            return BoolValue::Error(make_sql_error_message(ACLITEM_INVALID_PARAMETER, "ACL arrays must be one-dimensional"));
         };
         if array.null_bitmap == BoolValue::Value(true) {
-            return BoolValue::Error(make_sql_error(ACLITEM_NULL_VALUE_NOT_ALLOWED));
+            return BoolValue::Error(make_sql_error_message(ACLITEM_NULL_VALUE_NOT_ALLOWED, "ACL arrays must not contain null values"));
         };
         let mut bitmap_flavor: i32 = unresolved_flavor;
         if array.null_bitmap == BoolValue::Unknown && bitmap_flavor < 1 { bitmap_flavor = 1; };
@@ -393,7 +396,7 @@ pub fn sql__pg_catalog__aclcontains__90xb(input: ArrayValue, item: AclitemValue)
     bool_unresolved(unresolved_flavor)
 }
 
-fn aclitem_obsolete_update(input: ArrayValue, item: AclitemValue) -> ArrayValue {
+fn aclitem_obsolete_update(input: ArrayValue, item: AclitemValue, message: &'static str) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
     if let AclitemValue::Unknown = item { unresolved_flavor = 1; };
@@ -405,14 +408,14 @@ fn aclitem_obsolete_update(input: ArrayValue, item: AclitemValue) -> ArrayValue 
     let mut condition_flavor_357_4: i32 = unresolved_flavor; if let AclitemValue::Unknown = item { if condition_flavor_357_4 < 1 { condition_flavor_357_4 = 1; }; }; if let AclitemValue::Unimplemented = item { condition_flavor_357_4 = 2; }; if item == AclitemValue::Unknown || item == AclitemValue::Unimplemented { return array_unresolved(condition_flavor_357_4); };
     if let ArrayValue::Null = input { return ArrayValue::Null; };
     if item == AclitemValue::Null { return ArrayValue::Null; };
-    ArrayValue::Error(make_sql_error(ACLITEM_FEATURE_NOT_SUPPORTED))
+    ArrayValue::Error(make_sql_error_message(ACLITEM_FEATURE_NOT_SUPPORTED, message))
 }
 
 pub fn sql__pg_catalog__aclinsert__6jtk(input: ArrayValue, item: AclitemValue) -> ArrayValue {
-    aclitem_obsolete_update(input,item)
+    aclitem_obsolete_update(input,item,"aclinsert is no longer supported")
 }
 pub fn sql__pg_catalog__aclremove__yg4b(input: ArrayValue, item: AclitemValue) -> ArrayValue {
-    aclitem_obsolete_update(input,item)
+    aclitem_obsolete_update(input,item,"aclremove is no longer supported")
 }
 
 const ACLITEM_INTERNAL_ERROR: u32 = 56966976;

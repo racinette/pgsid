@@ -378,7 +378,7 @@ describe('catalog CHECK lowering', () => {
               error: expect.objectContaining({
                 kind: 'sql',
                 code: '22003',
-                message: 'numeric value out of range',
+                message: 'integer out of range',
               }),
             },
           }),

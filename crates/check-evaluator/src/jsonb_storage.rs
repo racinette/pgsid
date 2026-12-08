@@ -37,6 +37,18 @@ fn jsonb_storage_decision(size: JsonbStorageSize) -> BoolValue {
     BoolValue::Value(true)
 }
 
+// A key or a string value meets the limit alone, as it is read, before a container holds it.
+fn jsonb_string_storage_decision(low: i64, high: i64) -> BoolValue {
+    let decision = jsonb_storage_decision(jsonb_storage_bounds(low, high));
+    if let BoolValue::Error(_) = decision {
+        return BoolValue::Error(make_sql_error_message(
+            JSONB_STORAGE_ERROR,
+            "string too long to represent as jsonb string",
+        ));
+    };
+    decision
+}
+
 fn jsonb_storage_aligned(value: i64) -> i64 {
     ((value + 3i64) / 4i64) * 4i64
 }

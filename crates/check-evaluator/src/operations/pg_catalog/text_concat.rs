@@ -99,7 +99,7 @@ fn concat_append(input: TextConcatState, value: TextValue) -> TextConcatState {
             let size = text_build_octets(part.as_str());
             length = length + size;
             if length >= 1073741823i64 {
-                let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+                let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
                 status = CheckOutcome::Error(error);
             } else {
                 output.push_str(part.as_str());
@@ -175,7 +175,7 @@ pub fn concat_after_argument(input: TextConcatState, rendered: TextValue) -> Tex
             return concat_append(state, rendered);
         };
         if state.length >= 1073741808i64 {
-            let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+            let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
             let failed = TextValue::Error(error);
             return concat_append(state, failed);
         };

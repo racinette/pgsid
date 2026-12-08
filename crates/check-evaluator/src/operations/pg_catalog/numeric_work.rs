@@ -245,7 +245,7 @@ fn numeric_work_round(work: NumericWork, requested: i32, mode: i32) -> NumericVa
     }
     let rounded = numeric_work_rounded(work, scale, mode);
     if rounded.weight > 131071 {
-        return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+        return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "value overflows numeric format"));
     }
     make_numeric_value(numeric_work_text(rounded).as_str())
 }

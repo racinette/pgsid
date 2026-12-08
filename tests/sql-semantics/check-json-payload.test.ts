@@ -12,6 +12,7 @@ import { checkTypescriptArtifacts } from '../../src/codegen/shared/check-rust-tr
 import { jsonInputForms, invalidJsonInputForms } from './check-json-input-forms.js'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import {
+  comparableOutcomes,
   serverCheckResults,
   type CheckResult,
   entryOutcome,
@@ -77,14 +78,10 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
     // A JSON value to send, as a container; undefined and SQL NULL pass as themselves.
     const publicJson = (value: unknown) =>
       value === undefined || value === null ? value : constructors.json(value)
-    const outcome = (result: unknown): unknown => {
-      const entry = entryOutcome(result)
-      return entry.kind === 'Error'
-        ? { kind: 'Error', value: runtime.makeSqlError(entry.value.state) }
-        : entry
-    }
     const outcomes = (results: Record<string, unknown>) =>
-      Object.fromEntries(Object.entries(results).map(([name, result]) => [name, outcome(result)]))
+      Object.fromEntries(
+        Object.entries(results).map(([name, result]) => [name, entryOutcome(result)]),
+      )
     const evaluateExtraction = (
       document: unknown,
       field_name: string | null,
@@ -151,7 +148,9 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
         bypass: String(bypass ?? false),
       })
     // Duplicate keys survive only in stored JSON text: the last one is the one extracted.
-    expect(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)).toEqual(
+    expect(
+      comparableOutcomes(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)),
+    ).toEqual(
       outcomes({
         field_source: { ok: true, value: true },
         field_text: { ok: true, value: true },
@@ -159,9 +158,9 @@ it('validates lossless SQL-coerced JSON wrappers through the public TypeScript A
         array_length: { ok: false, error: expect.objectContaining({ kind: 'sql', code: '22023' }) },
       }),
     )
-    expect(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)).toEqual(
-      outcomes(await serverExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)),
-    )
+    expect(
+      comparableOutcomes(storedExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)),
+    ).toEqual(outcomes(await serverExtraction('{"a":1,"a":2}', 'a', null, '2', '2', null)))
     // A container of JSON text as written reaches the public API with the same text.
     for (const [source, ...row] of [
       ['{"a":1,"a":2}', 'a', null, '2', '2', null],

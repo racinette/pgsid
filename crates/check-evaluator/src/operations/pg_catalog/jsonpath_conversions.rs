@@ -103,7 +103,7 @@ fn jsonpath_conversion_integer_text(input: TextValue, wide: bool) -> NumericValu
     numeric_unresolved(unresolved_flavor)
 }
 
-fn jsonpath_conversion_number_text(input: TextValue) -> NumericValue {
+fn jsonpath_conversion_number_text(input: TextValue, special_message: &'static str) -> NumericValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = input { unresolved_flavor = 1; };
     if let TextValue::NonNull = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -119,7 +119,7 @@ fn jsonpath_conversion_number_text(input: TextValue) -> NumericValue {
             if parts.valid && parts.special == 1 {
                 return make_numeric_value(number.as_str());
             };
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, special_message));
         };
     };
     numeric_unresolved(unresolved_flavor)
@@ -164,7 +164,7 @@ fn jsonpath_conversion_boolean_value(
         };
         return bool_unresolved(unresolved_flavor);
     };
-    BoolValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC))
+    BoolValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .boolean() can only be applied to a boolean, string, or numeric value"))
 }
 
 fn jsonpath_conversion_string_value(
@@ -194,7 +194,7 @@ fn jsonpath_conversion_string_value(
         };
         return text_unresolved(unresolved_flavor);
     };
-    TextValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC))
+    TextValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .string() can only be applied to a boolean, string, numeric, or datetime value"))
 }
 
 fn jsonpath_conversion_numeric_value(
@@ -211,7 +211,16 @@ fn jsonpath_conversion_numeric_value(
     if let NumericValue::Unimplemented = number { unresolved_flavor = 2; };
     if let TextValue::Unimplemented = text { unresolved_flavor = 2; };
     if value_kind != 3 && value_kind != 4 {
-        return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+        if method.kind == JSONPATH_METHOD_INTEGER {
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .integer() can only be applied to a string or numeric value"));
+        };
+        if method.kind == JSONPATH_METHOD_BIGINT {
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .bigint() can only be applied to a string or numeric value"));
+        };
+        if method.kind == JSONPATH_METHOD_DECIMAL {
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .decimal() can only be applied to a string or numeric value"));
+        };
+        return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .number() can only be applied to a string or numeric value"));
     };
     let mut converted = number;
     if method.kind == JSONPATH_METHOD_INTEGER || method.kind == JSONPATH_METHOD_BIGINT {
@@ -232,7 +241,11 @@ fn jsonpath_conversion_numeric_value(
         return sql__pg_catalog__numeric__11bc(integer);
     };
     if value_kind == 4 {
-        converted = jsonpath_conversion_number_text(text);
+        if method.kind == JSONPATH_METHOD_DECIMAL {
+            converted = jsonpath_conversion_number_text(text, "NaN or Infinity is not allowed for jsonpath item method .decimal()");
+        } else {
+            converted = jsonpath_conversion_number_text(text, "NaN or Infinity is not allowed for jsonpath item method .number()");
+        };
     };
     if method.kind == JSONPATH_METHOD_DECIMAL && method.left > 0 {
         if let NumericValue::Error(error) = converted {
@@ -250,7 +263,7 @@ fn jsonpath_conversion_numeric_value(
             },
         ));
         if let Int4Value::Error(_) = precision {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "precision of jsonpath item method .decimal() is out of range for type integer"));
         };
         let mut scale = Int4Value::Value(0);
         if method.right > 0 {
@@ -263,7 +276,7 @@ fn jsonpath_conversion_numeric_value(
             ));
         };
         if let Int4Value::Error(_) = scale {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "scale of jsonpath item method .decimal() is out of range for type integer"));
         };
         if let Int4Value::Value(p) = precision {
             if let Int4Value::Value(s) = scale {

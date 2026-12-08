@@ -151,7 +151,7 @@ pub fn sql__pg_catalog__ts_filter__82l1(input: TsvectorValue, weights: ArrayValu
                 let cell = array_element_to_internal_char(array.elements[i].clone());
                 if let InternalCharValue::Error(error) = cell { return TsvectorValue::Error(error); };
                 let mut condition_flavor_152_16: i32 = unresolved_flavor; if let InternalCharValue::Unknown = cell { if condition_flavor_152_16 < 1 { condition_flavor_152_16 = 1; }; }; if let InternalCharValue::Unimplemented = cell { condition_flavor_152_16 = 2; }; if cell == InternalCharValue::Unknown || cell == InternalCharValue::Unimplemented { return tsvector_unresolved(condition_flavor_152_16); };
-                if cell == InternalCharValue::Null { return TsvectorValue::Error(make_sql_error(TSVECTOR_NULL_ELEMENT)); };
+                if cell == InternalCharValue::Null { return TsvectorValue::Error(make_sql_error_message(TSVECTOR_NULL_ELEMENT, "weight array may not contain nulls")); };
                 if let InternalCharValue::Value(code) = cell {
                     let weight = tsvector_weight_code(code);
                     if weight < 0 { return TsvectorValue::Error(make_sql_error(TSVECTOR_INVALID_PARAMETER)); };
@@ -193,9 +193,9 @@ pub fn sql__pg_catalog__array_to_tsvector__y8ia(input: ArrayValue, utf8: bool) -
             let cell = array_element_to_text(array.elements[i].clone());
             if let TextValue::Error(error) = cell { return TsvectorValue::Error(error); };
             let mut condition_flavor_194_12: i32 = unresolved_flavor; if let TextValue::Unknown = cell { if condition_flavor_194_12 < 1 { condition_flavor_194_12 = 1; }; }; if let TextValue::Unimplemented = cell { condition_flavor_194_12 = 2; }; if cell == TextValue::Unknown || cell == TextValue::Unimplemented { return tsvector_unresolved(condition_flavor_194_12); };
-            if cell == TextValue::Null { return TsvectorValue::Error(make_sql_error(TSVECTOR_NULL_ELEMENT)); };
+            if cell == TextValue::Null { return TsvectorValue::Error(make_sql_error_message(TSVECTOR_NULL_ELEMENT, "lexeme array may not contain nulls")); };
             if let TextValue::Value(text) = cell {
-                if text == "" { return TsvectorValue::Error(make_sql_error(TSVECTOR_EMPTY_LEXEME)); };
+                if text == "" { return TsvectorValue::Error(make_sql_error_message(TSVECTOR_EMPTY_LEXEME, "lexeme array may not contain empty strings")); };
                 let chars: Vec<char> = text.chars().collect();
                 let mut c: usize = 0;
                 while c < chars.len() {

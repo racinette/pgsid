@@ -130,7 +130,7 @@ fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool) -> Timest
             && value < -211813488000000000i64
             && value != -9223372036854775808i64
         {
-            return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         if code == -1 {
             return TimestampValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
@@ -141,7 +141,7 @@ fn temporal_truncate_timestamp(value: i64, code: i32, projected: bool) -> Timest
         return TimestampValue::Value(value);
     }
     if projected == false && value < -211813488000000000i64 {
-        return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+        return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     if code == 1 {
         return temporal_truncate_result(value, projected);

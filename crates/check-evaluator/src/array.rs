@@ -156,7 +156,7 @@ pub(crate) fn array_cast_validity(
                 return CheckOutcome::True;
             };
             if value >= 106751983 {
-                return CheckOutcome::Error(make_sql_error(TIMESTAMP_FIELD_OVERFLOW));
+                return CheckOutcome::Error(make_sql_error_message(TIMESTAMP_FIELD_OVERFLOW, "date out of range for timestamp"));
             };
             timestamp = (value as i64) * 86400000000i64;
             temporal = true;
@@ -1288,7 +1288,7 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
                 if array.element_type != value.element_type
                     || array.element_kind != value.element_kind
                 {
-                    return ArrayValue::Error(make_sql_error(ARRAY_CONSTRUCTOR_TYPE_MISMATCH));
+                    return ArrayValue::Error(make_sql_error_message(ARRAY_CONSTRUCTOR_TYPE_MISMATCH, "cannot merge incompatible arrays"));
                 };
                 if array.dimensions.len() == 0 {
                     empty = true;
@@ -1296,7 +1296,10 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
                     null_bitmap = array_bitmap_union(null_bitmap, array.null_bitmap);
                     if dimensions.len() == 0 {
                         if array.dimensions.len() >= 6 {
-                            return ArrayValue::Error(make_sql_error(SQL_ERROR_PROGRAM_LIMIT));
+                            return ArrayValue::Error(make_sql_error_message(
+                                SQL_ERROR_PROGRAM_LIMIT,
+                                "number of array dimensions (7) exceeds the maximum allowed (6)",
+                            ));
                         };
                         dimensions.push(ArrayDimension {
                             lower: 1,
@@ -1309,15 +1312,19 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
                         }
                     } else {
                         if dimensions.len() != array.dimensions.len() + 1 {
-                            return ArrayValue::Error(make_sql_error(SQL_ERROR_ARRAY_SUBSCRIPT));
+                            return ArrayValue::Error(make_sql_error_message(
+                                SQL_ERROR_ARRAY_SUBSCRIPT,
+                                "multidimensional arrays must have array expressions with matching dimensions",
+                            ));
                         };
                         let mut index: usize = 0;
                         while index < array.dimensions.len() {
                             let expected = dimensions[index + 1];
                             let actual = array.dimensions[index];
                             if expected.lower != actual.lower || expected.length != actual.length {
-                                return ArrayValue::Error(make_sql_error(
+                                return ArrayValue::Error(make_sql_error_message(
                                     SQL_ERROR_ARRAY_SUBSCRIPT,
+                                    "multidimensional arrays must have array expressions with matching dimensions",
                                 ));
                             };
                             index += 1;
@@ -1338,7 +1345,10 @@ pub fn finish_array_children(input: ArrayChildrenArguments) -> ArrayValue {
             position += 1;
         }
         if empty && dimensions.len() > 0 {
-            return ArrayValue::Error(make_sql_error(SQL_ERROR_ARRAY_SUBSCRIPT));
+            return ArrayValue::Error(make_sql_error_message(
+                SQL_ERROR_ARRAY_SUBSCRIPT,
+                "multidimensional arrays must have array expressions with matching dimensions",
+            ));
         };
         let mut axis: usize = 0;
         while axis < dimensions.len() {
@@ -1593,6 +1603,20 @@ fn array_text_read_token(
     }
 }
 
+fn array_text_failure(
+    dimensions: Vec<ArrayDimension>,
+    input: Vec<ArrayTextEvent>,
+    error: SqlError,
+) -> ArrayTextPlan {
+    let mut events = input;
+    events.push(ArrayTextEvent::Error(error));
+    ArrayTextPlan::Value(ArrayTextPayload {
+        state: 1,
+        dimensions: dimensions,
+        events: events,
+    })
+}
+
 fn array_text_result(
     dimensions: Vec<ArrayDimension>,
     input: Vec<ArrayTextEvent>,
@@ -1648,11 +1672,11 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
         let mut rank: usize = 0;
         while position < source.characters.len() && source.characters[position] == '[' {
             if rank >= 6 {
-                return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
+                return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "number of array dimensions exceeds the maximum allowed (6)"));
             };
             let first = array_text_read_bound(&source, position + 1);
             if first.overflow {
-                return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
+                return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
             };
             if first.found == false {
                 return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
@@ -1664,7 +1688,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 lower = first.value;
                 let last = array_text_read_bound(&source, position + 1);
                 if last.overflow {
-                    return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
+                    return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array bound is out of integer range"));
                 };
                 if last.found == false {
                     return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
@@ -1676,10 +1700,13 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                 return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
             };
             if upper < lower {
-                return array_text_result(dimensions, events, SQL_ERROR_ARRAY_SUBSCRIPT);
+                return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_ARRAY_SUBSCRIPT, "upper bound cannot be less than lower bound"));
             };
             let length = upper - lower + 1i64;
-            if upper == 2147483647i64 || length > 2147483647i64 {
+            if upper == 2147483647i64 {
+                return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "array upper bound is too large: 2147483647"));
+            };
+            if length > 2147483647i64 {
                 return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
             };
             dimensions[rank] = ArrayDimension {
@@ -1715,7 +1742,7 @@ pub fn parse_array_text(input: TextValue, delimiter: char, nulls: i32) -> ArrayT
                     return array_text_result(dimensions, events, ARRAY_TEXT_INVALID);
                 };
                 if nesting >= 6 {
-                    return array_text_result(dimensions, events, SQL_ERROR_PROGRAM_LIMIT);
+                    return array_text_failure(dimensions, events, make_sql_error_message(SQL_ERROR_PROGRAM_LIMIT, "number of array dimensions exceeds the maximum allowed (6)"));
                 };
                 levels[nesting] = ArrayDimension {
                     lower: 1,
@@ -2438,7 +2465,10 @@ pub fn prepare_array_comparison(
             if a.element_type != b.element_type || a.element_kind != b.element_kind {
                 return array_comparison_state(
                     -2,
-                    make_sql_error(ARRAY_COMPARISON_TYPE_MISMATCH),
+                    make_sql_error_message(
+                        ARRAY_COMPARISON_TYPE_MISMATCH,
+                        "cannot compare arrays of different element types",
+                    ),
                     0,
                 );
             };
@@ -3102,7 +3132,7 @@ pub(crate) fn prepare_array_bucket(
     };
     if let ArrayValue::Value(array) = input {
         if array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error(ARRAY_BUCKET_MULTIDIMENSIONAL), 0);
+            return array_comparison_state(-2, make_sql_error_message(ARRAY_BUCKET_MULTIDIMENSIONAL, "thresholds must be one-dimensional array"), 0);
         };
         let mut known_null = false;
         let mut unknown_null = false;
@@ -3126,7 +3156,7 @@ pub(crate) fn prepare_array_bucket(
             position += 1;
         }
         if known_null {
-            return array_comparison_state(-2, make_sql_error(ARRAY_BUCKET_NULL_ELEMENT), 0);
+            return array_comparison_state(-2, make_sql_error_message(ARRAY_BUCKET_NULL_ELEMENT, "thresholds array must not contain NULLs"), 0);
         };
         if unknown_null {
             return array_comparison_unresolved(null_flavor, 0);
@@ -3268,7 +3298,7 @@ pub fn prepare_array_search(
     };
     if let ArrayValue::Value(array) = input {
         if array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error(ARRAY_SEARCH_MULTIDIMENSIONAL), 0);
+            return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "searching for elements in multidimensional arrays is not supported"), 0);
         };
         if array.dimensions.len() == 0 {
             return array_comparison_state(2, make_sql_error(0), 0);
@@ -3324,7 +3354,7 @@ pub fn prepare_array_search(
                 if known_null == false && (needle_unknown || (needle_null && unknown_null)) {
                     return array_comparison_unresolved(search_flavor, 0);
                 };
-                return array_comparison_state(-2, make_sql_error(ARRAY_SEARCH_NULL_START), 0);
+                return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_NULL_START, "initial position must not be null"), 0);
             };
         };
         if available == false {
@@ -3496,7 +3526,7 @@ pub fn prepare_array_rewrite(
             return array_comparison_state(2, make_sql_error(0), 0);
         };
         if remove && array.dimensions.len() > 1 {
-            return array_comparison_state(-2, make_sql_error(ARRAY_SEARCH_MULTIDIMENSIONAL), 0);
+            return array_comparison_state(-2, make_sql_error_message(ARRAY_SEARCH_MULTIDIMENSIONAL, "removing elements from multidimensional arrays is not supported"), 0);
         };
         if available == false {
             return array_comparison_state(-2, make_sql_error(ARRAY_COMPARISON_UNDEFINED), 0);

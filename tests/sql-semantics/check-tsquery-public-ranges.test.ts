@@ -37,7 +37,12 @@ import {
   compositeTypescriptInput,
   type CompositeInputPayload,
 } from '../../tools/check-rust/composite-input.js'
-import { differingChecks, serverCheckResults, decided } from '../support/check-server-results.js'
+import {
+  comparableOutcome,
+  differingChecks,
+  serverCheckResults,
+  decided,
+} from '../support/check-server-results.js'
 import { goCheckResultHelpers, writeGoCheckValues } from '../support/go-check-results.js'
 import {
   runCheckParity,
@@ -550,7 +555,7 @@ it('validates public tsquery range, array, record and nested range inputs with n
           expect(undecided, `${c.family} ${name}`).toContain(
             (results[name] as { kind: string }).kind,
           )
-        else expect(results[name], `${c.family} ${name}`).toEqual(outcome)
+        else expect(comparableOutcome(results[name]), `${c.family} ${name}`).toEqual(outcome)
     }
     for (const [family] of profiles.entries()) {
       const base = cases.find((c) => c.family === family)!
@@ -564,7 +569,9 @@ it('validates public tsquery range, array, record and nested range inputs with n
       const forgedResults = internal(`public.owned_range_${family}`, stored(forged))
       for (const [name, outcome] of Object.entries(base.expected))
         if (!undecided.includes((forgedResults[name] as { kind: string }).kind))
-          expect(forgedResults[name], `${family} forged ${name}`).toEqual(outcome)
+          expect(comparableOutcome(forgedResults[name]), `${family} forged ${name}`).toEqual(
+            outcome,
+          )
       for (const [field, constraint] of [
         ['v', 'ordered'],
         ['m', 'contained'],

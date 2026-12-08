@@ -30,7 +30,7 @@ pub fn bytea_output_context(input: ByteaValue, format: i32, sql_text: bool) -> T
         let mut length = hex_length;
         if format == 2 { length = escape_length; };
         if length > 1073741822i64 {
-            if format == 2 { return TextValue::Error(make_sql_error(BYTEA_OUTPUT_LIMIT_ERROR)); };
+            if format == 2 { return TextValue::Error(make_sql_error_message(BYTEA_OUTPUT_LIMIT_ERROR, "result of bytea output conversion is too large")); };
             return TextValue::Error(make_sql_error(BYTEA_OUTPUT_ALLOCATION_ERROR));
         };
         if sql_text && length > 1073741819i64 { return TextValue::Error(make_sql_error(BYTEA_OUTPUT_ALLOCATION_ERROR)); };

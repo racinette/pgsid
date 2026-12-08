@@ -308,8 +308,11 @@ fn numeric_power_values(base: NumericVar, exponent: NumericVar, musl: bool) -> N
     }
     let sign1 = numeric_power_sign(&base);
     let sign2 = numeric_power_sign(&exponent);
-    if (sign1 == 0 && sign2 < 0) || (sign1 < 0 && numeric_power_integral(&exponent) == false) {
-        return NumericValue::Error(make_sql_error(NUMERIC_POWER_INVALID_ARGUMENT));
+    if sign1 == 0 && sign2 < 0 {
+        return NumericValue::Error(make_sql_error_message(NUMERIC_POWER_INVALID_ARGUMENT, "zero raised to a negative power is undefined"));
+    }
+    if sign1 < 0 && numeric_power_integral(&exponent) == false {
+        return NumericValue::Error(make_sql_error_message(NUMERIC_POWER_INVALID_ARGUMENT, "a negative number raised to a non-integer power yields a complex result"));
     }
     if base_kind != 1 || exponent_kind != 1 {
         if base_kind == 1 && numeric_var_cmp(&base, &one) == 0 {

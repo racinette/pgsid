@@ -681,17 +681,18 @@ it('leaves a text past the engine’s longest string to the database, as a value
   expect(folded(held)).toEqual(held.map((sql) => [sql, { kind: 'Unknown', engineLength: true }]))
   // Past 1 GB: repeat and the padding functions refuse the length, and a blank-padded text past it
   // is an allocation the server refuses.
+  // The server's message, but where it names the size it refused, which the error does not carry.
   const refused = [
-    ["repeat('ab', 536870912)", '54000'],
-    ["rpad('a', 268435455)", '54000'],
-    ["bpchar('a'::bpchar, 1073741824, true)", 'XX000'],
+    ["repeat('ab', 536870912)", '54000', 'requested length too large'],
+    ["rpad('a', 268435455)", '54000', 'requested length too large'],
+    ["bpchar('a'::bpchar, 1073741824, true)", 'XX000', ''],
   ] as const
   const sqls = refused.map(([sql]) => sql)
   expect(run(sqls)).toEqual(refused.map(([sql, code]) => [sql, { kind: 'error', code }]))
   expect(folded(sqls)).toEqual(
-    refused.map(([sql, code]) => [
+    refused.map(([sql, code, message]) => [
       sql,
-      { kind: 'Error', value: { state: parseInt(code, 36), message: '' } },
+      { kind: 'Error', value: { state: parseInt(code, 36), message } },
     ]),
   )
 }, 180_000)

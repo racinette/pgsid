@@ -112,7 +112,10 @@ pub(crate) fn record_comparison_ready(input: &ArrayComparisonPayload) -> bool {
 }
 
 pub fn record_invalid_collation() -> Int4Value {
-    Int4Value::Error(make_sql_error(RECORD_COMPARISON_COLLATION))
+    Int4Value::Error(make_sql_error_message(
+        RECORD_COMPARISON_COLLATION,
+        "could not determine which collation to use for string comparison",
+    ))
 }
 
 pub(crate) fn finish_record_comparison(
@@ -122,7 +125,10 @@ pub(crate) fn finish_record_comparison(
     if input.state == 1 && input.tail != 0 {
         if let Int4Value::Value(value) = result {
             if value == 0 {
-                return Int4Value::Error(make_sql_error(RECORD_COMPARISON_TYPE_MISMATCH));
+                return Int4Value::Error(make_sql_error_message(
+                    RECORD_COMPARISON_TYPE_MISMATCH,
+                    "cannot compare record types with different numbers of columns",
+                ));
             };
         };
     };
@@ -141,7 +147,10 @@ pub fn record_anonymous_input(input: TextValue) -> CompositeValue {
         return CompositeValue::Null;
     };
     if let TextValue::Value(_) = input {
-        return CompositeValue::Error(make_sql_error(RECORD_INPUT_ANONYMOUS));
+        return CompositeValue::Error(make_sql_error_message(
+            RECORD_INPUT_ANONYMOUS,
+            "input of anonymous composite types is not implemented",
+        ));
     };
     composite_unresolved(unresolved_flavor)
 }

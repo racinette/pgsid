@@ -382,7 +382,10 @@ pub fn sql__pg_catalog__to_char__0fwv(input: IntervalValue, template: TextValue)
                         || kind == 32
                         || (kind >= 44 && kind <= 47)
                     {
-                        return TextValue::Error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
+                        return TextValue::Error(make_sql_error_message(
+                            JSONPATH_TEMPLATE_FORMAT,
+                            "invalid format specification for an interval value",
+                        ));
                     };
                     if kind != 23 {
                         let mut field = interval_format_field(span, kind, fill, lower);

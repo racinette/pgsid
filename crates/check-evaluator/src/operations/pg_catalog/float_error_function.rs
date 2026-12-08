@@ -356,14 +356,17 @@ pub fn sql__pg_catalog__gamma__t3sa(input: Float8Value, musl: bool) -> Float8Val
             return input;
         };
         if number == -1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
         };
         if musl == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
         };
         let result = musl_tgamma(number);
-        if result != result || result.abs() == 1.0f64 / 0.0f64 || result == 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+        if result != result || result.abs() == 1.0f64 / 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
+        };
+        if result == 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
         };
         return make_float8_value(result);
     };
@@ -592,7 +595,7 @@ pub fn sql__pg_catalog__lgamma__rpzb(input: Float8Value, musl: bool) -> Float8Va
         };
         let result = musl_lgamma(number);
         if result.abs() == 1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
         };
         return make_float8_value(result);
     };

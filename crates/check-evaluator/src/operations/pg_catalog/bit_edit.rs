@@ -3,7 +3,10 @@ const BIT_PROGRAM_LIMIT_EXCEEDED: u32 = 8584704;
 
 fn bit_concat_length(left: i32, right: i32) -> Int4Value {
     if left > BIT_MAX_LENGTH - right {
-        return Int4Value::Error(make_sql_error(BIT_PROGRAM_LIMIT_EXCEEDED));
+        return Int4Value::Error(make_sql_error_message(
+            BIT_PROGRAM_LIMIT_EXCEEDED,
+            "bit string length exceeds the maximum allowed (2147483640)",
+        ));
     }
     Int4Value::Value(left + right)
 }
@@ -122,7 +125,10 @@ pub fn sql__pg_catalog__set_bit__2mfa(
                     return BitValue::Error(make_sql_error(BIT_ARRAY_SUBSCRIPT_ERROR));
                 }
                 if bit != 0 && bit != 1 {
-                    return BitValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                    return BitValue::Error(make_sql_error_message(
+                        SQLSTATE_INVALID_PARAMETER_VALUE,
+                        "new bit must be 0 or 1",
+                    ));
                 }
                 let chars: Vec<char> = value.chars().collect();
                 let mut output = String::new();

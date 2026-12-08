@@ -318,11 +318,11 @@ fn float8_hyperbolic(input: Float8Value, musl: bool, operation: i32) -> Float8Va
             return Float8Value::UnspecifiedNan;
         };
         if operation == 4 && number < 1.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if operation == 5 {
             if number < -1.0f64 || number > 1.0f64 {
-                return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+                return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
             };
             if number == -1.0f64 {
                 return make_float8_value(-1.0f64 / 0.0f64);

@@ -25,7 +25,7 @@ fn float8_trigonometry(input: Float8Value, fdlibm: bool, cosine: bool) -> Float8
         };
         let magnitude = number.abs();
         if magnitude == 1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
@@ -95,7 +95,7 @@ fn float8_degree_trigonometry(input: Float8Value, fdlibm: bool, cosine: bool) ->
             return Float8Value::UnspecifiedNan;
         };
         if number.abs() == 1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
@@ -224,7 +224,7 @@ fn float8_tangent(input: Float8Value, fdlibm: bool, cotangent: bool) -> Float8Va
         };
         let magnitude = number.abs();
         if magnitude == 1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         let high = circle_math_high_word(magnitude);
         if fdlibm == false {
@@ -292,7 +292,7 @@ fn float8_degree_tangent(input: Float8Value, fdlibm: bool, cotangent: bool) -> F
             return Float8Value::UnspecifiedNan;
         };
         if number.abs() == 1.0f64 / 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));

@@ -71,7 +71,10 @@ fn bytea_like_match(input: &str, pattern: &str) -> Int4Value {
                     if chars[p] == '5' && chars[p + 1] == 'c' {
                         literal = literal + 2;
                         if literal >= chars.len() {
-                            return Int4Value::Error(make_sql_error(BYTEA_ESCAPE_ERROR));
+                            return Int4Value::Error(make_sql_error_message(
+                                BYTEA_ESCAPE_ERROR,
+                                "LIKE pattern must not end with escape character",
+                            ));
                         }
                     }
                     first_high = chars[literal];
@@ -84,7 +87,10 @@ fn bytea_like_match(input: &str, pattern: &str) -> Int4Value {
                     if chars[p] == '5' && chars[p + 1] == 'c' {
                         p = p + 2;
                         if p >= chars.len() {
-                            return Int4Value::Error(make_sql_error(BYTEA_ESCAPE_ERROR));
+                            return Int4Value::Error(make_sql_error_message(
+                                BYTEA_ESCAPE_ERROR,
+                                "LIKE pattern must not end with escape character",
+                            ));
                         }
                     }
                     if text[t] != chars[p] || text[t + 1] != chars[p + 1] {
@@ -176,7 +182,10 @@ pub fn sql__pg_catalog__like_escape__hk4j(input: ByteaValue, escape: ByteaValue)
             let chars: Vec<char> = value.chars().collect();
             let escape_chars: Vec<char> = esc.chars().collect();
             if escape_chars.len() > 2 {
-                return ByteaValue::Error(make_sql_error(BYTEA_ESCAPE_ERROR));
+                return ByteaValue::Error(make_sql_error_message(
+                    BYTEA_ESCAPE_ERROR,
+                    "invalid escape string",
+                ));
             }
             if escape_chars.len() == 2 && escape_chars[0] == '5' && escape_chars[1] == 'c' {
                 return ByteaValue::Value(value);

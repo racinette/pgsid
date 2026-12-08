@@ -128,10 +128,11 @@ pub(crate) fn prepare_json_populate_array(
                     length: frame.count,
                 };
             } else if dimensions[top].length != frame.count {
-                events.push(ArrayTextEvent::Error(make_sql_error(
+                events.push(ArrayTextEvent::Error(make_sql_error_message(
                     JSON_POPULATE_ARRAY_ERROR,
+                    "malformed JSON array",
                 )));
-                values.push(JsonbInput::Error(make_sql_error(JSON_POPULATE_ARRAY_ERROR)));
+                values.push(JsonbInput::Error(make_sql_error_message(JSON_POPULATE_ARRAY_ERROR, "malformed JSON array")));
                 failed = true;
             };
             depth = depth - 1;
@@ -147,10 +148,11 @@ pub(crate) fn prepare_json_populate_array(
                 values.push(value);
                 events.push(json_populate_array_text_event(scalar));
             } else if json_populate_kind(value.clone()) != 5 {
-                events.push(ArrayTextEvent::Error(make_sql_error(
+                events.push(ArrayTextEvent::Error(make_sql_error_message(
                     JSON_POPULATE_ARRAY_ERROR,
+                    "expected JSON array",
                 )));
-                values.push(JsonbInput::Error(make_sql_error(JSON_POPULATE_ARRAY_ERROR)));
+                values.push(JsonbInput::Error(make_sql_error_message(JSON_POPULATE_ARRAY_ERROR, "expected JSON array")));
                 failed = true;
             } else {
                 let count = json_populate_array_length(value.clone());

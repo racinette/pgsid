@@ -215,10 +215,15 @@ export interface CheckPlanningFacts {
   domains: readonly number[]
   /**
    * Whether planning may expand in place, or rewrite through a planner support function, a
-   * function or an operator of the deployment's the tree calls, or applies a cast of the
-   * deployment's to or from an array type.
+   * function or an operator of the deployment's the tree calls other than by a call it spells, or
+   * applies a cast of the deployment's to or from an array type.
    */
   expands: boolean
+  /**
+   * The functions of the deployment's, without a planner support function, that the tree calls by
+   * a call it spells and that planning may expand in place.
+   */
+  expanded: readonly { schema: string; name: string }[]
   /** The deployment's own casts, not PostgreSQL's, whose implicit coercions the tree applies. */
   casts: readonly { source: string; target: string; context: 'i' | 'a' }[]
 }

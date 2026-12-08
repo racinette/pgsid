@@ -152,12 +152,16 @@ struct DatetimeTemplateParsed {
     numeric_zone: bool,
     abbreviation: TimezoneLookup,
     error: u32,
+    message: &'static str,
     unknown: bool,
     // Whether an unknown parse waits on database context (1) or on a missing computation (2).
     flavor: i32,
 }
 
 fn datetime_template_failure(error: u32) -> DatetimeTemplateParsed {
+    datetime_template_failure_message(error, "")
+}
+fn datetime_template_failure_message(error: u32, message: &'static str) -> DatetimeTemplateParsed {
     DatetimeTemplateParsed {
         day: 0i64,
         clock: 0i64,
@@ -166,6 +170,7 @@ fn datetime_template_failure(error: u32) -> DatetimeTemplateParsed {
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
         error: error,
+        message: message,
         unknown: false,
         flavor: 0,
     }
@@ -179,6 +184,7 @@ fn datetime_template_unknown(flavor: i32) -> DatetimeTemplateParsed {
         numeric_zone: false,
         abbreviation: timezone_lookup_class(TextValue::Null, 0, 0, ""),
         error: 0,
+        message: "",
         unknown: true,
         flavor: flavor,
     }
@@ -467,7 +473,10 @@ fn datetime_template_parse(
                 let mode = jsonpath_template_date_mode(token.kind);
                 if mode != 0 {
                     if date_mode != 0 && date_mode != mode {
-                        return datetime_template_failure(JSONPATH_TEMPLATE_FORMAT);
+                        return datetime_template_failure_message(
+                            JSONPATH_TEMPLATE_FORMAT,
+                            "invalid combination of date conventions",
+                        );
                     };
                     date_mode = mode;
                 };
@@ -590,7 +599,10 @@ fn datetime_template_parse(
                             if jsonpath_template_calendar_fits(product) == false
                                 || jsonpath_template_calendar_fits(combined) == false
                             {
-                                return datetime_template_failure(JSONPATH_TEMPLATE_RANGE);
+                                return datetime_template_failure_message(
+                                    JSONPATH_TEMPLATE_RANGE,
+                                    "value for \"Y,YYY\" in source string is out of range",
+                                );
                             };
                             read = JsonpathTemplateRead {
                                 value: combined as i32,
@@ -779,7 +791,7 @@ fn datetime_template_parse(
         false,
     );
     if let Int8Value::Error(error) = day {
-        return datetime_template_failure(error.state);
+        return datetime_template_failure_message(error.state, error.message);
     };
     let ms = (fields[10].value as i64) * 1000i64;
     if jsonpath_template_calendar_fits(ms) == false {
@@ -822,6 +834,7 @@ fn datetime_template_parse(
                 abbreviation_spelling.as_str(),
             ),
             error: 0,
+            message: "",
             unknown: false,
             flavor: 0,
         };
@@ -927,7 +940,7 @@ pub fn sql__pg_catalog__to_date__643t(
         default_profile,
     );
     if parsed.error > 0 {
-        return DateValue::Error(make_sql_error(parsed.error));
+        return DateValue::Error(make_sql_error_message(parsed.error, parsed.message));
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;
@@ -943,7 +956,7 @@ pub fn sql__pg_catalog__to_date__643t(
 fn datetime_template_instant(parsed: &DatetimeTemplateParsed, session: &str) -> TimestamptzValue {
     let unresolved_flavor: i32 = 0;
     if parsed.error > 0 {
-        return TimestamptzValue::Error(make_sql_error(parsed.error));
+        return TimestamptzValue::Error(make_sql_error_message(parsed.error, parsed.message));
     };
     if parsed.unknown {
         let mut parsed_flavor: i32 = unresolved_flavor;
@@ -951,11 +964,11 @@ fn datetime_template_instant(parsed: &DatetimeTemplateParsed, session: &str) -> 
         return timestamptz_unresolved(parsed_flavor);
     };
     if parsed.day < -2451568i64 || parsed.day > 106751991i64 {
-        return TimestamptzValue::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return TimestamptzValue::Error(make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamp out of range"));
     };
     let base = parsed.day * 86400000000i64;
     if base > 9223372036854775807i64 - parsed.clock {
-        return TimestamptzValue::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+        return TimestamptzValue::Error(make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamp out of range"));
     };
     let local = base + parsed.clock;
     let mut west = Int4Value::Unknown;
@@ -997,7 +1010,7 @@ fn datetime_template_instant(parsed: &DatetimeTemplateParsed, session: &str) -> 
         if (adjustment > 0i64 && local > 9223372036854775807i64 - adjustment)
             || (adjustment < 0i64 && local < -9223372036854775808i64 - adjustment)
         {
-            return TimestamptzValue::Error(make_sql_error(JSONPATH_TEMPLATE_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(JSONPATH_TEMPLATE_RANGE, "timestamp out of range"));
         };
         let result = make_timestamptz_value(local + adjustment);
         if let TimestamptzValue::Error(error) = result {

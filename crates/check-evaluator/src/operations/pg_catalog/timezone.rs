@@ -277,7 +277,7 @@ pub fn sql__pg_catalog__timezone__9nbk(
             let mut seconds = selected.seconds;
             if selected.kind != 1 {
                 if microseconds < -211813488000000000i64 {
-                    return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 if selected.kind == 2 {
                     let forced = timezone_forced_offset(

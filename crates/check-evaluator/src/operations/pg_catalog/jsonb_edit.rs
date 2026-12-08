@@ -362,7 +362,7 @@ pub fn sql__pg_catalog__jsonb_delete__cow2(input: JsonbValue, key: TextValue) ->
     };
     if let JsonbValue::NonNull(facts) = input {
         if facts.kind >= 0 && facts.kind < 5 {
-            return JsonbValue::Error(make_sql_error(JSONB_EDIT_PARAMETER));
+            return JsonbValue::Error(make_sql_error_message(JSONB_EDIT_PARAMETER, "cannot delete from scalar"));
         };
         if jsonb_has_shape(&facts) && (facts.kind == 5 || facts.kind == 6) {
             if let TextValue::Value(text) = key {
@@ -392,7 +392,7 @@ pub fn sql__pg_catalog__jsonb_delete__cow2(input: JsonbValue, key: TextValue) ->
     };
     if let JsonbValue::Value(value) = input {
         if value.nodes[value.root].kind < 5 {
-            return JsonbValue::Error(make_sql_error(JSONB_EDIT_PARAMETER));
+            return JsonbValue::Error(make_sql_error_message(JSONB_EDIT_PARAMETER, "cannot delete from scalar"));
         };
         if key == TextValue::NonNull {
             let root = value.nodes[value.root];
@@ -438,8 +438,14 @@ pub fn sql__pg_catalog__jsonb_delete__btgy(input: JsonbValue, index: Int4Value) 
         return JsonbValue::Null;
     };
     if let JsonbValue::NonNull(facts) = input {
+        if facts.kind == 6 {
+            return JsonbValue::Error(make_sql_error_message(
+                JSONB_EDIT_PARAMETER,
+                "cannot delete from object using integer index",
+            ));
+        };
         if facts.kind >= 0 && facts.kind != 5 {
-            return JsonbValue::Error(make_sql_error(JSONB_EDIT_PARAMETER));
+            return JsonbValue::Error(make_sql_error_message(JSONB_EDIT_PARAMETER, "cannot delete from scalar"));
         };
         if facts.kind == 5 {
             if let Int4Value::Value(position) = index {
@@ -478,8 +484,14 @@ pub fn sql__pg_catalog__jsonb_delete__btgy(input: JsonbValue, index: Int4Value) 
     };
     if let JsonbValue::Value(value) = input {
         let root = value.nodes[value.root];
+        if root.kind == 6 {
+            return JsonbValue::Error(make_sql_error_message(
+                JSONB_EDIT_PARAMETER,
+                "cannot delete from object using integer index",
+            ));
+        };
         if root.kind != 5 {
-            return JsonbValue::Error(make_sql_error(JSONB_EDIT_PARAMETER));
+            return JsonbValue::Error(make_sql_error_message(JSONB_EDIT_PARAMETER, "cannot delete from scalar"));
         };
         if let Int4Value::Value(position) = index {
             let mut selected = position as i64;

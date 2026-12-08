@@ -192,7 +192,7 @@ pub fn jsonb_input_from_timestamp(input: TimestampValue) -> JsonbInput {
             return JsonbInput::Text("infinity".to_owned());
         };
         if value < -211813488000000000i64 {
-            return JsonbInput::Error(make_sql_error(CLOCK_RANGE));
+            return JsonbInput::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         let mut day = value / 86400000000i64;
         let mut clock = value % 86400000000i64;

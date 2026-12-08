@@ -110,7 +110,7 @@ fn text_like_match(input: &str, pattern: &str, insensitive: bool) -> Int4Value {
                     if chars[p] == '\\' {
                         literal = literal + 1;
                         if literal >= chars.len() {
-                            return Int4Value::Error(make_sql_error(TEXT_LIKE_ESCAPE_ERROR));
+                            return Int4Value::Error(make_sql_error_message(TEXT_LIKE_ESCAPE_ERROR, "LIKE pattern must not end with escape character"));
                         }
                     }
                     first = text_like_character(chars[literal], insensitive);
@@ -122,7 +122,7 @@ fn text_like_match(input: &str, pattern: &str, insensitive: bool) -> Int4Value {
                     if chars[p] == '\\' {
                         p = p + 1;
                         if p >= chars.len() {
-                            return Int4Value::Error(make_sql_error(TEXT_LIKE_ESCAPE_ERROR));
+                            return Int4Value::Error(make_sql_error_message(TEXT_LIKE_ESCAPE_ERROR, "LIKE pattern must not end with escape character"));
                         }
                     }
                     if text_like_character(text[t], insensitive)
@@ -390,7 +390,7 @@ pub fn sql__pg_catalog__like_escape__xfrr(input: TextValue, escape: TextValue) -
             let chars: Vec<char> = value.chars().collect();
             let escape_chars: Vec<char> = esc.chars().collect();
             if escape_chars.len() > 1 {
-                return TextValue::Error(make_sql_error(TEXT_LIKE_ESCAPE_ERROR));
+                return TextValue::Error(make_sql_error_message(TEXT_LIKE_ESCAPE_ERROR, "invalid escape string"));
             }
             if escape_chars.len() == 1 && escape_chars[0] == '\\' {
                 return TextValue::Value(value);

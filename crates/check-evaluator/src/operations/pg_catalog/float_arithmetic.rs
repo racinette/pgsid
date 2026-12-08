@@ -14,12 +14,12 @@ fn float_arithmetic(left: Float8Value, right: Float8Value, mode: i32, single: bo
  let known_left=float8_semantic(left);let known_right=float8_semantic(right);
  if let Float8Value::Value(a_bits)=known_left {if let Float8Value::Value(b_bits)=known_right {
   let a=float8_number(a_bits);let b=float8_number(b_bits);let infinity=1.0f64/0.0f64;
-  if mode==3 && b==0.0f64 && a==a {return Float8Value::Error(make_sql_error(FLOAT_ARITHMETIC_ZERO));}
+  if mode==3 && b==0.0f64 && a==a {return Float8Value::Error(make_sql_error_message(FLOAT_ARITHMETIC_ZERO, "division by zero"));}
   let mut value=0.0f64;
   if mode==0 {value=a+b;};if mode==1 {value=a-b;};if mode==2 {value=a*b;};if mode==3 {value=a/b;};
   if single {let bits=(value as f32).to_bits() as i32;value=float4_number(bits);};
-  if value.abs()==infinity && a.abs()!=infinity && (mode==3 || b.abs()!=infinity) {return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));}
-  if value==0.0f64 && a!=0.0f64 && ((mode==2 && b!=0.0f64) || (mode==3 && b.abs()!=infinity)) {return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));}
+  if value.abs()==infinity && a.abs()!=infinity && (mode==3 || b.abs()!=infinity) {return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));}
+  if value==0.0f64 && a!=0.0f64 && ((mode==2 && b!=0.0f64) || (mode==3 && b.abs()!=infinity)) {return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));}
   if value!=value {return Float8Value::UnspecifiedNan;};
   return make_float8_value(value);
  };};let mut local_flavor_23_5: i32 = unresolved_flavor; if let Float8Value::Unknown = known_right { if local_flavor_23_5 < 1 { local_flavor_23_5 = 1; }; }; if let Float8Value::Unimplemented = known_right { local_flavor_23_5 = 2; }; if let Float8Value::Unknown = known_left { if local_flavor_23_5 < 1 { local_flavor_23_5 = 1; }; }; if let Float8Value::Unimplemented = known_left { local_flavor_23_5 = 2; }; float8_unresolved(local_flavor_23_5)

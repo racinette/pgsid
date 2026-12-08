@@ -269,7 +269,7 @@ pub fn sql__pg_catalog__namerecv__em4s(
             return TextValue::Value(value);
         };
         if length >= limit + 1 {
-            return TextValue::Error(make_sql_error(RECEIVE_NAME_TOO_LONG));
+            return TextValue::Error(make_sql_error_message(RECEIVE_NAME_TOO_LONG, "identifier too long"));
         };
         return TextValue::Value(value);
     };
@@ -291,7 +291,7 @@ pub fn sql__pg_catalog__jsonb_recv__bkep(input: ByteaValue, client_utf8: bool, s
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 1);
         if message.failed {
-            return JsonbValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return JsonbValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unsigned(&message, 1) != 1i64 {
             return JsonbValue::Error(make_sql_error(RECEIVE_INTERNAL_ERROR));
@@ -319,7 +319,7 @@ pub fn sql__pg_catalog__boolrecv__kjbs(input: ByteaValue) -> BoolValue {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 1);
         if message.failed {
-            return BoolValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return BoolValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
         if receive_unread(&message) {
             return BoolValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -340,7 +340,7 @@ pub fn sql__pg_catalog__charrecv__a7nt(input: ByteaValue) -> InternalCharValue {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 1);
         if message.failed {
-            return InternalCharValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return InternalCharValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "no data left in message"));
         };
         if receive_unread(&message) {
             return InternalCharValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -361,7 +361,7 @@ pub fn sql__pg_catalog__int2recv__exrz(input: ByteaValue) -> Int2Value {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 2);
         if message.failed {
-            return Int2Value::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return Int2Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return Int2Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -382,7 +382,7 @@ pub fn sql__pg_catalog__int4recv__hhzk(input: ByteaValue) -> Int4Value {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return Int4Value::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return Int4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return Int4Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -403,7 +403,7 @@ pub fn sql__pg_catalog__int8recv__mgdy(input: ByteaValue) -> Int8Value {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 8);
         if message.failed {
-            return Int8Value::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return Int8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return Int8Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -424,7 +424,7 @@ pub fn sql__pg_catalog__oidrecv__aga1(input: ByteaValue) -> OidValue {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return OidValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return OidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return OidValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -446,7 +446,7 @@ pub fn sql__pg_catalog__float4recv__adho(input: ByteaValue) -> Float4Value {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return Float4Value::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return Float4Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return Float4Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -467,7 +467,7 @@ pub fn sql__pg_catalog__float8recv__2eo6(input: ByteaValue) -> Float8Value {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 8);
         if message.failed {
-            return Float8Value::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return Float8Value::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return Float8Value::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -509,7 +509,7 @@ pub fn sql__pg_catalog__uuid_recv__aac1(input: ByteaValue) -> UuidValue {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 16);
         if message.failed {
-            return UuidValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return UuidValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return UuidValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -541,13 +541,13 @@ pub fn sql__pg_catalog__date_recv__43qn(input: ByteaValue) -> DateValue {
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return DateValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return DateValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let result = receive_signed(&message, 4) as i32;
         let finite = result != -2147483647 - 1 && result != 2147483647;
         let epoch = RECEIVE_POSTGRES_EPOCH_JDATE as i32;
         if finite && (result < 0 - epoch || result >= RECEIVE_DATE_END_JULIAN - epoch) {
-            return DateValue::Error(make_sql_error(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE));
+            return DateValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "date out of range"));
         };
         if receive_unread(&message) {
             return DateValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -572,11 +572,11 @@ pub fn sql__pg_catalog__time_recv__fzv4(input: ByteaValue, _element: OidValue, m
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 8);
         if message.failed {
-            return TimeValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return TimeValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let result = receive_signed(&message, 8);
         if result < 0i64 || result > RECEIVE_USECS_PER_DAY {
-            return TimeValue::Error(make_sql_error(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE));
+            return TimeValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "time out of range"));
         };
         if receive_unread(&message) {
             return TimeValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -600,19 +600,19 @@ pub fn sql__pg_catalog__timetz_recv__mq0y(input: ByteaValue, _element: OidValue,
     if let ByteaValue::Value(data) = input {
         let clock = receive_take(receive_buffer(data.as_str()), 8);
         if clock.failed {
-            return TimetzValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return TimetzValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let time = receive_signed(&clock, 8);
         if time < 0i64 || time > RECEIVE_USECS_PER_DAY {
-            return TimetzValue::Error(make_sql_error(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE));
+            return TimetzValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "time out of range"));
         };
         let message = receive_take(clock, 4);
         if message.failed {
-            return TimetzValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return TimetzValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let zone = receive_signed(&message, 4) as i32;
         if zone <= 0 - RECEIVE_TZDISP_LIMIT || zone >= RECEIVE_TZDISP_LIMIT {
-            return TimetzValue::Error(make_sql_error(RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT));
+            return TimetzValue::Error(make_sql_error_message(RECEIVE_INVALID_TIME_ZONE_DISPLACEMENT, "time zone displacement out of range"));
         };
         if receive_unread(&message) {
             return TimetzValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -657,11 +657,11 @@ pub fn sql__pg_catalog__timestamp_recv__5r64(input: ByteaValue, _element: OidVal
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 8);
         if message.failed {
-            return TimestampValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return TimestampValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let result = receive_signed(&message, 8);
         if receive_timestamp_valid(result) == false {
-            return TimestampValue::Error(make_sql_error(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE));
+            return TimestampValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
         if receive_unread(&message) {
             return TimestampValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -685,11 +685,11 @@ pub fn sql__pg_catalog__timestamptz_recv__ea7x(input: ByteaValue, _element: OidV
     if let ByteaValue::Value(data) = input {
         let message = receive_take(receive_buffer(data.as_str()), 8);
         if message.failed {
-            return TimestamptzValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return TimestamptzValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let result = receive_signed(&message, 8);
         if receive_timestamp_valid(result) == false {
-            return TimestamptzValue::Error(make_sql_error(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(RECEIVE_DATETIME_VALUE_OUT_OF_RANGE, "timestamp out of range"));
         };
         if receive_unread(&message) {
             return TimestamptzValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -715,7 +715,7 @@ pub fn sql__pg_catalog__interval_recv__nkkk(input: ByteaValue, _element: OidValu
         let days = receive_take(clock.clone(), 4);
         let message = receive_take(days.clone(), 4);
         if message.failed {
-            return IntervalValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return IntervalValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         if receive_unread(&message) {
             return IntervalValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
@@ -745,20 +745,20 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
         let weight = receive_take(length.clone(), 2);
         let sign = receive_take(weight.clone(), 2);
         if sign.failed {
-            return NumericValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let wire_sign = receive_unsigned(&sign, 2) as i32;
         // NUMERIC_POS, NUMERIC_NEG, NUMERIC_NAN, NUMERIC_PINF and NUMERIC_NINF.
         if wire_sign != 0 && wire_sign != 16384 && wire_sign != 49152 && wire_sign != 53248 && wire_sign != 61440 {
-            return NumericValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid sign in external \"numeric\" value"));
         };
         let scale = receive_take(sign, 2);
         if scale.failed {
-            return NumericValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+            return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let dscale = receive_unsigned(&scale, 2) as i32;
         if dscale % 16384 != dscale {
-            return NumericValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+            return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid scale in external \"numeric\" value"));
         };
         let narrow_count = receive_unsigned(&length, 2) as i32;
         let count = usize::try_from(narrow_count).unwrap_or(0);
@@ -768,11 +768,11 @@ pub fn sql__pg_catalog__numeric_recv__hyf6(input: ByteaValue, _element: OidValue
         while index < count {
             message = receive_take(message, 2);
             if message.failed {
-                return NumericValue::Error(make_sql_error(RECEIVE_PROTOCOL_VIOLATION));
+                return NumericValue::Error(make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let digit = receive_signed(&message, 2) as i32;
             if digit < 0 || digit >= RECEIVE_NBASE {
-                return NumericValue::Error(make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
+                return NumericValue::Error(make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid digit in external \"numeric\" value"));
             };
             digits.push(usize::try_from(digit).unwrap_or(0));
             index += 1;

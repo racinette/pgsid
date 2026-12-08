@@ -442,7 +442,7 @@ pub fn array_search_partial_probe()->BoolValue {
  let missing=prepare_array_search(known_null.clone(),ArrayElement::Unknown,start,true,false);
  if array_search_initial(&missing)!=Int4Value::Error(make_sql_error(6822435)) {return BoolValue::Value(false);};
  let null_start=prepare_array_search(known_null,ArrayElement::Unknown,Int4Value::Null,true,false);
- if array_search_initial(&null_start)!=Int4Value::Error(make_sql_error(3452548)) {return BoolValue::Value(false);};
+ if array_search_initial(&null_start)!=Int4Value::Error(make_sql_error_message(3452548,"initial position must not be null")) {return BoolValue::Value(false);};
  let nonnull=array_search_partial_array(1,2);
  let uncertain_start=prepare_array_search(nonnull,ArrayElement::Unknown,Int4Value::Null,true,false);
  if array_search_initial(&uncertain_start)!=Int4Value::Unknown {return BoolValue::Value(false);};

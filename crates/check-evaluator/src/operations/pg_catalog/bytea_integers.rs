@@ -15,7 +15,22 @@ fn bytea_integer_value(input: ByteaValue, width: i32) -> Int8Value {
     if let ByteaValue::Value(value) = input {
         let length = bytea_payload_length(value.as_str());
         if length > width {
-            return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            if width == 2 {
+                return Int8Value::Error(make_sql_error_message(
+                    SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                    "smallint out of range",
+                ));
+            }
+            if width == 4 {
+                return Int8Value::Error(make_sql_error_message(
+                    SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                    "integer out of range",
+                ));
+            }
+            return Int8Value::Error(make_sql_error_message(
+                SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                "bigint out of range",
+            ));
         }
         let chars: Vec<char> = value.chars().collect();
         let mut index: usize = 0;

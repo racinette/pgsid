@@ -32,7 +32,10 @@ pub(crate) fn bit_from_text_modifier(
         if hexadecimal {
             let maximum = BIT_MAX_LENGTH as i64;
             if length > maximum / 4i64 {
-                return BitValue::Error(make_sql_error(BIT_PROGRAM_LIMIT_EXCEEDED));
+                return BitValue::Error(make_sql_error_message(
+                    BIT_PROGRAM_LIMIT_EXCEEDED,
+                    "bit string length exceeds the maximum allowed (2147483640)",
+                ));
             };
             length = length * 4i64;
         };

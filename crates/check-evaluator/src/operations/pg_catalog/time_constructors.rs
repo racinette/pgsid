@@ -79,7 +79,7 @@ pub fn sql__pg_catalog__time__3gc2(input: TimestampValue) -> TimeValue {
             return TimeValue::Null;
         }
         if timestamp < -211813488000000000i64 {
-            return TimeValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimeValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         let mut time = timestamp % 86400000000i64;
         if time < 0i64 {

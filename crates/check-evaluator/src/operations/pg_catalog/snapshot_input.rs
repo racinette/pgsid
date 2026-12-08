@@ -96,7 +96,7 @@ fn snapshot_parse(value: &str) -> SnapshotValue {
         };
         if parsed.bits != previous {
             if snapshot_count_fits(xip.len() + 1) == false {
-                return SnapshotValue::Error(make_sql_error(SNAPSHOT_SIZE_ERROR));
+                return SnapshotValue::Error(make_sql_error_message(SNAPSHOT_SIZE_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)"));
             };
             xip.push(SnapshotXid { bits: parsed.bits });
         };

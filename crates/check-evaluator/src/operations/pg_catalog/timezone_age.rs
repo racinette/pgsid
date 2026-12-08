@@ -73,7 +73,7 @@ pub fn sql__pg_catalog__age__74kj(
                 );
             };
             if a < -211813488000000000i64 || b < -211813488000000000i64 {
-                return IntervalValue::Error(make_sql_error(CLOCK_RANGE));
+                return IntervalValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
             };
             if a == b {
                 return make_interval_value(0, 0, 0i64);

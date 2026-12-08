@@ -57,7 +57,7 @@ export interface CatalogCheckPlan {
 
 // A closed part of a stored CHECK the planner may compute, bound alone as a boolean expression,
 // and bound again with parse facts.
-type BoundPart = Pick<PlanningPart, 'computed'> & {
+type BoundPart = Pick<PlanningPart, 'computed' | 'expanded'> & {
   readonly expression: EvalBoolExpression
   readonly withFacts: EvalBoolExpression
 }
@@ -235,6 +235,8 @@ function plannedChecks(
   const total = new Set<BoundPart>()
   // The computed parts told not NULL.
   const present = new Set<unknown>()
+  // The expanded calls whose planning leaves them other than a constant.
+  const variable = new Set<unknown>()
   planBound(engine, parts, domains, 'qual', false, catalog).forEach((result, at) => {
     if (
       result.planned.kind === 'run' &&
@@ -250,6 +252,13 @@ function plannedChecks(
       const tested = computedResult(engine, result.simplification)
       if (parts[at]!.computed !== undefined && tested?.kind === 'Value' && tested.value === false)
         present.add(parts[at]!.computed)
+      const simplified = result.simplification
+      if (
+        parts[at]!.expanded !== undefined &&
+        'tree' in simplified &&
+        simplified.tree.kind !== 'constant'
+      )
+        variable.add(parts[at]!.expanded)
     }
   })
   const result: CatalogCheckPlan[] = checks.map(({ name, expression, inputs }) => ({
@@ -264,7 +273,10 @@ function plannedChecks(
     plan.planning === undefined &&
     check.planningParts != null &&
     check.planningParts.parts.every((part) => total.has(part)) &&
-    !check.planningParts.folds((computed) => !present.has(computed)) &&
+    !check.planningParts.folds(
+      (computed) => !present.has(computed),
+      (expanded) => !variable.has(expanded),
+    ) &&
     check.planningParts.domains.every((domain) =>
       domainPlanningTotal(domain, domains, context, catalog, visiting),
     )
@@ -1077,6 +1089,34 @@ function bindTableCheck(
       )
     const facts = constraint.planningFacts
     if (facts?.expands) return null
+    // A function planning may expand that the tree calls by a call it spells is examined where
+    // the call names it; spelled as a cast to a type of its name, it is not.
+    const spelled: (readonly string[])[] = []
+    const calls = (value: unknown): void => {
+      if (Array.isArray(value)) return value.forEach(calls)
+      if (!value || typeof value !== 'object') return
+      const call = (value as Fields)['FuncCall'] as Fields | undefined
+      const names = Array.isArray(call?.['funcname'])
+        ? (call['funcname'] as unknown[]).map(
+            (part) => ((part as Fields)?.['String'] as Fields | undefined)?.['sval'],
+          )
+        : []
+      if (names.length > 0 && names.every((part) => typeof part === 'string'))
+        spelled.push(names as string[])
+      Object.values(value).forEach(calls)
+    }
+    calls(root)
+    if (
+      (facts?.expanded ?? []).some(
+        (routine) =>
+          !spelled.some(
+            (names) =>
+              names.at(-1) === routine.name &&
+              (names.length === 1 || names.at(-2) === routine.schema),
+          ),
+      )
+    )
+      return null
     const coerced = (facts?.domains ?? []).map((oid) =>
       domains.find((domain) => domain.oid === oid),
     )
@@ -1099,24 +1139,9 @@ function bindTableCheck(
             (names.length === 1 || routine.schema === names.at(-2)),
         )
         if (named.length === 0) return []
-        // A routine simplify_function may expand in place (inline_function's conditions on
-        // pg_proc) or rewrite through its planner support function is not examined here.
-        if (
-          facts === undefined ||
-          named.some(
-            (routine) =>
-              routine.support !== null ||
-              (routine.language === 'sql' &&
-                !routine.isProcedure &&
-                !routine.isAggregate &&
-                !routine.isWindow &&
-                !routine.securityDefiner &&
-                !routine.returnsSet &&
-                routine.returnType !== 'record' &&
-                routine.config === null),
-          )
-        )
-          return null
+        // A routine simplify_function may rewrite through its planner support function is not
+        // examined here.
+        if (facts === undefined || named.some((routine) => routine.support !== null)) return null
         const routines: PlanningRoutine[] = []
         for (const routine of named) {
           const inputs = routine.args.filter((arg) => arg.mode !== 'out' && arg.mode !== 'table')
@@ -1130,6 +1155,16 @@ function bindTableCheck(
             strict: routine.strict,
             parameters: inputs.length,
             defaults,
+            // inline_function's conditions on pg_proc.
+            expands:
+              routine.language === 'sql' &&
+              !routine.isProcedure &&
+              !routine.isAggregate &&
+              !routine.isWindow &&
+              !routine.securityDefiner &&
+              !routine.returnsSet &&
+              routine.returnType !== 'record' &&
+              routine.config === null,
           })
         }
         return routines
@@ -1151,6 +1186,7 @@ function bindTableCheck(
       analysis && {
         parts: analysis.parts.map((part) => ({
           ...(part.computed === undefined ? {} : { computed: part.computed }),
+          ...(part.expanded === undefined ? {} : { expanded: part.expanded }),
           expression: bindPart(part.root, 'check', false).expression,
           withFacts: bindPart(part.root, 'check', true).expression,
         })),

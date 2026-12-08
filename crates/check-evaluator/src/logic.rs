@@ -200,5 +200,5 @@ pub fn row_compare_finish(value: Int4Value, strategy: i32) -> BoolValue {
 
 // ExecScanSubPlan raises this when a subquery used as an expression yields a second row.
 pub fn sublink_cardinality_violation() -> CheckOutcome {
-    CheckOutcome::Error(make_sql_error(SQL_ERROR_CARDINALITY_VIOLATION))
+    CheckOutcome::Error(make_sql_error_message(SQL_ERROR_CARDINALITY_VIOLATION, "more than one row returned by a subquery used as an expression"))
 }

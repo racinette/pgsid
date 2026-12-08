@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 import { internalCheckRows, storedOrRejected } from '../support/check-entries.js'
 import {
+  comparableOutcomes,
   differingChecks,
   serverCheckResults,
   type ServerCheckResult,
@@ -344,7 +345,8 @@ it('validates owned tsvector arrays and record fields through native INSERTs and
           ]),
         ),
       )
-    for (const c of cases) expect(stored(c.row), JSON.stringify(c.expected)).toEqual(c.expected)
+    for (const c of cases)
+      expect(comparableOutcomes(stored(c.row)), JSON.stringify(c.expected)).toEqual(c.expected)
     const badPayloads: unknown[] = [
       { ...a, nativeBytes: -2 },
       { ...a, lexemes: [{ text: '\ud800', positions: [] }] },

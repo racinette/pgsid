@@ -474,7 +474,7 @@ pub fn multirange_construct_array_with_support(
             return multirange_unresolved(unresolved_flavor);
         };
         if payload.dimensions.len() > 1 {
-            return MultirangeValue::Error(make_sql_error(MULTIRANGE_ARRAY_DIMENSIONS));
+            return MultirangeValue::Error(make_sql_error_message(MULTIRANGE_ARRAY_DIMENSIONS, "multiranges cannot be constructed from multidimensional arrays"));
         };
         let mut ranges: Vec<RangeValue> = Vec::new();
         let mut index: usize = 0;
@@ -489,7 +489,7 @@ pub fn multirange_construct_array_with_support(
                 return MultirangeValue::Error(error);
             };
             if let ArrayElement::Null = cell {
-                return MultirangeValue::Error(make_sql_error(MULTIRANGE_NULL_MEMBER));
+                return MultirangeValue::Error(make_sql_error_message(MULTIRANGE_NULL_MEMBER, "multirange values cannot contain null members"));
             };
             if let ArrayElement::Unknown = cell {
                 unknown = true;

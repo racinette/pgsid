@@ -35,7 +35,30 @@ fn numeric_base_logarithm(base_var: NumericVar, num_var: NumericVar, musl: bool)
         || (base_kind == 1 && numeric_var_signum(&base_var) <= 0)
         || (input_kind == 1 && numeric_var_signum(&num_var) <= 0)
     {
-        return NumericValue::Error(make_sql_error(NUMERIC_LOG_INVALID_ARGUMENT));
+        let mut base_sign: i32 = 1;
+        if base_kind == 0 {
+            base_sign = -1;
+        }
+        if base_kind == 1 {
+            base_sign = numeric_var_signum(&base_var);
+        }
+        let mut input_sign: i32 = 1;
+        if input_kind == 0 {
+            input_sign = -1;
+        }
+        if input_kind == 1 {
+            input_sign = numeric_var_signum(&num_var);
+        }
+        // With an infinite operand any negative sign wins over a zero; with finite operands the
+        // base's logarithm is taken, and fails, before the input's.
+        let mut negative = base_sign < 0 || input_sign < 0;
+        if base_kind == 1 && input_kind == 1 {
+            negative = base_sign < 0 || (base_sign > 0 && input_sign < 0);
+        }
+        if negative {
+            return NumericValue::Error(make_sql_error_message(NUMERIC_LOG_INVALID_ARGUMENT, "cannot take logarithm of a negative number"));
+        }
+        return NumericValue::Error(make_sql_error_message(NUMERIC_LOG_INVALID_ARGUMENT, "cannot take logarithm of zero"));
     }
     if base_kind == 2 {
         if input_kind == 2 {
@@ -80,7 +103,7 @@ fn numeric_base_logarithm(base_var: NumericVar, num_var: NumericVar, musl: bool)
     let ln_base = numeric_var_ln(&base_var, ln_base_rscale);
     let ln_num = numeric_var_ln(&num_var, ln_num_rscale);
     if numeric_var_count(&ln_base) == 0 {
-        return NumericValue::Error(make_sql_error(SQLSTATE_DIVISION_BY_ZERO));
+        return NumericValue::Error(make_sql_error_message(SQLSTATE_DIVISION_BY_ZERO, "division by zero"));
     }
     numeric_var_result(numeric_var_div(&ln_num, &ln_base, rscale, true, false))
 }

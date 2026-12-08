@@ -10,7 +10,9 @@ import { plannedFirst, serverCheckGroups } from '../../src/codegen/shared/check-
 // parser applied is computed over a constant (evaluate_function), a routine that is not immutable
 // is never computed, an omitted parameter's default is inserted and computed, a coercion to a
 // domain plans the CHECKs of the domain and of each domain beneath it, and a SQL function is
-// expanded in place, its body's constants computed. pg_current_logfile is neither strict nor
+// expanded in place, its body's constants computed (one inline_function refuses, a strict function
+// whose body is not strict, is not), and where the body comes to a constant, what is computed over
+// that constant is computed too. pg_current_logfile is neither strict nor
 // immutable, so none of these CHECKs is computed here; each table's a_rejects refuses n = 0. A
 // condition's coercion to boolean is not printed in the CHECK's definition.
 const superuser = { role: 'postgres' }
@@ -26,6 +28,11 @@ CREATE FUNCTION public.defaulted(a integer, b integer DEFAULT 1 / 0) RETURNS tex
   LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN a::text; END $$;
 CREATE FUNCTION public.expanded(integer) RETURNS text LANGUAGE sql IMMUTABLE
   AS 'SELECT $1::text || (1 / 0)::text';
+CREATE FUNCTION public.computing(integer) RETURNS text LANGUAGE sql IMMUTABLE
+  RETURN $1::text || (4 / 2)::text;
+CREATE FUNCTION public.kept(integer) RETURNS text LANGUAGE sql IMMUTABLE STRICT
+  RETURN coalesce($1, 1 / 0)::text;
+CREATE FUNCTION public.zero(integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 0';
 CREATE DOMAIN public.small AS integer CONSTRAINT small_check CHECK (VALUE < 1000);
 CREATE DOMAIN public.dividing AS integer CONSTRAINT dividing_check CHECK (VALUE > 1 / 0);
 CREATE DOMAIN public.over_dividing AS public.dividing CONSTRAINT over_check CHECK (VALUE < 100);
@@ -37,11 +44,21 @@ const tables = {
   constant: 'pg_current_logfile(t || immutable_text(0)) IS NULL',
   defaulted: 'pg_current_logfile(t || defaulted(n)) IS NULL',
   expanded: 'pg_current_logfile(t || expanded(n)) IS NULL',
+  computing: 'pg_current_logfile(t || computing(n)) IS NULL',
+  kept: 'pg_current_logfile(t || kept(n)) IS NULL',
+  over_constant_call: 'pg_current_logfile(t || (10 / zero(n))) IS NULL',
   domain: 'pg_current_logfile(CASE WHEN n::small > 0 THEN t END) IS NULL',
   based: 'pg_current_logfile(CASE WHEN n::over_dividing > 0 THEN t END) IS NULL',
 } as const
 // The tables whose CHECK the planner may fail on, as the server's planning shows for them.
-const failing = new Set(['cast', 'constant', 'defaulted', 'expanded', 'based'])
+const failing = new Set([
+  'cast',
+  'constant',
+  'defaulted',
+  'expanded',
+  'based',
+  'over_constant_call',
+])
 
 let pg: PGlite
 let catalog: CatalogSnapshot
@@ -111,6 +128,7 @@ it("reads the deployment's casts, routines and domains as the server plans a CHE
   expect(await server('constant')).toBe('zero text')
   expect(await server('defaulted')).toBe('division by zero')
   expect(await server('expanded')).toBe('division by zero')
+  expect(await server('over_constant_call')).toBe('division by zero')
   expect(await server('based')).toBe('division by zero')
 })
 
@@ -122,10 +140,16 @@ it('reads them from the tree the catalog stores', () => {
   expect(facts('cast')).toEqual({
     domains: [],
     expands: false,
+    expanded: [],
     casts: [{ source: 'public.flag', target: 'pg_catalog.bool', context: 'i' }],
   })
-  expect(facts('stable')).toEqual({ domains: [], expands: false, casts: [] })
-  expect(facts('expanded')).toEqual({ domains: [], expands: true, casts: [] })
+  expect(facts('stable')).toEqual({ domains: [], expands: false, expanded: [], casts: [] })
+  expect(facts('expanded')).toEqual({
+    domains: [],
+    expands: false,
+    expanded: [{ schema: 'public', name: 'expanded' }],
+    casts: [],
+  })
   const over = catalog.domains.find((domain) => domain.name === 'over_dividing')!
-  expect(facts('based')).toEqual({ domains: [over.oid], expands: false, casts: [] })
+  expect(facts('based')).toEqual({ domains: [over.oid], expands: false, expanded: [], casts: [] })
 })

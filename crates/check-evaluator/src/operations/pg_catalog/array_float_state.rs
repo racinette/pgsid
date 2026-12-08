@@ -1,6 +1,6 @@
 const FLOAT_ARRAY_STATE_ERROR: u32 = 56966976;
 
-fn float_array_state_valid(input: &ArrayPayload, width: usize) -> BoolValue {
+fn float_array_state_valid(input: &ArrayPayload, width: usize, message: &'static str) -> BoolValue {
     let unresolved_flavor: i32 = 0;
     if input.element_kind != 20 || input.element_type.as_str() != "pg_catalog.float8" {
         return bool_unresolved(unresolved_flavor);
@@ -9,10 +9,10 @@ fn float_array_state_valid(input: &ArrayPayload, width: usize) -> BoolValue {
         || input.elements.len() != width
         || input.null_bitmap == BoolValue::Value(true)
     {
-        return BoolValue::Error(make_sql_error(FLOAT_ARRAY_STATE_ERROR));
+        return BoolValue::Error(make_sql_error_message(FLOAT_ARRAY_STATE_ERROR, message));
     };
     if input.dimensions[0].length != width as i32 {
-        return BoolValue::Error(make_sql_error(FLOAT_ARRAY_STATE_ERROR));
+        return BoolValue::Error(make_sql_error_message(FLOAT_ARRAY_STATE_ERROR, message));
     };
     if input.null_bitmap == BoolValue::Value(false) {
         return BoolValue::Value(true);
@@ -85,7 +85,7 @@ fn float_state_is_zero(input: Float8Value) -> bool {
     false
 }
 
-fn float_array_final(input: ArrayValue, operation: i32) -> Float8Value {
+fn float_array_final(input: ArrayValue, operation: i32, state_message: &'static str) -> Float8Value {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
     if let ArrayValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -100,7 +100,7 @@ fn float_array_final(input: ArrayValue, operation: i32) -> Float8Value {
         if operation >= 5 {
             width = 6;
         };
-        let validity = float_array_state_valid(&value, width);
+        let validity = float_array_state_valid(&value, width, state_message);
         if let BoolValue::Error(error) = validity {
             return Float8Value::Error(error);
         };
@@ -208,65 +208,65 @@ fn float_array_final(input: ArrayValue, operation: i32) -> Float8Value {
 }
 
 pub fn sql__pg_catalog__float8_avg__zn36(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 0)
+    float_array_final(input, 0, "float8_avg: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_var_pop__fml0(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 1)
+    float_array_final(input, 1, "float8_var_pop: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_var_samp__6u1n(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 2)
+    float_array_final(input, 2, "float8_var_samp: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_stddev_pop__mt1l(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 3)
+    float_array_final(input, 3, "float8_stddev_pop: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_stddev_samp__duzt(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 4)
+    float_array_final(input, 4, "float8_stddev_samp: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_sxx__n77a(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 5)
+    float_array_final(input, 5, "float8_regr_sxx: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_syy__9soz(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 6)
+    float_array_final(input, 6, "float8_regr_syy: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_sxy__16cy(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 7)
+    float_array_final(input, 7, "float8_regr_sxy: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_avgx__fe05(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 8)
+    float_array_final(input, 8, "float8_regr_avgx: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_avgy__29af(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 9)
+    float_array_final(input, 9, "float8_regr_avgy: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_covar_pop__704y(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 10)
+    float_array_final(input, 10, "float8_covar_pop: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_covar_samp__eicx(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 11)
+    float_array_final(input, 11, "float8_covar_samp: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_corr__8af8(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 12)
+    float_array_final(input, 12, "float8_corr: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_r2__e7fd(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 13)
+    float_array_final(input, 13, "float8_regr_r2: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_slope__qjk2(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 14)
+    float_array_final(input, 14, "float8_regr_slope: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_intercept__m3ss(input: ArrayValue) -> Float8Value {
-    float_array_final(input, 15)
+    float_array_final(input, 15, "float8_regr_intercept: expected 6-element float8 array")
 }

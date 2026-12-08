@@ -86,7 +86,7 @@ fn range_payload_difference(left: &RangePayload, right: &RangePayload) -> RangeV
             if let Int4Value::Value(c_ul) = ul {
                 if let Int4Value::Value(c_uu) = uu {
                     if c_ll < 0 && c_uu > 0 {
-                        return RangeValue::Error(make_sql_error(RANGE_SET_NONCONTIGUOUS));
+                        return RangeValue::Error(make_sql_error_message(RANGE_SET_NONCONTIGUOUS, "result of range difference would not be contiguous"));
                     };
                     if c_lu > 0 || c_ul < 0 {
                         return range_copy_payload(left);
@@ -161,7 +161,7 @@ fn range_payload_set(left: &RangePayload, right: &RangePayload, strategy: i32) -
                 };
                 if let BoolValue::Value(connected) = adjacent {
                     if connected == false {
-                        return RangeValue::Error(make_sql_error(RANGE_SET_NONCONTIGUOUS));
+                        return RangeValue::Error(make_sql_error_message(RANGE_SET_NONCONTIGUOUS, "result of range union would not be contiguous"));
                     };
                 };
             };

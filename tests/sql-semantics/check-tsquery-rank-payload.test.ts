@@ -23,7 +23,12 @@ import {
   type Outcome,
   type Row,
 } from '../../tools/check-rust/parity.js'
-import { type CheckResult, entryResult, entryOutcome } from '../support/check-server-results.js'
+import {
+  type CheckResult,
+  comparableOutcomes,
+  entryResult,
+  entryOutcome,
+} from '../support/check-server-results.js'
 import { evaluating, malformedInput } from './check-evaluations.js'
 
 it('ranks owned vectors and binary-origin queries with public weight arrays, metadata independence and native Float4 behavior', async () => {
@@ -759,7 +764,9 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
       if (weights === undefined) {
         expect({
           row,
-          results: internal('public.vector_rows', internalRow(row, native.weights)),
+          results: comparableOutcomes(
+            internal('public.vector_rows', internalRow(row, native.weights)),
+          ),
         }).toEqual({
           row,
           results: Object.fromEntries(
@@ -937,13 +944,15 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
           expected[name] = sample.outcome
       expect({
         weights: sample.weights,
-        results: internal('public.vector_rows', {
-          ...internalBase,
-          weights:
-            sample.weights.kind === 'Value'
-              ? runtime.makeArrayValue(sample.weights.value)
-              : sample.weights,
-        }),
+        results: comparableOutcomes(
+          internal('public.vector_rows', {
+            ...internalBase,
+            weights:
+              sample.weights.kind === 'Value'
+                ? runtime.makeArrayValue(sample.weights.value)
+                : sample.weights,
+          }),
+        ),
       }).toEqual({ weights: sample.weights, results: expected })
     }
     // Every stored value of the matrix, including those only binary input stores, those whose
@@ -962,9 +971,11 @@ it('ranks owned vectors and binary-origin queries with public weight arrays, met
     }
     for (const c of publicCases)
       expect(
-        internal(
-          'public.vector_rows',
-          Object.fromEntries(Object.entries(c.row).map(([name, input]) => [name, stored(input)])),
+        comparableOutcomes(
+          internal(
+            'public.vector_rows',
+            Object.fromEntries(Object.entries(c.row).map(([name, input]) => [name, stored(input)])),
+          ),
         ),
       ).toEqual(c.expected)
     const goRoot = join(root, 'public-go'),

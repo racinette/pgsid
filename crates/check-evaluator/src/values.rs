@@ -593,8 +593,8 @@ pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
     waits
 }
 
-// An error the server raises: its SQLSTATE, and the server's message where the error says more
-// than the SQLSTATE does; empty where the SQLSTATE's message is the server's.
+// An error the server raises: its SQLSTATE, and the message the server gives with it; empty where
+// the error came from elsewhere with its SQLSTATE alone, which then reads as that SQLSTATE's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SqlError {
     pub state: u32,
@@ -603,6 +603,11 @@ pub struct SqlError {
 
 pub fn make_sql_error(state: u32) -> SqlError {
     SqlError { state: state, message: "" }
+}
+
+// The error a raising site gives: its SQLSTATE and the message the server's report there prints.
+pub fn make_sql_error_message(state: u32, message: &'static str) -> SqlError {
+    SqlError { state: state, message: message }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

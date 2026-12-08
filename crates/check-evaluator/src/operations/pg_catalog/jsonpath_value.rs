@@ -37,7 +37,7 @@ fn jsonpath_radix_literal(source: &JsonpathScanSource, radix: i32) -> TextValue 
             carry = carry / 10000i64;
         }
         if words.len() > 32768 {
-            return TextValue::Error(make_sql_error(JSONPATH_PARSE_RANGE));
+            return TextValue::Error(make_sql_error_message(JSONPATH_PARSE_RANGE, "value overflows numeric format"));
         };
     }
     let mut output = String::new();

@@ -124,6 +124,10 @@ again on every run.
       readings first: in world 012 (encoded_counts_unicode_syntax) Go reports encoded_bulk_count where the
       others report encoded_small_count; and Go names an undecided encoding reading with the general
       reason, not which encoding is undeclared (encoded_labels_unicode). check-worlds fails on these.
+- [ ] circle_polygon for 67108862 <= n <= 134217725 points, and path_add past about 67 million points: the
+      server fails allocating (XX000) where the evaluator builds the value. array_cat and the array
+      transform do not apply ArrayGetNItems' MaxArraySize check. Two array rewrites raise a 42804 the
+      server has no counterpart for.
 - [x] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
 - [x] A parameter no check reads is taken as read even where its type's input may refuse what the driver
@@ -389,9 +393,13 @@ expression handled and another not; the suites mostly take one feature at a time
       built-in pg_cast and operators as built-ins: user-defined implicit casts and user operators backed
       by inlinable SQL functions are not read; a cast to a domain with CHECKs, a call of the deployment's
       routine, and node kinds outside the ported set are taken as able to fail.
-- [ ] Telling whether an undecided check's planning can fail does not examine the body of a SQL function
+- [x] Telling whether an undecided check's planning can fail does not examine the body of a SQL function
       planning may expand in place (or one with a planner support function); node kinds outside the ported
       set are taken as able to fail.
+- [ ] Planning failure: a planner support function, a function an operator, negator or coercion expands,
+      and computations over a call that comes to a constant are taken as able to fail; so are node kinds
+      outside the ported set (XmlExpr, XmlSerialize, the Json constructors and predicates, field
+      selection).
 - [ ] A check whose planning-time constants are computed only at run time is evaluated at its verdict's
       place, though a failure there is the server's planning failure (needs the evaluator emitter and the
       generators to compute those parts at the planning position).
@@ -412,9 +420,13 @@ expression handled and another not; the suites mostly take one feature at a time
       a string offset is undecided for a key ordered with USING or duplicate keys the server merges.
 - [ ] A DEFAULT partition alone at its level has no partition constraint, so the snapshot captures no bound
       and routing through its table is left to the database.
-- [ ] Errors the evaluator raises while computing a value carry the general message of their SQLSTATE
+- [x] Errors the evaluator raises while computing a value carry the general message of their SQLSTATE
       (22003 "numeric value out of range" where the server says "integer out of range"); carry the
       server's message per raising site.
+- [ ] Errors whose server message holds a value known only at run time (input text, a type modifier or
+      index, a type the call decides, palloc's size) still give the SQLSTATE's general message: the
+      error value holds no runtime text or number. Also the shared timestamp and date constructors, the
+      collation conflict helpers and the jsonpath parse and temporal states (about 380 raising sites).
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the

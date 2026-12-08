@@ -19,7 +19,7 @@ fn format_pad_output(
         return concat_after_argument(input, missing);
     };
     if width == -2147483647 - 1 {
-        let error = make_sql_error(TEXT_FORMAT_RANGE_ERROR);
+        let error = make_sql_error_message(TEXT_FORMAT_RANGE_ERROR, "number is out of range");
         let failed = TextValue::Error(error);
         return concat_after_argument(input, failed);
     };
@@ -40,7 +40,7 @@ fn format_pad_output(
         let bytes = text_build_octets(text.as_str());
         let spaces = padding as i64;
         if input.length + bytes + spaces >= 1073741823i64 {
-            let error = make_sql_error(TEXT_CONCAT_LIMIT_ERROR);
+            let error = make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)");
             let failed = TextValue::Error(error);
             return concat_after_argument(input, failed);
         };
@@ -100,7 +100,7 @@ fn format_accept_with_bounds(
             };
             status = CheckOutcome::True;
             if request > input.count {
-                let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "too few arguments for format()");
                 status = CheckOutcome::Error(error);
             } else {
                 next_argument = request + 1;

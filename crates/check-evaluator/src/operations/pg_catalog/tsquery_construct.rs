@@ -1,6 +1,6 @@
 fn tsquery_rebuild(input: TsqueryPayload) -> TsqueryValue {
     let bytes = tsquery_canonical_bytes(&input);
-    if bytes < 0 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+    if bytes < 0 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
     let mut stack: Vec<usize> = Vec::new();
     stack.push(input.root);
     let mut depth: usize = 1;
@@ -9,7 +9,7 @@ fn tsquery_rebuild(input: TsqueryPayload) -> TsqueryValue {
         depth = depth - 1;
         let node = input.nodes[stack[depth]].clone();
         if node.kind == 0 {
-            if pool > 1048575 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+            if pool > 1048575 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
             pool = pool + tsvector_lexeme_bytes(node.text.as_str()) + 1;
         } else {
             if depth < stack.len() { stack[depth] = node.left; } else { stack.push(node.left); };
@@ -43,10 +43,10 @@ fn tsquery_join(left: TsqueryValue, right: TsqueryValue, distance: Int4Value, ki
     if let TsqueryValue::Value(a) = left {
         if let TsqueryValue::Value(b) = right {
             if let Int4Value::Value(space) = distance {
-                if kind == 4 && (space < 0 || space > 16384) { return TsqueryValue::Error(make_sql_error(TSQUERY_INVALID_PARAMETER)); };
+                if kind == 4 && (space < 0 || space > 16384) { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
                 if a.nodes.len() == 0 { return TsqueryValue::Value(b); };
                 if b.nodes.len() == 0 { return TsqueryValue::Value(a); };
-                if a.nodes.len() + b.nodes.len() > 89478483 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+                if a.nodes.len() + b.nodes.len() > 89478483 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
                 let offset = a.nodes.len();
                 let left_root = a.root;
                 let right_root = offset + b.root;
@@ -79,7 +79,7 @@ pub fn sql__pg_catalog__tsquery_phrase__u1ck(a: TsqueryValue,b: TsqueryValue,dis
 pub fn sql__pg_catalog__tsquery_not__5zwa(input: TsqueryValue)->TsqueryValue {
     if let TsqueryValue::Value(value) = input {
         if value.nodes.len() == 0 { return TsqueryValue::Value(value); };
-        if value.nodes.len() > 89478483 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+        if value.nodes.len() > 89478483 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
         let left = value.root;
         let mut nodes = value.nodes;
         let root = nodes.len();

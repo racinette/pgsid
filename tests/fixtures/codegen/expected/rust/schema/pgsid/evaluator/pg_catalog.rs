@@ -286,7 +286,7 @@ fn jsonpath_radix_literal(source: &JsonpathScanSource, radix: i32) -> TextValue 
             carry = carry / 10000i64;
         }
         if words.len() > 32768 {
-            return TextValue::Error(make_sql_error(JSONPATH_PARSE_RANGE));
+            return TextValue::Error(make_sql_error_message(JSONPATH_PARSE_RANGE, "value overflows numeric format"));
         };
     }
     let mut output = String::new();
@@ -571,7 +571,7 @@ fn numeric_division(left: NumericValue, right: NumericValue, mode: i32) -> Numer
                 return make_numeric_value("NaN");
             }
             if b_kind == 1 && numeric_var_signum(&divisor) == 0 {
-                return NumericValue::Error(make_sql_error(SQLSTATE_DIVISION_BY_ZERO));
+                return NumericValue::Error(make_sql_error_message(SQLSTATE_DIVISION_BY_ZERO, "division by zero"));
             }
             if a_kind != 1 {
                 if mode == 2 || b_kind != 1 {
@@ -1654,7 +1654,7 @@ fn numeric_var_result(value: NumericVar) -> NumericValue {
     if (numeric_var_count(&stripped) > 0 && (stripped.weight > 32767 || stripped.weight < -32768))
         || stripped.dscale > 16383
     {
-        return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+        return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "value overflows numeric format"));
     }
     NumericValue::Value(stripped)
 }

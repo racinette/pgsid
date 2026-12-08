@@ -4419,7 +4419,7 @@ fn dt_interval_outcome(itm: DtItm) -> IntervalValue {
     };
     let months = (itm.year as i64) * 12i64 + (itm.mon as i64);
     if dt_int_fits(months) == false {
-        return IntervalValue::Error(make_sql_error(DT_STATE_FIELD_OVERFLOW));
+        return IntervalValue::Error(make_sql_error_message(DT_STATE_FIELD_OVERFLOW, "interval out of range"));
     };
     make_interval_value(months as i32, itm.mday, itm.usec)
 }

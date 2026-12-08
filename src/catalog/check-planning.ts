@@ -29,15 +29,18 @@ const typeIdentity = (value: string): string =>
 // The coercion form a node stored as an implicit cast carries (CoercionForm's
 // COERCE_IMPLICIT_CAST).
 const implicitCast = '2'
+// The form a FuncExpr spelled as a call carries (COERCE_EXPLICIT_CALL).
+const explicitCall = '0'
 
 // What planning each CHECK reads of the deployment's own objects, from its stored tree: the domains
 // it coerces to, whose CHECKs preparing the coercion plans (load_domaintype_info); whether it calls
 // a function, an operator's or a negator's function (negate_clause), or one a coercion calls that
 // is the deployment's and that simplify_function may expand in place (inline_function's
 // conditions on pg_proc: SQL, a plain function, not SECURITY DEFINER, no SET clause, no set or
-// record result) or rewrite through its planner support function; and the deployment's own casts
-// its implicit coercions apply, those pg_cast holds that PostgreSQL 18.6's does not. Undefined for
-// a CHECK whose tree is not read.
+// record result) or rewrite through its planner support function, apart from the calls it spells of
+// functions that may be expanded, which it names; and the deployment's own casts its implicit
+// coercions apply, those pg_cast holds that PostgreSQL 18.6's does not. Undefined for a CHECK whose
+// tree is not read.
 export async function readCheckPlanning(
   pg: PGlite,
   checks: readonly StoredCheck[],
@@ -87,11 +90,15 @@ export async function readCheckPlanning(
       )
       for (const id of called) if (id !== 0) functionIds.add(id)
     }
-  const expanding = new Set<number>()
+  // The functions that may be expanded or rewritten, each with its name where it has no planner
+  // support function.
+  const expanding = new Map<number, { schema: string; name: string } | null>()
   if (functionIds.size)
     for (const row of (
-      await pg.query<{ oid: number }>(
-        `SELECT p.oid::int8 AS oid FROM pg_catalog.pg_proc p
+      await pg.query<{ oid: number; schema: string; name: string; support: boolean }>(
+        `SELECT p.oid::int8 AS oid, n.nspname AS schema, p.proname AS name,
+           p.prosupport <> 0 AS support
+         FROM pg_catalog.pg_proc p
          JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
          JOIN pg_catalog.pg_language l ON l.oid = p.prolang
          WHERE p.oid = ANY($1::oid[]) AND n.nspname <> 'pg_catalog'
@@ -102,7 +109,7 @@ export async function readCheckPlanning(
         [[...functionIds]],
       )
     ).rows)
-      expanding.add(Number(row.oid))
+      expanding.set(Number(row.oid), row.support ? null : { schema: row.schema, name: row.name })
   type Cast = {
     key: string
     source: string
@@ -132,13 +139,22 @@ export async function readCheckPlanning(
     if (root === null) return undefined
     const domains = new Set<number>()
     let expands = false
+    const expanded: { schema: string; name: string }[] = []
     const applied: Cast[] = []
     for (const node of nodes(root)) {
       if (node.kind === 'COERCETODOMAIN') {
         const id = oid(node, 'resulttype')
         if (id !== null) domains.add(id)
       }
-      const called = [oid(node, 'funcid'), oid(node, 'opfuncid')]
+      const spelled =
+        node.kind === 'FUNCEXPR' && scalar(node, 'funcformat') === explicitCall
+          ? expanding.get(oid(node, 'funcid') ?? 0)
+          : undefined
+      if (spelled) {
+        if (!expanded.some((item) => item.schema === spelled.schema && item.name === spelled.name))
+          expanded.push(spelled)
+      }
+      const called = [spelled ? null : oid(node, 'funcid'), oid(node, 'opfuncid')]
       const operators = [oid(node, 'opno')]
       const list = node.fields['opnos']?.[0]
       if (Array.isArray(list))
@@ -162,6 +178,7 @@ export async function readCheckPlanning(
     return {
       domains: [...domains].sort((left, right) => left - right),
       expands,
+      expanded,
       casts: applied.map(({ source, target, context }) => ({ source, target, context })),
     }
   })

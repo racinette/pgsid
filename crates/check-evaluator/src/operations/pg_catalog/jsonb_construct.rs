@@ -27,7 +27,13 @@ fn jsonb_build_key(input: JsonbInput) -> TextValue {
     if let JsonbInput::Text(value) = input {
         return TextValue::Value(value);
     };
-    TextValue::Error(make_sql_error(JSONB_BUILD_PARAMETER))
+    if let JsonbInput::Null = input {
+        return TextValue::Error(make_sql_error(JSONB_BUILD_PARAMETER));
+    };
+    TextValue::Error(make_sql_error_message(
+        JSONB_BUILD_PARAMETER,
+        "key value must be scalar, not array, composite, or json",
+    ))
 }
 
 fn jsonb_build_node(node: JsonbNode, next: usize, key_start: usize, key_end: usize) -> JsonbNode {
@@ -71,7 +77,10 @@ fn jsonb_build(input: JsonbArguments, object: bool) -> JsonbValue {
             index += 1;
         }
         if object && odd {
-            return JsonbValue::Error(make_sql_error(JSONB_BUILD_PARAMETER));
+            return JsonbValue::Error(make_sql_error_message(
+                JSONB_BUILD_PARAMETER,
+                "argument list must have even number of elements",
+            ));
         };
         let mut kind: i32 = 5;
         if object {

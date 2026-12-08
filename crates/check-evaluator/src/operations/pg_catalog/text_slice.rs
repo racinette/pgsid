@@ -34,7 +34,7 @@ fn text_substring_value(
         if let Int4Value::Value(start) = position {
             if let Int4Value::Value(count) = length {
                 if has_length && count < 0 {
-                    return TextValue::Error(make_sql_error(TEXT_SUBSTRING_ERROR));
+                    return TextValue::Error(make_sql_error_message(TEXT_SUBSTRING_ERROR, "negative substring length not allowed"));
                 }
                 let first = start as i64;
                 let mut end: i64 = 2147483648i64;

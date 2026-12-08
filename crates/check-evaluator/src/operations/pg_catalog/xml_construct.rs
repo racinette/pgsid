@@ -182,7 +182,7 @@ pub fn xml_make_processing_instruction(name: &str, content: TextValue, present: 
     if characters.len() == 3 && (characters[0] == 'x' || characters[0] == 'X')
         && (characters[1] == 'm' || characters[1] == 'M')
         && (characters[2] == 'l' || characters[2] == 'L') {
-        return XmlValue::Error(make_sql_error(SQLSTATE_INVALID_XML_PROCESSING_INSTRUCTION));
+        return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_PROCESSING_INSTRUCTION, "invalid XML processing instruction"));
     };
     let mut output = "<?".to_owned();
     output.push_str(target.as_str());
@@ -193,7 +193,7 @@ pub fn xml_make_processing_instruction(name: &str, content: TextValue, present: 
             let source = XmlSource { characters: value.as_str().chars().collect() };
             let mut index: usize = 0;
             while index < source.characters.len() {
-                if xml_at(&source,index,"?>") { return XmlValue::Error(make_sql_error(SQLSTATE_INVALID_XML_PROCESSING_INSTRUCTION)); };
+                if xml_at(&source,index,"?>") { return XmlValue::Error(make_sql_error_message(SQLSTATE_INVALID_XML_PROCESSING_INSTRUCTION, "invalid XML processing instruction")); };
                 index += 1;
             }
             index = 0;

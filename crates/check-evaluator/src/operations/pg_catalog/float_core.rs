@@ -38,10 +38,11 @@ fn float8_narrow(input: Float8Value) -> Float4Value {
         let rounded_bits = (value as f32).to_bits() as i32;
         let rounded = float4_number(rounded_bits);
         let infinity = 1.0f64 / 0.0f64;
-        if (value.abs() != infinity && rounded.abs() == infinity)
-            || (value != 0.0f64 && rounded == 0.0f64)
-        {
-            return Float4Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+        if value.abs() != infinity && rounded.abs() == infinity {
+            return Float4Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
+        };
+        if value != 0.0f64 && rounded == 0.0f64 {
+            return Float4Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
         };
         return make_float4_bits(rounded_bits);
     };
@@ -97,6 +98,10 @@ fn float8_compare(left: Float8Value, right: Float8Value) -> Int4Value {
 
 
 fn float8_integer(input: Float8Value) -> Int8Value {
+    float8_integer_range(input, "bigint out of range")
+}
+
+fn float8_integer_range(input: Float8Value, message: &'static str) -> Int8Value {
     let mut unresolved_flavor: i32 = 0;
     if let Float8Value::Unknown = input { unresolved_flavor = 1; };
     if let Float8Value::UnspecifiedNan = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
@@ -120,7 +125,7 @@ fn float8_integer(input: Float8Value) -> Int8Value {
             if exponent == 63 && negative && fraction == 0i64 {
                 return Int8Value::Value(-9223372036854775808i64);
             }
-            return Int8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, message));
         }
         if exponent < -1 {
             return Int8Value::Value(0i64);
@@ -355,7 +360,7 @@ pub fn sql__pg_catalog__int2__pv8l(input: Float4Value) -> Int2Value {
     if let Float4Value::Unknown = input { unresolved_flavor = 1; };
     if let Float4Value::UnspecifiedNan = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let Float4Value::Unimplemented = input { unresolved_flavor = 2; };
-    let result = float8_integer(float4_widen(input));
+    let result = float8_integer_range(float4_widen(input), "smallint out of range");
     if let Int8Value::Error(error) = result {
         return Int2Value::Error(error);
     }
@@ -364,7 +369,7 @@ pub fn sql__pg_catalog__int2__pv8l(input: Float4Value) -> Int2Value {
     }
     if let Int8Value::Value(number) = result {
         if number < -32768i64 || number > 32767i64 {
-            return Int2Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int2Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "smallint out of range"));
         }
         return Int2Value::Value(number as i32);
     };
@@ -376,7 +381,7 @@ pub fn sql__pg_catalog__int4__tbuy(input: Float4Value) -> Int4Value {
     if let Float4Value::Unknown = input { unresolved_flavor = 1; };
     if let Float4Value::UnspecifiedNan = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let Float4Value::Unimplemented = input { unresolved_flavor = 2; };
-    let result = float8_integer(float4_widen(input));
+    let result = float8_integer_range(float4_widen(input), "integer out of range");
     if let Int8Value::Error(error) = result {
         return Int4Value::Error(error);
     }
@@ -385,7 +390,7 @@ pub fn sql__pg_catalog__int4__tbuy(input: Float4Value) -> Int4Value {
     }
     if let Int8Value::Value(number) = result {
         if number < -2147483648i64 || number > 2147483647i64 {
-            return Int4Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int4Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "integer out of range"));
         }
         return Int4Value::Value(number as i32);
     };
@@ -405,7 +410,7 @@ pub fn sql__pg_catalog__int2__68cf(input: Float8Value) -> Int2Value {
     if let Float8Value::Unknown = input { unresolved_flavor = 1; };
     if let Float8Value::UnspecifiedNan = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let Float8Value::Unimplemented = input { unresolved_flavor = 2; };
-    let result = float8_integer(input);
+    let result = float8_integer_range(input, "smallint out of range");
     if let Int8Value::Error(error) = result {
         return Int2Value::Error(error);
     }
@@ -414,7 +419,7 @@ pub fn sql__pg_catalog__int2__68cf(input: Float8Value) -> Int2Value {
     }
     if let Int8Value::Value(number) = result {
         if number < -32768i64 || number > 32767i64 {
-            return Int2Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int2Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "smallint out of range"));
         }
         return Int2Value::Value(number as i32);
     };
@@ -426,7 +431,7 @@ pub fn sql__pg_catalog__int4__nc79(input: Float8Value) -> Int4Value {
     if let Float8Value::Unknown = input { unresolved_flavor = 1; };
     if let Float8Value::UnspecifiedNan = input { if unresolved_flavor < 1 { unresolved_flavor = 1; }; };
     if let Float8Value::Unimplemented = input { unresolved_flavor = 2; };
-    let result = float8_integer(input);
+    let result = float8_integer_range(input, "integer out of range");
     if let Int8Value::Error(error) = result {
         return Int4Value::Error(error);
     }
@@ -435,7 +440,7 @@ pub fn sql__pg_catalog__int4__nc79(input: Float8Value) -> Int4Value {
     }
     if let Int8Value::Value(number) = result {
         if number < -2147483648i64 || number > 2147483647i64 {
-            return Int4Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int4Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "integer out of range"));
         }
         return Int4Value::Value(number as i32);
     };

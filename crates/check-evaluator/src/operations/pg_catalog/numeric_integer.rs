@@ -2,6 +2,20 @@ const NUMERIC_INTEGER_RANGE_ERROR: u32 = 3452547;
 const NUMERIC_INTEGER_SPECIAL_ERROR: u32 = 466560;
 
 fn numeric_integer_value(input: NumericValue) -> Int8Value {
+    numeric_integer_value_for(
+        input,
+        "cannot convert NaN to bigint",
+        "cannot convert infinity to bigint",
+        "bigint out of range",
+    )
+}
+
+fn numeric_integer_value_for(
+    input: NumericValue,
+    nan_message: &'static str,
+    infinity_message: &'static str,
+    range_message: &'static str,
+) -> Int8Value {
     let mut unresolved_flavor: i32 = 0;
     if let NumericValue::Unknown = input { unresolved_flavor = 1; };
     if let NumericValue::Unimplemented = input { unresolved_flavor = 2; };
@@ -19,8 +33,11 @@ fn numeric_integer_value(input: NumericValue) -> Int8Value {
     // PostgreSQL's numericvar_to_int64: round to an integer, then accumulate the NBASE digits
     // negatively so that the most negative value fits.
     if let NumericValue::Value(value) = input {
+        if numeric_var_kind(&value) == 3 {
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_SPECIAL_ERROR, nan_message));
+        }
         if numeric_var_kind(&value) != 1 {
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_SPECIAL_ERROR));
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_SPECIAL_ERROR, infinity_message));
         }
         let negative = numeric_var_signum(&value) < 0;
         let rounded = numeric_var_strip(numeric_var_round(value, 0));
@@ -29,14 +46,14 @@ fn numeric_integer_value(input: NumericValue) -> Int8Value {
             return Int8Value::Value(0i64);
         }
         if rounded.weight > 4 {
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, range_message));
         }
         let mut result: i64 = 0i64;
         let mut i: i32 = 0;
         while i <= rounded.weight {
             let digit = numeric_var_digit(&rounded, i) as i64;
             if result < -922337203685477i64 || (result == -922337203685477i64 && digit > 5808i64) {
-                return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+                return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, range_message));
             }
             result = result * 10000i64 - digit;
             i = i + 1;
@@ -45,7 +62,7 @@ fn numeric_integer_value(input: NumericValue) -> Int8Value {
             return Int8Value::Value(result);
         }
         if result == -9223372036854775808i64 {
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, range_message));
         }
         return Int8Value::Value(0i64 - result);
     }
@@ -56,7 +73,12 @@ pub fn sql__pg_catalog__int2__zpjn(input: NumericValue) -> Int2Value {
     let mut unresolved_flavor: i32 = 0;
     if let NumericValue::Unknown = input { unresolved_flavor = 1; };
     if let NumericValue::Unimplemented = input { unresolved_flavor = 2; };
-    let converted = numeric_integer_value(input);
+    let converted = numeric_integer_value_for(
+        input,
+        "cannot convert NaN to smallint",
+        "cannot convert infinity to smallint",
+        "smallint out of range",
+    );
     if let Int8Value::Error(error) = converted {
         return Int2Value::Error(error);
     }
@@ -68,7 +90,7 @@ pub fn sql__pg_catalog__int2__zpjn(input: NumericValue) -> Int2Value {
     }
     if let Int8Value::Value(value) = converted {
         if value < -32768i64 || value > 32767i64 {
-            return Int2Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int2Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "smallint out of range"));
         }
         return Int2Value::Value(value as i32);
     }
@@ -79,7 +101,12 @@ pub fn sql__pg_catalog__int4__z4rh(input: NumericValue) -> Int4Value {
     let mut unresolved_flavor: i32 = 0;
     if let NumericValue::Unknown = input { unresolved_flavor = 1; };
     if let NumericValue::Unimplemented = input { unresolved_flavor = 2; };
-    let converted = numeric_integer_value(input);
+    let converted = numeric_integer_value_for(
+        input,
+        "cannot convert NaN to integer",
+        "cannot convert infinity to integer",
+        "integer out of range",
+    );
     if let Int8Value::Error(error) = converted {
         return Int4Value::Error(error);
     }
@@ -91,7 +118,7 @@ pub fn sql__pg_catalog__int4__z4rh(input: NumericValue) -> Int4Value {
     }
     if let Int8Value::Value(value) = converted {
         if value < -2147483648i64 || value > 2147483647i64 {
-            return Int4Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int4Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "integer out of range"));
         }
         return Int4Value::Value(value as i32);
     }

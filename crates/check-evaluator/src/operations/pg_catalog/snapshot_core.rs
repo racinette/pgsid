@@ -49,7 +49,7 @@ pub fn snapshot_to_text(input: SnapshotValue) -> TextValue {
                     extra += 1;
                 };
                 if snapshot_text_append_fits(length, chars.len(), index > 0) == false {
-                    return TextValue::Error(make_sql_error(SNAPSHOT_SIZE_ERROR));
+                    return TextValue::Error(make_sql_error_message(SNAPSHOT_SIZE_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)"));
                 };
                 length += extra;
                 if index > 0 {

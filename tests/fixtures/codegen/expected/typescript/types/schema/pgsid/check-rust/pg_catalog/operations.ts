@@ -493,7 +493,7 @@ function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkr
             carry = langruntime.checkedI64(langruntime.checkedI64Divide(carry, 10000n));
         }
         if (words.length > 32768) {
-            return { kind: "Error", value: checkruntime.makeSqlError(jsonpathParseRange) };
+            return { kind: "Error", value: checkruntime.makeSqlErrorMessage(jsonpathParseRange, "value overflows numeric format") };
         }
     }
     const output = langruntime.textBuffer("");
@@ -963,7 +963,7 @@ function numericDivision(left: checkruntime.NumericValue, right: checkruntime.Nu
                 return checkruntime.makeNumericValue("NaN");
             }
             if (bKind === 1 && numericVarSignum(divisor) === 0) {
-                return { kind: "Error", value: checkruntime.makeSqlError(sqlstateDivisionByZero) };
+                return { kind: "Error", value: checkruntime.makeSqlErrorMessage(sqlstateDivisionByZero, "division by zero") };
             }
             if (!(aKind === 1)) {
                 if (mode === 2 || !(bKind === 1)) {
@@ -2224,7 +2224,7 @@ function numericVarResult(value: checkruntime.NumericVar): checkruntime.NumericV
     value = checkruntime.copyNumericVar(value);
     const stripped: checkruntime.NumericVar = numericVarStrip(value);
     if ((numericVarCount(stripped) > 0 && (stripped.weight > 32767 || stripped.weight < langruntime.checkedSignedNegate(32768))) || stripped.dscale > 16383) {
-        return { kind: "Error", value: checkruntime.makeSqlError(numericSupportRangeError) };
+        return { kind: "Error", value: checkruntime.makeSqlErrorMessage(numericSupportRangeError, "value overflows numeric format") };
     }
     return { kind: "Value", value: stripped };
 }

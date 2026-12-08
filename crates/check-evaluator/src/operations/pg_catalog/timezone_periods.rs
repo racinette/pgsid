@@ -59,7 +59,7 @@ pub fn sql__pg_catalog__in_range__o9l2(
                             time: 0i64,
                         };
                         if interval_order(distance, zero) < 0 {
-                            return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+                            return BoolValue::Error(make_sql_error_message(INTEGER_INVALID_FRAME_SIZE, "invalid preceding or following size in window function"));
                         };
                         if interval_special(distance) > 0
                             && ((backward && center == 9223372036854775807i64)

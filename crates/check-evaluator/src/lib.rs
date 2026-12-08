@@ -522,7 +522,10 @@ pub mod pg_catalog {
             for (left, right) in [(1, BIT_MAX_LENGTH), (BIT_MAX_LENGTH, 1), (2147483647, 1)] {
                 assert!(
                     bit_concat_length(left, right)
-                        == Int4Value::Error(make_sql_error(BIT_PROGRAM_LIMIT_EXCEEDED))
+                        == Int4Value::Error(make_sql_error_message(
+                            BIT_PROGRAM_LIMIT_EXCEEDED,
+                            "bit string length exceeds the maximum allowed (2147483640)",
+                        ))
                 );
             }
             assert_eq!(
@@ -560,7 +563,7 @@ pub mod pg_catalog {
                 0,
                 false,
             );
-            assert!(failed.status == CheckOutcome::Error(make_sql_error(TEXT_CONCAT_LIMIT_ERROR)));
+            assert!(failed.status == CheckOutcome::Error(make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)")));
             assert!(
                 format_finish_output(synthetic_format_output(1073741818i64, 1073741819i64))
                     == TextValue::NonNull
@@ -583,7 +586,11 @@ pub mod pg_catalog {
             let reached = format_next(state);
             let wrapped = make_format_input(reached);
             assert!(
-                format_finish(wrapped) == TextValue::Error(make_sql_error(TEXT_FORMAT_SYNTAX_ERROR))
+                format_finish(wrapped)
+                    == TextValue::Error(make_sql_error_message(
+                        TEXT_FORMAT_SYNTAX_ERROR,
+                        "unterminated format() type specifier",
+                    ))
             );
             let mut state = format_begin(
                 make_text_value("%"),
@@ -650,7 +657,12 @@ pub mod pg_catalog {
                 if expected == 0 {
                     assert!(value == TextValue::Value("x".to_owned()));
                 } else {
-                    assert!(value == TextValue::Error(make_sql_error(expected)));
+                    let error = if expected == TEXT_CONCAT_LIMIT_ERROR {
+                        make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)")
+                    } else {
+                        make_sql_error(expected)
+                    };
+                    assert!(value == TextValue::Error(error));
                 }
             }
             let output_error = make_sql_error(3452547);
@@ -662,7 +674,7 @@ pub mod pg_catalog {
             assert!(!concat_should_render(&expanded));
             assert!(
                 sql__pg_catalog__concat__ca4i(expanded)
-                    == TextValue::Error(make_sql_error(TEXT_CONCAT_LIMIT_ERROR))
+                    == TextValue::Error(make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)"))
             );
             let variadic = concat_before_argument(
                 synthetic_concat_state(1073741822i64),
@@ -681,7 +693,7 @@ pub mod pg_catalog {
                 let appended = concat_after_argument(started, TextValue::Value(String::new()));
                 let result = sql__pg_catalog__concat_ws__dc5y(appended);
                 if fails {
-                    assert!(result == TextValue::Error(make_sql_error(TEXT_CONCAT_LIMIT_ERROR)));
+                    assert!(result == TextValue::Error(make_sql_error_message(TEXT_CONCAT_LIMIT_ERROR, "string buffer exceeds maximum allowed length (1073741823 bytes)")));
                 } else {
                     assert!(result == TextValue::Value("x".to_owned()));
                 }
@@ -731,7 +743,10 @@ pub mod pg_catalog {
             assert!(bytea_escape_decoded_length(r"\000\377é😀\\a") == Int8Value::Value(10i64));
             assert!(
                 bytea_escape_decoded_length(r"\400")
-                    == Int8Value::Error(make_sql_error(BYTEA_SYNTAX_ERROR))
+                    == Int8Value::Error(make_sql_error_message(
+                        BYTEA_SYNTAX_ERROR,
+                        "invalid input syntax for type bytea",
+                    ))
             );
         }
     }

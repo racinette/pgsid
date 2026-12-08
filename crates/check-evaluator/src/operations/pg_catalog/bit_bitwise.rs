@@ -27,7 +27,22 @@ fn bit_combine(left: BitValue, right: BitValue, operation: i32) -> BitValue {
             let first: Vec<char> = a.chars().collect();
             let second: Vec<char> = b.chars().collect();
             if first.len() != second.len() {
-                return BitValue::Error(make_sql_error(BIT_STRING_LENGTH_MISMATCH));
+                if operation == BIT_COMBINE_OR {
+                    return BitValue::Error(make_sql_error_message(
+                        BIT_STRING_LENGTH_MISMATCH,
+                        "cannot OR bit strings of different sizes",
+                    ));
+                }
+                if operation == BIT_COMBINE_XOR {
+                    return BitValue::Error(make_sql_error_message(
+                        BIT_STRING_LENGTH_MISMATCH,
+                        "cannot XOR bit strings of different sizes",
+                    ));
+                }
+                return BitValue::Error(make_sql_error_message(
+                    BIT_STRING_LENGTH_MISMATCH,
+                    "cannot AND bit strings of different sizes",
+                ));
             }
             let mut output = String::new();
             let mut index: usize = 0;

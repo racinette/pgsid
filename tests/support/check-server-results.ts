@@ -125,6 +125,30 @@ export function entryOutcome(
   return { kind: error.kind === 'unsupported' ? 'Unimplemented' : 'Unknown' }
 }
 
+// An evaluator entry's outcome compared by SQLSTATE alone, dropping an error's message text.
+export function comparableOutcome(outcome: unknown): unknown {
+  if (
+    outcome !== null &&
+    typeof outcome === 'object' &&
+    'kind' in outcome &&
+    outcome.kind === 'Error' &&
+    'value' in outcome &&
+    outcome.value !== null &&
+    typeof outcome.value === 'object' &&
+    'state' in outcome.value
+  )
+    return { kind: 'Error', value: { state: (outcome.value as { state: number }).state } }
+  return outcome
+}
+
+export function comparableOutcomes(
+  results: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(results).map(([name, outcome]) => [name, comparableOutcome(outcome)]),
+  )
+}
+
 // The result a generated check reports for an evaluator entry's outcome, an error matched by its
 // SQLSTATE and an undecided one by its kind.
 export function entryResult(outcome: unknown): unknown {

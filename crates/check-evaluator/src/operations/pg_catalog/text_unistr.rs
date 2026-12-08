@@ -24,13 +24,13 @@ pub fn sql__pg_catalog__unistr__n58m(input: TextValue) -> TextValue {
             let character = characters[index];
             if character != '\\' {
                 if first_surrogate != 0 {
-                    return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                    return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode surrogate pair"));
                 }
                 output.push(character);
                 index += 1;
             } else if index + 1 < characters.len() && characters[index + 1] == '\\' {
                 if first_surrogate != 0 {
-                    return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                    return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode surrogate pair"));
                 }
                 output.push('\\');
                 index += 2;
@@ -50,14 +50,14 @@ pub fn sql__pg_catalog__unistr__n58m(input: TextValue) -> TextValue {
                     };
                 }
                 if index + offset + width > characters.len() {
-                    return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                    return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode escape"));
                 }
                 let mut decoded: i64 = 0i64;
                 let mut position: usize = 0;
                 while position < width {
                     let digit = hex_digit(characters[index + offset + position]);
                     if digit > 15 {
-                        return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                        return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode escape"));
                     }
                     let widened_digit: i64 = digit as i64;
                     decoded = decoded * 16i64 + widened_digit;
@@ -69,12 +69,12 @@ pub fn sql__pg_catalog__unistr__n58m(input: TextValue) -> TextValue {
                 let mut code: i32 = decoded as i32;
                 if first_surrogate != 0 {
                     if code < 56320 || code > 57343 {
-                        return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                        return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode surrogate pair"));
                     }
                     code = 65536 + (first_surrogate - 55296) * 1024 + code - 56320;
                     first_surrogate = 0;
                 } else if code >= 56320 && code <= 57343 {
-                    return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+                    return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode surrogate pair"));
                 }
                 if code >= 55296 && code <= 56319 {
                     first_surrogate = code;
@@ -86,7 +86,7 @@ pub fn sql__pg_catalog__unistr__n58m(input: TextValue) -> TextValue {
             };
         }
         if first_surrogate != 0 {
-            return TextValue::Error(make_sql_error(UNISTR_SYNTAX_ERROR));
+            return TextValue::Error(make_sql_error_message(UNISTR_SYNTAX_ERROR, "invalid Unicode surrogate pair"));
         }
         return TextValue::Value(output);
     }

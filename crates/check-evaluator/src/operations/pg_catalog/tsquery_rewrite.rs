@@ -159,7 +159,7 @@ fn tsquery_rewrite_output(tree: &TsqueryRewriteTree) -> TsqueryValue {
                 pool = pool + child.pool;
                 index += 1;
             }
-            if 8i64 + 12i64 * count + pool > 1073741823i64 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+            if 8i64 + 12i64 * count + pool > 1073741823i64 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
             sizes[task.node] = TsqueryRewriteSize {count:count,pool:pool};
         } else if sizes[task.node].count == 0i64 {
             let finish = TsqueryRewriteTask {node:task.node,finish:true};

@@ -506,7 +506,7 @@ func jsonpathRadixLiteral(source *jsonpathScanSource, radix int) checkruntime.Te
 			carry = langruntime.CheckedI64Divide(carry, int64(10000))
 		}
 		if len(words) > 32768 {
-			return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(jsonpathParseRange)}
+			return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlErrorMessage(jsonpathParseRange, "value overflows numeric format")}
 		}
 	}
 	output := langruntime.NewTextBuffer("")
@@ -962,7 +962,7 @@ func numericDivision(left checkruntime.NumericValue, right checkruntime.NumericV
 				return checkruntime.MakeNumericValue("NaN")
 			}
 			if bKind == 1 && numericVarSignum(&divisor) == 0 {
-				return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(sqlstateDivisionByZero)}
+				return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlErrorMessage(sqlstateDivisionByZero, "division by zero")}
 			}
 			if aKind != 1 {
 				if mode == 2 || bKind != 1 {
@@ -2115,7 +2115,7 @@ func numericVarResult(value checkruntime.NumericVar) checkruntime.NumericValue {
 	value = checkruntime.CopyNumericVar(value)
 	stripped := numericVarStrip(value)
 	if (numericVarCount(&stripped) > 0 && (stripped.Weight > 32767 || stripped.Weight < langruntime.CheckedSignedNegate(32768))) || stripped.Dscale > 16383 {
-		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlError(numericSupportRangeError)}
+		return checkruntime.NumericValue{Kind: checkruntime.NumericValueError, Error: checkruntime.MakeSqlErrorMessage(numericSupportRangeError, "value overflows numeric format")}
 	}
 	return checkruntime.NumericValue{Kind: checkruntime.NumericValueValue, Value: stripped}
 }

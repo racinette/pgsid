@@ -77,16 +77,16 @@ fn json_read_decode_string_context(
         position += 1;
         if character == '"' {
             if high >= 0 {
-                return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
             };
             return TextValue::Value(output);
         };
         if (character as i32) < 32 {
-            return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+            return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
         };
         if character == '\\' {
             if position == source.characters.len() {
-                return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
             };
             let escape = source.characters[position];
             position += 1;
@@ -97,7 +97,7 @@ fn json_read_decode_string_context(
                     if position == source.characters.len()
                         || json_syntax_hex(source.characters[position]) == false
                     {
-                        return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                        return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                     };
                     code = code * 16 + json_read_hex(source.characters[position]);
                     position += 1;
@@ -105,22 +105,22 @@ fn json_read_decode_string_context(
                 }
                 if code >= 55296 && code <= 56319 {
                     if high >= 0 {
-                        return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                        return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                     };
                     high = code;
                 } else {
                     if code >= 56320 && code <= 57343 {
                         if high < 0 {
-                            return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                            return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                         };
                         code = 65536 + (high - 55296) * 1024 + code - 56320;
                         high = -1;
                     };
                     if high >= 0 {
-                        return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                        return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                     };
                     if code == 0 {
-                        return TextValue::Error(make_sql_error(JSON_READ_ZERO));
+                        return TextValue::Error(make_sql_error_message(JSON_READ_ZERO, "unsupported Unicode escape sequence"));
                     };
                     if code > 127 && utf8 == false {
                         return text_unresolved(resolution_context(unresolved_flavor));
@@ -129,7 +129,7 @@ fn json_read_decode_string_context(
                 };
             } else {
                 if high >= 0 {
-                    return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                    return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                 };
                 let mut decoded = escape;
                 if escape == 'b' {
@@ -143,18 +143,18 @@ fn json_read_decode_string_context(
                 } else if escape == 't' {
                     decoded = '\t';
                 } else if escape != '"' && escape != '\\' && escape != '/' {
-                    return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                    return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
                 };
                 output.push(decoded);
             };
         } else {
             if high >= 0 {
-                return TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                return TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
             };
             output.push(character);
         };
     }
-    TextValue::Error(make_sql_error(JSON_READ_INVALID_TEXT))
+    TextValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"))
 }
 
 fn json_read_slice(source: &JsonSyntaxSource, start: usize, end: usize) -> TextValue {
@@ -386,8 +386,17 @@ pub fn json_read_length(input: JsonValue) -> Int4Value {
         return Int4Value::Null;
     };
     if let JsonValue::Value(value) = input {
+        if value.kind == 6 {
+            return Int4Value::Error(make_sql_error_message(
+                JSON_READ_NON_ARRAY,
+                "cannot get array length of a non-array",
+            ));
+        };
         if value.kind != 5 {
-            return Int4Value::Error(make_sql_error(JSON_READ_NON_ARRAY));
+            return Int4Value::Error(make_sql_error_message(
+                JSON_READ_NON_ARRAY,
+                "cannot get array length of a scalar",
+            ));
         };
         let source = JsonSyntaxSource {
             characters: value.source.chars().collect(),
@@ -454,7 +463,16 @@ pub fn json_read_object_ready(input: JsonValue, utf8: bool) -> CheckOutcome {
         if kind == 6 {
             return CheckOutcome::True;
         };
-        return CheckOutcome::Error(make_sql_error(JSON_READ_NON_ARRAY));
+        if kind == 5 {
+            return CheckOutcome::Error(make_sql_error_message(
+                JSON_READ_NON_ARRAY,
+                "cannot call populate_composite on an array",
+            ));
+        };
+        return CheckOutcome::Error(make_sql_error_message(
+            JSON_READ_NON_ARRAY,
+            "cannot call populate_composite on a scalar",
+        ));
     };
     if let JsonValue::Error(error) = input {
         return CheckOutcome::Error(error);

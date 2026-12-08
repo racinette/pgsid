@@ -33,7 +33,10 @@ fn bit_substring(
         if let Int4Value::Value(start) = position {
             if let Int4Value::Value(count) = length {
                 if has_length && count < 0 {
-                    return BitValue::Error(make_sql_error(BIT_SUBSTRING_ERROR));
+                    return BitValue::Error(make_sql_error_message(
+                        BIT_SUBSTRING_ERROR,
+                        "negative substring length not allowed",
+                    ));
                 }
                 let bitlen = bit_payload_length(value.as_str());
                 let mut first = start;

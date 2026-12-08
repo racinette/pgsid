@@ -540,7 +540,7 @@ pub fn sql__pg_catalog__macaddr__xnt6(input: Macaddr8Value) -> MacaddrValue {
     }
     if let Macaddr8Value::Value(a) = input {
         if a.word1 % 256 != 255 || a.word2 / 256 != 254 {
-            return MacaddrValue::Error(make_sql_error(MAC_CONVERSION_OUT_OF_RANGE));
+            return MacaddrValue::Error(make_sql_error_message(MAC_CONVERSION_OUT_OF_RANGE, "macaddr8 data out of range to convert to macaddr"));
         }
         return MacaddrValue::Value(MacAddress {
             word0: a.word0,

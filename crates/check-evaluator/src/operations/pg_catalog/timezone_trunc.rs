@@ -132,7 +132,7 @@ pub fn sql__pg_catalog__date_trunc__7d7s(
                 return input;
             };
             if code <= 3 && value == 9223371331200000000i64 {
-                return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+                return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
             };
             let margin = 2147483648i64 * 1000000i64;
             // Every signed 32-bit offset keeps this local timestamp inside the finite input range.

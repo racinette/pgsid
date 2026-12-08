@@ -45,7 +45,7 @@ pub fn sql__pg_catalog__to_timestamp__kymq(input: Float8Value) -> TimestamptzVal
     if let Float8Value::Value(bits) = semantic {
         let seconds = float8_number(bits);
         if seconds != seconds {
-            return TimestamptzValue::Error(make_sql_error(CLOCK_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp cannot be NaN"));
         };
         let infinity = float8_number(9218868437227405312i64);
         if seconds == infinity {

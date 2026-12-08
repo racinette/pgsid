@@ -81,7 +81,7 @@ pub fn sql__pg_catalog__timestamptz__m17a(input: TimestampValue, zone: &str) -> 
             return TimestamptzValue::Value(value);
         };
         if value < -211813488000000000i64 {
-            return TimestamptzValue::Error(make_sql_error(TEMPORAL_CAST_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(TEMPORAL_CAST_RANGE, "timestamp out of range"));
         };
         let profile = session_timezone_profile(zone, value, true);
         if profile.valid {
@@ -114,7 +114,7 @@ pub fn sql__pg_catalog__timestamptz__6zge(input: DateValue, zone: &str) -> Times
             return TimestamptzValue::Value(9223372036854775807i64);
         };
         if day >= 106751983 {
-            return TimestamptzValue::Error(make_sql_error(TEMPORAL_CAST_RANGE));
+            return TimestamptzValue::Error(make_sql_error_message(TEMPORAL_CAST_RANGE, "date out of range for timestamp"));
         };
         let local = (day as i64) * 86400000000i64;
         let profile = session_timezone_profile(zone, local, true);

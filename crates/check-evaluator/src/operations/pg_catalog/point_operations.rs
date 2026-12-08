@@ -202,8 +202,11 @@ fn geometric_hypot(first: Float8Value, second: Float8Value) -> Float8Value {
             let squared = ratio * ratio;
             let root = (1.0f64 + squared).sqrt();
             let result = x * root;
-            if result == infinity || result == 0.0f64 {
-                return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            if result == infinity {
+                return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
+            };
+            if result == 0.0f64 {
+                return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
             };
             return make_float8_value(result);
         };

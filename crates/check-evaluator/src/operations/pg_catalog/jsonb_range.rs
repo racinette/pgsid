@@ -20,7 +20,7 @@ fn jsonb_deferred_range_input(nullness: BoolValue, category: i32, key: bool) -> 
             return JsonbInput::Null;
         };
         if category == 2 && key {
-            return JsonbInput::ConvertedError(make_sql_error(JSONB_BUILD_PARAMETER));
+            return JsonbInput::ConvertedError(make_sql_error_message(JSONB_BUILD_PARAMETER, "key value must be scalar, not array, composite, or json"));
         };
         // The conversion runs a catalog-selected cast or output function, a database fact.
         return jsonb_input_unresolved(resolution_context(unresolved_flavor));

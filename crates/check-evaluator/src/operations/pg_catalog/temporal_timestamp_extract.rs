@@ -164,7 +164,7 @@ fn temporal_extract_timestamp_value(value: i64, unit: &str, projected: bool) -> 
         return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
     }
     if projected == false && code != 19 && value < -211813488000000000i64 {
-        return NumericValue::Error(make_sql_error(CLOCK_RANGE));
+        return NumericValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
     };
     if code == -1 {
         return NumericValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));

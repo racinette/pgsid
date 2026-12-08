@@ -169,8 +169,9 @@ fn timezone_compare_timestamp(
                 )));
             };
             if local < -211813488000000000i64 {
-                return timezone_comparison_result(Int4Value::Error(make_sql_error(
+                return timezone_comparison_result(Int4Value::Error(make_sql_error_message(
                     TEMPORAL_CAST_RANGE,
+                    "timestamp out of range",
                 )));
             };
             return timezone_comparison_local(local, instant, session, false);

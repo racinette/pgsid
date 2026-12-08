@@ -409,7 +409,7 @@ fn integer_support_gcd(left: Int8Value, right: Int8Value) -> Int8Value {
             }
             if a == -9223372036854775808i64 {
                 if b == 0i64 || b == -9223372036854775808i64 {
-                    return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                    return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "bigint out of range"));
                 }
                 if b == -1i64 {
                     return Int8Value::Value(1i64);

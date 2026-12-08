@@ -16,9 +16,18 @@ pub fn sql__pg_catalog__chr__23bn(input: Int4Value) -> TextValue {
     }
     if let Int4Value::Value(value) = input {
         if value < 0 {
-            return TextValue::Error(make_sql_error(CHR_INVALID_PARAMETER));
+            return TextValue::Error(make_sql_error_message(
+                CHR_INVALID_PARAMETER,
+                "character number must be positive",
+            ));
         }
-        if value == 0 || value > 1114111 || (value >= 55296 && value <= 57343) {
+        if value == 0 {
+            return TextValue::Error(make_sql_error_message(
+                CHR_PROGRAM_LIMIT,
+                "null character not permitted",
+            ));
+        }
+        if value > 1114111 || (value >= 55296 && value <= 57343) {
             return TextValue::Error(make_sql_error(CHR_PROGRAM_LIMIT));
         }
         let character = char::from_u32(value as u32).unwrap_or('\0');

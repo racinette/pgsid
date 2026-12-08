@@ -78,7 +78,10 @@ fn array_push_payload(
         return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_TYPE));
     };
     if value.dimensions.len() > 1 {
-        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_RANK));
+        return ArrayValue::Error(make_sql_error_message(
+            ARRAY_TRANSFORM_RANK,
+            "argument must be empty or one-dimensional array",
+        ));
     };
     let mut lower: i32 = 1;
     let mut length: i32 = 0;
@@ -86,10 +89,16 @@ fn array_push_payload(
         lower = value.dimensions[0].lower;
         length = value.dimensions[0].length;
         if prepend && lower == -2147483647 - 1 {
-            return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_OVERFLOW));
+            return ArrayValue::Error(make_sql_error_message(
+                ARRAY_TRANSFORM_OVERFLOW,
+                "integer out of range",
+            ));
         };
         if prepend == false && (lower as i64) + (length as i64) > 2147483647i64 {
-            return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_OVERFLOW));
+            return ArrayValue::Error(make_sql_error_message(
+                ARRAY_TRANSFORM_OVERFLOW,
+                "integer out of range",
+            ));
         };
     };
     if length == 2147483647 {
@@ -168,7 +177,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
     if let ArrayValue::Value(a) = left {
         if let ArrayValue::Value(b) = right {
             if a.element_type != b.element_type || a.element_kind != b.element_kind {
-                return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_TYPE));
+                return ArrayValue::Error(make_sql_error_message(
+                    ARRAY_TRANSFORM_TYPE,
+                    "cannot concatenate incompatible arrays",
+                ));
             };
             let rank_a = a.dimensions.len();
             let rank_b = b.dimensions.len();
@@ -179,7 +191,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
                 return ArrayValue::Value(b);
             };
             if rank_a > rank_b + 1 || rank_b > rank_a + 1 {
-                return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_SHAPE));
+                return ArrayValue::Error(make_sql_error_message(
+                    ARRAY_TRANSFORM_SHAPE,
+                    "cannot concatenate incompatible arrays",
+                ));
             };
             let mut dimensions: Vec<ArrayDimension> = Vec::new();
             let mut position: usize = 0;
@@ -193,7 +208,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
                     let first = a.dimensions[position];
                     let second = b.dimensions[position];
                     if first.lower != second.lower || first.length != second.length {
-                        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_SHAPE));
+                        return ArrayValue::Error(make_sql_error_message(
+                            ARRAY_TRANSFORM_SHAPE,
+                            "cannot concatenate incompatible arrays",
+                        ));
                     };
                     position += 1;
                 }
@@ -206,7 +224,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
                     let first = a.dimensions[position];
                     let second = b.dimensions[position + 1];
                     if first.lower != second.lower || first.length != second.length {
-                        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_SHAPE));
+                        return ArrayValue::Error(make_sql_error_message(
+                            ARRAY_TRANSFORM_SHAPE,
+                            "cannot concatenate incompatible arrays",
+                        ));
                     };
                     position += 1;
                 }
@@ -219,7 +240,10 @@ pub fn sql__pg_catalog__array_cat__6rla(left: ArrayValue, right: ArrayValue) -> 
                     let first = b.dimensions[position];
                     let second = a.dimensions[position + 1];
                     if first.lower != second.lower || first.length != second.length {
-                        return ArrayValue::Error(make_sql_error(ARRAY_TRANSFORM_SHAPE));
+                        return ArrayValue::Error(make_sql_error_message(
+                            ARRAY_TRANSFORM_SHAPE,
+                            "cannot concatenate incompatible arrays",
+                        ));
                     };
                     position += 1;
                 }

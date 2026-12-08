@@ -57,7 +57,7 @@ fn similar_pattern_value(pattern: TextValue, escape: TextValue) -> TextValue {
             let characters: Vec<char> = pattern_value.chars().collect();
             let escapes: Vec<char> = escape_value.chars().collect();
             if escapes.len() > 1 {
-                return TextValue::Error(make_sql_error(SIMILAR_ESCAPE_ERROR));
+                return TextValue::Error(make_sql_error_message(SIMILAR_ESCAPE_ERROR, "invalid escape string"));
             }
             if similar_pattern_capacity_fits(text_build_octets(pattern_value.as_str())) == false {
                 return TextValue::Error(make_sql_error(SIMILAR_ALLOCATION_ERROR));
@@ -96,7 +96,10 @@ fn similar_pattern_value(pattern: TextValue, escape: TextValue) -> TextValue {
                         } else if quotes == 1 {
                             output.push_str("){1,1}(?:");
                         } else {
-                            return TextValue::Error(make_sql_error(SQLSTATE_SIMILAR_QUOTES));
+                            return TextValue::Error(make_sql_error_message(
+                                SQLSTATE_SIMILAR_QUOTES,
+                                "SQL regular expression may not contain more than two escape-double-quote separators",
+                            ));
                         }
                         quotes = quotes + 1;
                     } else {

@@ -93,7 +93,7 @@ export type Row = Record<string, Input>
 // path and content (paths are trimmed), so suites sharing a runtime reuse its compiled packages,
 // while each suite keeps its own directory.
 export const goParityModule = 'pgsidparity'
-// An error's message is the server's where the error carries one, as one raised while parsing does.
+// An error's message is the server's. A fixture that gives none compares the SQLSTATE alone.
 export type Outcome =
   | { kind: 'True' | 'False' | 'Null' | 'Unknown' | 'Unimplemented' }
   | { kind: 'Error'; value: { state: number; message?: string } }
@@ -716,7 +716,9 @@ ${
         }
 `
     : ''
-}        if actual != expected {
+}        // A case that names no message compares an error's SQLSTATE alone.
+        let compared = if expected.contains(':') { actual.as_str() } else { actual.split(':').next().unwrap() };
+        if compared != expected {
             mismatches.push(format!("{} {}: expected {} got {}", names[check], fixture, expected, actual));
         }
     }
@@ -897,7 +899,13 @@ func TestChecksMatchPostgres(t *testing.T) {
 			}
 		}
 		count++
-		if actual := runParityCase(runners[check], tables, args); actual != parts[2] {
+		actual := runParityCase(runners[check], tables, args)
+		// A case that names no message compares an error's SQLSTATE alone.
+		compared := actual
+		if !strings.Contains(parts[2], ":") {
+			compared, _, _ = strings.Cut(actual, ":")
+		}
+		if compared != parts[2] {
 			mismatches = append(mismatches, fmt.Sprintf("%s %s: expected %s got %s", names[check], parts[1], parts[2], actual))
 		}
 	}
@@ -935,7 +943,12 @@ func TestChecksMatchPostgres(t *testing.T) {
             ? `(SqlError { state: ${fixture.expected.value.state}, message: ${rustStringLiteral(fixture.expected.value.message)} })`
             : `(make_sql_error(${fixture.expected.value.state}))`
       }`
-      const rustAssertion = `{let actual=${check.entryName}(${args});let error=match actual {CheckOutcome::Error(error)=>error.state,_=>0};assert!(actual == ${rustExpected}, "${fixture.name} ${index}: unknown={} false={} null={} true={} error={}", actual==CheckOutcome::Unknown,actual==CheckOutcome::False,actual==CheckOutcome::Null,actual==CheckOutcome::True,error);}`
+      // A fixture that gives no message compares an error's SQLSTATE alone.
+      const rustCompared =
+        fixture.expected.kind === 'Error' && !fixture.expected.value.message
+          ? `matches!(actual, CheckOutcome::Error(error) if error.state == ${fixture.expected.value.state})`
+          : `actual == ${rustExpected}`
+      const rustAssertion = `{let actual=${check.entryName}(${args});let error=match actual {CheckOutcome::Error(error)=>error.state,_=>0};assert!(${rustCompared}, "${fixture.name} ${index}: unknown={} false={} null={} true={} error={}", actual==CheckOutcome::Unknown,actual==CheckOutcome::False,actual==CheckOutcome::Null,actual==CheckOutcome::True,error);}`
       if (check.inputs.some((input) => input.type.startsWith('composite:'))) {
         const name = `checks_fixture_${index}`
         rustFixtureFunctions.push(`#[inline(never)]\nfn ${name}() {${rustAssertion}}`)
@@ -984,7 +997,22 @@ func TestChecksMatchPostgres(t *testing.T) {
       const assertions = [
         ...binding.statements,
         go.assign([expected], [goExpected]),
-        go.if(go.notEqual(actual, expected), [failure], go.assign([actual], [binding.expression])),
+        go.if(
+          // A fixture that gives no message compares an error's SQLSTATE alone.
+          fixture.expected.kind === 'Error' && !fixture.expected.value.message
+            ? go.not(
+                go.and(
+                  go.equal(go.selector(actual, 'Kind'), go.selector(expected, 'Kind')),
+                  go.equal(
+                    go.selector(go.selector(actual, 'Error'), 'State'),
+                    go.selector(go.selector(expected, 'Error'), 'State'),
+                  ),
+                ),
+              )
+            : go.notEqual(actual, expected),
+          [failure],
+          go.assign([actual], [binding.expression]),
+        ),
       ]
       goAssertions.push(...assertions)
       goAssertionBytes += Buffer.byteLength(JSON.stringify(assertions))
@@ -1088,6 +1116,8 @@ func TestChecksMatchPostgres(t *testing.T) {
     const result = generated[camel(check.entryName)](
       ...check.inputs.map((input) => {
         const value = projectedInput(fixture.row[input.name]!, input.nullness)
+        if (value.kind === 'Error')
+          return { kind: 'Error', value: { state: value.value.state, message: '' } }
         if (input.nullness) return value
         if (input.type.startsWith('composite:') && value.kind === 'Value')
           return generated.makeCompositeValue(
@@ -1284,18 +1314,23 @@ func TestChecksMatchPostgres(t *testing.T) {
           : value
       }),
     )
-    // An error handed in as an input comes back as given; one the evaluator raises holds a
-    // message, empty where the SQLSTATE's message is the server's.
+    // A fixture that gives no message compares an error's SQLSTATE alone.
+    const wanted = fixture.typescript ?? fixture.expected
     const comparable = (outcome: Outcome): Outcome =>
       outcome.kind === 'Error'
         ? {
             kind: 'Error',
-            value: { state: outcome.value.state, message: outcome.value.message ?? '' },
+            value: {
+              state: outcome.value.state,
+              ...(wanted.kind === 'Error' && wanted.value.message
+                ? { message: outcome.value.message ?? '' }
+                : {}),
+            },
           }
         : outcome
     assert.deepEqual(
       comparable(result as Outcome),
-      comparable(fixture.typescript ?? fixture.expected),
+      comparable(wanted),
       `${fixture.name}: ${JSON.stringify(fixture.row, (_key, value) => (typeof value === 'bigint' ? value.toString() : value))}`,
     )
   }

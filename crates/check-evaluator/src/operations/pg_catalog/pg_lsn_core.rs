@@ -156,15 +156,16 @@ fn pg_lsn_from_numeric(input: NumericValue) -> PgLsnValue {
         let text = numeric_text(&text_numeric);
         let work = numeric_work_from_value(text.as_str());
         if work.valid == false { return pg_lsn_unresolved(unresolved_flavor); };
-        if work.special != 1 { return PgLsnValue::Error(make_sql_error(PG_LSN_SPECIAL_ERROR)); };
-        if work.sign != 0 && work.weight > 19 { return PgLsnValue::Error(make_sql_error(PG_LSN_RANGE_ERROR)); };
+        if work.special == 3 { return PgLsnValue::Error(make_sql_error_message(PG_LSN_SPECIAL_ERROR, "cannot convert NaN to pg_lsn")); };
+        if work.special != 1 { return PgLsnValue::Error(make_sql_error_message(PG_LSN_SPECIAL_ERROR, "cannot convert infinity to pg_lsn")); };
+        if work.sign != 0 && work.weight > 19 { return PgLsnValue::Error(make_sql_error_message(PG_LSN_RANGE_ERROR, "pg_lsn out of range")); };
         let rounded = numeric_work_round(work, 0, 1);
         if let NumericValue::Error(error) = rounded { return PgLsnValue::Error(error); };
         if let NumericValue::Value(value_numeric) = rounded {
             let value = numeric_text(&value_numeric);
             let parts = numeric_parts(value.as_str());
             if parts.sign == 0 { return make_pg_lsn_bits(0i64); };
-            if parts.sign < 0 || parts.weight > 19 { return PgLsnValue::Error(make_sql_error(PG_LSN_RANGE_ERROR)); };
+            if parts.sign < 0 || parts.weight > 19 { return PgLsnValue::Error(make_sql_error_message(PG_LSN_RANGE_ERROR, "pg_lsn out of range")); };
             let chars: Vec<char> = value.chars().collect();
             let mut high = 0i64;
             let mut low = 0i64;
@@ -176,7 +177,7 @@ fn pg_lsn_from_numeric(input: NumericValue) -> PgLsnValue {
                 let next = low * 10i64 + digit;
                 low = next % 4294967296i64;
                 high = high * 10i64 + next / 4294967296i64;
-                if high > 4294967295i64 { return PgLsnValue::Error(make_sql_error(PG_LSN_RANGE_ERROR)); };
+                if high > 4294967295i64 { return PgLsnValue::Error(make_sql_error_message(PG_LSN_RANGE_ERROR, "pg_lsn out of range")); };
                 position = position + 1;
             };
             return make_pg_lsn_bits(integer_bits_value(IntegerBits { high: high, low: low }));
@@ -196,6 +197,14 @@ fn pg_lsn_adjust(left: PgLsnValue, right: NumericValue, subtract: bool) -> PgLsn
     let mut condition_flavor_192_4: i32 = unresolved_flavor; if let PgLsnValue::Unknown = left { if condition_flavor_192_4 < 1 { condition_flavor_192_4 = 1; }; }; if let PgLsnValue::Unimplemented = left { condition_flavor_192_4 = 2; }; if let NumericValue::Unknown = right { if condition_flavor_192_4 < 1 { condition_flavor_192_4 = 1; }; }; if let NumericValue::Unimplemented = right { condition_flavor_192_4 = 2; }; if (left == PgLsnValue::Unknown || left == PgLsnValue::Unimplemented) || (numeric_unknown_right_2 || numeric_unimplemented_right_3) { return pg_lsn_unresolved(condition_flavor_192_4); };
     let mut numeric_null_right_4 = false; if let NumericValue::Null = right { numeric_null_right_4 = true; };
     if left == PgLsnValue::Null || numeric_null_right_4 { return PgLsnValue::Null; };
+    // The byte count's NaN is refused before the sum, whose NaN would be refused as a conversion.
+    let byte_count = right.clone();
+    if let NumericValue::Value(bytes) = byte_count {
+        if numeric_var_kind(&bytes) == 3 {
+            if subtract { return PgLsnValue::Error(make_sql_error_message(PG_LSN_SPECIAL_ERROR, "cannot subtract NaN from pg_lsn")); };
+            return PgLsnValue::Error(make_sql_error_message(PG_LSN_SPECIAL_ERROR, "cannot add NaN to pg_lsn"));
+        };
+    };
     let numeric = pg_lsn_numeric(left);
     if subtract { return pg_lsn_from_numeric(sql__pg_catalog__numeric_sub__ys09(numeric, right)); };
     pg_lsn_from_numeric(sql__pg_catalog__numeric_add__o3d7(numeric, right))

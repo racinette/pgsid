@@ -27,7 +27,7 @@ pub fn sql__pg_catalog__numeric__879l(input: NumericValue, modifier: Int4Value) 
                 return NumericValue::Value(value);
             }
             if kind != 1 {
-                return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+                return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "numeric field overflow"));
             }
             let packed = typmod - 4;
             let precision = packed / 65536;
@@ -53,8 +53,9 @@ pub fn sql__pg_catalog__numeric__879l(input: NumericValue, modifier: Int4Value) 
                                 ddigits = ddigits - 1;
                             };
                             if ddigits > maxdigits {
-                                return NumericValue::Error(make_sql_error(
+                                return NumericValue::Error(make_sql_error_message(
                                     NUMERIC_SUPPORT_RANGE_ERROR,
+                                    "numeric field overflow",
                                 ));
                             }
                             i = count;

@@ -52,7 +52,7 @@ fn fixed_zone_timestamp(
             if let Int4Value::Value(seconds) = offset {
                 let result = clock_wrapped_subtract(time, (seconds as i64) * 1000000i64);
                 if result == (-9223372036854775808i64) || result == 9223372036854775807i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                 };
                 return make_timestamp_value(result);
             };

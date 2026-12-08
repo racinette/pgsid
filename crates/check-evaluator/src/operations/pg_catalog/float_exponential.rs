@@ -1009,8 +1009,11 @@ pub fn sql__pg_catalog__dexp__we7o(input: Float8Value, musl: bool) -> Float8Valu
             return float8_unresolved(resolution_context(unresolved_flavor));
         };
         let result = musl_exp(number);
-        if result.abs() == 1.0f64 / 0.0f64 || result == 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+        if result.abs() == 1.0f64 / 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
+        };
+        if result == 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
         };
         return make_float8_value(result);
     };
@@ -1033,8 +1036,11 @@ pub fn sql__pg_catalog__dlog1__6b2t(input: Float8Value, musl: bool) -> Float8Val
     };
     if let Float8Value::Value(bits) = input {
         let number = float8_number(bits);
-        if number == 0.0f64 || number < 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_LOG_ARGUMENT));
+        if number == 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_LOG_ARGUMENT, "cannot take logarithm of zero"));
+        };
+        if number < 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_LOG_ARGUMENT, "cannot take logarithm of a negative number"));
         };
         if number != number {
             return Float8Value::UnspecifiedNan;
@@ -1114,8 +1120,11 @@ pub fn sql__pg_catalog__dlog10__uzhv(input: Float8Value, musl: bool) -> Float8Va
     };
     if let Float8Value::Value(bits) = input {
         let number = float8_number(bits);
-        if number == 0.0f64 || number < 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_LOG_ARGUMENT));
+        if number == 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_LOG_ARGUMENT, "cannot take logarithm of zero"));
+        };
+        if number < 0.0f64 {
+            return Float8Value::Error(make_sql_error_message(FLOAT_LOG_ARGUMENT, "cannot take logarithm of a negative number"));
         };
         if number != number {
             return Float8Value::UnspecifiedNan;
@@ -1868,10 +1877,13 @@ pub fn sql__pg_catalog__dpow__anie(
                 return make_float8_value(1.0f64);
             };
             if x == 0.0f64 && y < 0.0f64 {
-                return Float8Value::Error(make_sql_error(FLOAT_POWER_ARGUMENT));
+                return Float8Value::Error(make_sql_error_message(FLOAT_POWER_ARGUMENT, "zero raised to a negative power is undefined"));
             };
             if x < 0.0f64 && float8_floor_value(y) != y {
-                return Float8Value::Error(make_sql_error(FLOAT_POWER_ARGUMENT));
+                return Float8Value::Error(make_sql_error_message(
+                    FLOAT_POWER_ARGUMENT,
+                    "a negative number raised to a non-integer power yields a complex result",
+                ));
             };
             if y.abs() == infinity {
                 let absx = x.abs();
@@ -1919,8 +1931,11 @@ pub fn sql__pg_catalog__dpow__anie(
             if result != result {
                 return float8_unresolved(unresolved_flavor);
             };
-            if result.abs() == infinity || (result == 0.0f64 && x != 0.0f64) {
-                return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            if result.abs() == infinity {
+                return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
+            };
+            if result == 0.0f64 && x != 0.0f64 {
+                return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
             };
             return make_float8_value(result);
         };

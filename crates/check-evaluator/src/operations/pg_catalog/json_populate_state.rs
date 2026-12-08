@@ -85,8 +85,10 @@ pub(crate) fn prepare_json_populate(
             if binary {
                 let kind = json_populate_kind(input.clone());
                 if kind >= 0 {
-                    if kind != 6 {
-                        status = CheckOutcome::Error(make_sql_error(JSON_POPULATE_OBJECT_ERROR));
+                    if kind == 5 {
+                        status = CheckOutcome::Error(make_sql_error_message(JSON_POPULATE_OBJECT_ERROR, "cannot call populate_composite on an array"));
+                    } else if kind != 6 {
+                        status = CheckOutcome::Error(make_sql_error_message(JSON_POPULATE_OBJECT_ERROR, "cannot call populate_composite on a scalar"));
                     } else if partial == false || count == 0 {
                         // Unknown keys may leave base fields untouched and skip input callbacks.
                         status = CheckOutcome::True;

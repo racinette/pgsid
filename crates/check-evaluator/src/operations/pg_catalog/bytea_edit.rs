@@ -222,7 +222,10 @@ pub fn sql__pg_catalog__set_bit__06f4(
                     return ByteaValue::Error(make_sql_error(BYTEA_ARRAY_SUBSCRIPT_ERROR));
                 }
                 if new_value != 0 && new_value != 1 {
-                    return ByteaValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                    return ByteaValue::Error(make_sql_error_message(
+                        SQLSTATE_INVALID_PARAMETER_VALUE,
+                        "new bit must be 0 or 1",
+                    ));
                 }
                 let wide_byte = offset / 8i64;
                 let byte_position = wide_byte as i32;

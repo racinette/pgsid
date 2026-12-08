@@ -55,7 +55,10 @@ fn integer_in_range(
                 if let BoolValue::Value(sub) = subtract {
                     if let BoolValue::Value(lower) = less {
                         if distance < 0i64 {
-                            return BoolValue::Error(make_sql_error(INTEGER_INVALID_FRAME_SIZE));
+                            return BoolValue::Error(make_sql_error_message(
+                                INTEGER_INVALID_FRAME_SIZE,
+                                "invalid preceding or following size in window function",
+                            ));
                         }
                         if sub && center < -9223372036854775808i64 + distance {
                             return BoolValue::Value(lower == false);

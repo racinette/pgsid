@@ -49,13 +49,13 @@ pub fn sql__pg_catalog__polygon__9juc(
     if let Int4Value::Value(n) = count {
         if let CircleValue::Value(value) = input {
             if float8_number(value.radius).abs() <= 0.000001f64 {
-                return PolygonValue::Error(make_sql_error(CIRCLE_POLYGON_ZERO_RADIUS));
+                return PolygonValue::Error(make_sql_error_message(CIRCLE_POLYGON_ZERO_RADIUS, "cannot convert circle with radius zero to polygon"));
             };
             if n < 2 {
-                return PolygonValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                return PolygonValue::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "must request at least 2 points"));
             };
             if n > 134217725 {
-                return PolygonValue::Error(make_sql_error(CIRCLE_POLYGON_POINT_LIMIT));
+                return PolygonValue::Error(make_sql_error_message(CIRCLE_POLYGON_POINT_LIMIT, "too many points requested"));
             };
             let radius = circle_radius_value(input);
             let first = circle_polygon_vertex(value, radius, 1.0f64, 0.0f64);

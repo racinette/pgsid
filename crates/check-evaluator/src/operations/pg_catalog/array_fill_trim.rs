@@ -11,7 +11,7 @@ fn array_fill_nulls(input: &ArrayPayload) -> Int4Value {
     while position < input.elements.len() {
         let element = input.elements[position].clone();
         if let ArrayElement::Null = element {
-            return Int4Value::Error(make_sql_error(ARRAY_FILL_NULL));
+            return Int4Value::Error(make_sql_error_message(ARRAY_FILL_NULL, "dimension values cannot be null"));
         };
         if let ArrayElement::Unknown = element {
             unknown = true;
@@ -37,7 +37,7 @@ fn array_fill_payload(
     if let ArrayElement::Unknown = element { unresolved_flavor = 1; };
     if let ArrayElement::Unimplemented = element { unresolved_flavor = 2; };
     if bounds.dimensions.len() > 1 {
-        return ArrayValue::Error(make_sql_error(ARRAY_FILL_SHAPE));
+        return ArrayValue::Error(make_sql_error_message(ARRAY_FILL_SHAPE, "wrong number of array subscripts"));
     };
     let bound_nulls = array_fill_nulls(&bounds);
     if let Int4Value::Error(error) = bound_nulls {
@@ -47,7 +47,7 @@ fn array_fill_payload(
         return array_unresolved(condition_flavor_46_4);
     };
     if bounds.elements.len() != lengths.elements.len() {
-        return ArrayValue::Error(make_sql_error(ARRAY_FILL_SHAPE));
+        return ArrayValue::Error(make_sql_error_message(ARRAY_FILL_SHAPE, "wrong number of array subscripts"));
     };
     let mut count: i64 = 1i64;
     if lengths.elements.len() == 0 {
@@ -137,16 +137,16 @@ fn array_fill_value(
         return ArrayValue::Error(error);
     };
     if let ArrayValue::Null = lengths {
-        return ArrayValue::Error(make_sql_error(ARRAY_FILL_NULL));
+        return ArrayValue::Error(make_sql_error_message(ARRAY_FILL_NULL, "dimension array or low bound array cannot be null"));
     };
     if provided {
         if let ArrayValue::Null = bounds {
-            return ArrayValue::Error(make_sql_error(ARRAY_FILL_NULL));
+            return ArrayValue::Error(make_sql_error_message(ARRAY_FILL_NULL, "dimension array or low bound array cannot be null"));
         };
     };
     if let ArrayValue::Value(shape) = lengths {
         if shape.dimensions.len() > 1 {
-            return ArrayValue::Error(make_sql_error(ARRAY_FILL_SHAPE));
+            return ArrayValue::Error(make_sql_error_message(ARRAY_FILL_SHAPE, "wrong number of array subscripts"));
         };
         let nulls = array_fill_nulls(&shape);
         if let Int4Value::Error(error) = nulls {

@@ -8,7 +8,8 @@ fn catalog_vector_status(value: &ArrayPayload, oid: bool) -> BoolValue {
     if oid { identity = "pg_catalog.oid".to_owned(); kind = 33; };
     if value.element_type != identity || value.element_kind != kind { return bool_unresolved(unresolved_flavor); };
     if value.dimensions.len() != 1 || value.null_bitmap == BoolValue::Value(true) {
-        return BoolValue::Error(make_sql_error(VECTOR_DATATYPE_MISMATCH));
+        if oid { return BoolValue::Error(make_sql_error_message(VECTOR_DATATYPE_MISMATCH, "array is not a valid oidvector")); };
+        return BoolValue::Error(make_sql_error_message(VECTOR_DATATYPE_MISMATCH, "array is not a valid int2vector"));
     };
     if value.null_bitmap != BoolValue::Value(false) { return bool_unresolved(unresolved_flavor); };
     make_bool_value(true)

@@ -95,6 +95,7 @@ fn float_array_accumulate(
     y: Float8Value,
     x: Float8Value,
     regression: bool,
+    state_message: &'static str,
 ) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = input { unresolved_flavor = 1; };
@@ -128,7 +129,7 @@ fn float_array_accumulate(
         if regression {
             width = 6;
         };
-        let validity = float_array_state_valid(&value, width);
+        let validity = float_array_state_valid(&value, width, state_message);
         if let BoolValue::Error(error) = validity {
             return ArrayValue::Error(error);
         };
@@ -189,7 +190,7 @@ fn float_array_accumulate(
                 sxx = float_transition_nan(sxx, x_infinite);
             };
             if overflow == CheckOutcome::True {
-                return ArrayValue::Error(make_sql_error(FLOAT_CORE_RANGE));
+                return ArrayValue::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
             };
             if overflow != CheckOutcome::False {
                 let mut local_flavor_188_16: i32 = unresolved_flavor; if let CheckOutcome::Unknown = x_infinite { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let CheckOutcome::Unimplemented = x_infinite { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = scale { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = scale { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = correction { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = correction { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = square { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = square { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = denominator { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = denominator { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = tx { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = tx { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = old_sy { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = old_sy { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = sxx { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = sxx { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = sx { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = sx { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = n { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = n { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = old_sx { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = old_sx { local_flavor_188_16 = 2; }; if let Float8Value::Unknown = old_n { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let Float8Value::Unimplemented = old_n { local_flavor_188_16 = 2; }; if let BoolValue::Unknown = validity { if local_flavor_188_16 < 1 { local_flavor_188_16 = 1; }; }; if let BoolValue::Unimplemented = validity { local_flavor_188_16 = 2; }; return array_unresolved(local_flavor_188_16);
@@ -261,7 +262,7 @@ fn float_combine_variance(
     let result = float_state_arithmetic(sum, correction, 0);
     let overflow = float_transition_overflow(float_transition_test(result, 2), first, second);
     if overflow == CheckOutcome::True {
-        return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+        return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
     };
     if overflow != CheckOutcome::False {
         let mut local_flavor_254_8: i32 = unresolved_flavor; if let Float8Value::Unknown = result { if local_flavor_254_8 < 1 { local_flavor_254_8 = 1; }; }; if let Float8Value::Unimplemented = result { local_flavor_254_8 = 2; }; if let Float8Value::Unknown = sum { if local_flavor_254_8 < 1 { local_flavor_254_8 = 1; }; }; if let Float8Value::Unimplemented = sum { local_flavor_254_8 = 2; }; if let Float8Value::Unknown = correction { if local_flavor_254_8 < 1 { local_flavor_254_8 = 1; }; }; if let Float8Value::Unimplemented = correction { local_flavor_254_8 = 2; }; if let Float8Value::Unknown = product { if local_flavor_254_8 < 1 { local_flavor_254_8 = 1; }; }; if let Float8Value::Unimplemented = product { local_flavor_254_8 = 2; }; return float8_unresolved(local_flavor_254_8);
@@ -269,7 +270,12 @@ fn float_combine_variance(
     result
 }
 
-fn float_array_combine(left: ArrayValue, right: ArrayValue, regression: bool) -> ArrayValue {
+fn float_array_combine(
+    left: ArrayValue,
+    right: ArrayValue,
+    regression: bool,
+    state_message: &'static str,
+) -> ArrayValue {
     let mut unresolved_flavor: i32 = 0;
     if let ArrayValue::Unknown = left { unresolved_flavor = 1; };
     if let ArrayValue::Unknown = right { unresolved_flavor = 1; };
@@ -293,8 +299,8 @@ fn float_array_combine(left: ArrayValue, right: ArrayValue, regression: bool) ->
             if regression {
                 width = 6;
             };
-            let first_valid = float_array_state_valid(&first, width);
-            let second_valid = float_array_state_valid(&second, width);
+            let first_valid = float_array_state_valid(&first, width, state_message);
+            let second_valid = float_array_state_valid(&second, width, state_message);
             if let BoolValue::Error(error) = first_valid {
                 return ArrayValue::Error(error);
             };
@@ -388,11 +394,18 @@ pub fn sql__pg_catalog__float4_accum__nnxi(input: ArrayValue, amount: Float4Valu
         make_float8_value(0.0f64),
         float4_widen(amount),
         false,
+        "float4_accum: expected 3-element float8 array",
     )
 }
 
 pub fn sql__pg_catalog__float8_accum__ma58(input: ArrayValue, amount: Float8Value) -> ArrayValue {
-    float_array_accumulate(input, make_float8_value(0.0f64), amount, false)
+    float_array_accumulate(
+        input,
+        make_float8_value(0.0f64),
+        amount,
+        false,
+        "float8_accum: expected 3-element float8 array",
+    )
 }
 
 pub fn sql__pg_catalog__float8_regr_accum__iufl(
@@ -400,16 +413,16 @@ pub fn sql__pg_catalog__float8_regr_accum__iufl(
     y: Float8Value,
     x: Float8Value,
 ) -> ArrayValue {
-    float_array_accumulate(input, y, x, true)
+    float_array_accumulate(input, y, x, true, "float8_regr_accum: expected 6-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_combine__5got(left: ArrayValue, right: ArrayValue) -> ArrayValue {
-    float_array_combine(left, right, false)
+    float_array_combine(left, right, false, "float8_combine: expected 3-element float8 array")
 }
 
 pub fn sql__pg_catalog__float8_regr_combine__nbvr(
     left: ArrayValue,
     right: ArrayValue,
 ) -> ArrayValue {
-    float_array_combine(left, right, true)
+    float_array_combine(left, right, true, "float8_regr_combine: expected 6-element float8 array")
 }

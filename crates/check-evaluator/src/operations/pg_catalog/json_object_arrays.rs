@@ -9,30 +9,30 @@ fn json_object_array_known(keys: ArrayPayload, values: ArrayPayload, paired: boo
     let rank = keys.dimensions.len();
     if paired {
         if rank > 2 {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_RANK));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_RANK, "wrong number of array subscripts"));
         };
         if rank == 1 && keys.dimensions[0].length % 2 != 0 {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_RANK));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_RANK, "array must have even number of elements"));
         };
         if rank == 2 && keys.dimensions[1].length != 2 {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_RANK));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_RANK, "array must have two columns"));
         };
     } else {
         if values.element_type != "pg_catalog.text" || values.element_kind != 8 {
             return json_unresolved(unresolved_flavor);
         };
         if rank > 1 || rank != values.dimensions.len() {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_RANK));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_RANK, "wrong number of array subscripts"));
         };
         if keys.elements.len() != values.elements.len() {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_RANK));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_RANK, "mismatched array dimensions"));
         };
     };
     let mut index: usize = 0;
     while index < keys.elements.len() {
         let key = keys.elements[index].clone();
         if let ArrayElement::Null = key {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_NULL));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_NULL, "null value not allowed for object key"));
         };
         index += 1;
         if paired {
@@ -47,7 +47,7 @@ fn json_object_array_known(keys: ArrayPayload, values: ArrayPayload, paired: boo
             return JsonValue::Error(error);
         };
         if key == TextValue::Null {
-            return JsonValue::Error(make_sql_error(JSON_OBJECT_ARRAY_NULL));
+            return JsonValue::Error(make_sql_error_message(JSON_OBJECT_ARRAY_NULL, "null value not allowed for object key"));
         };
         let mut key_flavor: i32 = unresolved_flavor;
         if (key == TextValue::Unknown || key == TextValue::NonNull) && key_flavor < 1 { key_flavor = 1; };

@@ -22,7 +22,10 @@ pub fn sql__pg_catalog__btvarstrequalimage__cfwd(input: OidValue) -> BoolValue {
     if let OidValue::Error(error) = input { return BoolValue::Error(error); };
     if input == OidValue::Null { return BoolValue::Null; };
     if unresolved_flavor != 0 { return bool_unresolved(unresolved_flavor); };
-    BoolValue::Error(make_sql_error(VARSTR_IMAGE_COLLATION))
+    BoolValue::Error(make_sql_error_message(
+        VARSTR_IMAGE_COLLATION,
+        "could not determine which collation to use for string comparison",
+    ))
 }
 
 // A file name carries the server's current timeline and WAL segment size.

@@ -3,7 +3,11 @@ import {
   compositeTypescriptInput,
   type CompositeInputPayload,
 } from '../../tools/check-rust/composite-input.js'
-import { differingChecks, serverCheckResults } from '../support/check-server-results.js'
+import {
+  comparableOutcomes,
+  differingChecks,
+  serverCheckResults,
+} from '../support/check-server-results.js'
 import { readTsqueryFixture } from './check-tsquery-fixtures.js'
 import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
@@ -344,7 +348,10 @@ it('validates owned tsquery arrays and record fields through native INSERTs and 
       ),
     })
     for (const [index, c] of cases.entries())
-      expect(storedRows('public.owned_vectors', stored(c.row)), String(index)).toEqual(c.expected)
+      expect(
+        comparableOutcomes(storedRows('public.owned_vectors', stored(c.row))),
+        String(index),
+      ).toEqual(c.expected)
     const badPayloads: unknown[] = [
       { ...a, nativeBytes: -2 },
       { ...a, root: 999 },

@@ -12,8 +12,11 @@ pub fn sql__pg_catalog__factorial__tah6(input: Int8Value) -> NumericValue {
         return NumericValue::Null;
     }
     if let Int8Value::Value(value) = input {
-        if value < 0i64 || value > 32177i64 {
-            return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+        if value < 0i64 {
+            return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "factorial of a negative number is undefined"));
+        }
+        if value > 32177i64 {
+            return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "value overflows numeric format"));
         }
         // PostgreSQL's numeric_fac multiplies integers at scale zero, which no step rounds, so
         // its result is the exact factorial.

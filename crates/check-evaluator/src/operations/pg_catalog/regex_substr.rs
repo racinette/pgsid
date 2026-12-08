@@ -160,8 +160,14 @@ fn regex_substring_profiled(
                                 return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
                             }
                             let configuration = parse_regex_flags(flags_value.as_str());
-                            if configuration.valid == false || configuration.global {
+                            if configuration.valid == false {
                                 return TextValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                            }
+                            if configuration.global {
+                                return TextValue::Error(make_sql_error_message(
+                                    REGEX_PARAMETER_ERROR,
+                                    "regexp_substr() does not support the \"global\" option",
+                                ));
                             }
                             let from: usize = usize::try_from(starting_value - 1).unwrap_or(0);
                             let mut subexpression_index: usize =

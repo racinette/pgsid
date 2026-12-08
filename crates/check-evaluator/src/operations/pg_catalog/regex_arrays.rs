@@ -90,8 +90,20 @@ fn regex_array_value(
         if let TextValue::Value(expression) = pattern {
             if let TextValue::Value(options) = flags {
                 let configuration = parse_regex_flags(options.as_str());
-                if configuration.valid == false || configuration.global {
+                if configuration.valid == false {
                     return ArrayValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                };
+                if configuration.global {
+                    if split {
+                        return ArrayValue::Error(make_sql_error_message(
+                            REGEX_PARAMETER_ERROR,
+                            "regexp_split_to_array() does not support the \"global\" option",
+                        ));
+                    };
+                    return ArrayValue::Error(make_sql_error_message(
+                        REGEX_PARAMETER_ERROR,
+                        "regexp_match() does not support the \"global\" option",
+                    ));
                 };
                 if c_collation == false && profile_supplied == false {
                     return array_unresolved(resolution_context(unresolved_flavor));

@@ -98,7 +98,7 @@ fn text_measure_value(value: TextValue, trim_spaces: bool, mode: i32) -> Int4Val
             length = length * 8i64;
         }
         if length > 2147483647i64 {
-            return Int4Value::Error(make_sql_error(TEXT_LENGTH_RANGE_ERROR));
+            return Int4Value::Error(make_sql_error_message(TEXT_LENGTH_RANGE_ERROR, "integer out of range"));
         }
         return Int4Value::Value(length as i32);
     };

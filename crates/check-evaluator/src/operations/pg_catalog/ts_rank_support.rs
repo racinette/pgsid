@@ -56,13 +56,14 @@ fn ts_rank_read_weights(input: ArrayValue) -> TsRankWeights {
     if let ArrayValue::Error(error) = input { return TsRankWeights::Error(error); };
     if let ArrayValue::Value(value) = input {
         if value.element_kind != 19 || value.element_type != "pg_catalog.float4" { return TsRankWeights::Unimplemented; };
-        if value.dimensions.len() != 1 || value.elements.len() < 4 { return TsRankWeights::Error(make_sql_error(TS_RANK_WEIGHT_SHAPE)); };
+        if value.dimensions.len() != 1 { return TsRankWeights::Error(make_sql_error_message(TS_RANK_WEIGHT_SHAPE, "array of weight must be one-dimensional")); };
+        if value.elements.len() < 4 { return TsRankWeights::Error(make_sql_error_message(TS_RANK_WEIGHT_SHAPE, "array of weight is too short")); };
         // An undecided weight takes the flavor of its element, and Unimplemented wins every join.
         let mut flavor: i32 = 0;
         let mut index: usize = 0;
         while index < value.elements.len() {
             let element = value.elements[index].clone();
-            if let ArrayElement::Null = element { return TsRankWeights::Error(make_sql_error(TS_RANK_WEIGHT_NULL)); };
+            if let ArrayElement::Null = element { return TsRankWeights::Error(make_sql_error_message(TS_RANK_WEIGHT_NULL, "array of weight must not contain nulls")); };
             if let ArrayElement::Unknown = element {
                 if value.null_bitmap != BoolValue::Value(false) && flavor < 1 { flavor = 1; };
             }; if let ArrayElement::Unimplemented = element {
@@ -86,7 +87,7 @@ fn ts_rank_read_weights(input: ArrayValue) -> TsRankWeights {
             if index == 3 { bits = defaults.a; };
             if let Float4Value::Value(source) = input {
                 let number = float4_number(source);
-                if number > 1.0f64 { return TsRankWeights::Error(make_sql_error(TS_RANK_WEIGHT_RANGE)); };
+                if number > 1.0f64 { return TsRankWeights::Error(make_sql_error_message(TS_RANK_WEIGHT_RANGE, "weight out of range")); };
                 if number >= 0.0f64 { bits = source; };
             };
             if index == 0 { weights = TsRankWeightSet {d:bits,c:weights.c,b:weights.b,a:weights.a}; };

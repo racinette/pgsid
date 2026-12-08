@@ -215,7 +215,7 @@ fn jsonpath_template_calendar(
     };
     if ordinal != 0 && (month <= 1 || day <= 1) {
         if year == 0 && bc == 0 {
-            return Int8Value::Error(make_sql_error(JSONPATH_TEMPLATE_FORMAT));
+            return Int8Value::Error(make_sql_error_message(JSONPATH_TEMPLATE_FORMAT, "cannot calculate day of year without year information"));
         };
         if mode == 2 {
             let base = jsonpath_template_week_start(year, 1);

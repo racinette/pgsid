@@ -100,7 +100,7 @@ fn timestamp_output_profile(input: TimestampValue, style: i32, projected: bool) 
             return make_text_value("infinity");
         };
         if projected == false && value < -211813488000000000i64 {
-            return TextValue::Error(make_sql_error(CLOCK_RANGE));
+            return TextValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
         };
         if style < 1 || style > 6 {
             return TextValue::NonNull;

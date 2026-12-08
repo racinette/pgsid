@@ -187,7 +187,7 @@ fn xml_value_calendar_text(input: JsonbInput) -> TextValue {
 
 pub fn xml_value_date(input: DateValue) -> TextValue {
     if let DateValue::Value(value) = input {
-        if value == (-2147483647 - 1) || value == 2147483647 { return TextValue::Error(make_sql_error(SQLSTATE_XML_DATETIME_RANGE)); };
+        if value == (-2147483647 - 1) || value == 2147483647 { return TextValue::Error(make_sql_error_message(SQLSTATE_XML_DATETIME_RANGE, "date out of range")); };
     };
     let text = jsonb_input_from_date(input);
     xml_value_calendar_text(text)
@@ -195,7 +195,7 @@ pub fn xml_value_date(input: DateValue) -> TextValue {
 
 pub fn xml_value_timestamp(input: TimestampValue) -> TextValue {
     if let TimestampValue::Value(value) = input {
-        if value == -9223372036854775808i64 || value == 9223372036854775807i64 { return TextValue::Error(make_sql_error(SQLSTATE_XML_DATETIME_RANGE)); };
+        if value == -9223372036854775808i64 || value == 9223372036854775807i64 { return TextValue::Error(make_sql_error_message(SQLSTATE_XML_DATETIME_RANGE, "timestamp out of range")); };
     };
     let text = jsonb_input_from_timestamp(input);
     xml_value_calendar_text(text)
@@ -203,7 +203,7 @@ pub fn xml_value_timestamp(input: TimestampValue) -> TextValue {
 
 pub fn xml_value_timestamptz(input: TimestamptzValue) -> TextValue {
     if let TimestamptzValue::Value(value) = input {
-        if value == -9223372036854775808i64 || value == 9223372036854775807i64 { return TextValue::Error(make_sql_error(SQLSTATE_XML_DATETIME_RANGE)); };
+        if value == -9223372036854775808i64 || value == 9223372036854775807i64 { return TextValue::Error(make_sql_error_message(SQLSTATE_XML_DATETIME_RANGE, "timestamp out of range")); };
     };
     let text = jsonb_input_from_timestamptz(input);
     xml_value_calendar_text(text)

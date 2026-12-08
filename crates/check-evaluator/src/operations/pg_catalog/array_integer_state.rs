@@ -8,7 +8,7 @@ fn integer_array_state_valid(input: &ArrayPayload) -> BoolValue {
     if input.null_bitmap == BoolValue::Value(true)
         || input.dimensions.len() + input.elements.len() != 3
     {
-        return BoolValue::Error(make_sql_error(INTEGER_ARRAY_STATE_ERROR));
+        return BoolValue::Error(make_sql_error_message(INTEGER_ARRAY_STATE_ERROR, "expected 2-element int8 array"));
     };
     if input.null_bitmap == BoolValue::Value(false) {
         return BoolValue::Value(true);

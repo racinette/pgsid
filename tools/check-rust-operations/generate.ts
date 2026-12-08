@@ -608,13 +608,18 @@ const rustExpected = (shape: Shape, expected: Expected): string => {
   if (expected.kind === 'Error') return `${type}::Error(make_sql_error(${expected.state}))`
   return `${type}::${expected.kind}`
 }
+// A fixture names an error's SQLSTATE alone, which is what an error is compared by.
+const rustAssertion = (shape: Shape, call: string, expected: Expected): string =>
+  expected.kind === 'Error'
+    ? `assert!(matches!(${call}, ${resultType(shape)}::Error(error) if error.state == ${expected.state}));`
+    : `assert!(${call} == ${rustExpected(shape, expected)});`
 writeFileSync(
   rustTestOutput,
   `extern crate check_operations;\nuse check_operations::*;\n\n#[test]\nfn matches_postgres() {\n${fixtures
     .flatMap((item) =>
       item.cases.map(
         (test) =>
-          `    assert!(${item.wrapper}(${test.inputs.map((input, index) => rustInput(item.shape, input, index)).join(', ')}) == ${rustExpected(item.shape, test.expected)});`,
+          `    ${rustAssertion(item.shape, `${item.wrapper}(${test.inputs.map((input, index) => rustInput(item.shape, input, index)).join(', ')})`, test.expected)}`,
       ),
     )
     .join('\n')}\n}\n`,
@@ -653,7 +658,7 @@ writeFileSync(
     .flatMap((item) =>
       item.cases.map(
         (test) =>
-          `    if actual := ${goTarget(item.wrapper)}(${test.inputs.map((input, index) => goInput(item.shape, input, index)).join(', ')}); actual != (${goExpected(item.shape, test.expected)}) { t.Errorf("${item.functionName}: got %+v", actual) }`,
+          `    if actual, expected := ${goTarget(item.wrapper)}(${test.inputs.map((input, index) => goInput(item.shape, input, index)).join(', ')}), (${goExpected(item.shape, test.expected)}); ${test.expected.kind === 'Error' ? 'actual.Kind != expected.Kind || actual.Error.State != expected.Error.State' : 'actual != expected'} { t.Errorf("${item.functionName}: got %+v", actual) }`,
       ),
     )
     .join('\n')}\n}\n`,

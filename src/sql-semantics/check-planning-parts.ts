@@ -32,6 +32,9 @@ export interface PlanningRoutine {
   // expand_function_arguments inserts for a call that omits them.
   readonly parameters: number
   readonly defaults: readonly unknown[]
+  // Whether simplify_function may expand its SQL body in place (inline_function's conditions on
+  // pg_proc).
+  readonly expands: boolean
 }
 
 // What the catalog tells of the names a stored CHECK spells, and the type the server gives a
@@ -40,8 +43,8 @@ export interface PlanningNames {
   // Whether a type name may name a domain that holds a CHECK: the server plans that domain's
   // checks as it prepares a coercion to it.
   checkedDomain(names: readonly string[]): boolean
-  // The routines of the deployment a function name may name; null where the planner may expand
-  // one in place or rewrite it through a planner support function, or that is not told.
+  // The routines of the deployment a function name may name; null where the planner may rewrite
+  // one through a planner support function, or that is not told.
   routines(names: readonly string[]): readonly PlanningRoutine[] | null
   // The types the deployment's own casts take a value of the given type, or of any type for null,
   // to in the given context.
@@ -138,17 +141,23 @@ const nullTest = (arg: unknown): unknown => ({
 
 // A closed part of a stored CHECK the planner may compute, as a boolean expression that computes
 // it alone. `computed`: the part itself, where the expression tests it for NULL; none where the
-// expression casts it to a type the node above it may take.
+// expression casts it to a type the node above it may take. `expanded`: a call the planner may
+// expand in place, with its arguments, where the expression tests it for NULL.
 export interface PlanningPart {
   readonly root: unknown
   readonly computed?: unknown
+  readonly expanded?: unknown
 }
 
 export interface PlanningAnalysis {
   readonly parts: readonly PlanningPart[]
   // Whether a part that reads a column may become a constant the planner computes over or
-  // coerces, given which of the parts it computes may be NULL.
-  readonly folds: (nullable: (computed: unknown) => boolean) => boolean
+  // coerces, given which of the parts it computes may be NULL and which expanded calls planning
+  // made constants.
+  readonly folds: (
+    nullable: (computed: unknown) => boolean,
+    constant: (expanded: unknown) => boolean,
+  ) => boolean
 }
 
 // The parts of a stored CHECK the server may compute while it plans the CHECK (ExecPrepareExpr:
@@ -220,7 +229,11 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
     reductions.reduce<Reduction>((left, right) => (rank[right] > rank[left] ? right : left), 'none')
   // One pass over the tree: gathering the parts, or telling whether anything folds given which
   // computed parts may be NULL.
-  const walk = (parts: PlanningPart[] | null, nullable: (computed: unknown) => boolean): void => {
+  const walk = (
+    parts: PlanningPart[] | null,
+    nullable: (computed: unknown) => boolean,
+    constant: (expanded: unknown) => boolean,
+  ): void => {
     const folds = (): void => {
       if (parts === null) untold()
     }
@@ -399,6 +412,15 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
               if (named || first + at >= args.length) operands.push(visit(tree, 'none'))
             })
           }
+          // eval_const_expressions simplifies a call's arguments before the call, whatever the
+          // call becomes, so a call whose SQL body the planner may expand in place is planned
+          // alone with its arguments, as inline_function and the simplification of the body
+          // that follows plan it: that tells whether a constant computed there fails, and
+          // whether the call comes to a constant.
+          if (routines.some((routine) => routine.expands)) {
+            parts?.push({ root: nullTest(node), expanded: node })
+            return parts === null && constant(node) ? 'any' : 'none'
+          }
           // A builtin inlines its SQL body over the operands, constants among them.
           const builtins = builtinFunctions(name)
           if (builtins.some((item) => item.sqlBody) && operands.some(settled)) folds()
@@ -501,16 +523,20 @@ export function planningParts(root: unknown, names: PlanningNames): PlanningAnal
   const parts: PlanningPart[] = []
   try {
     scan(root)
-    walk(parts, () => true)
+    walk(
+      parts,
+      () => true,
+      () => true,
+    )
   } catch (error) {
     if (error instanceof Untold) return null
     throw error
   }
   return {
     parts,
-    folds: (nullable) => {
+    folds: (nullable, constant) => {
       try {
-        walk(null, nullable)
+        walk(null, nullable, constant)
         return false
       } catch (error) {
         if (error instanceof Untold) return true

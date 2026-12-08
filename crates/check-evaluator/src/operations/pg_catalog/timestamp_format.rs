@@ -117,7 +117,7 @@ fn timestamp_format_field(
     if kind >= 19 && kind <= 22 {
         if kind == 22 {
             if text_build_octets(fields.label.as_str()) > 24i64 {
-                return TextValue::Error(make_sql_error(CLOCK_RANGE));
+                return TextValue::Error(make_sql_error_message(CLOCK_RANGE, "time zone format value too long"));
             };
             if lower {
                 return TextValue::Value(timestamp_format_ascii(fields.label.as_str(), false));
@@ -428,7 +428,7 @@ pub fn sql__pg_catalog__to_char__m86d(
                 return TextValue::Null;
             };
             if value < -211813488000000000i64 {
-                return TextValue::Error(make_sql_error(CLOCK_RANGE));
+                return TextValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
             };
             let fields =
                 timestamp_format_payload(value, 0, String::new(), true, locale_c, collation_c);

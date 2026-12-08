@@ -72,11 +72,13 @@ pub(crate) fn json_populate_scalar_text(
     let kind = json_populate_kind(input.clone());
     if kind >= 0 && kind != 0 && kind != 4 && container > 0 {
         if (container == 1 && kind != 5) || (container == 2 && kind != 6) {
-            let mut state: u32 = JSON_POPULATE_ARRAY_ERROR;
             if container == 2 {
-                state = JSON_POPULATE_OBJECT_ERROR;
+                if kind == 5 {
+                    return TextValue::Error(make_sql_error_message(JSON_POPULATE_OBJECT_ERROR, "cannot call populate_composite on an array"));
+                };
+                return TextValue::Error(make_sql_error_message(JSON_POPULATE_OBJECT_ERROR, "cannot call populate_composite on a scalar"));
             };
-            return TextValue::Error(make_sql_error(state));
+            return TextValue::Error(make_sql_error_message(JSON_POPULATE_ARRAY_ERROR, "expected JSON array"));
         };
         return text_unresolved(unresolved_flavor);
     };

@@ -100,7 +100,7 @@ pub fn sql__pg_catalog__path_add__7wkx(left: PathValue, right: PathValue) -> Pat
                 return PathValue::Null;
             };
             if path_concat_fits(a.points.len(), b.points.len()) == false {
-                return PathValue::Error(make_sql_error(PATH_TOO_MANY_POINTS));
+                return PathValue::Error(make_sql_error_message(PATH_TOO_MANY_POINTS, "too many points requested"));
             };
             let mut points: Vec<PointPayload> = a.points;
             let mut index: usize = 0;

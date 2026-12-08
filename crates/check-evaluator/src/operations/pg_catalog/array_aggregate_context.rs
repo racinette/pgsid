@@ -20,7 +20,7 @@ pub fn sql__pg_catalog__int4_avg_combine__gmvg(left: ArrayValue, right: ArrayVal
     };
     if let ArrayValue::Value(_) = left {
         if let ArrayValue::Value(_) = right {
-            return ArrayValue::Error(make_sql_error(ARRAY_AGGREGATE_CONTEXT_ERROR));
+            return ArrayValue::Error(make_sql_error_message(ARRAY_AGGREGATE_CONTEXT_ERROR, "aggregate function called in non-aggregate context"));
         };
     };
     array_unresolved(unresolved_flavor)

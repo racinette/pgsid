@@ -224,7 +224,7 @@ pub fn sql__pg_catalog__numeric_sqrt__t0uy(input: NumericValue) -> NumericValue 
     if let NumericValue::Value(arg) = input {
         let kind = numeric_var_kind(&arg);
         if kind == 0 || (kind == 1 && numeric_var_signum(&arg) < 0) {
-            return NumericValue::Error(make_sql_error(NUMERIC_SQRT_INVALID_ARGUMENT));
+            return NumericValue::Error(make_sql_error_message(NUMERIC_SQRT_INVALID_ARGUMENT, "cannot take square root of a negative number"));
         }
         if kind != 1 {
             return NumericValue::Value(arg);

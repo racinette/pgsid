@@ -25,6 +25,7 @@ import {
 import {
   serverCheckResults,
   type CheckResult,
+  comparableOutcome,
   decided,
   entryOutcome,
   resultCode,
@@ -527,7 +528,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
     for (const [index, sample] of samples.entries()) {
       const results = stored(sample.value, sample.probe)
       for (const [name, result] of Object.entries(cases[index]!.expected))
-        expect(results[name], `${index} ${name}`).toEqual(outcome(result))
+        expect(comparableOutcome(results[name]), `${index} ${name}`).toEqual(outcome(result))
     }
     // A two-dimensional array of NULLs has no public value under the declared dimension.
     const nullGrid = internal('public.owned_acls', {
@@ -549,7 +550,7 @@ it('validates public owned ACL arrays and preserves bitmap metadata in both targ
         reference: '{}',
       })
     for (const [name, result] of Object.entries(nullGridServer))
-      expect(nullGrid[name], `null grid ${name}`).toEqual(outcome(result))
+      expect(comparableOutcome(nullGrid[name]), `null grid ${name}`).toEqual(outcome(result))
     const unknownBitmap = { ...array(['wide']), nullBitmap: { kind: 'Unknown' as const } }
     expect(['Unknown', 'Unimplemented']).toContain(
       (stored(unknownBitmap as OwnedArrayInputPayload, a)['covers'] as { kind: string }).kind,

@@ -340,7 +340,7 @@ fn network_add_offset(address: NetworkAddress, offset: i64) -> NetworkValue {
         carry = sum / 65536;
     }
     if (remaining != 0i64 || carry != 0) && (remaining != -1i64 || carry != 1) {
-        return NetworkValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+        return NetworkValue::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "result is out of range"));
     }
     let result = network_result_address(address.family, address.prefix, words);
     NetworkValue::Value(result)
@@ -450,7 +450,7 @@ pub fn sql__pg_catalog__inetmi__jocm(left: NetworkValue, right: NetworkValue) ->
     if let NetworkValue::Value(a) = left {
         if let NetworkValue::Value(b) = right {
             if a.family != b.family {
-                return Int8Value::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                return Int8Value::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "cannot subtract inet values of different sizes"));
             }
             let mut word_count: usize = 8;
             if a.family == 4 {
@@ -491,7 +491,7 @@ pub fn sql__pg_catalog__inetmi__jocm(left: NetworkValue, right: NetworkValue) ->
             let mut upper_index: usize = 0;
             while upper_index < 4 {
                 if words[upper_index].value != expected {
-                    return Int8Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                    return Int8Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "result is out of range"));
                 }
                 upper_index += 1;
             }
@@ -820,7 +820,7 @@ pub fn sql__pg_catalog__inet_merge__iflm(left: NetworkValue, right: NetworkValue
     if let NetworkValue::Value(a) = left {
         if let NetworkValue::Value(b) = right {
             if a.family != b.family {
-                return NetworkValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                return NetworkValue::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "cannot merge addresses from different families"));
             }
             let mut limit = a.prefix;
             if b.prefix < limit {
@@ -863,7 +863,10 @@ fn network_bitwise(left: NetworkValue, right: NetworkValue, union: bool) -> Netw
     if let NetworkValue::Value(a) = left {
         if let NetworkValue::Value(b) = right {
             if a.family != b.family {
-                return NetworkValue::Error(make_sql_error(SQLSTATE_INVALID_PARAMETER_VALUE));
+                if union {
+                    return NetworkValue::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "cannot OR inet values of different sizes"));
+                }
+                return NetworkValue::Error(make_sql_error_message(SQLSTATE_INVALID_PARAMETER_VALUE, "cannot AND inet values of different sizes"));
             }
             let mut prefix = a.prefix;
             if b.prefix > prefix {

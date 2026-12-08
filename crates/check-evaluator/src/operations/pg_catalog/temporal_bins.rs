@@ -133,43 +133,52 @@ pub fn sql__pg_catalog__date_bin__67ed(
                 if timestamp == low || timestamp == high {
                     return input;
                 };
-                if start == low || start == high || interval_special(span) != 0 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                if start == low || start == high {
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "origin out of range"));
+                };
+                if interval_special(span) != 0 {
+                    return TimestampValue::Error(make_sql_error_message(
+                        CLOCK_RANGE,
+                        "timestamps cannot be binned into infinite intervals",
+                    ));
                 };
                 if span.months != 0 {
-                    return TimestampValue::Error(make_sql_error(TEMPORAL_FIELD_UNSUPPORTED_ERROR));
+                    return TimestampValue::Error(make_sql_error_message(
+                        TEMPORAL_FIELD_UNSUPPORTED_ERROR,
+                        "timestamps cannot be binned into intervals containing months or years",
+                    ));
                 };
                 let days = span.days as i64;
                 if days < (-106751991i64) || days > 106751991i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 let day_time = days * 86400000000i64;
                 if (span.time > 0i64 && day_time > high - span.time)
                     || (span.time < 0i64 && day_time < low - span.time)
                 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 let width = day_time + span.time;
                 if width <= 0i64 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "stride must be greater than zero"));
                 };
                 if (start > 0i64 && timestamp < low + start)
                     || (start < 0i64 && timestamp > high + start)
                 {
-                    return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                    return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "interval out of range"));
                 };
                 let difference = timestamp - start;
                 let remainder = difference % width;
                 let mut result = timestamp - remainder;
                 if remainder < 0i64 {
                     if result < low + width {
-                        return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                        return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                     };
                     result = result - width;
                     // IS_VALID_TIMESTAMP excludes the infinity sentinels, which a step of almost
                     // the whole int64 range can reach.
                     if result < -211813488000000000i64 || result >= 9223371331200000000i64 {
-                        return TimestampValue::Error(make_sql_error(CLOCK_RANGE));
+                        return TimestampValue::Error(make_sql_error_message(CLOCK_RANGE, "timestamp out of range"));
                     };
                     return TimestampValue::Value(result);
                 };

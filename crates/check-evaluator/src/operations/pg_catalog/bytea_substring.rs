@@ -36,7 +36,10 @@ fn bytea_substring(
         if let Int4Value::Value(start) = position {
             if let Int4Value::Value(count) = length {
                 if has_length && count < 0 {
-                    return ByteaValue::Error(make_sql_error(BYTEA_SUBSTRING_ERROR));
+                    return ByteaValue::Error(make_sql_error_message(
+                        BYTEA_SUBSTRING_ERROR,
+                        "negative substring length not allowed",
+                    ));
                 }
                 let byte_length = bytea_payload_length(value.as_str());
                 let mut first = start;

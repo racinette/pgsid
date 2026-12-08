@@ -254,7 +254,7 @@ fn float8_inverse_trigonometry(input: Float8Value, fdlibm: bool, operation: i32)
             return Float8Value::UnspecifiedNan;
         };
         if operation < 2 && (number < -1.0f64 || number > 1.0f64) {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));
@@ -354,7 +354,7 @@ fn float8_inverse_degrees(input: Float8Value, fdlibm: bool, operation: i32) -> F
             return Float8Value::UnspecifiedNan;
         };
         if operation < 2 && (number < -1.0f64 || number > 1.0f64) {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "input is out of range"));
         };
         if fdlibm == false {
             return float8_unresolved(resolution_context(unresolved_flavor));

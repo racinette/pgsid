@@ -26,7 +26,7 @@ fn format_parse_digits(input: &TextFormatSource, start: usize) -> TextFormatDigi
     let mut found = false;
     let mut status = CheckOutcome::True;
     if index >= input.characters.len() {
-        let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+        let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
         status = CheckOutcome::Error(error);
     };
     while index < input.characters.len() && status == CheckOutcome::True {
@@ -41,14 +41,14 @@ fn format_parse_digits(input: &TextFormatSource, start: usize) -> TextFormatDigi
         };
         let digit = code - 48;
         if value > 214748364 || (value == 214748364 && digit > 7) {
-            let error = make_sql_error(TEXT_FORMAT_RANGE_ERROR);
+            let error = make_sql_error_message(TEXT_FORMAT_RANGE_ERROR, "number is out of range");
             status = CheckOutcome::Error(error);
         } else {
             value = value * 10 + digit;
             index += 1;
             found = true;
             if index == input.characters.len() {
-                let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
                 status = CheckOutcome::Error(error);
             };
         };
@@ -71,7 +71,7 @@ pub(crate) fn format_parse_token(input: &TextFormatSource, start: usize) -> Text
     let mut conversion: i32 = 0;
     let mut parse_options = true;
     if index >= input.characters.len() {
-        let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+        let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
         status = CheckOutcome::Error(error);
     };
     if status == CheckOutcome::True && input.characters[index] == '%' {
@@ -87,8 +87,14 @@ pub(crate) fn format_parse_token(input: &TextFormatSource, start: usize) -> Text
             if input.characters[index] == '$' {
                 argument = digits.value;
                 index += 1;
-                if argument == 0 || index == input.characters.len() {
-                    let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                if argument == 0 {
+                    let error = make_sql_error_message(
+                        TEXT_FORMAT_SYNTAX_ERROR,
+                        "format specifies argument 0, but arguments are numbered from 1",
+                    );
+                    status = CheckOutcome::Error(error);
+                } else if index == input.characters.len() {
+                    let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
                     status = CheckOutcome::Error(error);
                 };
             } else {
@@ -103,7 +109,7 @@ pub(crate) fn format_parse_token(input: &TextFormatSource, start: usize) -> Text
             index += 1;
         }
         if index == input.characters.len() {
-            let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+            let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
             status = CheckOutcome::Error(error);
         };
         if status == CheckOutcome::True {
@@ -115,13 +121,22 @@ pub(crate) fn format_parse_token(input: &TextFormatSource, start: usize) -> Text
                 width_argument = 0;
                 if status == CheckOutcome::True && digits.found {
                     width_argument = digits.value;
-                    if input.characters[index] != '$' || width_argument == 0 {
-                        let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                    if input.characters[index] != '$' {
+                        let error = make_sql_error_message(
+                            TEXT_FORMAT_SYNTAX_ERROR,
+                            "width argument position must be ended by \"$\"",
+                        );
+                        status = CheckOutcome::Error(error);
+                    } else if width_argument == 0 {
+                        let error = make_sql_error_message(
+                            TEXT_FORMAT_SYNTAX_ERROR,
+                            "format specifies argument 0, but arguments are numbered from 1",
+                        );
                         status = CheckOutcome::Error(error);
                     } else {
                         index += 1;
                         if index == input.characters.len() {
-                            let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                            let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "unterminated format() type specifier");
                             status = CheckOutcome::Error(error);
                         };
                     };

@@ -171,7 +171,7 @@ pub(crate) fn format_next(input: TextFormatState) -> TextFormatState {
                         phase = 2;
                     };
                     if request > input.count {
-                        let error = make_sql_error(TEXT_FORMAT_SYNTAX_ERROR);
+                        let error = make_sql_error_message(TEXT_FORMAT_SYNTAX_ERROR, "too few arguments for format()");
                         status = CheckOutcome::Error(error);
                     } else {
                         next_argument = request + 1;

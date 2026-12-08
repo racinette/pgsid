@@ -1124,7 +1124,7 @@ fn numeric_var_result(value: NumericVar) -> NumericValue {
     if (numeric_var_count(&stripped) > 0 && (stripped.weight > 32767 || stripped.weight < -32768))
         || stripped.dscale > 16383
     {
-        return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+        return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "value overflows numeric format"));
     }
     NumericValue::Value(stripped)
 }
@@ -1179,7 +1179,7 @@ fn numeric_var_outcome_result(outcome: NumericVarOutcome) -> NumericValue {
         return numeric_unresolved(1);
     }
     if outcome.overflow {
-        return NumericValue::Error(make_sql_error(NUMERIC_SUPPORT_RANGE_ERROR));
+        return NumericValue::Error(make_sql_error_message(NUMERIC_SUPPORT_RANGE_ERROR, "value overflows numeric format"));
     }
     numeric_var_result(outcome.value)
 }

@@ -67,7 +67,10 @@ fn float_in_range(
                         let center = float8_number(base_bits);
                         let distance = float8_number(offset_bits);
                         if distance != distance || distance < 0.0f64 {
-                            return BoolValue::Error(make_sql_error(FLOAT_INVALID_FRAME_SIZE));
+                            return BoolValue::Error(make_sql_error_message(
+                                FLOAT_INVALID_FRAME_SIZE,
+                                "invalid preceding or following size in window function",
+                            ));
                         };
                         if input != input {
                             if center != center {
@@ -133,17 +136,20 @@ pub fn sql__pg_catalog__in_range__kw9k(
 // halved first, as PostgreSQL does.
 fn float_bucket(operand: f64, first: f64, last: f64, count: i32) -> Int4Value {
     if count <= 0 {
-        return Int4Value::Error(make_sql_error(FLOAT_INVALID_BUCKET_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(FLOAT_INVALID_BUCKET_ARGUMENT, "count must be greater than zero"));
     };
     if operand != operand || first != first || last != last {
-        return Int4Value::Error(make_sql_error(FLOAT_INVALID_BUCKET_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(
+            FLOAT_INVALID_BUCKET_ARGUMENT,
+            "operand, lower bound, and upper bound cannot be NaN",
+        ));
     };
     let infinity = 1.0f64 / 0.0f64;
     if first.abs() == infinity || last.abs() == infinity {
-        return Int4Value::Error(make_sql_error(FLOAT_INVALID_BUCKET_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(FLOAT_INVALID_BUCKET_ARGUMENT, "lower and upper bounds must be finite"));
     };
     if first == last {
-        return Int4Value::Error(make_sql_error(FLOAT_INVALID_BUCKET_ARGUMENT));
+        return Int4Value::Error(make_sql_error_message(FLOAT_INVALID_BUCKET_ARGUMENT, "lower bound cannot equal upper bound"));
     };
     let ascending = first < last;
     if (ascending && operand < first) || (ascending == false && operand > first) {
@@ -151,7 +157,7 @@ fn float_bucket(operand: f64, first: f64, last: f64, count: i32) -> Int4Value {
     };
     if (ascending && operand >= last) || (ascending == false && operand <= last) {
         if count == 2147483647 {
-            return Int4Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Int4Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "integer out of range"));
         };
         return Int4Value::Value(count + 1);
     };

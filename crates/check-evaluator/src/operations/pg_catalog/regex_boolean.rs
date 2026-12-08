@@ -37,8 +37,14 @@ fn regex_boolean(
         if let TextValue::Value(pattern_value) = pattern {
             if let TextValue::Value(flags_value) = flags {
                 let configuration = parse_regex_flags(flags_value.as_str());
-                if configuration.valid == false || configuration.global {
+                if configuration.valid == false {
                     return BoolValue::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                }
+                if configuration.global {
+                    return BoolValue::Error(make_sql_error_message(
+                        REGEX_PARAMETER_ERROR,
+                        "regexp_like() does not support the \"global\" option",
+                    ));
                 }
                 let result = regex_profiled_find(
                     pattern_value.as_str(),

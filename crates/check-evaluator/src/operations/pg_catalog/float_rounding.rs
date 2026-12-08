@@ -129,10 +129,10 @@ fn float8_scaled(input: Float8Value, divide: bool) -> Float8Value {
         };
         let infinity = 1.0f64 / 0.0f64;
         if result.abs() == infinity && number.abs() != infinity {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: overflow"));
         };
         if result == 0.0f64 && number != 0.0f64 {
-            return Float8Value::Error(make_sql_error(FLOAT_CORE_RANGE));
+            return Float8Value::Error(make_sql_error_message(FLOAT_CORE_RANGE, "value out of range: underflow"));
         };
         return make_float8_value(result);
     };

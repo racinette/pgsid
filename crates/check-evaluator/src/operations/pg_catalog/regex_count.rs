@@ -53,8 +53,14 @@ fn regex_count_value(
                         return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
                     }
                     let configuration = parse_regex_flags(flags_value.as_str());
-                    if configuration.valid == false || configuration.global {
+                    if configuration.valid == false {
                         return Int4Value::Error(make_sql_error(REGEX_PARAMETER_ERROR));
+                    }
+                    if configuration.global {
+                        return Int4Value::Error(make_sql_error_message(
+                            REGEX_PARAMETER_ERROR,
+                            "regexp_count() does not support the \"global\" option",
+                        ));
                     }
                     let from: usize = usize::try_from(starting_value - 1).unwrap_or(0);
                     let result = regex_profiled_count(

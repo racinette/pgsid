@@ -37,22 +37,22 @@ fn array_receive_stopped(state: i32, flavor: i32, error: SqlError) -> ArrayRecei
     }
 }
 
-fn array_receive_failed(state: i32, error: u32) -> ArrayReceivePlan {
-    array_receive_stopped(state, 0, make_sql_error(error))
+fn array_receive_failed(state: i32, error: SqlError) -> ArrayReceivePlan {
+    array_receive_stopped(state, 0, error)
 }
 
 // A failure reading the element after the cells already read.
 fn array_receive_cut(
     cells: Vec<ByteaValue>,
     dimensions: Vec<ArrayDimension>,
-    error: u32,
+    error: SqlError,
 ) -> ArrayReceivePlan {
     ArrayReceivePlan {
         cells: cells,
         dimensions: dimensions,
         state: -3,
         flavor: 0,
-        error: make_sql_error(error),
+        error: error,
         leftover: false,
     }
 }
@@ -63,31 +63,34 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         return array_receive_stopped(-2, 0, error);
     };
     if input == ByteaValue::Null {
-        return array_receive_failed(0, 0);
+        return array_receive_failed(0, make_sql_error(0));
     };
     if let ByteaValue::Value(data) = input {
         let mut message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+            return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let count = receive_signed(&message, 4);
         if count < 0i64 {
-            return array_receive_failed(-2, RECEIVE_INVALID_BINARY_REPRESENTATION);
+            return array_receive_failed(-2, make_sql_error(RECEIVE_INVALID_BINARY_REPRESENTATION));
         };
         if count > ARRAY_RECEIVE_MAX_DIMENSIONS {
-            return array_receive_failed(-2, ARRAY_RECEIVE_PROGRAM_LIMIT);
+            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
         };
         message = receive_take(message, 4);
         if message.failed {
-            return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+            return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let flags = receive_signed(&message, 4);
         if flags != 0i64 && flags != 1i64 {
-            return array_receive_failed(-2, RECEIVE_INVALID_BINARY_REPRESENTATION);
+            return array_receive_failed(
+                -2,
+                make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "invalid array flags"),
+            );
         };
         message = receive_take(message, 4);
         if message.failed {
-            return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+            return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         // An element type differing from the expected one fails only between bootstrap types;
         // otherwise the expected type is used.
@@ -96,19 +99,19 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
             && sent < ARRAY_RECEIVE_FIRST_GENBKI_OID
             && element_oid < ARRAY_RECEIVE_FIRST_GENBKI_OID
         {
-            return array_receive_failed(-2, ARRAY_RECEIVE_DATATYPE_MISMATCH);
+            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
         };
         let mut dimensions: Vec<ArrayDimension> = Vec::new();
         let mut level: i64 = 0i64;
         while level < count {
             message = receive_take(message, 4);
             if message.failed {
-                return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+                return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let length = receive_signed(&message, 4) as i32;
             message = receive_take(message, 4);
             if message.failed {
-                return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+                return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let lower = receive_signed(&message, 4) as i32;
             dimensions.push(ArrayDimension { lower: lower, length: length });
@@ -123,16 +126,16 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         while index < dimensions.len() {
             let dimension = dimensions[index];
             if dimension.length < 0 {
-                return array_receive_failed(-2, ARRAY_RECEIVE_PROGRAM_LIMIT);
+                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
             };
             items = items * (dimension.length as i64);
             if items > 2147483647i64 {
-                return array_receive_failed(-2, ARRAY_RECEIVE_PROGRAM_LIMIT);
+                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
             };
             index += 1;
         }
         if items > ARRAY_RECEIVE_MAX_ITEMS {
-            return array_receive_failed(-2, ARRAY_RECEIVE_PROGRAM_LIMIT);
+            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
         };
         if items > ARRAY_RECEIVE_PORTABLE_ITEMS {
             return array_receive_stopped(-1, 1, make_sql_error(0));
@@ -141,7 +144,7 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         while index < dimensions.len() {
             let dimension = dimensions[index];
             if (dimension.length as i64) + (dimension.lower as i64) > 2147483647i64 {
-                return array_receive_failed(-2, ARRAY_RECEIVE_PROGRAM_LIMIT);
+                return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_PROGRAM_LIMIT));
             };
             index += 1;
         }
@@ -159,13 +162,17 @@ pub fn array_receive_start(input: ByteaValue, element_oid: i64) -> ArrayReceiveP
         while read < items {
             message = receive_take(message, 4);
             if message.failed {
-                return array_receive_cut(cells, kept, RECEIVE_PROTOCOL_VIOLATION);
+                return array_receive_cut(cells, kept, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let length = receive_signed(&message, 4);
             let narrow_remaining = (message.bytes.len() - message.cursor) as i32;
             let remaining = narrow_remaining as i64;
             if length < -1i64 || length > remaining {
-                return array_receive_cut(cells, kept, RECEIVE_INVALID_BINARY_REPRESENTATION);
+                return array_receive_cut(
+                    cells,
+                    kept,
+                    make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "insufficient data left in message"),
+                );
             };
             if length == -1i64 {
                 cells.push(ByteaValue::Null);
@@ -308,17 +315,17 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
         return array_receive_stopped(-2, 0, error);
     };
     if input == ByteaValue::Null {
-        return array_receive_failed(0, 0);
+        return array_receive_failed(0, make_sql_error(0));
     };
     if let ByteaValue::Value(data) = input {
         let mut message = receive_take(receive_buffer(data.as_str()), 4);
         if message.failed {
-            return array_receive_failed(-2, RECEIVE_PROTOCOL_VIOLATION);
+            return array_receive_failed(-2, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
         };
         let count = receive_signed(&message, 4);
         let narrow_columns = expected as i32;
         if count != narrow_columns as i64 {
-            return array_receive_failed(-2, ARRAY_RECEIVE_DATATYPE_MISMATCH);
+            return array_receive_failed(-2, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
         };
         let mut cells: Vec<ByteaValue> = Vec::new();
         let dimensions: Vec<ArrayDimension> = Vec::new();
@@ -326,7 +333,7 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
         while column < expected {
             message = receive_take(message, 4);
             if message.failed {
-                return array_receive_cut(cells, dimensions, RECEIVE_PROTOCOL_VIOLATION);
+                return array_receive_cut(cells, dimensions, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             // A column type differing from the declared one fails only between bootstrap types.
             let sent = receive_unsigned(&message, 4);
@@ -335,17 +342,21 @@ pub fn record_receive_start(input: ByteaValue, columns: &str) -> ArrayReceivePla
                 && sent < ARRAY_RECEIVE_FIRST_GENBKI_OID
                 && wanted < ARRAY_RECEIVE_FIRST_GENBKI_OID
             {
-                return array_receive_cut(cells, dimensions, ARRAY_RECEIVE_DATATYPE_MISMATCH);
+                return array_receive_cut(cells, dimensions, make_sql_error(ARRAY_RECEIVE_DATATYPE_MISMATCH));
             };
             message = receive_take(message, 4);
             if message.failed {
-                return array_receive_cut(cells, dimensions, RECEIVE_PROTOCOL_VIOLATION);
+                return array_receive_cut(cells, dimensions, make_sql_error_message(RECEIVE_PROTOCOL_VIOLATION, "insufficient data left in message"));
             };
             let length = receive_signed(&message, 4);
             let narrow_remaining = (message.bytes.len() - message.cursor) as i32;
             let remaining = narrow_remaining as i64;
             if length < -1i64 || length > remaining {
-                return array_receive_cut(cells, dimensions, RECEIVE_INVALID_BINARY_REPRESENTATION);
+                return array_receive_cut(
+                    cells,
+                    dimensions,
+                    make_sql_error_message(RECEIVE_INVALID_BINARY_REPRESENTATION, "insufficient data left in message"),
+                );
             };
             if length == -1i64 {
                 cells.push(ByteaValue::Null);

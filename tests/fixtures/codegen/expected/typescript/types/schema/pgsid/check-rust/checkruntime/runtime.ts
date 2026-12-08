@@ -80,13 +80,19 @@ export function makeTextValue(value: string): TextValue {
 }
 export interface SqlError {
     readonly state: number;
+    readonly message: string;
 }
 export function equalSqlError(left: SqlError, right: SqlError): boolean {
-    return left.state === right.state;
+    return left.state === right.state && left.message === right.message;
 }
 export function makeSqlError(state: number): SqlError {
     state = langruntime.checkedIndex(state);
-    return { state: state };
+    return { state: state, message: "" };
+}
+export function makeSqlErrorMessage(state: number, message: string): SqlError {
+    state = langruntime.checkedIndex(state);
+    message = langruntime.checkedString(message);
+    return { state: state, message: message };
 }
 export interface SqlErrorDescription {
     message: string;
@@ -135,6 +141,9 @@ const sqlErrorJsonNumber = 3452663;
 const sqlErrorJsonObject = 3452664;
 const sqlErrorJsonSingleton = 3452660;
 export function sqlErrorMessage(error: SqlError): SqlErrorDescription {
+    if (!(error.message === "")) {
+        return { message: error.message };
+    }
     if (error.state === sqlErrorDatatypeMismatch) {
         return { message: "could not convert row type" };
     }
@@ -1156,16 +1165,16 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
         position = langruntime.checkedAdd(position, 1);
         if (character === "\"") {
             if (high >= 0) {
-                return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
             }
             return { kind: "Value", value: langruntime.bufferedText(output) };
         }
         if ((langruntime.checkedChar(character).codePointAt(0)!) < 32) {
-            return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+            return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
         }
         if (character === "\\") {
             if (position === source.characters.length) {
-                return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
             }
             const escape: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
             position = langruntime.checkedAdd(position, 1);
@@ -1174,7 +1183,7 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
                 let digit: number = 0;
                 while (digit < 4) {
                     if (position === source.characters.length || jsonSyntaxHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))) === false) {
-                        return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                        return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                     }
                     code = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(code, 16), jsonReadHex(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position)))));
                     position = langruntime.checkedAdd(position, 1);
@@ -1182,23 +1191,23 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
                 }
                 if (code >= 55296 && code <= 56319) {
                     if (high >= 0) {
-                        return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                        return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                     }
                     high = langruntime.checkedI32(code);
                 }
                 else {
                     if (code >= 56320 && code <= 57343) {
                         if (high < 0) {
-                            return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                            return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                         }
                         code = langruntime.checkedI32(langruntime.checkedSignedSubtract(langruntime.checkedSignedAdd(langruntime.checkedSignedAdd(65536, langruntime.checkedSignedMultiply((langruntime.checkedSignedSubtract(high, 55296)), 1024)), code), 56320));
                         high = langruntime.checkedI32(langruntime.checkedSignedNegate(1));
                     }
                     if (high >= 0) {
-                        return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                        return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                     }
                     if (code === 0) {
-                        return { kind: "Error", value: makeSqlError(jsonReadZero) };
+                        return { kind: "Error", value: makeSqlErrorMessage(jsonReadZero, "unsupported Unicode escape sequence") };
                     }
                     if (code > 127 && utf8 === false) {
                         return textUnresolved(resolutionContext(unresolvedFlavor));
@@ -1208,7 +1217,7 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
             }
             else {
                 if (high >= 0) {
-                    return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                    return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                 }
                 let decoded: string = escape;
                 if (escape === "b") {
@@ -1227,19 +1236,19 @@ function jsonReadDecodeStringContext(source: JsonSyntaxSource, token: JsonReadTo
                     decoded = langruntime.checkedChar("\t");
                 }
                 else if (!(escape === "\"") && !(escape === "\\") && !(escape === "/")) {
-                    return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                    return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
                 }
                 langruntime.bufferAppend(output, langruntime.checkedChar(decoded));
             }
         }
         else {
             if (high >= 0) {
-                return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
             }
             langruntime.bufferAppend(output, langruntime.checkedChar(character));
         }
     }
-    return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+    return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
 }
 interface JsonbFrame {
     state: number;
@@ -1288,7 +1297,7 @@ function jsonbScalarReady(source: JsonSyntaxSource, token: JsonReadToken, utf8: 
         }
     }
     if (following.syntax === jsonSyntaxInvalid) {
-        return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+        return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
     }
     return { kind: "Value", value: true };
 }
@@ -1352,7 +1361,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         while (position < token.end) {
             const digit: number = langruntime.checkedSignedSubtract(langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))).codePointAt(0)!, 48);
             if (exponent > 107374182 || (exponent === 107374182 && digit > 3)) {
-                return { kind: "Error", value: makeSqlError(jsonbNumericRange) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format") };
             }
             exponent = langruntime.checkedI32(langruntime.checkedSignedAdd(langruntime.checkedSignedMultiply(exponent, 10), digit));
             position = langruntime.checkedAdd(position, 1);
@@ -1367,7 +1376,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     const boundary: bigint = langruntime.checkedI64Add(BigInt(langruntime.checkedI32(before)), BigInt(langruntime.checkedI32(exponent)));
     const weight: bigint = langruntime.checkedI64Subtract(langruntime.checkedI64Subtract(boundary, BigInt(langruntime.checkedI32(first))), 1n);
     if (scale > 16383n || (first >= 0 && weight > 131071n)) {
-        return { kind: "Error", value: makeSqlError(jsonbNumericRange) };
+        return { kind: "Error", value: makeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format") };
     }
     const output = langruntime.textBuffer("");
     if (first >= 0 && negative) {
@@ -1401,7 +1410,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     }
     const numeric: NumericLayout = copyNumericLayout(numericParts(langruntime.bufferedText(output)));
     if (numeric.valid === false) {
-        return { kind: "Error", value: makeSqlError(jsonbNumericRange) };
+        return { kind: "Error", value: makeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format") };
     }
     return { kind: "Value", value: langruntime.bufferedText(output) };
 }
@@ -1565,7 +1574,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                 }
             }
             if (token.syntax === jsonSyntaxInvalid) {
-                return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
             }
             const frame: JsonbFrame = copyJsonbFrame(langruntime.indexStruct(frames, langruntime.checkedIndex(langruntime.checkedSubtract(depth, 1)), copyJsonbFrame));
             if (admission && frame.state === jsonSyntaxObjectValue) {
@@ -1580,7 +1589,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                     }
                     key = langruntime.checkedAdd(key, 1);
                 }
-                const decision: BoolValue = jsonbStorageDecision(jsonbStorageBounds(low, high));
+                const decision: BoolValue = jsonbStringStorageDecision(low, high);
                 if (decision.kind === "Error") {
                     const error: SqlError = decision.value;
                     return { kind: "Error", value: error };
@@ -1600,7 +1609,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
             }
             const transition: JsonSyntaxTransition = copyJsonSyntaxTransition(jsonSyntaxStep(frame.state, token.syntax));
             if (transition.action === jsonSyntaxReject) {
-                return { kind: "Error", value: makeSqlError(jsonReadInvalidText) };
+                return { kind: "Error", value: makeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json") };
             }
             if (transition.action === jsonSyntaxFinish) {
                 const payload: JsonbPayload = { characters: characters, nodes: nodes, root: root };
@@ -1699,7 +1708,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                                 }
                                 position1 = langruntime.checkedAdd(position1, 1);
                             }
-                            const decision: BoolValue = jsonbStorageDecision(jsonbStorageBounds(low, high));
+                            const decision: BoolValue = jsonbStringStorageDecision(low, high);
                             if (decision.kind === "Error") {
                                 const error: SqlError = decision.value;
                                 return { kind: "Error", value: error };
@@ -2016,6 +2025,15 @@ function jsonbStorageDecision(size: JsonbStorageSize): BoolValue {
         return boolUnresolved(resolutionContext(unresolvedFlavor));
     }
     return { kind: "Value", value: true };
+}
+function jsonbStringStorageDecision(low: bigint, high: bigint): BoolValue {
+    low = langruntime.checkedI64(low);
+    high = langruntime.checkedI64(high);
+    const decision: BoolValue = jsonbStorageDecision(jsonbStorageBounds(low, high));
+    if (decision.kind === "Error") {
+        return { kind: "Error", value: makeSqlErrorMessage(jsonbStorageError, "string too long to represent as jsonb string") };
+    }
+    return decision;
 }
 function jsonbStorageAligned(value: bigint): bigint {
     value = langruntime.checkedI64(value);

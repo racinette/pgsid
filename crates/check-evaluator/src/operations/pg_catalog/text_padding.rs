@@ -66,7 +66,7 @@ fn text_padding(input: TextValue, length: Int4Value, fill: TextValue, right: boo
                     count = kept;
                 }
                 if count >= 268435455 {
-                    return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
+                    return TextValue::Error(make_sql_error_message(TEXT_BUILD_LIMIT_ERROR, "requested length too large"));
                 }
                 let padding_count = count - kept;
                 let mut output = String::new();
@@ -182,7 +182,7 @@ pub fn sql__pg_catalog__repeat__f0fb(input: TextValue, length: Int4Value) -> Tex
                 return TextValue::Value(String::new());
             }
             if size * requested as i64 > 1073741819i64 {
-                return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
+                return TextValue::Error(make_sql_error_message(TEXT_BUILD_LIMIT_ERROR, "requested length too large"));
             }
             return TextValue::Value(text_repeated(text.as_str(), requested));
         }
@@ -224,7 +224,7 @@ pub fn sql__pg_catalog__translate__txpt(
         if let TextValue::Value(source) = from {
             if let TextValue::Value(target) = to {
                 if text_build_octets(text.as_str()) > 268435454i64 {
-                    return TextValue::Error(make_sql_error(TEXT_BUILD_LIMIT_ERROR));
+                    return TextValue::Error(make_sql_error_message(TEXT_BUILD_LIMIT_ERROR, "requested length too large"));
                 }
                 let characters: Vec<char> = text.chars().collect();
                 let before: Vec<char> = source.chars().collect();

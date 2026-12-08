@@ -221,7 +221,7 @@ fn support_states()->BoolValue {
  let value=range_construct_with_support("public.continuous","pg_catalog.int4",2,ArrayElement::Error(first),ArrayElement::Error(second),TextValue::Null,range_unknown_support());
  if range_is_null(value)!=BoolValue::Error(first) {return BoolValue::Value(false);};
  let invalid=range_construct_with_support("public.continuous","pg_catalog.int4",2,ArrayElement::Int4(1),ArrayElement::Int4(2),TextValue::Null,RangeSupport {comparison:2,canonical:1});
- BoolValue::Value(range_is_null(invalid)==BoolValue::Error(make_sql_error(3452544)))
+ BoolValue::Value(range_is_null(invalid)==BoolValue::Error(make_sql_error_message(3452544,"range constructor flags argument must not be null")))
 }
 fn support_builtin_array_defaults()->BoolValue {
  let mut bounds:Vec<ArrayElement>=Vec::new();bounds.push(ArrayElement::Int4(1));bounds.push(ArrayElement::Int4(3));

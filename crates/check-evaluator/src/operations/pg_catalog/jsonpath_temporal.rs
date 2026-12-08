@@ -567,7 +567,13 @@ fn jsonpath_temporal_compare_mode(
             // Comparing across zoned and unzoned kinds needs the session time zone.
             return int4_unresolved(resolution_context(unresolved_flavor));
         };
-        return Int4Value::Error(make_sql_error(JSONPATH_TEMPORAL_FEATURE));
+        if left_clock {
+            return Int4Value::Error(make_sql_error_message(JSONPATH_TEMPORAL_FEATURE, "cannot convert value from time to timetz without time zone usage"));
+        };
+        if left.kind == 1 || right.kind == 1 {
+            return Int4Value::Error(make_sql_error_message(JSONPATH_TEMPORAL_FEATURE, "cannot convert value from date to timestamptz without time zone usage"));
+        };
+        return Int4Value::Error(make_sql_error_message(JSONPATH_TEMPORAL_FEATURE, "cannot convert value from timestamp to timestamptz without time zone usage"));
     };
     Int4Value::Null
 }

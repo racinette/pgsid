@@ -95,7 +95,7 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
                     return Int8Value::Error(make_sql_error(SIZE_BYTES_NUMERIC_SYNTAX_ERROR));
                 }
                 if overflow {
-                    return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+                    return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
                 }
                 if negative {
                     exponent = 0 - exponent;
@@ -107,7 +107,7 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
             scale = 0;
         }
         if scale > 16383 {
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
         }
         let mut weight = before - leading - 1 + exponent;
         if first == characters.len() {
@@ -115,7 +115,7 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
             weight = 0;
         }
         if weight > 131071 || weight < -131072 {
-            return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
+            return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
         }
         while index < characters.len() && numeric_space(characters[index]) {
             index += 1;
@@ -144,6 +144,15 @@ pub fn sql__pg_catalog__pg_size_bytes__ggrt(input: TextValue) -> Int8Value {
             return Int8Value::Error(make_sql_error(SIZE_BYTES_PARAMETER_ERROR));
         };
         if sign != 0 && weight > 18 {
+            // Each unit step of 1024 lifts the leading digit 3 places, and the steps together
+            // at most one more; a product past the numeric weight limit fails before the bigint
+            // conversion, and one that may or may not pass it keeps no single message.
+            if power == 0 || weight + 3 * power + 1 < 131072 {
+                return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "bigint out of range"));
+            }
+            if weight + 3 * power >= 131072 {
+                return Int8Value::Error(make_sql_error_message(NUMERIC_INTEGER_RANGE_ERROR, "value overflows numeric format"));
+            }
             return Int8Value::Error(make_sql_error(NUMERIC_INTEGER_RANGE_ERROR));
         }
         let mut coefficient = String::new();

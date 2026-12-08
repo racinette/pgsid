@@ -71,12 +71,18 @@ func MakeTextValue(value string) TextValue {
 }
 
 type SqlError struct {
-	State int
+	State   int
+	Message string
 }
 
 func MakeSqlError(state int) SqlError {
 	state = langruntime.CheckedIndex(state)
-	return SqlError{State: state}
+	return SqlError{State: state, Message: ""}
+}
+func MakeSqlErrorMessage(state int, message string) SqlError {
+	state = langruntime.CheckedIndex(state)
+	message = langruntime.CheckedString(message)
+	return SqlError{State: state, Message: message}
 }
 
 type SqlErrorDescription struct {
@@ -128,6 +134,9 @@ const sqlErrorJsonObject = 3452664
 const sqlErrorJsonSingleton = 3452660
 
 func SqlErrorMessage(error SqlError) SqlErrorDescription {
+	if error.Message != "" {
+		return SqlErrorDescription{Message: error.Message}
+	}
 	if error.State == sqlErrorDatatypeMismatch {
 		return SqlErrorDescription{Message: "could not convert row type"}
 	}
@@ -1141,16 +1150,16 @@ func jsonReadDecodeStringContext(source *jsonSyntaxSource, token jsonReadToken, 
 		position = langruntime.CheckedAdd(position, 1)
 		if character == '"' {
 			if high >= 0 {
-				return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+				return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 			}
 			return TextValue{Kind: TextValueValue, Value: string(output)}
 		}
 		if (int(langruntime.CheckedChar(character))) < 32 {
-			return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+			return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 		}
 		if character == '\\' {
 			if position == len(source.characters) {
-				return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+				return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 			}
 			escape := source.characters[position]
 			position = langruntime.CheckedAdd(position, 1)
@@ -1159,7 +1168,7 @@ func jsonReadDecodeStringContext(source *jsonSyntaxSource, token jsonReadToken, 
 				digit := 0
 				for digit < 4 {
 					if position == len(source.characters) || jsonSyntaxHex(source.characters[position]) == false {
-						return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+						return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 					}
 					code = langruntime.CheckedI32(langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(code, 16), jsonReadHex(source.characters[position])))
 					position = langruntime.CheckedAdd(position, 1)
@@ -1167,22 +1176,22 @@ func jsonReadDecodeStringContext(source *jsonSyntaxSource, token jsonReadToken, 
 				}
 				if code >= 55296 && code <= 56319 {
 					if high >= 0 {
-						return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+						return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 					}
 					high = langruntime.CheckedI32(code)
 				} else {
 					if code >= 56320 && code <= 57343 {
 						if high < 0 {
-							return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+							return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 						}
 						code = langruntime.CheckedI32(langruntime.CheckedSignedSubtract(langruntime.CheckedSignedAdd(langruntime.CheckedSignedAdd(65536, langruntime.CheckedSignedMultiply((langruntime.CheckedSignedSubtract(high, 55296)), 1024)), code), 56320))
 						high = langruntime.CheckedI32(langruntime.CheckedSignedNegate(1))
 					}
 					if high >= 0 {
-						return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+						return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 					}
 					if code == 0 {
-						return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadZero)}
+						return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadZero, "unsupported Unicode escape sequence")}
 					}
 					if code > 127 && utf8 == false {
 						return TextUnresolved(ResolutionContext(unresolvedFlavor))
@@ -1191,7 +1200,7 @@ func jsonReadDecodeStringContext(source *jsonSyntaxSource, token jsonReadToken, 
 				}
 			} else {
 				if high >= 0 {
-					return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+					return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 				}
 				decoded := escape
 				if escape == 'b' {
@@ -1205,18 +1214,18 @@ func jsonReadDecodeStringContext(source *jsonSyntaxSource, token jsonReadToken, 
 				} else if escape == 't' {
 					decoded = langruntime.CheckedChar('\t')
 				} else if escape != '"' && escape != '\\' && escape != '/' {
-					return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+					return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 				}
 				output = append(output, string(langruntime.CheckedChar(decoded))...)
 			}
 		} else {
 			if high >= 0 {
-				return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+				return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 			}
 			output = append(output, string(langruntime.CheckedChar(character))...)
 		}
 	}
-	return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonReadInvalidText)}
+	return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 }
 
 type jsonbFrame struct {
@@ -1269,7 +1278,7 @@ func jsonbScalarReady(source *jsonSyntaxSource, token jsonReadToken, utf8 bool) 
 		}
 	}
 	if following.syntax == jsonSyntaxInvalid {
-		return BoolValue{Kind: BoolValueError, Error: MakeSqlError(jsonReadInvalidText)}
+		return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 	}
 	return BoolValue{Kind: BoolValueValue, Value: true}
 }
@@ -1331,7 +1340,7 @@ func jsonbNumberText(source *jsonSyntaxSource, token jsonReadToken, utf8 bool) T
 		for position < token.end {
 			digit := langruntime.CheckedSignedSubtract(int(langruntime.CheckedChar(source.characters[position])), 48)
 			if exponent > 107374182 || (exponent == 107374182 && digit > 3) {
-				return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonbNumericRange)}
+				return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format")}
 			}
 			exponent = langruntime.CheckedI32(langruntime.CheckedSignedAdd(langruntime.CheckedSignedMultiply(exponent, 10), digit))
 			position = langruntime.CheckedAdd(position, 1)
@@ -1346,7 +1355,7 @@ func jsonbNumberText(source *jsonSyntaxSource, token jsonReadToken, utf8 bool) T
 	boundary := langruntime.CheckedI64Add(int64(langruntime.CheckedI32(before)), int64(langruntime.CheckedI32(exponent)))
 	weight := langruntime.CheckedI64Subtract(langruntime.CheckedI64Subtract(boundary, int64(langruntime.CheckedI32(first))), int64(1))
 	if scale > int64(16383) || (first >= 0 && weight > int64(131071)) {
-		return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonbNumericRange)}
+		return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format")}
 	}
 	output := langruntime.NewTextBuffer("")
 	if first >= 0 && negative {
@@ -1380,7 +1389,7 @@ func jsonbNumberText(source *jsonSyntaxSource, token jsonReadToken, utf8 bool) T
 	}
 	numeric := NumericParts(string(output))
 	if numeric.Valid == false {
-		return TextValue{Kind: TextValueError, Error: MakeSqlError(jsonbNumericRange)}
+		return TextValue{Kind: TextValueError, Error: MakeSqlErrorMessage(jsonbNumericRange, "value overflows numeric format")}
 	}
 	return TextValue{Kind: TextValueValue, Value: string(output)}
 }
@@ -1544,7 +1553,7 @@ func jsonbParseTextContext(input TextValue, admission bool, utf8 bool) JsonbValu
 				}
 			}
 			if token.syntax == jsonSyntaxInvalid {
-				return JsonbValue{Kind: JsonbValueError, Error: MakeSqlError(jsonReadInvalidText)}
+				return JsonbValue{Kind: JsonbValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 			}
 			frame := frames[langruntime.CheckedSubtract(depth, 1)]
 			if admission && frame.state == jsonSyntaxObjectValue {
@@ -1559,7 +1568,7 @@ func jsonbParseTextContext(input TextValue, admission bool, utf8 bool) JsonbValu
 					}
 					key = langruntime.CheckedAdd(key, 1)
 				}
-				decision := jsonbStorageDecision(jsonbStorageBounds(low, high))
+				decision := jsonbStringStorageDecision(low, high)
 				if decision.Kind == BoolValueError {
 					error := decision.Error
 					return JsonbValue{Kind: JsonbValueError, Error: error}
@@ -1579,7 +1588,7 @@ func jsonbParseTextContext(input TextValue, admission bool, utf8 bool) JsonbValu
 			}
 			transition := jsonSyntaxStep(frame.state, token.syntax)
 			if transition.action == jsonSyntaxReject {
-				return JsonbValue{Kind: JsonbValueError, Error: MakeSqlError(jsonReadInvalidText)}
+				return JsonbValue{Kind: JsonbValueError, Error: MakeSqlErrorMessage(jsonReadInvalidText, "invalid input syntax for type json")}
 			}
 			if transition.action == jsonSyntaxFinish {
 				payload := JsonbPayload{Characters: characters, Nodes: nodes, Root: root}
@@ -1677,7 +1686,7 @@ func jsonbParseTextContext(input TextValue, admission bool, utf8 bool) JsonbValu
 								}
 								position = langruntime.CheckedAdd(position, 1)
 							}
-							decision := jsonbStorageDecision(jsonbStorageBounds(low, high))
+							decision := jsonbStringStorageDecision(low, high)
 							if decision.Kind == BoolValueError {
 								error := decision.Error
 								return JsonbValue{Kind: JsonbValueError, Error: error}
@@ -1971,6 +1980,13 @@ func jsonbStorageDecision(size jsonbStorageSize) BoolValue {
 		return BoolUnresolved(ResolutionContext(unresolvedFlavor))
 	}
 	return BoolValue{Kind: BoolValueValue, Value: true}
+}
+func jsonbStringStorageDecision(low int64, high int64) BoolValue {
+	decision := jsonbStorageDecision(jsonbStorageBounds(low, high))
+	if decision.Kind == BoolValueError {
+		return BoolValue{Kind: BoolValueError, Error: MakeSqlErrorMessage(jsonbStorageError, "string too long to represent as jsonb string")}
+	}
+	return decision
 }
 func jsonbStorageAligned(value int64) int64 {
 	return langruntime.CheckedI64Multiply((langruntime.CheckedI64Divide((langruntime.CheckedI64Add(value, int64(3))), int64(4))), int64(4))

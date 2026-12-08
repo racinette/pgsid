@@ -51,7 +51,7 @@ fn jsonb_scalar_ready(source: &JsonSyntaxSource, token: JsonReadToken, utf8: boo
         };
     };
     if following.syntax == JSON_SYNTAX_INVALID {
-        return BoolValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+        return BoolValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
     };
     BoolValue::Value(true)
 }
@@ -105,7 +105,7 @@ fn jsonb_number_text(source: &JsonSyntaxSource, token: JsonReadToken, utf8: bool
         while position < token.end {
             let digit = source.characters[position] as i32 - 48;
             if exponent > 107374182 || (exponent == 107374182 && digit > 3) {
-                return TextValue::Error(make_sql_error(JSONB_NUMERIC_RANGE));
+                return TextValue::Error(make_sql_error_message(JSONB_NUMERIC_RANGE, "value overflows numeric format"));
             };
             exponent = exponent * 10 + digit;
             position += 1;
@@ -120,7 +120,7 @@ fn jsonb_number_text(source: &JsonSyntaxSource, token: JsonReadToken, utf8: bool
     let boundary = before as i64 + exponent as i64;
     let weight = boundary - first as i64 - 1i64;
     if scale > 16383i64 || (first >= 0 && weight > 131071i64) {
-        return TextValue::Error(make_sql_error(JSONB_NUMERIC_RANGE));
+        return TextValue::Error(make_sql_error_message(JSONB_NUMERIC_RANGE, "value overflows numeric format"));
     };
     let mut output = String::new();
     if first >= 0 && negative {
@@ -154,7 +154,7 @@ fn jsonb_number_text(source: &JsonSyntaxSource, token: JsonReadToken, utf8: bool
     }
     let numeric = numeric_parts(output.as_str());
     if numeric.valid == false {
-        return TextValue::Error(make_sql_error(JSONB_NUMERIC_RANGE));
+        return TextValue::Error(make_sql_error_message(JSONB_NUMERIC_RANGE, "value overflows numeric format"));
     };
     TextValue::Value(output)
 }
@@ -320,7 +320,7 @@ fn jsonb_parse_text_context(input: TextValue, admission: bool, utf8: bool) -> Js
                 };
             };
             if token.syntax == JSON_SYNTAX_INVALID {
-                return JsonbValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                return JsonbValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
             };
             let frame = frames[depth - 1];
             if admission && frame.state == JSON_SYNTAX_OBJECT_VALUE {
@@ -335,7 +335,7 @@ fn jsonb_parse_text_context(input: TextValue, admission: bool, utf8: bool) -> Js
                     };
                     key += 1;
                 }
-                let decision = jsonb_storage_decision(jsonb_storage_bounds(low, high));
+                let decision = jsonb_string_storage_decision(low, high);
                 if let BoolValue::Error(error) = decision {
                     return JsonbValue::Error(error);
                 };
@@ -345,7 +345,7 @@ fn jsonb_parse_text_context(input: TextValue, admission: bool, utf8: bool) -> Js
             };
             let transition = json_syntax_step(frame.state, token.syntax);
             if transition.action == JSON_SYNTAX_REJECT {
-                return JsonbValue::Error(make_sql_error(JSON_READ_INVALID_TEXT));
+                return JsonbValue::Error(make_sql_error_message(JSON_READ_INVALID_TEXT, "invalid input syntax for type json"));
             };
             if transition.action == JSON_SYNTAX_FINISH {
                 let payload = JsonbPayload {
@@ -417,7 +417,7 @@ fn jsonb_parse_text_context(input: TextValue, admission: bool, utf8: bool) -> Js
                                 };
                                 position += 1;
                             }
-                            let decision = jsonb_storage_decision(jsonb_storage_bounds(low, high));
+                            let decision = jsonb_string_storage_decision(low, high);
                             if let BoolValue::Error(error) = decision {
                                 return JsonbValue::Error(error);
                             };

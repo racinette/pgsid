@@ -89,7 +89,7 @@ fn jsonpath_method_double_value(
     let copied_input = input.clone();
     if let TextValue::Value(value) = copied_input {
         if jsonpath_method_nan_spelling(value.as_str()) {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "NaN or Infinity is not allowed for jsonpath item method .double()"));
         };
     };
     let converted = float8_semantic(float8_from_text(input));
@@ -100,7 +100,7 @@ fn jsonpath_method_double_value(
         let value = float8_number(bits);
         let infinity = 1.0f64 / 0.0f64;
         if value != value || value.abs() == infinity {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "NaN or Infinity is not allowed for jsonpath item method .double()"));
         };
         if numeric {
             return number;
@@ -118,12 +118,18 @@ fn jsonpath_method_numeric(
 ) -> NumericValue {
     if kind == JSONPATH_METHOD_DOUBLE {
         if value_kind != 3 && value_kind != 4 {
-            return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .double() can only be applied to a string or numeric value"));
         };
         return jsonpath_method_double_value(number, text, value_kind == 3);
     };
     if value_kind != 3 {
-        return NumericValue::Error(make_sql_error(JSONPATH_METHOD_NON_NUMERIC));
+        if kind == JSONPATH_METHOD_ABS {
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .abs() can only be applied to a numeric value"));
+        };
+        if kind == JSONPATH_METHOD_FLOOR {
+            return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .floor() can only be applied to a numeric value"));
+        };
+        return NumericValue::Error(make_sql_error_message(JSONPATH_METHOD_NON_NUMERIC, "jsonpath item method .ceiling() can only be applied to a numeric value"));
     };
     if kind == JSONPATH_METHOD_ABS {
         return sql__pg_catalog__numeric_abs__6g5e(number);

@@ -44,14 +44,20 @@ fn bit_overlay(
         if let Int4Value::Value(start) = position {
             if let Int4Value::Value(supplied) = length {
                 if start <= 0 {
-                    return BitValue::Error(make_sql_error(BIT_SUBSTRING_ERROR));
+                    return BitValue::Error(make_sql_error_message(
+                        BIT_SUBSTRING_ERROR,
+                        "negative substring length not allowed",
+                    ));
                 }
                 let mut count = supplied;
                 if has_length == false {
                     count = bit_payload_length(bits.as_str());
                 }
                 if count > 0 && start > 2147483647 - count {
-                    return BitValue::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+                    return BitValue::Error(make_sql_error_message(
+                        SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE,
+                        "integer out of range",
+                    ));
                 }
                 let end = start + count;
                 let prefix = bit_substring(

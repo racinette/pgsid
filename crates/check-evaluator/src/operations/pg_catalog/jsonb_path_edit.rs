@@ -72,10 +72,10 @@ pub fn sql__pg_catalog__jsonb_delete__11uh(input: JsonbValue, keys: ArrayValue) 
                 return jsonb_unresolved(unresolved_flavor);
             };
             if queries.dimensions.len() > 1 {
-                return JsonbValue::Error(make_sql_error(JSONB_PATH_RANK));
+                return JsonbValue::Error(make_sql_error_message(JSONB_PATH_RANK, "wrong number of array subscripts"));
             };
             if facts.kind >= 0 && facts.kind < 5 {
-                return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+                return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot delete from scalar"));
             };
             if facts.kind == 5 || facts.kind == 6 {
                 let mut removes = false;
@@ -134,11 +134,11 @@ pub fn sql__pg_catalog__jsonb_delete__11uh(input: JsonbValue, keys: ArrayValue) 
                 return jsonb_unresolved(unresolved_flavor);
             };
             if queries.dimensions.len() > 1 {
-                return JsonbValue::Error(make_sql_error(JSONB_PATH_RANK));
+                return JsonbValue::Error(make_sql_error_message(JSONB_PATH_RANK, "wrong number of array subscripts"));
             };
             let root = value.nodes[value.root];
             if root.kind < 5 {
-                return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+                return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot delete from scalar"));
             };
             let mut kept: Vec<usize> = Vec::new();
             let mut changed = false;
@@ -236,20 +236,23 @@ fn jsonb_path_edit_partial(
         return jsonb_unresolved(unresolved_flavor);
     };
     if path.dimensions.len() > 1 {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_RANK));
+        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_RANK, "wrong number of array subscripts"));
     };
     if facts.kind < 0 {
         return jsonb_unresolved(unresolved_flavor);
     };
     if facts.kind < 5 {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+        if mode == 0 {
+            return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot delete path in scalar"));
+        };
+        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot set path in scalar"));
     };
     if (facts.length == 0 && mode < 2) || path.elements.len() == 0 {
         return JsonbValue::NonNull(facts);
     };
     let first = path.elements[0].clone();
     if let ArrayElement::Null = first {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_NULL));
+        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_NULL, "path element at position 1 is null"));
     };
     let converted = array_element_to_text(first);
     if let TextValue::Error(error) = converted {
@@ -287,7 +290,7 @@ fn jsonb_path_edit_partial(
                 if length >= 0 && outside == false {
                     let second = path.elements[1].clone();
                     if let ArrayElement::Null = second {
-                        return JsonbValue::Error(make_sql_error(JSONB_PATH_NULL));
+                        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_NULL, "path element at position 2 is null"));
                     };
                 };
                 return jsonb_unresolved(unresolved_flavor);
@@ -492,11 +495,14 @@ fn jsonb_path_edit_known(
         return jsonb_unresolved(unresolved_flavor);
     };
     if path.dimensions.len() > 1 {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_RANK));
+        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_RANK, "wrong number of array subscripts"));
     };
     let root = input.nodes[input.root];
     if root.kind < 5 {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+        if mode == 0 {
+            return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot delete path in scalar"));
+        };
+        return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot set path in scalar"));
     };
     if (root.child == 0 && mode < 2) || path.elements.len() == 0 {
         return jsonb_path_same(input, partial, maximum);
@@ -563,7 +569,7 @@ fn jsonb_path_edit_known(
                     child = field.next;
                 }
                 if selected > 0 && last && mode >= 3 {
-                    return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+                    return JsonbValue::Error(make_sql_error_message(JSONB_PATH_PARAMETER, "cannot replace existing key"));
                 };
             } else {
                 let parsed = json_array_path_index(key.as_str());
@@ -807,7 +813,10 @@ pub fn sql__pg_catalog__jsonb_set_lax__lecq(
         return jsonb_unresolved(condition_flavor_799_4);
     };
     if treatment == TextValue::Null {
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+        return JsonbValue::Error(make_sql_error_message(
+            JSONB_PATH_PARAMETER,
+            "null_value_treatment must be \"delete_key\", \"return_target\", \"use_json_null\", or \"raise_exception\"",
+        ));
     };
     let mut condition_flavor_805_4: i32 = unresolved_flavor; if let TextValue::Unknown = treatment { if condition_flavor_805_4 < 1 { condition_flavor_805_4 = 1; }; }; if let TextValue::Unimplemented = treatment { condition_flavor_805_4 = 2; }; if (treatment == TextValue::Unknown || treatment == TextValue::Unimplemented) || treatment == TextValue::NonNull {
         return jsonb_unresolved(condition_flavor_805_4);
@@ -826,7 +835,7 @@ pub fn sql__pg_catalog__jsonb_set_lax__lecq(
     };
     if let TextValue::Value(policy) = treatment {
         if policy == "raise_exception" {
-            return JsonbValue::Error(make_sql_error(JSONB_PATH_NULL));
+            return JsonbValue::Error(make_sql_error_message(JSONB_PATH_NULL, "JSON value must not be null"));
         };
         if policy == "return_target" {
             return input;
@@ -837,7 +846,10 @@ pub fn sql__pg_catalog__jsonb_set_lax__lecq(
         if policy == "use_json_null" {
             return sql__pg_catalog__jsonb_set__6ysq(input, path, make_jsonb_value("null"), create);
         };
-        return JsonbValue::Error(make_sql_error(JSONB_PATH_PARAMETER));
+        return JsonbValue::Error(make_sql_error_message(
+            JSONB_PATH_PARAMETER,
+            "null_value_treatment must be \"delete_key\", \"return_target\", \"use_json_null\", or \"raise_exception\"",
+        ));
     };
     jsonb_unresolved(unresolved_flavor)
 }

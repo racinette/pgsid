@@ -21,7 +21,7 @@ pub fn sql__pg_catalog__date__bvna(left: TimestampValue) -> DateValue {
             return DateValue::Value(2147483647);
         }
         if left_value < -211813488000000000i64 {
-            return DateValue::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+            return DateValue::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "timestamp out of range"));
         };
         let mut days = left_value / 86400000000i64;
         if left_value < 0i64 && left_value % 86400000000i64 != 0i64 {
@@ -57,7 +57,7 @@ pub fn sql__pg_catalog__date_mi__f4wh(left: DateValue, right: DateValue) -> Int4
                 || right_value == -2147483647 - 1
                 || right_value == 2147483647
             {
-                return Int4Value::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+                return Int4Value::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "cannot subtract infinite dates"));
             }
             return Int4Value::Value(left_value - right_value);
         }
@@ -90,7 +90,7 @@ pub fn sql__pg_catalog__date_mii__l50u(left: DateValue, right: Int4Value) -> Dat
             }
             let result = (left_value as i64) - (right_value as i64);
             if result < -2451545i64 || result >= 2145031949i64 {
-                return DateValue::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+                return DateValue::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "date out of range"));
             }
             return DateValue::Value(result as i32);
         }
@@ -123,7 +123,7 @@ pub fn sql__pg_catalog__date_pli__pxlb(left: DateValue, right: Int4Value) -> Dat
             }
             let result = (left_value as i64) + (right_value as i64);
             if result < -2451545i64 || result >= 2145031949i64 {
-                return DateValue::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+                return DateValue::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "date out of range"));
             }
             return DateValue::Value(result as i32);
         }
@@ -156,7 +156,7 @@ pub fn sql__pg_catalog__integer_pl_date__fjuj(left: Int4Value, right: DateValue)
             }
             let result = (right_value as i64) + (left_value as i64);
             if result < -2451545i64 || result >= 2145031949i64 {
-                return DateValue::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+                return DateValue::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "date out of range"));
             }
             return DateValue::Value(result as i32);
         }
@@ -185,7 +185,7 @@ pub fn sql__pg_catalog__timestamp__swxj(left: DateValue) -> TimestampValue {
             return TimestampValue::Value(9223372036854775807i64);
         }
         if left_value >= 106751983 {
-            return TimestampValue::Error(make_sql_error(TEMPORAL_RANGE_ERROR));
+            return TimestampValue::Error(make_sql_error_message(TEMPORAL_RANGE_ERROR, "date out of range for timestamp"));
         }
         return TimestampValue::Value((left_value as i64) * 86400000000i64);
     }

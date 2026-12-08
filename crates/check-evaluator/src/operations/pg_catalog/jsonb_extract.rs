@@ -329,13 +329,28 @@ pub fn sql__pg_catalog__jsonb_array_length__1gng(input: JsonbValue) -> Int4Value
         return Int4Value::Null;
     };
     if let JsonbValue::NonNull(facts) = input {
+        if facts.kind == 6 {
+            return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a non-array"));
+        };
         if facts.kind >= 0 && facts.kind != 5 {
-            return Int4Value::Error(make_sql_error(JSONB_EXTRACT_PARAMETER));
+            return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a scalar"));
         };
         if facts.kind == 5 && facts.length >= 0 {
             return Int4Value::Value(facts.length);
         };
         if jsonb_has_shape(&facts) && jsonb_root_allows(&facts, 5) == false {
+            if jsonb_root_allows(&facts, 6) == false {
+                return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a scalar"));
+            };
+            if jsonb_root_allows(&facts, 0) == false
+                && jsonb_root_allows(&facts, 1) == false
+                && jsonb_root_allows(&facts, 2) == false
+                && jsonb_root_allows(&facts, 3) == false
+                && jsonb_root_allows(&facts, 4) == false
+            {
+                return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a non-array"));
+            };
+            // Either message fits a root that may be an object or a scalar.
             return Int4Value::Error(make_sql_error(JSONB_EXTRACT_PARAMETER));
         };
         // Partial knowledge of an unknown length stands for contents that are Unknown.
@@ -343,8 +358,11 @@ pub fn sql__pg_catalog__jsonb_array_length__1gng(input: JsonbValue) -> Int4Value
     };
     if let JsonbValue::Value(value) = input {
         let root = value.nodes[value.root];
+        if root.kind == 6 {
+            return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a non-array"));
+        };
         if root.kind != 5 {
-            return Int4Value::Error(make_sql_error(JSONB_EXTRACT_PARAMETER));
+            return Int4Value::Error(make_sql_error_message(JSONB_EXTRACT_PARAMETER, "cannot get array length of a scalar"));
         };
         let mut count: i32 = 0;
         let mut child = root.child;

@@ -160,7 +160,7 @@ fn smallint_result(value: Int4Value) -> Int2Value {
     if let Int4Value::Unimplemented = value { unresolved_flavor = 2; };
     if let Int4Value::Value(payload) = value {
         if payload < -32768 || payload > 32767 {
-            return Int2Value::Error(make_sql_error(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE));
+            return Int2Value::Error(make_sql_error_message(SQLSTATE_NUMERIC_VALUE_OUT_OF_RANGE, "smallint out of range"));
         }
         return Int2Value::Value(payload);
     }

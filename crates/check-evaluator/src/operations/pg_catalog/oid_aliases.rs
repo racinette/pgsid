@@ -43,11 +43,13 @@ fn oid_alias_read(input: TextValue, dash: bool, grammar: i32, soft: bool) -> Oid
             if parts < 1 || (grammar == 3 && parts != 1) { outcome = 1; };
             if grammar != 3 && parts > 3 { outcome = 3; };
         };
-        if soft && (outcome == 1 || outcome == 2 || outcome == 4 || outcome == 5) { return OidValue::Null; };
-        if outcome == 1 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_NAME)); };
-        if outcome == 2 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_SIGNATURE)); };
+        if soft && (outcome == 1 || outcome == 2 || outcome == 4 || outcome == 5 || outcome == 7 || outcome == 8) { return OidValue::Null; };
+        if outcome == 1 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_NAME, "invalid name syntax")); };
+        if outcome == 2 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "expected a left parenthesis")); };
+        if outcome == 7 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "expected a right parenthesis")); };
+        if outcome == 8 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_SIGNATURE, "improper type name")); };
         if outcome == 3 || outcome == 4 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_TYPE)); };
-        if outcome == 5 { return OidValue::Error(make_sql_error(OID_ALIAS_OPERATOR_ARGUMENTS)); };
+        if outcome == 5 { return OidValue::Error(make_sql_error_message(OID_ALIAS_OPERATOR_ARGUMENTS, "too many arguments")); };
         if outcome == 6 { return oid_unresolved(2); };
     };
     // A name resolves through the deployment's catalog, and a three-part name through the
@@ -116,7 +118,7 @@ fn oid_alias_signature_read(text: &str, operator: bool) -> i32 {
     if parts < 1 { return 1; };
     let mut close = end;
     while close > open + 1 && oid_input_space(chars[close - 1]) { close = close - 1; };
-    if close == open + 1 || chars[close - 1] != ')' { return 2; };
+    if close == open + 1 || chars[close - 1] != ')' { return 7; };
     let last = close - 1;
     index = open + 1;
     while index < last && oid_input_space(chars[index]) { index += 1; };
@@ -139,7 +141,7 @@ fn oid_alias_signature_read(text: &str, operator: bool) -> i32 {
         };
         index += 1;
     }
-    if quoted || depth != 0 { return 2; };
+    if quoted || depth != 0 { return 8; };
     0
 }
 
@@ -480,7 +482,7 @@ pub fn sql__pg_catalog__regclass__wqix(input: TextValue) -> OidValue {
     if let TextValue::Value(text) = input {
         let chars: Vec<char> = text.chars().collect();
         let parts = oid_alias_name_parts(text.as_str(), 0, chars.len());
-        if parts < 1 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_NAME)); };
+        if parts < 1 { return OidValue::Error(make_sql_error_message(OID_ALIAS_INVALID_NAME, "invalid name syntax")); };
         if parts > 3 { return OidValue::Error(make_sql_error(OID_ALIAS_INVALID_TYPE)); };
     };
     // A relation name resolves through the deployment's catalog and search path.

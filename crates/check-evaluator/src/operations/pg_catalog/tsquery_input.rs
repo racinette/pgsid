@@ -170,7 +170,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                         if index == text.chars.len() || (text.chars[index] as i32) < 48 || (text.chars[index] as i32) > 57 { return TsqueryValue::Error(make_sql_error(TSQUERY_SYNTAX_ERROR)); };
                         while index < text.chars.len() && (text.chars[index] as i32) >= 48 && (text.chars[index] as i32) <= 57 {
                             distance = distance * 10 + (text.chars[index] as i32) - 48;
-                            if distance > 16384 { return TsqueryValue::Error(make_sql_error(TSQUERY_INVALID_PARAMETER)); };
+                            if distance > 16384 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_INVALID_PARAMETER, "distance in phrase operator must be an integer value between zero and 16384 inclusive")); };
                             index += 1;
                         }
                     };
@@ -185,7 +185,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
                     operator_depth = operator_depth - 1;
                     build = tsquery_reduce(build,operators[operator_depth]);
                 }
-                if operator_depth - floor >= 32 { return TsqueryValue::Error(make_sql_error(TSQUERY_STACK_ERROR)); };
+                if operator_depth - floor >= 32 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_STACK_ERROR, "tsquery stack too small")); };
                 let operator = TsqueryOperator {kind:kind,distance:distance};
                 if operator_depth < operators.len() { operators[operator_depth] = operator; } else { operators.push(operator); };
                 operator_depth += 1;
@@ -199,7 +199,7 @@ pub fn tsquery_from_text_context(input: TextValue, utf8: bool) -> TsqueryValue {
         if build.depth == 1 { root = build.roots[0]; };
         let payload = TsqueryPayload {nodes:build.nodes,root:root,native_bytes:-1};
         let bytes = tsquery_canonical_bytes(&payload);
-        if bytes < 0 { return TsqueryValue::Error(make_sql_error(TSQUERY_PROGRAM_LIMIT)); };
+        if bytes < 0 { return TsqueryValue::Error(make_sql_error_message(TSQUERY_PROGRAM_LIMIT, "tsquery is too large")); };
         return make_tsquery_value(TsqueryPayload {nodes:payload.nodes,root:root,native_bytes:bytes});
     };
     tsquery_unresolved(unresolved_flavor)
