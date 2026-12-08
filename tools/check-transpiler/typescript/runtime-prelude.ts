@@ -220,16 +220,12 @@ function joinBuffer(buffer: TextBuffer): void {
 
 // The characters of a text read only by their count and by position: the text itself where each
 // character is one code unit, and its code points otherwise. Either holds no string for each
-// character, so any text the engine holds can be read.
-class TextView {
+// character, so any text the engine holds can be read. It is plain data, as the values holding it
+// are, so it is copied and cloned as they are.
+type TextView = {
   readonly text: string
   readonly points: Uint32Array | null
   readonly length: number
-  constructor(text: string, points: Uint32Array | null) {
-    this.text = text
-    this.points = points
-    this.length = points === null ? text.length : points.length
-  }
 }
 
 function textView(text: string): TextView {
@@ -238,7 +234,7 @@ function textView(text: string): TextView {
     const unit = text.charCodeAt(at)
     if (unit >= 0xd800 && unit <= 0xdbff) pairs++
   }
-  if (pairs === 0) return new TextView(text, null)
+  if (pairs === 0) return { text, points: null, length: text.length }
   let points: Uint32Array
   try {
     points = new Uint32Array(text.length - pairs)
@@ -252,7 +248,7 @@ function textView(text: string): TextView {
     points[next] = point
     at += point > 0xffff ? 2 : 1
   }
-  return new TextView(text, points)
+  return { text, points, length: points.length }
 }
 
 function indexView(view: TextView, index: number): string {
@@ -261,12 +257,97 @@ function indexView(view: TextView, index: number): string {
   return view.points === null ? view.text[index]! : String.fromCodePoint(view.points[index]!)
 }
 
+// Characters pushed one at a time and read by their count and by position: their code points in
+// a typed array that doubles as it fills, two bytes each until a character beyond the Basic
+// Multilingual Plane needs four. No string is held for each character, and it is plain data.
+type CharacterVector = { points: Uint16Array | Uint32Array; length: number }
+
+// Whatever making the typed array throws is the engine refusing its length.
+function characterPoints(wide: boolean, capacity: number): Uint16Array | Uint32Array {
+  try {
+    return wide ? new Uint32Array(capacity) : new Uint16Array(capacity)
+  } catch {
+    throw new EngineLengthLimit('a vector is longer than the longest array the engine holds')
+  }
+}
+
+function pushCharacter(values: CharacterVector, value: string): void {
+  checkedAdd(values.length, 1)
+  const point = checkedChar(value).codePointAt(0)!
+  const wide = point > 0xffff && values.points instanceof Uint16Array
+  if (wide || values.length === values.points.length) {
+    const points = characterPoints(
+      wide || values.points instanceof Uint32Array,
+      values.length === values.points.length
+        ? Math.max(16, values.length * 2)
+        : values.points.length,
+    )
+    points.set(values.points.subarray(0, values.length))
+    values.points = points
+  }
+  values.points[values.length++] = point
+}
+
+function indexVector(values: CharacterVector, index: number): string {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= values.length)
+    throw new RangeError('index out of bounds')
+  return String.fromCodePoint(values.points[index]!)
+}
+
 // Characters read only by their count and by position, held as they were handed over: a view of
-// a text, or an array.
-type Characters = TextView | readonly string[]
+// a text, the characters pushed to a vector, or an array.
+type Characters = TextView | CharacterVector | readonly string[]
+
+function characterArray(values: Characters): values is readonly string[] {
+  return Array.isArray(values)
+}
 
 function indexCharacters(values: Characters, index: number): string {
-  return values instanceof TextView ? indexView(values, index) : indexChar(values, index)
+  if (characterArray(values)) return indexChar(values, index)
+  return 'text' in values ? indexView(values, index) : indexVector(values, index)
+}
+
+// Characters to push to, taken over where they are already a vector: nothing else holds a vector,
+// since every copy of one is a new vector. A view or an array is copied into a new one.
+function ownedCharacters(values: Characters): CharacterVector {
+  if (characterArray(values)) {
+    const vector: CharacterVector = { points: characterPoints(false, values.length), length: 0 }
+    for (const value of values) pushCharacter(vector, value)
+    return vector
+  }
+  if (!('text' in values)) return values
+  const points = characterPoints(values.points !== null, values.length)
+  if (values.points !== null) points.set(values.points)
+  else for (let at = 0; at < values.length; at++) points[at] = values.text.charCodeAt(at)
+  return { points, length: values.length }
+}
+
+// A copy of characters for another owner: a vector is copied, since its owner pushes to it, while
+// a view and an array, which nothing writes, are shared.
+function copyCharacters(values: Characters): Characters {
+  return characterArray(values) || 'text' in values
+    ? values
+    : { points: values.points.slice(0, values.length), length: values.length }
+}
+
+// Characters handed over by a caller outside the translation, checked as they are copied: an
+// array's elements are each one character, a view is made again from its text, and a vector's
+// code points are each a Unicode scalar.
+function checkedCharacters(values: Characters): Characters {
+  if (characterArray(values) || typeof values !== 'object' || values === null)
+    return checkedChars(values as string[])
+  if ('text' in values) return textView(checkedString(values.text))
+  const length = checkedIndex(values.length)
+  if (
+    !(values.points instanceof Uint16Array || values.points instanceof Uint32Array) ||
+    length > values.points.length
+  )
+    throw new TypeError('expected characters')
+  const points = values.points.slice(0, length)
+  for (let at = 0; at < length; at++)
+    if (points[at]! > 0x10ffff || (points[at]! >= 0xd800 && points[at]! <= 0xdfff))
+      throw new RangeError('invalid Unicode scalar')
+  return { points, length }
 }
 
 // A vector grows only by pushing, so the engine's refusal of an array's length is met here.
@@ -293,9 +374,18 @@ function beyondEngineLength<T>(cause: unknown, unknown: T): T {
   return unknown
 }
 
+// A string of Unicode scalars: each surrogate is the high half of a pair followed by its low half.
+// Reading code units keeps a long text's check free of a string for each character.
 function checkedString(value: string): string {
+  if (typeof value !== 'string') throw new TypeError('expected a string')
   if (value.length > MAX_SHARED_INDEX) throw new RangeError('string outside shared numeric range')
-  for (const character of value) checkedChar(character)
+  for (let at = 0; at < value.length; at++) {
+    const unit = value.charCodeAt(at)
+    if (unit < 0xd800 || unit > 0xdfff) continue
+    const low = value.charCodeAt(++at)
+    if (unit > 0xdbff || !(low >= 0xdc00 && low <= 0xdfff))
+      throw new RangeError('invalid Unicode scalar')
+  }
   return value
 }
 

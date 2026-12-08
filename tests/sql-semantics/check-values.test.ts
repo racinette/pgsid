@@ -693,13 +693,28 @@ it('leaves a text past the engine’s longest string to the database, as a value
   )
 }, 180_000)
 
-// A text the evaluator reads only by its count and by position is read from the text itself, and
-// one it builds a character at a time is joined a block at a time, so the TypeScript evaluator
-// computes texts of more characters than the engine's longest array within the test's heap, and
-// decides textcat's size check (text_catenate's palloc of both operands past MaxAllocSize) from
-// the operands' lengths, run as an entry and, for that check, folded too. Each is a test of its
-// own that lets the worker answer its messages first, since the computation blocks it.
+// A text the evaluator reads only by its count and by position is read from the text itself or,
+// pushed a character at a time, from a vector of code points, whatever struct or function holds
+// it, and one it builds a character at a time is joined a block at a time, so the TypeScript
+// evaluator computes texts of more characters than the engine's longest array within the test's
+// heap (a multirange's text, a jsonb document's), and decides textcat's size check (text_catenate's
+// palloc of both operands past MaxAllocSize) from the operands' lengths, run as an entry and, for
+// that check, folded too. Each is a test of its own that lets the worker answer its messages
+// first, since the computation blocks it.
 const longTexts = [
+  [
+    "(repeat(' ', 150000000) || '{[1,2]}')::int4multirange::text",
+    { kind: 'value', text: '{[1,3)}' },
+  ],
+  [
+    "octet_length(('\"' || repeat('a', 150000000) || '\"')::jsonb::text)",
+    { kind: 'value', text: '150000002' },
+  ],
+  [
+    "length(repeat('😀', 150000000) || repeat(' ', 100000000))",
+    { kind: 'value', text: '250000000' },
+  ],
+  ["octet_length(repeat('a', 300000000) || 'b')", { kind: 'value', text: '300000001' }],
   ["octet_length(reverse(repeat('ab', 75000000)))", { kind: 'value', text: '150000000' }],
   [
     "octet_length(translate(repeat('a', 150000000), 'a', 'é'))",

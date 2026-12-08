@@ -70,22 +70,27 @@ fn text_measure_value(value: TextValue, trim_spaces: bool, mode: i32) -> Int4Val
                 end = end - 1;
             }
         };
+        // Each character counts one, so their count is the length.
+        if mode == 0 {
+            if end > 2147483647 {
+                return Int4Value::Error(make_sql_error(TEXT_LENGTH_RANGE_ERROR));
+            }
+            return Int4Value::Value(end as i32);
+        }
         let mut length: i64 = 0i64;
         let mut index: usize = 0;
         while index < end {
+            let code = characters[index] as i32;
             let mut width: i64 = 1i64;
-            if mode != 0 {
-                let code = characters[index] as i32;
-                if code >= 128 {
-                    width = 2i64;
-                }
-                if code >= 2048 {
-                    width = 3i64;
-                }
-                if code >= 65536 {
-                    width = 4i64;
-                }
-            };
+            if code >= 128 {
+                width = 2i64;
+            }
+            if code >= 2048 {
+                width = 3i64;
+            }
+            if code >= 65536 {
+                width = 4i64;
+            }
             length = length + width;
             index += 1;
         }

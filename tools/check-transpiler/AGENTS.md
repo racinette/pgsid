@@ -58,10 +58,11 @@ and both target emitters in this directory.
   bindings use byte buffers for appends; reads create immutable string snapshots.
   Mutable TypeScript string bindings append to a buffer whose pieces join a block
   at a time, and reads join what waits. Reassignment replaces the buffer. In
-  TypeScript, characters collected into an immutable local, a private function's
-  parameter or a private struct's field that every place they reach reads only by
-  `len()` and position are read from the text itself, not an array; such a place
-  takes an array as well. Large XML
+  TypeScript, characters held by a local, an immutable parameter or a struct's
+  field, of any visibility, that every place they reach reads only by `len()` and
+  position and writes only by pushing to a local are read from the text itself or,
+  pushed to, from a vector of code points, not an array; such a place takes an
+  array as well. A check may not hold characters a runtime item holds. Large XML
   entity values exercise bounded construction, clones, parameter builders and
   scoped bindings in `check-owned-text.test.ts`.
   String length methods

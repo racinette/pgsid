@@ -81,9 +81,12 @@ type Item =
       kernel?: boolean
     }
 
+// The module an item is declared in, where the document has modules.
+type ItemModule = { module?: string }
+
 type Document = {
   schemaVersion: number
-  items: (Item & { module?: string; sourceFile?: string })[]
+  items: (Item & ItemModule & { sourceFile?: string })[]
   modules?: { name: string; dependencies: string[] }[]
 }
 type TranspileOptions = {
@@ -189,11 +192,16 @@ export function vectorElementTypes(items: readonly object[]): Set<string> {
 }
 
 // How a local is held where it is not its type's own value: a mutable text as a buffer it is
-// appended to, the characters of a text read only by position as a view of that text, and
-// characters read only by position that may be either that view or an array.
-type LocalForm = 'buffer' | 'view' | 'characters'
+// appended to, the characters of a text read only by position as a view of that text, characters
+// read only by position that may be either that view, a vector or an array, and characters pushed
+// to and read only by position as a vector.
+type LocalForm = 'buffer' | 'view' | 'characters' | 'vector'
 
-class LocalBindings extends Map<string, { type: string; name: string; form?: LocalForm }> {
+// Each binding of a name is a place of its own, which a binding of characters records.
+class LocalBindings extends Map<
+  string,
+  { type: string; name: string; form?: LocalForm; place?: string }
+> {
   private readonly usedNames: Set<string>
 
   constructor(parent?: LocalBindings) {
@@ -201,13 +209,18 @@ class LocalBindings extends Map<string, { type: string; name: string; form?: Loc
     this.usedNames = new Set(parent?.usedNames)
   }
 
-  bind(rustName: string, type: string, form?: LocalForm): string {
+  bind(rustName: string, type: string, form?: LocalForm, place?: string): string {
     const base = camelCase(rustName)
     let name = base,
       suffix = 1
     while (this.usedNames.has(name)) name = `${base}${suffix++}`
     this.usedNames.add(name)
-    this.set(rustName, form === undefined ? { type, name } : { type, name, form })
+    this.set(rustName, {
+      type,
+      name,
+      ...(form === undefined ? {} : { form }),
+      ...(place === undefined ? {} : { place }),
+    })
     return name
   }
 }
@@ -227,29 +240,11 @@ function collectedCharacters(value: Expr): Expr | undefined {
 // The keys under which a node holds a type, whose paths name no local.
 const typeKeys = new Set(['type', 'targetType', 'returnType', 'typeArguments'])
 
-// How many times each name is bound in a function: as a parameter, a local or an if-let payload.
-function boundNames(item: Extract<Item, { kind: 'function' }>): Map<string, number> {
-  const bindings = new Map<string, number>()
-  const bound = (name: string): void => {
-    bindings.set(name, (bindings.get(name) ?? 0) + 1)
-  }
-  item.parameters.forEach((parameter) => bound(parameter.name))
-  const visit = (value: unknown): void => {
-    if (!value || typeof value !== 'object') return
-    if (Array.isArray(value)) return value.forEach(visit)
-    const node = value as Expr | Stmt
-    if (node.kind === 'local') bound(node.binding.name)
-    else if (node.kind === 'if-let' && node.payloadBinding !== null) bound(node.payloadBinding)
-    for (const [key, child] of Object.entries(node)) if (!typeKeys.has(key)) visit(child)
-  }
-  visit(item.body)
-  return bindings
-}
-
 // The places that hold a text's characters: a function's parameter or local, or a struct's field,
-// by the Rust names of the function or struct and of the place.
+// by the Rust names of the function or struct and of the place, and a local by its binding too.
 const parameterPlace = (callee: string, name: string): string => `parameter ${callee} ${name}`
-const localPlace = (owner: string, name: string): string => `local ${owner} ${name}`
+const localPlace = (owner: string, name: string, binding: number): string =>
+  `local ${owner} ${name} ${binding}`
 const fieldPlace = (struct: string, name: string): string => `field ${struct} ${name}`
 
 // The types of a place that holds characters, owned or borrowed.
@@ -261,9 +256,9 @@ const characterTypes: ReadonlySet<string> = new Set(['Vec<char>', '&Vec<char>', 
 type Reader = 'position' | 'other' | { readonly into: string | null }
 
 class Transpiler {
-  private readonly structs = new Map<string, Extract<Item, { kind: 'struct' }>>()
+  private readonly structs = new Map<string, Extract<Item, { kind: 'struct' }> & ItemModule>()
   private readonly enums = new Map<string, Extract<Item, { kind: 'enum' }>>()
-  private readonly functions = new Map<string, Extract<Item, { kind: 'function' }>>()
+  private readonly functions = new Map<string, Extract<Item, { kind: 'function' }> & ItemModule>()
   private readonly constants = new Map<string, string>()
   private readonly names = new Map<string, string>()
   private readonly copy = new Set<string>()
@@ -280,6 +275,8 @@ class Transpiler {
   // The places of characters read only by their count and by position, there or in the places
   // they are handed to whole.
   private readonly positional: ReadonlySet<string>
+  // The place of each local bound to characters.
+  private readonly localPlaces = new Map<Stmt, string>()
   private readonly growing = new Set<string>()
   private readonly calls = new Map<string, Set<string>>()
   private readonly growingElsewhere: ReadonlySet<string> | undefined
@@ -358,57 +355,64 @@ class Transpiler {
   }
 
   // The places of characters that nothing reads but by their count and by position, there or in
-  // another such place they are handed to whole, and that are never written: an immutable local
-  // bound once, a parameter of a private function, and a field of a private struct without
-  // equality. Each holds either a view of a text or an array of its characters, as handed to it,
-  // and none needs an array of its own. Only a private item is seen by every place that reads it
-  // wherever it is lowered, so a function or struct another module may name keeps its arrays.
+  // another such place they are handed to whole, and that nothing writes but by pushing to a local:
+  // each binding of a local, an immutable parameter, and a field of a struct without equality. Each
+  // holds a view of a text, the characters pushed to a vector, or an array, as handed to it, and
+  // none needs an array of its own; a local pushed to holds a vector of its own. Every place that
+  // reads an item is translated with it, but for the checks, which are translated apart from the
+  // runtime they call: the runtime decides its places alone, and a check reads none of them.
   private positionallyRead(): Set<string> {
     const candidates = new Set<string>()
     const escaped = new Set<string>()
     const flows = new Map<string, Set<string>>()
-    // A private item is read only within its module, so the translation of one module reads that
-    // module's items alone.
+    // A translation of one module reads that module's items alone.
     const items = this.document.items.filter(
       (item) => this.module === undefined || item.module === this.module,
     )
     const functions = items.filter(
-      (item): item is Extract<Item, { kind: 'function' }> => item.kind === 'function',
+      (item): item is Extract<Item, { kind: 'function' }> & ItemModule => item.kind === 'function',
     )
     for (const item of items)
-      if (item.kind === 'struct' && item.visibility === 'private' && !this.equality.has(item.name))
+      if (item.kind === 'struct' && !this.equality.has(item.name))
         for (const field of item.fields)
           if (this.path(field.type) === 'Vec<char>')
             candidates.add(fieldPlace(item.name, field.name))
-    const bindings = new Map<string, Map<string, number>>()
-    for (const item of functions) {
-      if (item.kernel) continue
-      const bound = boundNames(item)
-      bindings.set(item.name, bound)
-      if (item.visibility === 'private')
+    for (const item of functions)
+      if (!item.kernel)
         for (const parameter of item.parameters)
-          if (
-            !parameter.mutable &&
-            characterTypes.has(this.path(parameter.type)) &&
-            bound.get(parameter.name) === 1
-          )
+          if (!parameter.mutable && characterTypes.has(this.path(parameter.type)))
             candidates.add(parameterPlace(item.name, parameter.name))
-    }
+    // The locals pushed to, by their places.
+    const vectors = new Set<string>()
     for (const item of functions) {
       if (item.kernel) continue
-      const bound = bindings.get(item.name)!
-      // The places this function's names stand for; each is bound once.
-      const own = new Map<string, string>()
+      // The places this function's names stand for, as they are bound in each scope.
       const scope = new LocalBindings()
       for (const parameter of item.parameters) {
-        scope.bind(parameter.name, this.path(parameter.type))
         const place = parameterPlace(item.name, parameter.name)
-        if (candidates.has(place)) own.set(parameter.name, place)
+        scope.bind(
+          parameter.name,
+          this.path(parameter.type),
+          undefined,
+          candidates.has(place) ? place : undefined,
+        )
+      }
+      // A check is translated apart from the runtime it calls, so it may not hold the runtime's
+      // characters: whether a place of the runtime reads them from a text is not known there.
+      const check = item.module === 'checks'
+      const runtimeCharacters = (owner: ItemModule | undefined, type: TypeNode): void => {
+        if (check && owner !== undefined && owner.module !== 'checks' && this.charactersType(type))
+          throw new Error(`CHECK evaluator ${item.name} reads characters the runtime holds`)
       }
       const placeOf = (value: Expr, locals: LocalBindings): string | undefined => {
         if (value.kind === 'parenthesized') return placeOf(value.inner, locals)
-        if (value.kind === 'path' && value.segments.length === 1) return own.get(value.segments[0]!)
+        if (value.kind === 'path' && value.segments.length === 1)
+          return locals.get(value.segments[0]!)?.place
         if (value.kind !== 'field') return undefined
+        const base = this.infer(value.base, locals)
+        const struct = base && this.structs.get(base.startsWith('&') ? base.slice(1) : base)
+        const field = struct && struct.fields.find((field) => field.name === value.member)
+        if (field) runtimeCharacters(struct, field.type)
         const place = this.fieldOf(value, locals)
         return place !== undefined && candidates.has(place) ? place : undefined
       }
@@ -430,10 +434,14 @@ class Transpiler {
             return expression(value.inner, locals, reader)
           case 'borrow':
             return expression(value.value, locals, reader)
-          case 'method-call':
+          case 'method-call': {
             if (value.arguments.length === 0 && value.method === 'len')
               return expression(value.receiver, locals, 'position')
+            const pushed = value.method === 'push' && placeOf(value.receiver, locals)
+            if (pushed && vectors.has(pushed))
+              return value.arguments.forEach((argument) => expression(argument, locals, 'other'))
             break
+          }
           case 'index':
             expression(value.base, locals, 'position')
             return expression(value.index, locals, 'other')
@@ -445,6 +453,7 @@ class Transpiler {
             if (callee === undefined) break
             value.arguments.forEach((argument, at) => {
               const parameter = callee.parameters[at]
+              if (parameter) runtimeCharacters(callee, parameter.type)
               expression(
                 argument,
                 locals,
@@ -453,12 +462,21 @@ class Transpiler {
             })
             return
           }
-          case 'struct-literal':
-            for (const field of value.fields)
+          case 'struct-literal': {
+            const struct = this.structs.get(value.path.join('::'))
+            for (const field of value.fields) {
+              const declared = struct?.fields.find((candidate) => candidate.name === field.name)
+              if (declared) runtimeCharacters(struct, declared.type)
               expression(field.value, locals, into(fieldPlace(value.path.join('::'), field.name)))
+            }
             return
+          }
           case 'assign': {
-            // A place assigned, or an element of it, is written.
+            // A local pushed to is handed what replaces it whole; any other place assigned, or an
+            // element of it, is written.
+            const replaced = placeOf(value.left, locals)
+            if (replaced !== undefined && vectors.has(replaced))
+              return expression(value.right, locals, { into: replaced })
             const written = placeOf(
               value.left.kind === 'index' ? value.left.base : value.left,
               locals,
@@ -485,15 +503,15 @@ class Transpiler {
             const type = statement.type
               ? this.path(statement.type)
               : this.infer(statement.initializer, locals)
-            let reader: Reader = { into: null }
-            if (type === 'Vec<char>' && !statement.binding.mutable && bound.get(name) === 1) {
-              const place = localPlace(item.name, name)
+            let place: string | undefined
+            if (type === 'Vec<char>') {
+              place = localPlace(item.name, name, this.localPlaces.size)
+              this.localPlaces.set(statement, place)
               candidates.add(place)
-              reader = { into: place }
+              if (statement.binding.mutable) vectors.add(place)
             }
-            expression(statement.initializer, locals, reader)
-            if (typeof reader === 'object' && reader.into !== null) own.set(name, reader.into)
-            locals.bind(name, type ?? '')
+            expression(statement.initializer, locals, { into: place ?? null })
+            locals.bind(name, type ?? '', undefined, place)
             continue
           }
           const value = statement.value
@@ -531,6 +549,10 @@ class Transpiler {
     return positional
   }
 
+  private charactersType(type: TypeNode): boolean {
+    return characterTypes.has(this.path(type))
+  }
+
   // The place of a struct's field an access names, by the struct its base is or borrows.
   private fieldOf(
     value: Extract<Expr, { kind: 'field' }>,
@@ -547,7 +569,11 @@ class Transpiler {
     if (value.kind === 'parenthesized') return this.positionalForm(value.inner, locals)
     if (value.kind === 'path' && value.segments.length === 1) {
       const form = locals.get(value.segments[0]!)?.form
-      return form === 'view' || form === 'characters' ? form : undefined
+      return form === 'view'
+        ? form
+        : form === 'characters' || form === 'vector'
+          ? 'characters'
+          : undefined
     }
     if (value.kind !== 'field') return undefined
     const place = this.fieldOf(value, locals)
@@ -577,6 +603,21 @@ class Transpiler {
 
   private type(type: TypeNode): ts.TypeNode {
     return this.typeName(this.path(type))
+  }
+
+  // The vector a local's characters are pushed to, where the expression names one.
+  private vector(value: Expr, locals: LocalBindings): ts.Expression | undefined {
+    const local =
+      value.kind === 'path' && value.segments.length === 1
+        ? locals.get(value.segments[0]!)
+        : undefined
+    return local?.form === 'vector' ? identifier(local.name) : undefined
+  }
+
+  // Characters handed whole to a local pushed to, as a vector of its own.
+  private owned(value: Expr, locals: LocalBindings): ts.Expression {
+    if (this.lowering !== undefined) this.growing.add(this.lowering)
+    return call('ownedCharacters', this.characters(value, locals))
   }
 
   // The buffer a local text is appended to, where the expression names one.
@@ -1061,10 +1102,28 @@ class Transpiler {
           ? this.path(statement.type)
           : this.infer(statement.initializer, locals)
         if (!type) throw new Error(`cannot infer ${rustName}`)
-        if (
-          this.lowering !== undefined &&
-          this.positional.has(localPlace(this.lowering, rustName))
-        ) {
+        const place = this.localPlaces.get(statement)
+        if (place !== undefined && this.positional.has(place)) {
+          if (statement.binding.mutable) {
+            const value = this.owned(statement.initializer, locals)
+            result.push(
+              f.createVariableStatement(
+                undefined,
+                f.createVariableDeclarationList(
+                  [
+                    f.createVariableDeclaration(
+                      locals.bind(rustName, type, 'vector'),
+                      undefined,
+                      f.createTypeReferenceNode('CharacterVector'),
+                      value,
+                    ),
+                  ],
+                  ts.NodeFlags.Let,
+                ),
+              ),
+            )
+            continue
+          }
           const view = collectedCharacters(statement.initializer) !== undefined
           const value = this.characters(statement.initializer, locals)
           const name = locals.bind(rustName, type, view ? 'view' : 'characters')
@@ -1117,7 +1176,32 @@ class Transpiler {
           ),
         )
       else if (value.kind === 'break') result.push(f.createBreakStatement())
-      else if (value.kind === 'assign' && this.buffered(value.left, locals) !== undefined) {
+      else if (value.kind === 'assign' && this.vector(value.left, locals) !== undefined)
+        result.push(
+          f.createExpressionStatement(
+            comparison(
+              this.vector(value.left, locals)!,
+              ts.SyntaxKind.EqualsToken,
+              this.owned(value.right, locals),
+            ),
+          ),
+        )
+      else if (
+        value.kind === 'method-call' &&
+        value.method === 'push' &&
+        this.vector(value.receiver, locals) !== undefined
+      ) {
+        if (this.lowering !== undefined) this.growing.add(this.lowering)
+        result.push(
+          f.createExpressionStatement(
+            call(
+              'pushCharacter',
+              this.vector(value.receiver, locals)!,
+              this.expression(value.arguments[0]!, locals),
+            ),
+          ),
+        )
+      } else if (value.kind === 'assign' && this.buffered(value.left, locals) !== undefined) {
         result.push(
           f.createExpressionStatement(
             call(
@@ -1354,9 +1438,14 @@ class Transpiler {
               : object(
                   item.fields.map((field) => [
                     camelCase(field.name),
-                    // Characters nothing writes are shared, not copied.
+                    // Characters nothing writes are shared, not copied, but a vector, which its
+                    // owner pushes to; a struct a caller outside the translation may hand over
+                    // checks what it is given.
                     this.positional.has(fieldPlace(item.name, field.name))
-                      ? member(identifier('value'), camelCase(field.name))
+                      ? call(
+                          item.visibility === 'private' ? 'copyCharacters' : 'checkedCharacters',
+                          member(identifier('value'), camelCase(field.name)),
+                        )
                       : this.detach(member(identifier('value'), camelCase(field.name)), field.type),
                   ]),
                 ),
@@ -1573,8 +1662,22 @@ class Transpiler {
           }
           const body: ts.Statement[] = []
           for (const parameter of item.parameters) {
-            if (item.visibility === 'crate' || positional(parameter.name)) continue
+            if (item.visibility === 'crate') continue
             const name = locals.get(parameter.name)!.name
+            if (positional(parameter.name)) {
+              // A caller outside the translation may hand any array, or a vector it keeps.
+              if (item.visibility === 'public')
+                body.push(
+                  f.createExpressionStatement(
+                    comparison(
+                      identifier(name),
+                      ts.SyntaxKind.EqualsToken,
+                      call('checkedCharacters', identifier(name)),
+                    ),
+                  ),
+                )
+              continue
+            }
             if (
               item.visibility !== 'public' &&
               parameter.type.kind === 'reference' &&

@@ -50,13 +50,7 @@ pub fn sql__pg_catalog__length__ehpe(value: TextValue) -> Int4Value {
     }
     if let TextValue::Value(text) = value {
         let chars: Vec<char> = text.chars().collect();
-        let mut index = 0;
-        let mut length = 0;
-        while index < chars.len() {
-            index = index + 1;
-            length = length + 1;
-        }
-        return Int4Value::Value(length);
+        return Int4Value::Value(chars.len() as i32);
     }
     int4_unresolved(unresolved_flavor)
 }

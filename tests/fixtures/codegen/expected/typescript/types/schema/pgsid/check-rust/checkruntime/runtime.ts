@@ -409,12 +409,12 @@ export function copyJsonbNode(value: JsonbNode): JsonbNode {
     return { kind: langruntime.checkedI32(value.kind), child: langruntime.checkedIndex(value.child), next: langruntime.checkedIndex(value.next), keyStart: langruntime.checkedIndex(value.keyStart), keyEnd: langruntime.checkedIndex(value.keyEnd), textStart: langruntime.checkedIndex(value.textStart), textEnd: langruntime.checkedIndex(value.textEnd) };
 }
 export interface JsonbPayload {
-    readonly characters: string[];
+    readonly characters: langruntime.Characters;
     readonly nodes: JsonbNode[];
     readonly root: number;
 }
 export function copyJsonbPayload(value: JsonbPayload): JsonbPayload {
-    return { characters: langruntime.checkedChars(value.characters), nodes: langruntime.checkedStructs(value.nodes, copyJsonbNode), root: langruntime.checkedIndex(value.root) };
+    return { characters: langruntime.checkedCharacters(value.characters), nodes: langruntime.checkedStructs(value.nodes, copyJsonbNode), root: langruntime.checkedIndex(value.root) };
 }
 export interface JsonbKnowledge {
     readonly maximum: bigint;
@@ -1252,7 +1252,7 @@ function copyJsonbFrame(value: JsonbFrame): JsonbFrame {
     return { state: langruntime.checkedI32(value.state), node: langruntime.checkedIndex(value.node), tail: langruntime.checkedIndex(value.tail), keyStart: langruntime.checkedIndex(value.keyStart), keyEnd: langruntime.checkedIndex(value.keyEnd) };
 }
 interface JsonbCharacters {
-    characters: string[];
+    characters: langruntime.Characters;
 }
 const jsonbNumericRange = 3452547;
 function jsonbNodeLink(node: JsonbNode, next: number): JsonbNode {
@@ -1318,7 +1318,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
     if (negative) {
         position = langruntime.checkedAdd(position, 1);
     }
-    let digits: string[] = [];
+    let digits: langruntime.CharacterVector = langruntime.ownedCharacters([]);
     let before: number = 0;
     let point: boolean = false;
     let first: number = langruntime.checkedSignedNegate(1);
@@ -1331,7 +1331,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
             if (first < 0 && !(character === "0")) {
                 first = langruntime.checkedI32(langruntime.checkedI32(langruntime.checkedIndex(digits.length)));
             }
-            langruntime.pushChar(digits, character);
+            langruntime.pushCharacter(digits, character);
             if (point === false) {
                 before = langruntime.checkedI32(langruntime.checkedSignedAdd(before, 1));
             }
@@ -1381,7 +1381,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         const index: bigint = langruntime.checkedI64Subtract(langruntime.checkedI64Subtract(boundary, place), 1n);
         let digit: string = "0";
         if (first >= 0 && index >= 0n && index < BigInt(langruntime.checkedI32(count))) {
-            digit = langruntime.checkedChar(langruntime.indexChar(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
+            digit = langruntime.checkedChar(langruntime.indexCharacters(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
         }
         langruntime.bufferAppend(output, langruntime.checkedChar(digit));
         place = langruntime.checkedI64(langruntime.checkedI64Subtract(place, 1n));
@@ -1394,7 +1394,7 @@ function jsonbNumberText(source: JsonSyntaxSource, token: JsonReadToken, utf8: b
         const index: bigint = langruntime.checkedI64Add(boundary, fraction);
         let digit: string = "0";
         if (first >= 0 && index >= 0n && index < BigInt(langruntime.checkedI32(count))) {
-            digit = langruntime.checkedChar(langruntime.indexChar(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
+            digit = langruntime.checkedChar(langruntime.indexCharacters(digits, langruntime.checkedIndex(langruntime.indexFromI32(Number(BigInt.asIntN(32, langruntime.checkedI64(index))), 0))));
         }
         langruntime.bufferAppend(output, langruntime.checkedChar(digit));
         fraction = langruntime.checkedI64(langruntime.checkedI64Add(fraction, 1n));
@@ -1416,8 +1416,8 @@ function jsonbKeyCompare(source: JsonbCharacters, left: JsonbNode, right: JsonbN
     }
     let offset: number = 0;
     while (offset < a) {
-        const x: number = langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(left.keyStart, offset)))).codePointAt(0)!;
-        const y: number = langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(right.keyStart, offset)))).codePointAt(0)!;
+        const x: number = langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(left.keyStart, offset)))).codePointAt(0)!;
+        const y: number = langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(right.keyStart, offset)))).codePointAt(0)!;
         if (x < y) {
             return langruntime.checkedSignedNegate(1);
         }
@@ -1534,7 +1534,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
     if (input.kind === "Value") {
         const value: string = langruntime.checkedString(input.value);
         const source: JsonSyntaxSource = { characters: langruntime.textView(value) };
-        let characters: string[] = [];
+        let characters: langruntime.CharacterVector = langruntime.ownedCharacters([]);
         let nodes: JsonbNode[] = [];
         langruntime.pushStruct(nodes, { kind: langruntime.checkedSignedNegate(1), child: 0, next: 0, keyStart: 0, keyEnd: 0, textStart: 0, textEnd: 0 }, copyJsonbNode);
         let frames: JsonbFrame[] = [];
@@ -1575,7 +1575,7 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                 while (key < frame.keyEnd) {
                     low = langruntime.checkedI64(langruntime.checkedI64Add(low, 1n));
                     high = langruntime.checkedI64(langruntime.checkedI64Add(high, 1n));
-                    if (langruntime.checkedChar(langruntime.indexChar(characters, langruntime.checkedIndex(key))).codePointAt(0)! > 127) {
+                    if (langruntime.checkedChar(langruntime.indexCharacters(characters, langruntime.checkedIndex(key))).codePointAt(0)! > 127) {
                         high = langruntime.checkedI64(langruntime.checkedI64Add(high, 3n));
                     }
                     key = langruntime.checkedAdd(key, 1);
@@ -1637,10 +1637,10 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                     keyStart = langruntime.checkedIndex(characters.length);
                     if (decoded.kind === "Value") {
                         const key: string = langruntime.checkedString(decoded.value);
-                        const content: string[] = langruntime.textCharacters(key);
+                        const content = langruntime.textView(key);
                         let i: number = 0;
                         while (i < content.length) {
-                            langruntime.pushChar(characters, langruntime.indexChar(content, langruntime.checkedIndex(i)));
+                            langruntime.pushCharacter(characters, langruntime.indexView(content, langruntime.checkedIndex(i)));
                             i = langruntime.checkedAdd(i, 1);
                         }
                     }
@@ -1687,14 +1687,14 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                         const sizeText: TextValue = decoded;
                         if (sizeText.kind === "Value") {
                             const text: string = langruntime.checkedString(sizeText.value);
-                            const content: string[] = langruntime.textCharacters(text);
+                            const content = langruntime.textView(text);
                             let low: bigint = 0n;
                             let high: bigint = 0n;
                             let position1: number = 0;
                             while (position1 < content.length) {
                                 low = langruntime.checkedI64(langruntime.checkedI64Add(low, 1n));
                                 high = langruntime.checkedI64(langruntime.checkedI64Add(high, 1n));
-                                if (langruntime.checkedChar(langruntime.indexChar(content, langruntime.checkedIndex(position1))).codePointAt(0)! > 127) {
+                                if (langruntime.checkedChar(langruntime.indexView(content, langruntime.checkedIndex(position1))).codePointAt(0)! > 127) {
                                     high = langruntime.checkedI64(langruntime.checkedI64Add(high, 3n));
                                 }
                                 position1 = langruntime.checkedAdd(position1, 1);
@@ -1721,10 +1721,10 @@ function jsonbParseTextContext(input: TextValue, admission: boolean, utf8: boole
                     const textStart: number = characters.length;
                     if (decoded.kind === "Value") {
                         const text: string = langruntime.checkedString(decoded.value);
-                        const content: string[] = langruntime.textCharacters(text);
+                        const content = langruntime.textView(text);
                         let i: number = 0;
                         while (i < content.length) {
-                            langruntime.pushChar(characters, langruntime.indexChar(content, langruntime.checkedIndex(i)));
+                            langruntime.pushCharacter(characters, langruntime.indexView(content, langruntime.checkedIndex(i)));
                             i = langruntime.checkedAdd(i, 1);
                         }
                     }
@@ -1770,7 +1770,7 @@ function jsonbQuote(source: JsonbPayload, begin: number, end: number): string {
     const hex = langruntime.textView("0123456789abcdef");
     let position: number = begin;
     while (position < end) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         const code: number = langruntime.checkedChar(character).codePointAt(0)!;
         if (character === "\"") {
             langruntime.bufferAppend(output, "\\\"");
@@ -1860,7 +1860,7 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
                 else if (node.kind === 3) {
                     let position: number = node.textStart;
                     while (position < node.textEnd) {
-                        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexChar(value.characters, langruntime.checkedIndex(position))));
+                        langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.indexCharacters(value.characters, langruntime.checkedIndex(position))));
                         position = langruntime.checkedAdd(position, 1);
                     }
                 }
@@ -1880,7 +1880,7 @@ function jsonbRender(input: JsonbValue, requireOrder: boolean, pretty: boolean):
                             }
                             let position: number = entry.keyStart;
                             while (position < entry.keyEnd) {
-                                if (langruntime.checkedChar(langruntime.indexChar(value.characters, langruntime.checkedIndex(position))).codePointAt(0)! > 127) {
+                                if (langruntime.checkedChar(langruntime.indexCharacters(value.characters, langruntime.checkedIndex(position))).codePointAt(0)! > 127) {
                                     unicode = langruntime.checkedBool(true);
                                 }
                                 position = langruntime.checkedAdd(position, 1);
@@ -2093,7 +2093,7 @@ function jsonbStorageNumeric(source: JsonbPayload, node: JsonbNode): JsonbStorag
     let fractional: boolean = false;
     let scale: number = 0;
     while (position < node.textEnd) {
-        const character: string = langruntime.indexChar(source.characters, langruntime.checkedIndex(position));
+        const character: string = langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position));
         langruntime.bufferAppend(number, langruntime.checkedChar(character));
         if (fractional) {
             scale = langruntime.checkedI32(langruntime.checkedSignedAdd(scale, 1));
@@ -2111,7 +2111,7 @@ function jsonbStorageNumeric(source: JsonbPayload, node: JsonbNode): JsonbStorag
         let significant: number = 0;
         position = langruntime.checkedIndex(layout.first);
         while (position < layout.end) {
-            if (!(langruntime.indexChar(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(node.textStart, position))) === ".")) {
+            if (!(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(langruntime.checkedAdd(node.textStart, position))) === ".")) {
                 significant = langruntime.checkedI32(langruntime.checkedSignedAdd(significant, 1));
             }
             position = langruntime.checkedAdd(position, 1);
@@ -2133,9 +2133,9 @@ function jsonbStorageCharacterIndex(source: JsonbPayload): JsonbStorageCharacter
     langruntime.pushIndex(utf8Extra, 0);
     let position: number = 0;
     while (position < source.characters.length) {
-        if (langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))).codePointAt(0)! > 127) {
+        if (langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))).codePointAt(0)! > 127) {
             langruntime.pushIndex(nonAscii, position);
-            const character: number = langruntime.checkedChar(langruntime.indexChar(source.characters, langruntime.checkedIndex(position))).codePointAt(0)!;
+            const character: number = langruntime.checkedChar(langruntime.indexCharacters(source.characters, langruntime.checkedIndex(position))).codePointAt(0)!;
             totalExtra = langruntime.checkedAdd(totalExtra, 1);
             if (character >= 2048) {
                 totalExtra = langruntime.checkedAdd(totalExtra, 1);

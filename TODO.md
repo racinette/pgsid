@@ -361,7 +361,7 @@ expression handled and another not; the suites mostly take one feature at a time
       OR with a folding argument after one the run computes, are still refused.
 - [x] Under force_custom_plan, a simple CASE whose test value the plan computes while a result is the run's
       is refused.
-- [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
+- [x] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
       over very long texts cost about half a microsecond a character.
 - [ ] Rust validators stop at an undecided or failing table check even where a later input's reading

@@ -6,7 +6,11 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
-import { transpileCheckRust } from '../../src/codegen/shared/check-rust-transpile.js'
+import {
+  transpileCheckRust,
+  transpileCheckRustFiles,
+  transpileCheckRustTypescriptFiles,
+} from '../../src/codegen/shared/check-rust-transpile.js'
 
 const source = `#[derive(Clone, PartialEq, Eq)]
 pub enum TextValue { Null, Value(String) }
@@ -216,8 +220,8 @@ pub fn evaluate_check_passed(value: &str) -> i64 {
   }, 120_000)
   // Characters handed whole to another place (a parameter, a local, a struct's field) keep the
   // view where every place they reach reads them only by their count and by position; such a
-  // place takes an array as well, and characters that reach a place that writes them stay an
-  // array.
+  // place takes an array as well. Characters handed to a local pushed to become a vector of its
+  // own, and characters that reach a place written at a position stay an array.
   it('reads characters handed to places that read them by position from the text', () => {
     const source = `
 #[derive(Clone)]
@@ -232,6 +236,12 @@ fn letters(scan: &Scan) -> i64 {
 fn grown(characters: Vec<char>) -> i64 {
     let mut more = characters;
     more.push('x');
+    let size = more.len() as i32;
+    size as i64
+}
+fn rewritten(characters: Vec<char>) -> i64 {
+    let mut more = characters;
+    more[0] = 'x';
     let size = more.len() as i32;
     size as i64
 }
@@ -254,6 +264,10 @@ pub fn evaluate_check_grown(value: &str) -> i64 {
     let characters: Vec<char> = value.chars().collect();
     grown(characters)
 }
+pub fn evaluate_check_rewritten(value: &str) -> i64 {
+    let characters: Vec<char> = value.chars().collect();
+    rewritten(characters)
+}
 `
     const generated = transpileCheckRust(source)
     const functions = {} as {
@@ -261,6 +275,7 @@ pub fn evaluate_check_grown(value: &str) -> i64 {
       evaluateCheckKept(value: string): bigint
       evaluateCheckBuilt(value: string): bigint
       evaluateCheckGrown(value: string): bigint
+      evaluateCheckRewritten(value: string): bigint
     }
     new Function(
       'exports',
@@ -272,16 +287,168 @@ pub fn evaluate_check_grown(value: &str) -> i64 {
     expect(functions.evaluateCheckKept('a é😀')).toBe(7n)
     expect(functions.evaluateCheckBuilt('')).toBe(1n)
     expect(functions.evaluateCheckGrown('ab')).toBe(3n)
+    expect(functions.evaluateCheckRewritten('ab')).toBe(2n)
     // A few hundred million characters, more than the engine's longest array holds.
     const spaced = 'é '.repeat(150_000_000)
     expect(() => Array.from(spaced)).toThrow(RangeError)
     expect(functions.evaluateCheckAssigned(spaced)).toBe(300_000_000n)
     expect(functions.evaluateCheckKept(spaced)).toBe(450_000_000n)
     expect(functions.evaluateCheckKept('😀'.repeat(150_000_000))).toBe(300_000_000n)
-    expect(() => functions.evaluateCheckGrown(spaced)).toThrow(
+    expect(functions.evaluateCheckGrown(spaced)).toBe(300_000_001n)
+    expect(() => functions.evaluateCheckRewritten(spaced)).toThrow(
       'more characters than the longest array',
     )
   }, 240_000)
+  // Characters a public or crate-visible struct or function holds are read from the text or a
+  // vector where everything that reads them reads them by position, since every reader is
+  // translated with them; a local pushed to holds a vector that takes over a vector it is handed
+  // and copies a view or an array, and a clone copies a vector. A public function checks the
+  // characters a caller hands it.
+  it('reads characters held by public places and pushed to past the engine’s longest array', async () => {
+    const source = `
+#[derive(Clone)]
+pub struct Arena { pub characters: Vec<char>, pub start: usize }
+#[derive(Clone)]
+pub enum ArenaValue { Null, Value(Arena) }
+pub(crate) fn arena_letters(arena: &Arena) -> i64 {
+    let mut size: i64 = 0i64;
+    let mut at = arena.start;
+    while at < arena.characters.len() {
+        if arena.characters[at] != ' ' { size = size + 1i64; }
+        at += 1;
+    }
+    size
+}
+pub(crate) fn arena_extend(input: Arena, text: &str) -> Arena {
+    let mut characters = input.characters;
+    let added: Vec<char> = text.chars().collect();
+    let mut index: usize = 0;
+    while index < added.len() { characters.push(added[index]); index += 1; }
+    Arena { characters: characters, start: input.start }
+}
+pub fn arena_last(characters: Vec<char>) -> i32 {
+    if characters.len() == 0 { return -1; }
+    characters[characters.len() - 1] as i32
+}
+pub fn arena_from(value: &str) -> ArenaValue {
+    let mut characters: Vec<char> = Vec::new();
+    let source: Vec<char> = value.chars().collect();
+    let mut index: usize = 0;
+    while index < source.len() { characters.push(source[index]); index += 1; }
+    ArenaValue::Value(Arena { characters, start: 0 })
+}
+pub fn evaluate_check_arena(value: &str, letters: i64, size: usize) -> i64 {
+    let made = arena_from(value);
+    if let ArenaValue::Value(arena) = made {
+        let saved = arena.clone();
+        let grown = arena_extend(arena, "😀 é");
+        let copy = grown.clone();
+        let regrown = arena_extend(grown, "x");
+        if arena_letters(&saved) != letters || saved.characters.len() != size {
+            return -1i64;
+        }
+        let added = (regrown.characters.len() - size) as i32;
+        return (added as i64) * 1000000i64 + arena_last(copy.characters) as i64;
+    }
+    -2i64
+}
+`
+    const generated = transpileCheckRust(source)
+    expect(generated.typescript).toContain('characters: Characters')
+    expect(generated.typescript).toContain('let characters: CharacterVector')
+    const functions = {} as {
+      evaluateCheckArena(value: string, letters: bigint, size: number): bigint
+      arenaLast(characters: unknown): number
+      arenaFrom(value: string): { value: { characters: unknown } }
+    }
+    new Function(
+      'exports',
+      ts.transpileModule(generated.typescript, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      }).outputText,
+    )(functions)
+    // The arena's clone keeps its characters as the arena grows by three, then one; the clone of
+    // the grown arena keeps its last character, é (233), as that grows.
+    expect(functions.evaluateCheckArena('a é😀', 3n, 4)).toBe(4_000_233n)
+    expect(functions.evaluateCheckArena('a é😀', 3n, 5)).toBe(-1n)
+    expect(functions.arenaLast(['a', '😀'])).toBe(0x1f600)
+    expect(functions.arenaLast(functions.arenaFrom('aé').value.characters)).toBe(233)
+    for (const forged of [['a', 'bc'], ['\ud800'], { length: 1 }])
+      expect(() => functions.arenaLast(forged)).toThrow()
+    const directory = await mkdtemp(join(tmpdir(), 'pgsid-public-characters-'))
+    const run = promisify(execFile)
+    try {
+      await writeFile(join(directory, 'runtime.go'), generated.go)
+      await writeFile(join(directory, 'go.mod'), 'module publiccharacters\n\ngo 1.25\n')
+      await writeFile(
+        join(directory, 'runtime_test.go'),
+        `package generated
+import "testing"
+func TestArena(t *testing.T) {
+ if EvaluateCheckArena("a é😀", 3, 4) != 4000233 || ArenaLast([]rune{'a', '😀'}) != 0x1f600 { t.Fatal("arena") }
+}`,
+      )
+      await writeFile(
+        join(directory, 'text.rs'),
+        source +
+          `
+#[test] fn arena() {
+ assert_eq!(evaluate_check_arena("a é😀", 3, 4), 4000233i64);
+ assert_eq!(arena_last(vec!['a', '😀']), 0x1f600);
+}`,
+      )
+      await run('go', ['test', './...'], { cwd: directory })
+      await run('rustc', ['--test', join(directory, 'text.rs'), '-o', join(directory, 'text')])
+      await run(join(directory, 'text'), [])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+    // A few hundred million characters pushed one at a time, one code unit each and astral.
+    const spaced = 'é '.repeat(75_000_000)
+    expect(() => Array.from(spaced)).toThrow(RangeError)
+    expect(functions.evaluateCheckArena(spaced, 75_000_000n, 150_000_000)).toBe(4_000_233n)
+    const astral = '😀'.repeat(140_000_000)
+    expect(() => Array.from(astral)).toThrow(RangeError)
+    expect(functions.evaluateCheckArena(astral, 140_000_000n, 140_000_000)).toBe(4_000_233n)
+  }, 240_000)
+  // A check is translated apart from the runtime it calls, so it may not hold the characters a
+  // runtime struct or function holds, whether or not the runtime reads them from the text.
+  it('rejects a check that reads characters the runtime holds', () => {
+    const runtime = `#[derive(Clone)]
+pub struct Arena { pub characters: Vec<char> }
+#[derive(Clone)]
+pub enum ArenaValue { Null, Value(Arena) }
+pub fn arena_from(value: &str) -> ArenaValue {
+    ArenaValue::Value(Arena { characters: value.chars().collect() })
+}
+pub fn arena_size(characters: Vec<char>) -> usize { characters.len() }`
+    for (const check of [
+      'pub fn evaluate_check_read(value: &str) -> bool { let made = arena_from(value); if let ArenaValue::Value(arena) = made { return arena.characters.len() > 0; } false }',
+      'pub fn evaluate_check_pass(value: &str) -> bool { let characters: Vec<char> = value.chars().collect(); arena_size(characters) > 0 }',
+    ]) {
+      const group = {
+        schemaVersion: 1 as const,
+        modules: [
+          {
+            name: 'checkruntime',
+            dependencies: [],
+            files: [{ path: 'values.rs', source: runtime }],
+          },
+          {
+            name: 'checks',
+            dependencies: ['checkruntime'],
+            files: [{ path: 'checks.rs', source: check }],
+          },
+        ],
+      }
+      expect(() => transpileCheckRustFiles(group), check).toThrow(
+        'reads characters the runtime holds',
+      )
+      expect(() => transpileCheckRustTypescriptFiles(group), check).toThrow(
+        'reads characters the runtime holds',
+      )
+    }
+  })
   it('rejects mutable aggregates and unsupported string methods', () => {
     for (const rejected of [
       "pub fn f() -> String { let x = String::new(); x.push('a'); x }",

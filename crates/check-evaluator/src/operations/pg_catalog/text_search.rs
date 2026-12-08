@@ -30,6 +30,30 @@ fn text_search_range(search: &TextSearchState, from: usize, end: usize) -> Strin
     output
 }
 
+fn text_character_count(value: &str) -> usize {
+    let characters: Vec<char> = value.chars().collect();
+    characters.len()
+}
+
+// Whether two texts' UTF-8 octets together pass 1073741819, past which the server refuses to
+// allocate their concatenation. A character takes one to four octets, so the counts of characters
+// decide it unless their sum lies between a quarter of that and that; only then are octets counted.
+fn text_concatenation_exceeds(first: &str, second: &str) -> bool {
+    let first_count = text_character_count(first);
+    let second_count = text_character_count(second);
+    if first_count > 1073741819 || second_count > 1073741819 {
+        return true;
+    }
+    let count = first_count + second_count;
+    if count > 1073741819 {
+        return true;
+    }
+    if count <= 268435454 {
+        return false;
+    }
+    text_build_octets(first) + text_build_octets(second) > 1073741819i64
+}
+
 pub fn sql__pg_catalog__textcat__s76e(left: TextValue, right: TextValue) -> TextValue {
     let mut unresolved_flavor: i32 = 0;
     if let TextValue::Unknown = left { unresolved_flavor = 1; };
@@ -52,9 +76,7 @@ pub fn sql__pg_catalog__textcat__s76e(left: TextValue, right: TextValue) -> Text
     }
     if let TextValue::Value(first) = left {
         if let TextValue::Value(second) = right {
-            if text_build_octets(first.as_str()) + text_build_octets(second.as_str())
-                > 1073741819i64
-            {
+            if text_concatenation_exceeds(first.as_str(), second.as_str()) {
                 return TextValue::Error(make_sql_error(TEXT_SEARCH_INTERNAL_ERROR));
             }
             let mut output = first;
