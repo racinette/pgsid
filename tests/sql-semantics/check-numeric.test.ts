@@ -162,7 +162,9 @@ describe('portable Rust CHECK numeric comparisons', () => {
     ])
     expect(group.checks.every((check) => check.kind === 'supported')).toBe(true)
     expect(group.evaluatorSource).toContain('NumericValue')
-    expect(group.evaluatorSource).toContain('make_numeric_value("0")')
+    // A decimal constant is read as numeric_in reads its text.
+    expect(group.evaluatorSource).toContain('make_text_value("0")')
+    expect(group.evaluatorSource).toContain('scalar_numeric_from_text(')
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     for (const a of values)
       for (const b of values) {

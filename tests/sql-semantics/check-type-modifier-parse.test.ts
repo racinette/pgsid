@@ -235,13 +235,10 @@ it('reads the literals before a failing modifier in the order the parser reads t
       'modifierorder',
       group,
       forms.map((_, index) => `order_${index}`),
-      forms.map((sql, index) => ({
+      forms.map((_, index) => ({
         name: `order_${index}`,
         row,
-        // The evaluator does not read a decimal constant past numeric's range as numeric_in does.
-        expected: sql.startsWith('1e2000000')
-          ? { kind: 'Unimplemented' }
-          : { kind: 'Error', value: { state: parseInt(states[index]!, 36) } },
+        expected: { kind: 'Error', value: { state: parseInt(states[index]!, 36) } },
       })),
     )
   } finally {

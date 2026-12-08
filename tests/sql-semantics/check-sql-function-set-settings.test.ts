@@ -440,8 +440,10 @@ it('takes the plan a SQL function forces with SET plan_cache_mode', async () => 
 // Forced to custom plans, each call folds the body over its arguments while it is planned, then
 // runs what is left: a WHEN whose test folds false drops its result unfolded, COALESCE folds an
 // argument after one the run computes, and a strict call folds a constant argument before the run
-// checks the domain of another. AND folding a deciding argument after one the run computes drops
-// that one, which is not modelled.
+// checks the domain of another. AND or OR folding a deciding argument after one the run computes
+// drops that one with the node; a strict call over a NULL the plan folds is NULL without the
+// arguments the run computes, a call it is an argument of too; a WHEN of a simple CASE whose test
+// value the run computes is dropped without its result where it compares with a NULL.
 it('computes what each forced custom plan folds before its run', async () => {
   const pg = await PGlite.create(),
     root = await mkdtemp(join(tmpdir(), 'pgsid-sql-function-custom-plans-'))
@@ -452,11 +454,25 @@ it('computes what each forced custom plan folds before its run', async () => {
       custom_nested:
         'CASE WHEN y = 0 THEN 7 ELSE coalesce((x::above_ten)::int4 - 100, 100 / y) END',
       custom_late: '((x::above_ten)::int4 > 0 AND 100 / y > 0)::int4 + 1',
+      custom_late_or: '((x::above_ten)::int4 > 0 OR 100 / y > 0)::int4 + 1',
+      custom_strict_null: 'int4pl((x::above_ten)::int4, y)',
+      custom_strict_nested: 'int4pl((x::above_ten)::int4, int4mi((x::above_ten)::int4, y))',
+      custom_simple_case: 'CASE (x::above_ten)::int4 WHEN y THEN 100 / coalesce(y, 0) ELSE 7 END',
+      custom_searched_null:
+        'CASE WHEN (x::above_ten)::int4 = y THEN 100 / coalesce(y, 0) ELSE 7 END',
     }
+    // A function that is not strict runs its body for a NULL argument.
+    const nullable = new Set([
+      'custom_strict_null',
+      'custom_strict_nested',
+      'custom_simple_case',
+      'custom_searched_null',
+    ])
     await pg.exec('CREATE DOMAIN above_ten AS int4 CHECK (VALUE > 10)')
     for (const [name, body] of Object.entries(bodies))
       await pg.exec(`
-        CREATE FUNCTION ${name}(x int4, y int4) RETURNS int4 LANGUAGE sql IMMUTABLE STRICT
+        CREATE FUNCTION ${name}(x int4, y int4) RETURNS int4 LANGUAGE sql IMMUTABLE
+          ${nullable.has(name) ? '' : 'STRICT'}
           SET plan_cache_mode = force_custom_plan RETURN ${body};
         CREATE TABLE ${name}(a int4, b int4, CHECK(${name}(a, b) > 0));
         CREATE TABLE null_${name}(a int4, b int4, CHECK(${name}(a, b) IS NULL));`)
@@ -467,11 +483,120 @@ it('computes what each forced custom plan folds before its run', async () => {
       [200, 0],
       [5, 4],
       [null, 4],
+      [5, -4],
+      [5, null],
+      [20, null],
+      [20, 20],
     ]
     const known: Readonly<Record<string, readonly string[]>> = {
-      custom_case: ['22012', '22012', 'true', 'true', 'domain', 'null'],
-      custom_coalesce: ['22012', '22012', 'true', '22012', 'domain', 'null'],
-      custom_nested: ['true', 'true', '23514', 'true', 'domain', 'null'],
+      custom_case: [
+        '22012',
+        '22012',
+        'true',
+        'true',
+        'domain',
+        'null',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_coalesce: [
+        '22012',
+        '22012',
+        'true',
+        '22012',
+        'domain',
+        'null',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_nested: [
+        'true',
+        'true',
+        '23514',
+        'true',
+        'domain',
+        'null',
+        'domain',
+        'null',
+        'null',
+        '23514',
+      ],
+      custom_late: [
+        '22012',
+        '22012',
+        'true',
+        '22012',
+        'domain',
+        'null',
+        'true',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_late_or: [
+        '22012',
+        '22012',
+        'true',
+        '22012',
+        'true',
+        'null',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_strict_null: [
+        'domain',
+        'true',
+        'true',
+        'true',
+        'domain',
+        'null',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_strict_nested: [
+        'domain',
+        'true',
+        'true',
+        'true',
+        'domain',
+        'null',
+        'domain',
+        'null',
+        'null',
+        'true',
+      ],
+      custom_searched_null: [
+        '22012',
+        '22012',
+        'true',
+        '22012',
+        'domain',
+        'true',
+        'domain',
+        'true',
+        'true',
+        'true',
+      ],
+      custom_simple_case: [
+        '22012',
+        '22012',
+        'true',
+        '22012',
+        'domain',
+        'true',
+        'domain',
+        'true',
+        'true',
+        'true',
+      ],
     }
     const catalog = await snapshotCatalog(pg)
     const plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = [],
@@ -496,10 +621,6 @@ it('computes what each forced custom plan folds before its run', async () => {
         })
       }
     }
-    for (const origin of ['source', 'stored'] as const)
-      expect(lower(catalog, 'custom_late', 'custom_late(a, b) > 0', origin)).toEqual({
-        kind: 'uncertain',
-      })
     const group = prepareCheckRustGroup(plans, context)
     for (const [index, check] of group.checks.entries())
       expect(check.kind, names[index] + ('reason' in check ? ': ' + check.reason : '')).toBe(

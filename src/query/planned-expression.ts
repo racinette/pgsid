@@ -18,6 +18,7 @@ import {
   type CalledBody,
   type PlanHazard,
   type PlanPass,
+  type CustomPlan,
   type PlanningError,
   type PlanPart,
   type Simplification,
@@ -340,8 +341,17 @@ export class Lowering {
     )
   }
 
+  // What a caller puts in place of a simplified node's image, given that image.
+  readonly replaced = new Map<Simplified, (image: IrNode) => IrNode>()
+
   // The bound expression for a simplified node, standing where the bound node `slot` stood.
   lower(node: Simplified, slot: IrNode | undefined, family: Family): IrNode {
+    const image = this.image(node, slot, family)
+    const replace = this.replaced.get(node)
+    return replace === undefined ? image : fit(replace(image), family)
+  }
+
+  private image(node: Simplified, slot: IrNode | undefined, family: Family): IrNode {
     if (this.closed && node.kind !== 'constant') throw new Unlowerable('an operand not constant')
     const at = slot === undefined ? -1 : node.origins.indexOf(slot)
     if (at >= 0) return fit(this.chain(node, node.origins.slice(at), family), family)
@@ -458,6 +468,8 @@ export class Lowering {
         if (own?.kind === 'composite-constructor' && own.wholeRow) return this.plain(own)
         if (own?.kind === 'session-value') return this.plain(own)
         if (own?.kind === 'certain' && 'executed' in own && own.executed) return this.plain(own)
+        if (own?.kind === 'uncertain' && 'preparation' in own && own.preparation === 'runtime')
+          return this.plain(own)
         if (own?.kind !== 'input') throw new Unlowerable('a column without its bound node')
         return this.plain(own)
       case 'sublink':
@@ -823,14 +835,14 @@ export class Lowering {
         : called.custom === 'maybe'
           ? null
           : called.custom.some(diverges)
-    // Forced to custom plans that may compute otherwise, each call computes what its custom plan
-    // computes while it is planned, then runs the generic plan's tree, which that plan's run
-    // computes alike.
-    const customFirst =
-      called.planCacheMode === 'force_custom_plan' && divergent !== false
-        ? customPlanFirst(called)
-        : null
-    if (called.planCacheMode === 'force_custom_plan' && divergent !== false && customFirst === null)
+    // Forced to custom plans that may compute otherwise, or leave out what the generic plan's
+    // run computes, each call computes what its custom plan computes while it is planned, then
+    // runs the generic plan's tree with what that plan puts in place of its nodes.
+    const custom =
+      called.planCacheMode === 'force_custom_plan' &&
+      (divergent !== false || called.customPass?.drops === true)
+    const customFirst = custom ? customPlanFirst(called) : null
+    if (custom && customFirst === null)
       throw new Unlowerable(`the custom plans of ${node.call.signature}`)
     // The body is computed under the function's SET clause entries, and each argument in it under
     // the caller's settings.
@@ -1474,12 +1486,12 @@ const keyOf = (node: unknown): string =>
 
 // The body of a call forced to custom plans as each call computes it: what the custom plan
 // computes while it is planned, in its order, and then the generic plan's tree, whose parts the
-// pass computed it computes again without failing. A strict call the pass finds a NULL argument
-// of is NULL in the custom plan without the rest of its arguments, which the generic plan's tree
-// computes: that is not modelled. Null where the pass is not modelled or a part does not lower.
+// pass computed it computes again without failing, with what the custom plan puts in place of its
+// strict calls over a NULL, of its AND and OR nodes an argument decides, and of its simple CASEs
+// whose every WHEN it drops. Null where the pass is not modelled or a part does not lower.
 function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpression | null {
-  const pass = called.customPass
-  if (pass === null || called.plan.outcome !== 'simplified' || !('tree' in called.plan)) return null
+  const plan: CustomPlan | null = called.customPass
+  if (plan === null || called.plan.outcome !== 'simplified' || !('tree' in called.plan)) return null
   const lowering = new Lowering()
   const done: EvalExpression = {
     kind: 'certain',
@@ -1496,6 +1508,12 @@ function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpr
     type: bool,
     negated: false,
     operand,
+  })
+  const not = (operand: EvalExpression): EvalExpression => ({
+    kind: 'boolean-logic',
+    type: bool,
+    operation: 'not',
+    operands: [operand],
   })
   const boolNull: EvalExpression = {
     kind: 'certain',
@@ -1520,6 +1538,18 @@ function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpr
           }
   const part = (node: Simplified): EvalExpression =>
     fit(lowering.lower(node, undefined, 'scalar'), 'scalar') as EvalExpression
+  // Whether the custom plan replaces a strict call with NULL: one of its operands is a NULL
+  // constant, a part the pass computes or a call replaced so itself.
+  const nullFolded = (node: Simplified): EvalExpression => {
+    const operands = plan.nulls.get(node)
+    if (operands === undefined) return isNull(part(node))
+    return operands.map(nullFolded).reduce((left, right) => ({
+      kind: 'boolean-logic',
+      type: bool,
+      operation: 'or',
+      operands: [left, right],
+    }))
+  }
   const lower = (item: PlanPass): EvalExpression => {
     switch (item.kind) {
       case 'fold':
@@ -1540,10 +1570,10 @@ function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpr
         const value = part(item.node)
         const decided: EvalExpression =
           item.decides === 'value'
-            ? { kind: 'boolean-logic', type: bool, operation: 'not', operands: [isNull(value)] }
+            ? not(isNull(value))
             : item.decides === 'true'
               ? value
-              : { kind: 'boolean-logic', type: bool, operation: 'not', operands: [value] }
+              : not(value)
         return {
           kind: 'case',
           type: bool,
@@ -1551,20 +1581,65 @@ function customPlanFirst(called: Extract<CalledBody, { kind: 'run' }>): EvalExpr
           otherwise: lower(item.rest),
         }
       }
-      case 'strict':
+      case 'kept':
         return {
           kind: 'case',
           type: bool,
-          branches: item.operands.map((operand) => ({
-            when: isNull(part(operand)),
-            then: { kind: 'uncertain', type: bool },
-          })),
-          otherwise: done,
+          branches: [{ when: nullFolded(item.node), then: done }],
+          otherwise: lower(item.rest),
         }
     }
   }
   try {
-    const first = lower(pass)
+    const first = lower(plan.pass)
+    for (const [node] of plan.nulls) {
+      const type = node.type === null ? null : baseOf(node.type)
+      const none = type === null ? null : typedNull(type)
+      if (none === null) return null
+      lowering.replaced.set(node, (image) => ({
+        kind: 'case',
+        type: type as ScalarType,
+        branches: [{ when: nullFolded(node), then: none }],
+        otherwise: fit(image, 'scalar') as EvalExpression,
+      }))
+    }
+    for (const [node, operands] of plan.decided) {
+      const or = node.kind === 'bool' && node.operation === 'or'
+      const constant: EvalExpression = {
+        kind: 'certain',
+        expression: { kind: 'boolean', type: bool, value: or },
+      }
+      lowering.replaced.set(node, (image) => ({
+        kind: 'case',
+        type: bool,
+        branches: operands.map((operand) => ({
+          when: or ? part(operand) : not(part(operand)),
+          then: constant,
+        })),
+        otherwise: fit(image, 'scalar') as EvalExpression,
+      }))
+    }
+    for (const node of plan.defaults) {
+      if (node.kind !== 'case') return null
+      lowering.replaced.set(node, (image) => ({
+        kind: 'case',
+        type: irType(image) as ScalarType,
+        branches: [
+          {
+            when: node.branches
+              .map((branch) => nullFolded(branch.condition))
+              .reduce((left, right) => ({
+                kind: 'boolean-logic',
+                type: bool,
+                operation: 'and',
+                operands: [left, right],
+              })),
+            then: part(node.otherwise),
+          },
+        ],
+        otherwise: fit(image, 'scalar') as EvalExpression,
+      }))
+    }
     const tree = fit(
       lowering.lower(called.plan.tree, called.body as EvalBoolExpression, 'bool'),
       'scalar',

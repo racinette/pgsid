@@ -1276,7 +1276,7 @@ describe('with an engine', () => {
   })
 
   it('records a failure behind a node it cannot tell without claiming it', () => {
-    const result = simplifyExpression(bound("(b || 1 = 'x') OR (1 / 0 = 1)"), facts, arithmetic)
+    const result = simplifyExpression(bound('(b || 1 = b) OR (1 / 0 = 1)'), facts, arithmetic)
     if (result.outcome !== 'simplified') throw new Error(result.outcome)
     expect(result.tree.kind).toBe('unknown')
     expect(

@@ -203,7 +203,9 @@ type EvalNode =
   | {
       kind: 'uncertain'
       type: string
-      preparation?: 'constant'
+      // 'constant': a constant the server computes while it plans; 'runtime': a value computed
+      // only where the node runs, never while planning.
+      preparation?: 'constant' | 'runtime'
       reason?: 'context'
       // A non-NULL constant the server holds whose value the database decides: computing it
       // cannot fail, and only where it is read is it not known.

@@ -383,7 +383,7 @@ export type CalledBody =
       readonly custom: readonly PlanHazard[] | 'maybe'
       // Under force_custom_plan, the pass each call's custom plan makes over the generic plan's
       // tree before its run; null where it is not modelled.
-      readonly customPass: PlanPass | null
+      readonly customPass: CustomPlan | null
     }
   | { readonly kind: 'refused'; readonly detail: string }
 
@@ -1496,9 +1496,10 @@ function planHazards(
 // part it computes whole (`fold`); parts in turn (`each`); a WHEN whose test it computes, going on
 // to its result where the test holds and to the next WHEN (or the ELSE) otherwise (`when`); an
 // argument of AND, OR or COALESCE it computes, past which it goes on only where the argument does
-// not decide the node (`until`: false for AND, true for OR, a value for COALESCE); and the
-// arguments it computes of a strict call that keeps others for the query's run, any of which NULL
-// makes the call NULL without that run (`strict`).
+// not decide the node (`until`: false for AND, true for OR, a value for COALESCE); and the rest of
+// a WHEN whose test the run computes, which goes on only where the custom plan keeps the test, a
+// strict call it replaces with NULL where an operand is NULL and drops the alternative for
+// (`kept`).
 export type PlanPass =
   | { readonly kind: 'fold'; readonly node: Simplified }
   | { readonly kind: 'each'; readonly passes: readonly PlanPass[] }
@@ -1514,33 +1515,54 @@ export type PlanPass =
       readonly decides: 'false' | 'true' | 'value'
       readonly rest: PlanPass
     }
-  | { readonly kind: 'strict'; readonly operands: readonly Simplified[] }
+  | { readonly kind: 'kept'; readonly node: Simplified; readonly rest: PlanPass }
+
+// The pass a custom plan makes, and the nodes of the generic plan's tree it puts a constant in
+// place of: a strict call that evaluate_function replaces with NULL where one of `nulls`' operands
+// is NULL, each a part the pass computes or a strict call replaced so itself; AND or OR, which
+// simplify_and_arguments and simplify_or_arguments replace with FALSE or TRUE where one of
+// `decided`'s arguments, each a part the pass computes after one the run computes, decides it,
+// dropping the arguments before it; a simple CASE whose every WHEN tests one of `nulls`, which
+// it replaces with its ELSE alone, without its test value, where each is replaced with NULL.
+// `drops` is whether any of these may leave out a part the generic plan's run computes.
+export type CustomPlan = {
+  readonly pass: PlanPass
+  readonly nulls: ReadonlyMap<Simplified, readonly Simplified[]>
+  readonly decided: ReadonlyMap<Simplified, readonly Simplified[]>
+  readonly defaults: ReadonlySet<Simplified>
+  readonly drops: boolean
+}
 
 // The pass a custom plan makes over a SQL function's generic plan, whose parameters it takes for
-// constants; the query's run then computes the rest of the generic plan's tree. Null where that
-// rest differs from what the generic plan runs other than as the pass decides: the generic
-// planner left out or rewrote a part a custom plan computes, a node's stage is not told, a CASE
-// tests a value the run computes, or AND or OR has an argument the pass computes after one the
-// run computes, which the custom plan drops with the node the pass decides.
+// constants; the query's run then computes the rest of the generic plan's tree, with the constants
+// the custom plan puts in place of its nodes. Null where that rest differs from what the generic
+// plan runs other than as the pass decides: the generic planner left out or rewrote a part a
+// custom plan computes, a node's stage is not told, or a simple CASE's test value is a constant
+// while a result is computed by the run.
 export function customPlanPass(
   tree: Simplified,
   parameters: ReadonlySet<string>,
   facts: SimplificationFacts,
-): PlanPass | null {
+): CustomPlan | null {
   for (const node of simplifiedNodes(tree))
     if (droppedParts.has(node) || rowTestExpansions.has(node) || expandedCalls.has(node))
       return null
   const walk = new HazardWalk(parameters, facts)
   const none: PlanPass = { kind: 'each', passes: [] }
-  let refused = false
-  const stage = (node: Simplified): Stage => {
-    const found = walk.stage(node, 'plan')
+  const nulls = new Map<Simplified, readonly Simplified[]>()
+  const decided = new Map<Simplified, readonly Simplified[]>()
+  const defaults = new Set<Simplified>()
+  let refused = false,
+    drops = false
+  // `test` is the stage of the CASE test value a placeholder reads.
+  const stage = (node: Simplified, test: Stage): Stage => {
+    const found = walk.stage(node, test)
     if (found === 'maybe') refused = true
     return found
   }
-  const pass = (node: Simplified): PlanPass => {
+  const pass = (node: Simplified, test: Stage): PlanPass => {
     if (refused) return none
-    const own = stage(node)
+    const own = stage(node, test)
     if (own === 'plan')
       return failingConstant(node) || computes(node) ? { kind: 'fold', node } : none
     if (own === 'maybe') return none
@@ -1548,68 +1570,104 @@ export function customPlanPass(
     const chain = (
       operands: readonly Simplified[],
       decides: 'false' | 'true' | 'value',
-    ): PlanPass =>
-      operands.reduceRight<PlanPass>(
-        (rest, operand) =>
-          stage(operand) === 'plan'
+    ): PlanPass => {
+      const passes = operands.map((operand) =>
+        stage(operand, test) === 'plan' ? null : pass(operand, test),
+      )
+      return operands.reduceRight<PlanPass>(
+        (rest, operand, at) =>
+          passes[at] === null
             ? { kind: 'until', node: operand, decides, rest }
-            : { kind: 'each', passes: [pass(operand), rest] },
+            : { kind: 'each', passes: [passes[at]!, rest] },
         none,
       )
+    }
     switch (node.kind) {
       case 'case': {
-        if (node.arg !== null) {
+        // The test value is simplified first, and a placeholder reads it. A constant one would
+        // make each WHEN a test of its own over it.
+        const arg = node.arg === null ? null : stage(node.arg, test)
+        if (arg === 'plan') {
           refused = true
           return none
         }
+        const inner = arg ?? test
+        const first = node.arg === null ? none : pass(node.arg, test)
         const arms = (index: number): PlanPass => {
           const branch = node.branches[index]
-          if (branch === undefined) return pass(node.otherwise)
-          return stage(branch.condition) === 'plan'
-            ? {
-                kind: 'when',
-                test: branch.condition,
-                result: pass(branch.result),
-                otherwise: arms(index + 1),
-              }
-            : {
-                kind: 'each',
-                passes: [pass(branch.condition), pass(branch.result), arms(index + 1)],
-              }
+          if (branch === undefined) return pass(node.otherwise, inner)
+          if (stage(branch.condition, inner) === 'plan')
+            return {
+              kind: 'when',
+              test: branch.condition,
+              result: pass(branch.result, inner),
+              otherwise: arms(index + 1),
+            }
+          // A test the run computes is kept and its result simplified, unless it becomes a NULL
+          // constant, which drops the alternative without its result.
+          const condition = pass(branch.condition, inner)
+          const result = pass(branch.result, inner)
+          return {
+            kind: 'each',
+            passes: [
+              condition,
+              nulls.has(branch.condition)
+                ? { kind: 'kept', node: branch.condition, rest: result }
+                : result,
+              arms(index + 1),
+            ],
+          }
         }
-        return arms(0)
+        const passes = arms(0)
+        if (node.arg !== null && node.branches.every((branch) => nulls.has(branch.condition)))
+          defaults.add(node)
+        return { kind: 'each', passes: [first, passes] }
       }
       case 'bool': {
         if (node.operation === 'not') break
-        const stages = node.operands.map(stage)
-        if (stages.some((item, at) => item === 'plan' && stages.slice(0, at).includes('run'))) {
-          refused = true
-          return none
-        }
+        const stages = node.operands.map((operand) => stage(operand, test))
+        const deciding = node.operands.filter(
+          (_, at) => stages[at] === 'plan' && stages.slice(0, at).includes('run'),
+        )
+        if (deciding.length > 0) decided.set(node, deciding)
         return chain(node.operands, node.operation === 'and' ? 'false' : 'true')
       }
       case 'coalesce':
         return chain(node.operands, 'value')
       case 'call': {
-        const passes = node.operands.map(pass)
-        const constant = node.operands.filter((operand) => stage(operand) === 'plan')
+        const passes = node.operands.map((operand) => pass(operand, test))
         const strict = routineOf(node.call.signature, facts)?.metadata.strict
         if (strict === undefined) {
           refused = true
           return none
         }
-        return strict && constant.length > 0 && constant.length < node.operands.length
-          ? { kind: 'each', passes: [...passes, { kind: 'strict', operands: constant }] }
-          : { kind: 'each', passes }
+        // evaluate_function replaces a strict call with NULL where an operand is a NULL
+        // constant, whatever else it keeps for the run and whatever its volatility, unless it
+        // returns record.
+        const constants = strict
+          ? node.operands.filter((operand) => stage(operand, test) === 'plan' || nulls.has(operand))
+          : []
+        if (constants.length > 0 && node.type !== 'pg_catalog.record') {
+          nulls.set(node, constants)
+          if (node.operands.some((operand) => stage(operand, test) !== 'plan')) drops = true
+        }
+        return { kind: 'each', passes }
       }
+      // An element conversion reads each element the run computes.
+      case 'array-coerce':
+        return { kind: 'each', passes: [pass(node.operand, test), pass(node.element, 'run')] }
     }
     return {
       kind: 'each',
-      passes: simplifiedChildren(node).flatMap((child) => (child === null ? [] : [pass(child)])),
+      passes: simplifiedChildren(node).flatMap((child) =>
+        child === null ? [] : [pass(child, test)],
+      ),
     }
   }
-  const result = pass(tree)
-  return refused ? null : result
+  const result = pass(tree, 'plan')
+  return refused
+    ? null
+    : { pass: result, nulls, decided, defaults, drops: drops || decided.size + defaults.size > 0 }
 }
 
 class HazardWalk {
@@ -2713,6 +2771,16 @@ class Simplifier {
           facts: { typmod: -1, collation: noCollation },
         }
       case 'uncertain':
+        // A value the database computes only where the node runs, as a stable function's call
+        // that eval_const_expressions keeps as it is.
+        if ('type' in node && node.preparation === 'runtime')
+          return {
+            kind: 'var',
+            type: node.type,
+            name: 'database',
+            origins: [node],
+            facts: { typmod: -1, collation: typeCollation(node.type) },
+          }
         // A Const the server holds, whose value only the database has.
         if ('literal' in node && node.literal)
           return {

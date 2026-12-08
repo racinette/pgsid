@@ -7969,7 +7969,7 @@ export function emitCheckRustEvaluator(
         )
         finishPreparation(status, scope.preparation)
       }
-      if (node.literal !== true) prepareOpaque(scope, flavor)
+      if (node.literal !== true && node.preparation !== 'runtime') prepareOpaque(scope, flavor)
       const kind = rustType(node.type)
       const name = bindValue(invoke(`${rustValuePrefix(kind)}_unresolved`, int(flavor)))
       if (node.reason === 'context' && node.requirement !== undefined)
@@ -9988,12 +9988,16 @@ export function emitCheckRustEvaluator(
           type: value.type,
         }
       }
+      // A decimal constant is read as numeric_in reads its text, which fails past numeric's range.
       if (value.kind === 'decimal')
         return {
           name: bindValue(
             value.value === null
               ? invoke('numeric_null')
-              : invoke('make_numeric_value', str(value.value)),
+              : invoke(
+                  'scalar_numeric_from_text',
+                  bindValue(invoke('make_text_value', str(value.value))),
+                ),
           ),
           type: value.type,
         }

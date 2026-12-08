@@ -14,8 +14,11 @@ import { evaluateBound, evaluatorError } from '../../src/query/expression-evalua
 // transformExpr reads a string literal where the node it is an operand of is built, once all its
 // operands are analysed, a cast's operand where the cast is analysed, and the default result of a
 // CASE before its other results, so the first literal that fails is the server's error whatever
-// order the bound tree holds the literals in. Each form is computed as planned, where the
-// planner's parse step reads the literals, and as bound, where the evaluator reads them first.
+// order the bound tree holds the literals in. A subscript is coerced as it is analysed, a nested
+// ARRAY coerces its elements as it completes, two rows compare pair by pair, an IN coerces the
+// items it puts in an array before its operand, and the parts of a subquery that read its
+// columns are read in its clauses' order. Each form is computed as planned, where the planner's
+// parse step reads the literals, and as bound, where the evaluator reads them first.
 it('reads the literals of an expression in the order the parser reads them', async () => {
   const pg = await PGlite.create(),
     directory = await mkdtemp(join(tmpdir(), 'pgsid-literal-parse-order-'))
@@ -43,11 +46,41 @@ it('reads the literals of an expression in the order the parser reads them', asy
       "width > 0 OR '2020-13-01'::date IS NULL",
       "CASE WHEN width > 0 THEN 1 ELSE '2020-13-01'::date - '2020-01-01' END IS NULL",
       // Read without failing, then computed.
+      // Subscripts, each coerced as it is analysed.
+      "('{1,x}'::int4[])[1] IS NULL OR '99999999999'::int4 IS NULL",
+      "(ARRAY[1,2])['1x'] IS NULL OR '99999999999'::int4 IS NULL",
+      "'99999999999'::int4 IS NULL OR (ARRAY[1,2])['1x'] IS NULL",
+      "(ARRAY[1,2])[width:'1x'] IS NULL OR '99999999999'::int4 IS NULL",
+      // A jsonb subscript reads a string as text.
+      "('{\"a\":1}'::jsonb)['1x'] IS NULL OR '99999999999'::int4 IS NULL",
+      // A nested ARRAY coerces its elements as it completes, to the type a cast gives.
+      "ARRAY[ARRAY[width, '1x'], ARRAY['99999999999'::int4]] IS NULL",
+      "ARRAY[ARRAY['99999999999'::int4], ARRAY[width, '1x']] IS NULL",
+      "ARRAY[ARRAY['1x'], ARRAY['99999999999']]::int4[] IS NULL",
+      "ARRAY[ARRAY['99999999999'], ARRAY['1x']]::int4[] IS NULL",
+      // A row's string field stays unknown under IS NULL; two rows compare pair by pair.
+      "ROW('1x', width) IS NULL OR '99999999999'::int4 IS NULL",
+      "(width, '1x') IS DISTINCT FROM ('99999999999', width)",
+      "(width, '1x') = ('99999999999', width)",
+      // An IN puts the items without a column in an array coerced before its operand.
+      "'1x' IN ('2', '99999999999'::int4)",
+      "'99999999999' IN ('1x', 2, 3)",
+      // A subquery's parts that read its columns, in its clauses' order.
+      "EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x') OR '99999999999'::int4 IS NULL",
+      "'99999999999'::int4 IS NULL OR EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x')",
+      "EXISTS (SELECT 1 FROM unnest(ARRAY[1,2]) x WHERE x > '1x' AND x < '99999999999')",
+      "(SELECT x + '1x' FROM unnest(ARRAY['99999999999'::int4]) x) IS NULL",
+      "(SELECT x + '1x' FROM unnest(ARRAY[1]) x WHERE x < '99999999999') IS NULL",
+      // Read without failing, then computed.
       "int4pl('5', '7'::int4) = 12",
       "coalesce('1', '2'::int4) = 1",
       "CASE WHEN width > 0 THEN '4' ELSE '5'::int4 END = 4",
       "width IN (width + '1', '5'::int4)",
       "('1', width) = (1, '3')",
+      "(SELECT x + '1' FROM unnest(ARRAY[1]) x WHERE x < '5') = 2",
+      "(ARRAY[10,20])['2'] = 20",
+      "ARRAY[ARRAY[width, '4'], ARRAY['5'::int4, 6]] = '{{3,4},{5,6}}'",
+      "'5' IN ('4', '5', '6')",
     ]
     const catalog = await snapshotCatalog(pg)
     const table = catalog.tables.find((item) => item.name === 'literal_order')!
@@ -118,8 +151,10 @@ it('reads the literals of an expression in the order the parser reads them', asy
   }
 }, 300_000)
 
-// A node whose literals the binder does not order leaves an expression undecided where the parser
-// reads another literal beside it.
+// An IN comparing a string operand with a string item as text and with an item with a column as
+// that item's type, which its binding as one comparison does not tell, leaves an expression
+// undecided where the parser reads another literal beside it; so does a part the binding leaves
+// unbound that holds one, even beside a single literal the binding tells.
 it('leaves an expression undecided where the order of its literals is not told', async () => {
   const pg = await PGlite.create()
   try {
@@ -136,13 +171,18 @@ it('leaves an expression undecided where the order of its literals is not told',
         catalog.rangeTypes,
         catalog.compositeTypeGraph,
       )!.expression
-    const sql = "('{1,x}'::int4[])[1] IS NULL OR '99999999999'::int4 IS NULL"
-    await expect(pg.query(`PREPARE unordered AS SELECT (${sql})`)).rejects.toMatchObject({
-      code: '22P02',
-    })
-    expect(lower(sql)).toEqual({ kind: 'uncertain' })
+    for (const sql of [
+      "'1x' IN (width, '99999999999')",
+      "(width, '1x') IN (SELECT 1, 2) OR '99999999999'::int4 IS NULL",
+      "(width, '1x') IN (SELECT 1, 2) OR width > 0",
+    ]) {
+      await expect(
+        pg.query(`PREPARE unordered AS SELECT (${sql}) FROM literal_unordered`),
+      ).rejects.toMatchObject({ code: '22P02' })
+      expect([sql, lower(sql)]).toEqual([sql, { kind: 'uncertain' }])
+    }
     // One literal has no order to tell.
-    expect(lower("('{1,x}'::int4[])[1] IS NULL").kind).not.toBe('uncertain')
+    expect(lower("'1x' IN (width)").kind).not.toBe('uncertain')
   } finally {
     await pg.close()
   }

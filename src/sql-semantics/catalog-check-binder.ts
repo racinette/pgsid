@@ -491,6 +491,70 @@ function modifierInteger(text: string): number | ParseFailure | null {
   while (space(text[at])) at++
   return at === text.length ? signed(magnitude, negative) : invalid
 }
+// pg_strtoint64 over a decimal constant's text: the integer, or null where it fails, out of range
+// or not an integer. Its fast path, decimal digits after an optional minus, runs out of range
+// before it looks past the digits.
+function strtoint64(text: string): bigint | null {
+  const limit = 9223372036854775808n
+  const signed = (magnitude: bigint, negative: boolean): bigint | null =>
+    negative ? -magnitude : magnitude < limit ? magnitude : null
+  const digit = (at: number, base: number): number => {
+    const char = text[at]
+    if (char === undefined) return -1
+    const value = '0123456789abcdef'.indexOf(char.toLowerCase())
+    return value >= 0 && value < base ? value : -1
+  }
+  let at = 0,
+    negative = false,
+    magnitude = 0n
+  if (text[at] === '-') {
+    at++
+    negative = true
+  }
+  if (digit(at, 10) >= 0) {
+    magnitude = BigInt(digit(at++, 10))
+    for (; digit(at, 10) >= 0; at++) {
+      if (magnitude > limit / 10n) return null
+      magnitude = magnitude * 10n + BigInt(digit(at, 10))
+    }
+    if (at === text.length) return magnitude > limit ? null : signed(magnitude, negative)
+  }
+  const space = (char: string | undefined) =>
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\v' ||
+    char === '\f' ||
+    char === '\r'
+  at = 0
+  magnitude = 0n
+  while (space(text[at])) at++
+  if (text[at] === '-') {
+    at++
+    negative = true
+  } else if (text[at] === '+') at++
+  const prefix = text[at] === '0' ? text[at + 1]?.toLowerCase() : undefined
+  const base = prefix === 'x' ? 16 : prefix === 'o' ? 8 : prefix === 'b' ? 2 : 10
+  if (base !== 10) at += 2
+  const first = at
+  for (;;) {
+    const value = digit(at, base)
+    if (value >= 0) {
+      if (magnitude > limit / BigInt(base)) return null
+      magnitude = magnitude * BigInt(base) + BigInt(value)
+      at++
+    } else if (text[at] === '_') {
+      // An underscore stands between digits.
+      if (base === 10 && at === first) return null
+      at++
+      if (digit(at, base) < 0) return null
+    } else break
+  }
+  if (at === first) return null
+  while (space(text[at])) at++
+  if (at !== text.length || magnitude > limit) return null
+  return signed(magnitude, negative)
+}
 // The integers a cast's type modifiers spell as the modifier input reads them, null where one
 // fails to read or is no constant or identifier.
 const modifierIntegers = (modifiers: readonly unknown[]): number[] | null => {
@@ -2829,15 +2893,68 @@ function parseOrder(
   }
   find(root)
   if (found.size !== failures.size) return null
-  // A point, and the parts of its binding whose literals it reads before the others.
-  const points: { node: unknown; first?: (part: EvalBoolExpression) => unknown[] | null }[] = []
+  // A point, the parts of its binding whose literals it reads before the others, and the FROM
+  // lists of the subqueries it stands in, innermost last.
+  type Point = {
+    node: unknown
+    first?: (part: EvalBoolExpression) => unknown[] | null
+    scope: readonly unknown[][]
+  }
+  const points: Point[] = []
+  let scope: readonly unknown[][] = []
+  const point = (node: unknown, first?: Point['first']) =>
+    points.push({ node, ...(first ? { first } : {}), scope })
   let failure: ParseFailure | null = null
   let refused = false
+  // The literals the parser computes in a part, in the order its binding holds them: the part
+  // bound on its own, or, where it reads the columns of the subqueries it stands in, bound as the
+  // output of those subqueries' FROM lists, less what the same subqueries hold around a NULL.
+  const partLiterals = (
+    node: unknown,
+    within: readonly unknown[][],
+    first?: Point['first'],
+  ): unknown[] | null => {
+    const own = bindPart(node)
+    const wrap = (inner: unknown): unknown =>
+      within.reduceRight<unknown>(
+        (value, fromClause) => ({
+          SubLink: {
+            subLinkType: 'EXPR_SUBLINK',
+            subselect: {
+              SelectStmt: {
+                targetList: [{ ResTarget: { val: value } }],
+                fromClause,
+                limitOption: 'LIMIT_OPTION_DEFAULT',
+                op: 'SETOP_NONE',
+              },
+            },
+          },
+        }),
+        inner,
+      )
+    const part = own ?? (within.length > 0 ? bindPart(wrap(node)) : null)
+    if (part === null) return null
+    const leading = first ? first(part) : []
+    if (leading === null) return null
+    const found = [...parsedLiterals(leading), ...parsedLiterals(part)]
+    if (own !== null) return found
+    const base = bindPart(wrap({ A_Const: { isnull: true } }))
+    if (base === null) return null
+    const around = new Map<string, number>()
+    for (const literal of parsedLiterals(base))
+      around.set(literalKey(literal), (around.get(literalKey(literal)) ?? 0) + 1)
+    return found.filter((literal) => {
+      const count = around.get(literalKey(literal)) ?? 0
+      if (count === 0) return true
+      around.set(literalKey(literal), count - 1)
+      return false
+    })
+  }
   // A node that binds on its own without a literal the parser computes reads nothing that fails.
   const unordered = (node: unknown): boolean => {
     if (!holdsEvent(node)) return false
-    const part = bindPart(node)
-    if (part === null || parsedLiterals(part).length > 0) refused = true
+    const literals = partLiterals(node, scope)
+    if (literals === null || literals.length > 0) refused = true
     return false
   }
   const stopped = () => failure !== null || refused
@@ -2849,7 +2966,7 @@ function parseOrder(
     const constant = fields(wrapper['A_Const'])
     if (constant) {
       const read = readLiteral(constant)
-      if (read === 'made') points.push({ node })
+      if (read === 'made') point(node)
       return read === 'coerced'
     }
     if (wrapper['ColumnRef'] || wrapper['ParamRef'] || wrapper['SQLValueFunction']) return false
@@ -2866,29 +2983,30 @@ function parseOrder(
       const rowArg = fields(fields(cast['arg'])?.['RowExpr'])
       // transformArrayExpr coerces an ARRAY's elements as it completes, to the cast's element
       // type where the cast gives one; coerce_record_to_complex coerces a row's fields in turn.
-      const coerced = array ? walkArray(array) : rowArg ? walkFields(rowArg) : walk(cast['arg'])
-      if (coerced && !stopped()) points.push({ node })
+      const coerced = array
+        ? walkArray(array, cast['typeName'])
+        : rowArg
+          ? walkFields(rowArg)
+          : walk(cast['arg'])
+      if (coerced && !stopped()) point(node)
       return false
     }
     const rowNode = fields(wrapper['RowExpr'])
-    if (rowNode) {
-      // transformRowExpr leaves a string field unknown for what the row stands in to coerce.
-      if (walkFields(rowNode) && !stopped()) unordered(node)
-      return false
-    }
+    // transformRowExpr leaves a string field unknown for what the row stands in to coerce, which
+    // coerce_record_to_complex does field by field where it is converted to a composite type.
+    if (rowNode) return walkFields(rowNode)
     const subLink = fields(wrapper['SubLink'])
     if (subLink) {
       // transformSubLink analyses the subquery, then the operand it compares with each row,
-      // through make_op.
+      // through make_op, a row's fields in turn.
       walkSelect(subLink['subselect'])
       if (subLink['testexpr'] === undefined) return false
-      if (fields(subLink['testexpr'])?.['RowExpr'] !== undefined) return unordered(node)
-      if (walk(subLink['testexpr']) && !stopped()) points.push({ node })
+      if (walk(subLink['testexpr']) && !stopped()) point(node)
       return false
     }
     const array = fields(wrapper['A_ArrayExpr'])
     if (array) {
-      if (walkArray(array) && !stopped()) points.push({ node })
+      if (walkArray(array) && !stopped()) point(node)
       return false
     }
     const expression = fields(wrapper['A_Expr'])
@@ -2896,54 +3014,99 @@ function parseOrder(
       const kind = String(expression['kind'])
       const between = betweenComparisons(kind, expression['lexpr'], items(expression['rexpr']))
       if (between) return walk(between)
-      if (kind === 'AEXPR_IN') {
-        // transformAExprIn analyses the operand, then each item. Items it puts in an array are
-        // coerced to their common type before make_scalar_array_op coerces the operand; an item
-        // it compares through make_op is coerced after the operand.
-        const left = walk(expression['lexpr'])
-        let right = false
-        for (const item of items(expression['rexpr'])) right = walk(item) || right
-        if (stopped()) return false
-        if (left && right) return unordered(node)
-        if (left || right) points.push({ node })
-        return false
-      }
       const row = (side: unknown) => fields(fields(side)?.['RowExpr'])
-      const leftRow = row(expression['lexpr']),
-        rightRow = row(expression['rexpr'])
-      if (kind === 'AEXPR_OP' && leftRow && rightRow) {
-        // transformAExprOp analyses both rows' fields, then make_row_comparison_op compares each
-        // pair through make_op in turn.
-        const lefts = items(leftRow['args']),
-          rights = items(rightRow['args'])
-        if (lefts.length !== rights.length) return unordered(node)
-        const coerced = [...lefts, ...rights].map(walk)
-        if (stopped()) return false
-        lefts.forEach((left, index) => {
-          if (coerced[index] || coerced[lefts.length + index])
-            points.push({
-              node: {
-                A_Expr: { kind, name: expression['name'], lexpr: left, rexpr: rights[index] },
+      // A row's fields analysed in turn, each with whether it is a string literal.
+      const analysed = (rowNode: Fields) => {
+        const nodes = items(rowNode['args'])
+        return { nodes, strings: nodes.map(walk) }
+      }
+      // Each pair of two analysed rows' fields compared in turn; false where their lengths differ.
+      const pairs = (
+        lefts: ReturnType<typeof analysed>,
+        rights: ReturnType<typeof analysed>,
+        pairKind: string,
+      ): boolean => {
+        if (lefts.nodes.length !== rights.nodes.length) return false
+        lefts.nodes.forEach((left, index) => {
+          if (!stopped() && (lefts.strings[index] || rights.strings[index]))
+            point({
+              A_Expr: {
+                kind: pairKind,
+                name: expression['name'],
+                lexpr: left,
+                rexpr: rights.nodes[index],
               },
             })
         })
+        return true
+      }
+      if (kind === 'AEXPR_IN') {
+        // transformAExprIn analyses the operand, then each item. The items without a column, where
+        // more than one has a common type with an array type, it puts in an array coerced to that
+        // type before make_scalar_array_op coerces the operand; it compares each other item
+        // through make_op, coercing the operand, then the item. A row operand it compares with a
+        // row item through make_row_comparison_op, pair by pair, once every item is analysed.
+        const operand = expression['lexpr']
+        const operandRow = row(operand)
+        if (operandRow) {
+          const lefts = analysed(operandRow)
+          const list = items(expression['rexpr'])
+          const analyses = list.map((item) => {
+            const itemRow = row(item)
+            return itemRow ? analysed(itemRow) : walk(item)
+          })
+          for (const [at, item] of list.entries()) {
+            if (stopped()) return false
+            const analysis = analyses[at]!
+            if (typeof analysis !== 'boolean') {
+              if (!pairs(lefts, analysis, 'AEXPR_OP')) return unordered(node)
+            } else if (lefts.strings.some(Boolean) || analysis)
+              point({
+                A_Expr: { kind: 'AEXPR_OP', name: expression['name'], lexpr: operand, rexpr: item },
+              })
+          }
+          return false
+        }
+        const left = walk(operand)
+        const list = items(expression['rexpr'])
+        const strings = list.map(walk)
+        if (stopped()) return false
+        // A string operand is compared with a string item as text and with an item with a column
+        // as that item's type, which the binding of the whole as one comparison does not tell.
+        if (left && strings.some(Boolean) && list.some(containsColumn)) return unordered(node)
+        if (left || strings.some(Boolean)) point(node, arrayItems)
         return false
       }
-      if (!operatorKinds.has(kind) || leftRow) return unordered(node)
+      const leftRow = row(expression['lexpr']),
+        rightRow = row(expression['rexpr'])
+      if (
+        (kind === 'AEXPR_OP' || kind === 'AEXPR_DISTINCT' || kind === 'AEXPR_NOT_DISTINCT') &&
+        leftRow &&
+        rightRow
+      ) {
+        // transformAExprOp and transformAExprDistinct analyse both rows' fields, then
+        // make_row_comparison_op and make_row_distinct_op compare each pair in turn.
+        const lefts = analysed(leftRow)
+        const rights = analysed(rightRow)
+        if (stopped()) return false
+        if (!pairs(lefts, rights, kind === 'AEXPR_OP' ? kind : 'AEXPR_DISTINCT'))
+          return unordered(node)
+        return false
+      }
+      if (!operatorKinds.has(kind)) return unordered(node)
       const left = expression['lexpr'] === undefined ? false : walk(expression['lexpr'])
       const right = walk(expression['rexpr'])
-      if ((left || right) && !stopped()) points.push({ node })
+      if ((left || right) && !stopped()) point(node)
       return false
     }
     const logic = fields(wrapper['BoolExpr'])
     if (logic) {
-      for (const arg of items(logic['args']))
-        if (walk(arg) && !stopped()) points.push({ node: booleanCast(arg) })
+      for (const arg of items(logic['args'])) if (walk(arg) && !stopped()) point(booleanCast(arg))
       return false
     }
     const test = fields(wrapper['BooleanTest'])
     if (test) {
-      if (walk(test['arg']) && !stopped()) points.push({ node: booleanCast(test['arg']) })
+      if (walk(test['arg']) && !stopped()) point(booleanCast(test['arg']))
       return false
     }
     const nullTest = fields(wrapper['NullTest'])
@@ -2968,14 +3131,14 @@ function parseOrder(
         const named = fields(fields(arg)?.['NamedArgExpr'])
         coerced = walk(named ? named['arg'] : arg) || coerced
       }
-      if (coerced && !stopped()) points.push({ node })
+      if (coerced && !stopped()) point(node)
       return false
     }
     const list = fields(wrapper['CoalesceExpr']) ?? fields(wrapper['MinMaxExpr'])
     if (list) {
       let coerced = false
       for (const arg of items(list['args'])) coerced = walk(arg) || coerced
-      if (coerced && !stopped()) points.push({ node })
+      if (coerced && !stopped()) point(node)
       return false
     }
     const xml = fields(wrapper['XmlExpr'])
@@ -2987,7 +3150,7 @@ function parseOrder(
         walk(fields(fields(named)?.['ResTarget'])?.['val'])
       items(xml['args']).forEach((arg, index) => {
         const type = xmlArgumentType(op, index)
-        if (walk(arg) && type !== null && !stopped()) points.push({ node: castTo(type, arg) })
+        if (walk(arg) && type !== null && !stopped()) point(castTo(type, arg))
       })
       return false
     }
@@ -3002,12 +3165,11 @@ function parseOrder(
         if (!when) return unordered(node)
         // A simple CASE compares its subject with each value through make_op.
         if (walk(when['expr']) && !stopped())
-          points.push({
-            node:
-              subject === undefined
-                ? booleanCast(when['expr'])
-                : operatorNode('=', subject, when['expr']),
-          })
+          point(
+            subject === undefined
+              ? booleanCast(when['expr'])
+              : operatorNode('=', subject, when['expr']),
+          )
         results.push(walk(when['result']))
       }
       const otherwise =
@@ -3015,17 +3177,45 @@ function parseOrder(
       if (stopped()) return false
       // coerce_to_common_type converts the default result before the others.
       if (otherwise && results.some(Boolean))
-        points.push({
-          node,
-          first: (part) => {
-            const value = part.kind === 'eval-scalar' ? part.expression : null
-            return value?.kind === 'case' ? [value.otherwise] : null
-          },
+        point(node, (part) => {
+          const value = part.kind === 'eval-scalar' ? part.expression : null
+          return value?.kind === 'case' ? [value.otherwise] : null
         })
-      else if (otherwise || results.some(Boolean)) points.push({ node })
+      else if (otherwise || results.some(Boolean)) point(node)
+      return false
+    }
+    const indirection = fields(wrapper['A_Indirection'])
+    if (indirection) {
+      // transformIndirection analyses the value it subscripts, then each subscript in turn, the
+      // lower bound first: array_subscript_transform coerces each to int4 as it analyses it, and
+      // jsonb_subscript_transform a string to text, which reads it without failing. A string has
+      // no type to subscript, and a field selection reads nothing.
+      if (walk(indirection['arg'])) return unordered(node)
+      const steps = items(indirection['indirection'])
+      for (const [at, step] of steps.entries()) {
+        const indices = fields(fields(step)?.['A_Indices'])
+        if (!indices) continue
+        for (const bound of [indices['lidx'], indices['uidx']]) {
+          if (bound === undefined || !walk(bound) || stopped()) continue
+          const container = partType(
+            at === 0
+              ? indirection['arg']
+              : { A_Indirection: { arg: indirection['arg'], indirection: steps.slice(0, at) } },
+          )
+          if (container?.startsWith('array:')) point(castTo('int4', bound))
+          else if (container !== 'pg_catalog.jsonb') return unordered(node)
+        }
+      }
       return false
     }
     return unordered(node)
+  }
+  // The type of a part's value, bound on its own; null where it does not bind.
+  const partType = (node: unknown): string | null => {
+    const part = bindPart(node)
+    if (part?.kind !== 'eval-scalar') return null
+    const value = part.expression
+    return value.kind === 'certain' ? value.expression.type : nodeType(value)
   }
   // The fields of a row, giving whether one is a string literal.
   const walkFields = (row: Fields): boolean => {
@@ -3052,11 +3242,15 @@ function parseOrder(
       unordered(node)
       return
     }
+    const outer = scope
     if (select['op'] !== 'SETOP_NONE') {
       walkSelect(select['larg'], true)
       walkSelect(select['rarg'], true)
     } else {
       for (const item of items(select['fromClause'])) walkFrom(item)
+      // The rest of the query reads the columns of its FROM items.
+      const from = items(select['fromClause'])
+      if (from.length > 0) scope = [...outer, from]
       for (const target of items(select['targetList'])) {
         const value = fields(fields(target)?.['ResTarget'])?.['val']
         if (walk(value) && setArm && !stopped()) unordered(value)
@@ -3064,7 +3258,7 @@ function parseOrder(
       for (const key of ['whereClause', 'havingClause']) {
         const qualification = select[key]
         if (qualification !== undefined && walk(qualification) && !stopped())
-          points.push({ node: booleanCast(qualification) })
+          point(booleanCast(qualification))
       }
     }
     for (const sort of items(select['sortClause'])) walk(fields(fields(sort)?.['SortBy'])?.['node'])
@@ -3072,9 +3266,9 @@ function parseOrder(
     for (const item of distinct) if (fields(item) && Object.keys(item as object).length) walk(item)
     for (const key of ['limitOffset', 'limitCount']) {
       const count = select[key]
-      if (count !== undefined && walk(count) && !stopped())
-        points.push({ node: castTo('int8', count) })
+      if (count !== undefined && walk(count) && !stopped()) point(castTo('int8', count))
     }
+    scope = outer
   }
   // A FROM item, as transformFromClauseItem analyses it.
   const walkFrom = (node: unknown): void => {
@@ -3092,24 +3286,49 @@ function parseOrder(
       walkFrom(join['larg'])
       walkFrom(join['rarg'])
       const quals = join['quals']
-      if (quals !== undefined && walk(quals) && !stopped())
-        points.push({ node: booleanCast(quals) })
+      if (quals !== undefined && walk(quals) && !stopped()) point(booleanCast(quals))
       return
     }
     unordered(node)
   }
-  // The elements of an ARRAY, giving whether one is a string literal the ARRAY coerces. A nested
-  // ARRAY coerces its own elements, to a type the outer one may give it.
-  const walkArray = (array: Fields): boolean => {
+  // The elements of an ARRAY, giving whether one is a string literal the ARRAY coerces once
+  // every element is analysed. transformArrayExpr analyses a nested ARRAY as an element, coercing
+  // its own elements as it completes, to the type a cast gives the outer one (`target`) where it
+  // does.
+  const walkArray = (array: Fields, target?: unknown): boolean => {
     let coerced = false
     for (const element of items(array['elements'])) {
-      if (fields(element)?.['A_ArrayExpr'] !== undefined) {
-        unordered(element)
+      const inner = fields(fields(element)?.['A_ArrayExpr'])
+      if (inner) {
+        if (walkArray(inner, target) && !stopped())
+          point(target === undefined ? element : { TypeCast: { arg: element, typeName: target } })
         continue
       }
       coerced = walk(element) || coerced
     }
     return coerced
+  }
+  // The items of an IN the binding puts in one array, which transformAExprIn coerces first.
+  const arrayItems = (part: EvalBoolExpression): unknown[] => {
+    const visit = (value: unknown): readonly unknown[] | null => {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = visit(item)
+          if (found) return found
+        }
+        return null
+      }
+      const record = fields(value)
+      if (!record) return null
+      if (record['kind'] === 'membership')
+        return (items(record['groups']).find((group) => items(group).length > 1) as unknown[]) ?? []
+      for (const item of Object.values(record)) {
+        const found = visit(item)
+        if (found) return found
+      }
+      return null
+    }
+    return [...(visit(part) ?? [])]
   }
   walk(root)
   if (refused || (failures.size > 0 && failure === null)) return null
@@ -3135,11 +3354,9 @@ function parseOrder(
   const literals: EvalExpression[] = [],
     read = new Set<EvalExpression>()
   for (const point of points) {
-    const part = bindPart(point.node)
-    if (part === null) return null
-    const first = point.first ? point.first(part) : []
-    if (first === null) return null
-    for (const literal of [...parsedLiterals(first), ...parsedLiterals(part)]) {
+    const found = partLiterals(point.node, point.scope, point.first)
+    if (found === null) return null
+    for (const literal of found) {
       const own = inWhole(literal)
       if (own === null) return null
       if (read.has(own)) continue
@@ -3194,12 +3411,21 @@ function orderedLiterals<T extends { expression: EvalBoolExpression; inputs: rea
   const nodes = new Map<string, EvalExpression>()
   for (const literal of parsedLiterals(rich.whole).reverse())
     nodes.set(literalKey(literal), literal as EvalExpression)
-  if (nodes.size === 0) return bound
+  // A part the binding leaves unbound may hold a literal the parser reads, which the order tells.
+  const unbound = (node: unknown): boolean => {
+    if (Array.isArray(node)) return node.some(unbound)
+    const record = fields(node)
+    return (
+      record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(unbound))
+    )
+  }
+  const hidden = unbound(rich.whole)
   const order =
-    nodes.size === 1
+    nodes.size <= 1 && !hidden
       ? { literals: [...nodes.values()] }
       : parseOrder(root, new Map(), rich.whole, rich.bindPart)
   if (order === null) return { ...bound, expression: { kind: 'uncertain' }, inputs: [] }
+  if (order.literals.length === 0) return bound
   // Each literal as this binding holds it where it stands in the tree, so that the tree reads the
   // value read first; one this binding leaves to the database stands only here.
   const own = new Map<unknown, unknown>()
@@ -5771,7 +5997,8 @@ function bindCatalogCheckTree(
       }
     }
     const parentChild = unboundChild,
-      priorOther = unboundObstacles.other
+      priorOther = unboundObstacles.other,
+      priorWaits = unboundObstacles.waits.length
     unboundChild = false
     let result: Bound
     try {
@@ -5779,7 +6006,18 @@ function bindCatalogCheckTree(
     } finally {
       unboundChild = parentChild
     }
-    if (result.value === null && result.type === null) {
+    // A call left to the database for a read it names keeps that name.
+    const strict =
+      result.value === null &&
+      result.type === null &&
+      fields(node)?.['FuncCall'] &&
+      unboundObstacles.waits.length === priorWaits
+        ? strictRuntimeCall(node)
+        : null
+    if (strict) {
+      unboundObstacles.other = priorOther
+      result = strict
+    } else if (result.value === null && result.type === null) {
       unboundChild = true
       // A stable or volatile call over plain operands is computed only when the database runs it,
       // and a function that is not a builtin is defined by the deployment's catalog.
@@ -10584,19 +10822,21 @@ function bindCatalogCheckTree(
       }
       const floatNode = fields(constant['fval'])
       const float = floatNode?.['fval']
-      if (typeof float === 'string' && /^-?(?:0|[1-9][0-9]*)$/u.test(float)) {
-        const integer = BigInt(float)
+      // make_const reads the text as an int8 where pg_strtoint64 takes it, an int4 where that
+      // fits, and otherwise as numeric_in reads it, which the evaluator runs.
+      const integer = typeof float === 'string' ? strtoint64(float) : null
+      if (integer !== null) {
+        const digits = String(integer)
         if (integer >= -2147483648n && integer <= 2147483647n)
-          return { type: null, value: null, literal: { kind: 'integer', value: float } }
-        if (integer >= -9223372036854775808n && integer <= 9223372036854775807n)
-          return {
-            type: 'pg_catalog.int8',
-            literal: { kind: 'integer', value: float },
-            value: {
-              kind: 'certain',
-              expression: { kind: 'integer', type: 'pg_catalog.int8', value: float },
-            },
-          }
+          return { type: null, value: null, literal: { kind: 'integer', value: digits } }
+        return {
+          type: 'pg_catalog.int8',
+          literal: { kind: 'integer', value: digits },
+          value: {
+            kind: 'certain',
+            expression: { kind: 'integer', type: 'pg_catalog.int8', value: digits },
+          },
+        }
       }
       if (typeof float === 'string')
         return {
@@ -12361,13 +12601,17 @@ function bindCatalogCheckTree(
   }
   const runtimeOpaque = (node: unknown): boolean => {
     const wrapper = fields(node)
-    const subject = fields(wrapper?.['NullTest'])?.['arg'] ?? node
+    return runtimeCandidates(fields(wrapper?.['NullTest'])?.['arg'] ?? node) !== null
+  }
+  // The builtins a call over plain operands may resolve to, where every one is stable or
+  // volatile; null otherwise.
+  const runtimeCandidates = (subject: unknown): typeof callables | null => {
     const call = fields(fields(subject)?.['FuncCall'])
     const names = strings(call?.['funcname'])
     if (!call || !names || names.length > 2 || (names.length === 2 && names[0] !== 'pg_catalog'))
-      return false
+      return null
     const args = call['args'] ?? []
-    if (!Array.isArray(args)) return false
+    if (!Array.isArray(args)) return null
     const atomic = (arg: unknown): boolean => {
       const item = fields(arg)
       if (fields(item?.['A_Const']) || fields(item?.['ColumnRef'])) return true
@@ -12384,7 +12628,7 @@ function bindCatalogCheckTree(
         (!Array.isArray(type?.['arrayBounds']) || type['arrayBounds'].length === 0)
       )
     }
-    if (!args.every(atomic)) return false
+    if (!args.every(atomic)) return null
     const candidates = callables.filter(
       ({ item }) =>
         item.kind === 'function' &&
@@ -12396,12 +12640,78 @@ function bindCatalogCheckTree(
             args.length <= item.args.length) ||
           (item.variadic !== null && args.length >= item.args.length - 1)),
     )
-    return (
-      candidates.length > 0 &&
+    return candidates.length > 0 &&
       candidates.every(
         ({ item }) => item.volatility !== 'i' && !settingOnlyStableNames.has(item.name),
       )
+      ? candidates
+      : null
+  }
+  // A call the database computes, of a function every builtin it may resolve to declares strict
+  // over the arguments as written and of one result type: NULL where an argument is NULL, which
+  // the executor returns for a strict function without calling it (and evaluate_function folds a
+  // NULL constant argument to while planning), and the database's value otherwise. Null for any
+  // other call.
+  const strictRuntimeCall = (node: unknown): Bound | null => {
+    const call = fields(fields(node)?.['FuncCall'])
+    const args = call?.['args'] ?? []
+    const candidates = runtimeCandidates(node)
+    if (!call || !Array.isArray(args) || candidates === null || call['func_variadic']) return null
+    const result = candidates[0]!.item.result
+    if (
+      !candidates.every(
+        ({ item }) =>
+          item.kind === 'function' &&
+          item.strict &&
+          item.variadic === null &&
+          item.args.length === args.length &&
+          item.result === result,
+      )
     )
+      return null
+    const type = catalogScalarType(result)
+    const none = type === null ? null : literalValue({ kind: 'null', value: null }, type)
+    if (type === null || none === null) return null
+    const nullValue: Bound = { type, value: { kind: 'certain', expression: none } }
+    const tested: EvalExpression[] = []
+    for (const arg of args) {
+      const constant =
+        fields(fields(arg)?.['A_Const']) ??
+        fields(fields(fields(fields(arg)?.['TypeCast'])?.['arg'])?.['A_Const'])
+      if (constant) {
+        if (constant['isnull'] === true) return nullValue
+        continue
+      }
+      const operand = bind(arg).value
+      if (!operand) return null
+      tested.push(operand)
+    }
+    const unknown: EvalExpression = {
+      kind: 'uncertain',
+      type,
+      reason: 'context',
+      preparation: 'runtime',
+    }
+    return {
+      type,
+      value: tested.length
+        ? {
+            kind: 'case',
+            type,
+            branches: tested.map((operand) => ({
+              when: {
+                kind: 'null-test',
+                type: 'pg_catalog.bool',
+                negated: false,
+                datum: true,
+                operand,
+              },
+              then: nullValue.value!,
+            })),
+            otherwise: unknown,
+          }
+        : unknown,
+    }
   }
   const lower = (node: unknown): EvalBoolExpression => {
     const result = lowerNode(node)

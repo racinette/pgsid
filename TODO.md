@@ -302,13 +302,16 @@ expression handled and another not; the suites mostly take one feature at a time
       does not take such an error yet.
 - [ ] The targets give an error the server raises while parsing with the evaluator's general message, not
       the server's text: the crate's error value carries only the SQLSTATE.
-- [ ] An expression with more than one literal is left unbound where a node holding one is not put in the
-      parser's order: subscripts, WITH, VALUES, window and locking clauses, GROUPING SETS, a lateral FROM
-      item, JOIN USING, a row outside a comparison or cast, a nested ARRAY, an IN whose operand and items
-      are all bare strings, a string output of a set operation's arm, a part of a subquery that reads its
-      columns. Two literals alike in kind and text but of different types are refused rather than told
-      apart.
-- [ ] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
+- [x] An expression with more than one literal is left unbound where a node holding one is not put in the
+      parser's order (subscripts, nested ARRAY, rows, IN of bare strings, subquery parts are now ordered).
+- [ ] Literal order is still not told inside WITH, VALUES, window and locking clauses, GROUPING SETS, a
+      lateral FROM item, JOIN USING, a string output of a set operation's arm, and subscripts of
+      containers other than arrays and jsonb; two literals alike in kind and text but of different types
+      are refused rather than told apart.
+- [ ] IN is bound with one comparison type, where the server compares a string operand with string items
+      as text and with column items as their own type: such an IN with more than one literal is refused.
+      A row IN whose items' field types differ, and a row compared with a subquery's output, are not bound.
+- [x] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
       decimal constant as numeric_in does.
 - [x] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
       only for the units that are a calendar position; year, epoch and the others are still taken as
@@ -344,9 +347,11 @@ expression handled and another not; the suites mostly take one feature at a time
       compute otherwise than the generic plan (their order of computing is not modelled); one that SETs
       client_encoding, a non-C lc_* locale, a timezone_abbreviations file other than Default, or an
       extra_float_digits value read as a float is still refused.
-- [ ] Under force_custom_plan, a strict call whose argument folds to NULL while the call keeps other
+- [x] Under force_custom_plan, a strict call whose argument folds to NULL while the call keeps other
       arguments for the run is unimplemented; a simple CASE whose test value the run computes, and AND or
       OR with a folding argument after one the run computes, are still refused.
+- [ ] Under force_custom_plan, a simple CASE whose test value the plan computes while a result is the run's
+      is refused.
 - [ ] In TypeScript, characters held by public or crate-visible structs and functions, or pushed to,
       still go through an array (multirange text, jsonb payloads); and repeat, concatenation and length
       over very long texts cost about half a microsecond a character.
@@ -355,7 +360,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] UPDATE prevalidation stops at a check reading a column the UPDATE leaves alone, and at a domain
       column it leaves out (never read through its domain); checks reading only unchanged columns of a
       validated constraint could pass.
-- [ ] A database-dependent function given NULL (has_table_privilege(NULL, ...)) stays undecided even
+- [x] A database-dependent function given NULL (has_table_privilege(NULL, ...)) stays undecided even
       where strictness makes it NULL, and now stops every later check.
 - [ ] TypeScript leaves parameters no check reads undecided for numeric, date and time, json, geometric,
       network types and containers; Go likewise for timestamp, date, json and others.
