@@ -294,7 +294,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [ ] An expression partition key whose evaluation raises an error leaves the row to the server, which
       fails it with that error before any check: give that error (a new failure kind in every target's
       routing).
-- [ ] The binder refuses a COLLATE inside a variadic "any" argument (num_nulls(x COLLATE "C")).
+- [x] The binder refuses a COLLATE inside a variadic "any" argument (num_nulls(x COLLATE "C")).
 - [x] Check: a Go query writing a plain interval column with a table CHECK seemed to call no table
       validation (the check input's type differs from the parameter's Go type); the server then decides.
 - [x] The domain violation message names the domain qualified, where the server qualifies it only when
@@ -305,12 +305,16 @@ expression handled and another not; the suites mostly take one feature at a time
       domains of that name exist in several schemas.
 - [ ] Go leaves the table checks of array, other temporal, geometric, json and range columns of queries to
       the server; review per type whether what the checks call malformed is what pgx refuses to send.
+- [ ] A SQL function with SET plan_cache_mode = force_custom_plan is refused where the custom plans may
+      compute otherwise than the generic plan (their order of computing is not modelled); one that SETs
+      client_encoding, a non-C lc_* locale, a timezone_abbreviations file other than Default, or an
+      extra_float_digits value read as a float is still refused.
 - [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the
       schemas its body is parsed under; and a SECURITY DEFINER one is refused, though only what reads
       the current user differs.
-- [ ] A SQL function that SETs a setting the project can declare (DateStyle, TimeZone, IntervalStyle and
+- [x] A SQL function that SETs a setting the project can declare (DateStyle, TimeZone, IntervalStyle and
       the like) is refused: the evaluator needs to run part of a CHECK under other settings. SET
       plan_cache_mode would also settle a kept call's plan.
 - [x] Session names (current_user and the like) read inside a larger expression or a function body give
@@ -329,7 +333,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] A function body parsed from text resolves type names through the session's temporary schema
       first, even under the function's own search path, and through schemas the current user needs
       USAGE on: name both as session state (or let them be declared), instead of assuming neither.
-- [ ] A kept call whose body fails while it is parsed with an error no part computes (a type modifier
+- [x] A kept call whose body fails while it is parsed with an error no part computes (a type modifier
       the parser refuses) is refused: it needs a node raising a given SQLSTATE where the call runs. A
       CHECK whose planning fails that way over constants plans to the error but is lowered as
       unsupported instead of the server's error.

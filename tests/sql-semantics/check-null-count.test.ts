@@ -516,3 +516,91 @@ it('preserves partial nullness, eager operand errors, NULL arrays and lazy branc
     await rm(root, { recursive: true, force: true })
   }
 }, 480_000)
+
+// A COLLATE on an argument of a variadic "any" parameter stays where it is written: the parser
+// passes such an argument as it is, a literal left of type unknown under its COLLATE, and assigns
+// the call the argument's collation.
+it('counts arguments written with COLLATE', async () => {
+  const pg = await PGlite.create(),
+    root = await mkdtemp(join(tmpdir(), 'pgsid-null-count-collate-'))
+  try {
+    const forms = ['num_nulls', 'num_nonnulls'].flatMap((fn) => [
+      { name: fn + '_first', output: `${fn}(input COLLATE "C", number)` },
+      { name: fn + '_later', output: `${fn}(number, input COLLATE "C")` },
+      { name: fn + '_both', output: `${fn}(input COLLATE "C", input COLLATE "C")` },
+      { name: fn + '_literal', output: `${fn}('x' COLLATE "C")` },
+      { name: fn + '_mixed', output: `${fn}(input COLLATE "C", 'x' COLLATE "C", number)` },
+    ])
+    for (const form of forms) {
+      await pg.exec(
+        `CREATE TABLE ${form.name}(number int,input text,expected int,CONSTRAINT valid CHECK(${form.output} = expected))`,
+      )
+      await pg.exec(
+        `CREATE TABLE null_${form.name}(number int,input text,expected int,CHECK((${form.output} = expected) IS NULL))`,
+      )
+    }
+    const catalog = await snapshotCatalog(pg),
+      names: string[] = [],
+      plans: Parameters<typeof prepareCheckRustGroup>[0][number][] = []
+    for (const form of forms)
+      for (const origin of ['source', 'stored'] as const) {
+        const table = catalog.tables.find((t) => t.name === form.name)!,
+          name = form.name + '_' + origin
+        const lowered = lowerTableCheck(
+          table,
+          table.constraints[0]!,
+          catalog.enums,
+          catalog.domains,
+          origin,
+          catalog.rangeTypes,
+          catalog.compositeTypeGraph,
+          origin === 'source' ? `CHECK(${form.output} = expected)` : undefined,
+        )!
+        expect(hasUncertain(lowered.expression), name).toBe(false)
+        names.push(name)
+        plans.push({
+          identity: { schema: 'public', kind: 'table', owner: form.name, constraint: name },
+          expression: portableCheckAtoms(lowered.expression),
+        })
+      }
+    const group = prepareCheckRustGroup(plans)
+    for (const [index, check] of group.checks.entries())
+      expect(check.kind, names[index]).toBe('supported')
+    const fixtures: { name: string; row: Row; expected: Outcome }[] = []
+    const answer = async (table: string, row: readonly unknown[]): Promise<Outcome> => {
+      const insert = (name: string) =>
+        pg.query(`INSERT INTO ${name} VALUES($1,$2,$3)`, [...row]).then(
+          () => true,
+          () => false,
+        )
+      if (!(await insert(table))) return { kind: 'False' }
+      return (await insert('null_' + table)) ? { kind: 'Null' } : { kind: 'True' }
+    }
+    for (const form of forms)
+      for (const number of [null, 1])
+        for (const input of [null, 'y'])
+          for (const expected of [0, 1, 2, null]) {
+            const outcome = await answer(form.name, [number, input, expected])
+            for (const origin of ['source', 'stored'])
+              fixtures.push({
+                name: form.name + '_' + origin,
+                row: { number: known(number), input: known(input), expected: known(expected) },
+                expected: outcome,
+              })
+          }
+    // Each form passes for some row and fails for another.
+    for (const form of forms)
+      expect(
+        new Set(
+          fixtures
+            .filter((fixture) => fixture.name === form.name + '_stored')
+            .map((fixture) => fixture.expected.kind),
+        ),
+        form.name,
+      ).toEqual(new Set(['True', 'False', 'Null']))
+    await runCheckParity(root, 'null_count_collate', group, names, fixtures)
+  } finally {
+    await pg.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 480_000)

@@ -15,6 +15,7 @@ import { anonymousRecordProfile } from './anonymous-records.js'
 import { compositeProfile } from './composite-profiles.js'
 import { rangeTypeInput, rangeTypeOutput } from './range-profiles.js'
 import { deploymentTypeName } from './expression-simplification.js'
+import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 
 type IrNode = EvalExpression | EvalBoolExpression
 type Raw = Record<string, unknown>
@@ -288,29 +289,266 @@ const rejectedClauses = [
 const present = (value: unknown): boolean =>
   value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)
 
+// What plan_cache_mode lets choose_custom_plan pick.
+export type PlanCacheMode = 'auto' | 'force_generic_plan' | 'force_custom_plan'
+
+// guc_name_compare: names match whatever the case of their ASCII letters.
+const gucName = (name: string): string => name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase())
+
 // The settings a SQL function's SET clauses give it (pg_proc.proconfig, each "name=value"),
 // which fmgr_security_definer applies around each call: the search path, null where none is set,
 // its schemas null where a bare name's case turns on the server's encoding, and $user standing
-// for the schema named as the current user; and the first other setting, null where there is
-// none.
+// for the schema named as the current user; the plan cache mode, null where none is set; the
+// entries the evaluator applies over the settings the call is computed under; and the first
+// other setting, null where there is none.
 export function routineSettings(config: readonly string[] | null): {
   readonly searchPath: { readonly schemas: readonly string[] | null } | null
+  readonly planCacheMode: PlanCacheMode | null
+  readonly evaluated: readonly string[]
   readonly other: string | null
 } {
   let searchPath: { readonly schemas: readonly string[] | null } | null = null
+  let planCacheMode: PlanCacheMode | null = null
+  const evaluated: string[] = []
   let other: string | null = null
   for (const item of config ?? []) {
     const at = item.indexOf('=')
     const name = at < 0 ? item : item.slice(0, at)
-    // guc_name_compare: names match whatever the case of their ASCII letters.
-    if (name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase()) !== 'search_path') {
-      other ??= name
+    const value = at < 0 ? '' : item.slice(at + 1)
+    const lowered = gucName(name)
+    if (lowered === 'search_path') {
+      const schemas = identifierList(value)
+      searchPath = { schemas }
       continue
     }
-    const schemas = identifierList(item.slice(at + 1))
-    searchPath = { schemas }
+    if (lowered === 'plan_cache_mode') {
+      const mode = enumOption(value, planCacheModes)
+      if (mode !== null) planCacheMode = mode
+      else other ??= name
+      continue
+    }
+    if (settingApplies(lowered, value)) evaluated.push(item)
+    else other ??= name
   }
-  return { searchPath, other }
+  return { searchPath, planCacheMode, evaluated, other }
+}
+
+// plan_cache_mode_options.
+const planCacheModes = ['auto', 'force_generic_plan', 'force_custom_plan'] as const
+
+// config_enum_lookup_by_name: the option of that name, whatever the case of its ASCII letters.
+function enumOption<T extends string>(value: string, options: readonly T[]): T | null {
+  return options.find((option) => gucName(value) === option) ?? null
+}
+
+// The evaluator's settings a SET clause entry of each name gives, from the value as the GUC's
+// parse and check hook read it over the settings in force: null where the value is one the
+// evaluator does not model.
+const settingParsers: Readonly<
+  Record<
+    string,
+    (value: string, current: CheckExecutionContext) => Partial<CheckExecutionContext> | null
+  >
+> = {
+  datestyle: (value, current) => {
+    const dateStyle = parsedDateStyle(value, current.dateStyle)
+    return dateStyle === null
+      ? null
+      : { dateStyle: dateStyle === 'unknown' ? undefined : dateStyle }
+  },
+  intervalstyle: (value) => {
+    // intervalstyle_options.
+    const style = enumOption(value, [
+      'postgres',
+      'postgres_verbose',
+      'sql_standard',
+      'iso_8601',
+    ] as const)
+    return style === null ? null : { intervalStyle: style }
+  },
+  // check_timezone reads the zone as a declared one is read.
+  timezone: (value) =>
+    value.length === 0 || value.length > 255 || value.includes('\0') ? null : { timeZone: value },
+  // The abbreviation file of that name; only the Default one is modelled.
+  timezone_abbreviations: (value) =>
+    value === 'Default' ? { timeZoneAbbreviations: 'Default' } : null,
+  bytea_output: (value) => {
+    // bytea_output_options.
+    const output = enumOption(value, ['escape', 'hex'] as const)
+    return output === null ? null : { byteaOutput: output }
+  },
+  xmloption: (value) => {
+    // xmloption_options.
+    const option = enumOption(value, ['content', 'document'] as const)
+    return option === null ? null : { xmlOption: option }
+  },
+  xmlbinary: (value) => {
+    // xmlbinary_options.
+    const binary = enumOption(value, ['base64', 'hex'] as const)
+    return binary === null ? null : { xmlBinary: binary }
+  },
+  extra_float_digits: (value) => {
+    const digits = parsedInteger(value)
+    return digits === null || digits < -15 || digits > 3 ? null : { extraFloatDigits: digits }
+  },
+  quote_all_identifiers: (value) => {
+    const quote = parsedBool(value)
+    return quote === null ? null : { quoteAllIdentifiers: quote }
+  },
+  array_nulls: (value) => {
+    const nulls = parsedBool(value)
+    return nulls === null ? null : { arrayNulls: nulls }
+  },
+  // check_locale: C and POSIX name the C locale on every platform; another name is a locale of
+  // the platform's, which is not modelled.
+  lc_time: (value) => (cLocale(value) ? { timeLocale: 'C' } : null),
+  lc_monetary: (value) =>
+    cLocale(value) ? { moneyLocale: 'C', moneyFractionDigits: undefined } : null,
+  lc_numeric: (value) => (cLocale(value) ? { numericLocale: 'C' } : null),
+}
+
+const cLocale = (value: string): boolean => value === 'C' || value === 'POSIX'
+
+function settingApplies(name: string, value: string): boolean {
+  return Object.hasOwn(settingParsers, name) && settingParsers[name]!(value, {}) !== null
+}
+
+// The settings a call is computed under once its SET clause entries are applied, in order, over
+// those in force: null where an entry is one the evaluator does not model.
+export function routineSettingsContext(
+  current: CheckExecutionContext,
+  entries: readonly string[],
+): CheckExecutionContext | null {
+  let context = current
+  for (const item of entries) {
+    const at = item.indexOf('=')
+    if (at < 0) return null
+    const name = gucName(item.slice(0, at))
+    if (!Object.hasOwn(settingParsers, name)) return null
+    const applied = settingParsers[name]!(item.slice(at + 1), context)
+    if (applied === null) return null
+    context = { ...context, ...applied }
+  }
+  return context
+}
+
+type DateStyle = NonNullable<CheckExecutionContext['dateStyle']>
+
+// check_datestyle over the DateStyle in force, undefined where the session decides it: the style
+// and the order the value gives, each kept from the one in force where the value names none;
+// 'unknown' where either then turns on the session, and null for a value it refuses. DEFAULT
+// takes the server's reset value for what is not named yet, which the session decides.
+function parsedDateStyle(
+  value: string,
+  current: DateStyle | undefined,
+): DateStyle | 'unknown' | null {
+  const tokens = identifierList(value)
+  if (tokens === null) return null
+  let style: DateStyle['format'] | null = current?.format ?? null
+  let order: DateStyle['order'] | null = current?.order ?? null
+  let haveStyle = false
+  let haveOrder = false
+  let ok = true
+  const setStyle = (next: DateStyle['format']): void => {
+    if (haveStyle && style !== next) ok = false
+    style = next
+    haveStyle = true
+  }
+  const setOrder = (next: DateStyle['order']): void => {
+    if (haveOrder && order !== next) ok = false
+    order = next
+    haveOrder = true
+  }
+  for (const token of tokens) {
+    if (caseEqual(token, 'ISO')) setStyle('ISO')
+    else if (caseEqual(token, 'SQL')) setStyle('SQL')
+    else if (casePrefix(token, 'POSTGRES')) setStyle('Postgres')
+    else if (caseEqual(token, 'GERMAN')) {
+      setStyle('German')
+      if (!haveOrder) order = 'DMY'
+    } else if (caseEqual(token, 'YMD')) setOrder('YMD')
+    else if (caseEqual(token, 'DMY') || casePrefix(token, 'EURO')) setOrder('DMY')
+    else if (caseEqual(token, 'MDY') || caseEqual(token, 'US') || casePrefix(token, 'NONEURO'))
+      setOrder('MDY')
+    else if (caseEqual(token, 'DEFAULT')) {
+      if (!haveStyle) style = null
+      if (!haveOrder) order = null
+    } else return null
+  }
+  if (!ok) return null
+  return style === null || order === null ? 'unknown' : { format: style, order }
+}
+
+// pg_strcasecmp and pg_strncasecmp over the keyword's length, for an ASCII keyword.
+const caseEqual = (token: string, keyword: string): boolean => gucName(token) === gucName(keyword)
+const casePrefix = (token: string, keyword: string): boolean =>
+  gucName(token).startsWith(gucName(keyword))
+
+// parse_bool: a prefix of true, false, yes or no, at least its first letter, or on, off (two
+// letters at least), 1 or 0, whatever the case of its ASCII letters.
+function parsedBool(value: string): boolean | null {
+  const lowered = gucName(value)
+  const prefix = (word: string, least: number): boolean =>
+    lowered.length >= least && word.startsWith(lowered)
+  switch (lowered[0]) {
+    case 't':
+      return prefix('true', 1) ? true : null
+    case 'f':
+      return prefix('false', 1) ? false : null
+    case 'y':
+      return prefix('yes', 1) ? true : null
+    case 'n':
+      return prefix('no', 1) ? false : null
+    case 'o':
+      return prefix('on', 2) ? true : prefix('off', 2) ? false : null
+    case '1':
+      return lowered.length === 1 ? true : null
+    case '0':
+      return lowered.length === 1 ? false : null
+    default:
+      return null
+  }
+}
+
+// parse_int for a setting without units: strtol in base 0 (leading space, a sign, then hex after
+// 0x, octal after 0, or decimal), then only spaces. A value strtol stops at a decimal point or an
+// exponent in, or overflows, is read again as a float, which is not modelled.
+function parsedInteger(value: string): number | null {
+  const space = (char: string | undefined) =>
+    char === ' ' ||
+    char === '\t' ||
+    char === '\n' ||
+    char === '\r' ||
+    char === '\f' ||
+    char === '\v'
+  let at = 0
+  while (space(value[at])) at++
+  let negative = false
+  if (value[at] === '+' || value[at] === '-') negative = value[at++] === '-'
+  let base = 10
+  if (
+    value[at] === '0' &&
+    (value[at + 1] === 'x' || value[at + 1] === 'X') &&
+    /^[0-9a-fA-F]$/u.test(value[at + 2] ?? '')
+  ) {
+    base = 16
+    at += 2
+  } else if (value[at] === '0') base = 8
+  const start = at
+  let digits = 0n
+  for (; at < value.length; at++) {
+    const digit = parseInt(value[at]!, base)
+    if (Number.isNaN(digit)) break
+    digits = digits * BigInt(base) + BigInt(digit)
+  }
+  if (at === start) return null
+  if (value[at] === '.' || value[at] === 'e' || value[at] === 'E') return null
+  const signed = negative ? -digits : digits
+  if (signed > 0x7fffffffffffffffn || signed < -0x8000000000000000n) return null
+  while (space(value[at])) at++
+  if (at !== value.length) return null
+  if (signed > 0x7fffffffn || signed < -0x80000000n) return null
+  return Number(signed)
 }
 
 // SplitIdentifierString over a comma-separated list: each name quoted, with doubled quotes

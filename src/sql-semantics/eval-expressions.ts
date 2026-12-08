@@ -154,6 +154,17 @@ type EvalNode =
       expanded: boolean
     }
   | { kind: 'check'; type: 'pg_catalog.bool'; expression: EvalBoolExpression }
+  // A value computed under the settings a SQL function's SET clauses give, each "name=value" as
+  // pg_proc.proconfig holds it, applied over those the node is reached under.
+  | {
+      kind: 'routine-settings'
+      type: ScalarType
+      settings: readonly string[]
+      operand: EvalExpression
+    }
+  // A value computed under the settings the innermost routine-settings node around it is reached
+  // under: an argument of the call whose body that node computes.
+  | { kind: 'caller-settings'; type: ScalarType; operand: EvalExpression }
   // A date or time of the current transaction (SQLValueFunction), read where the node runs: its
   // value belongs to the session, and it is never computed while planning.
   | {

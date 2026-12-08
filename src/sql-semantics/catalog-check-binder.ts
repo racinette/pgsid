@@ -6226,7 +6226,8 @@ function bindCatalogCheckTree(
           if (variadic) {
             const type = boundType(arg) ?? 'pg_catalog.text',
               value = arg.value ?? materialize(arg, type, arg.enum)
-            if (value) arg = { ...arg, type, value, literal: undefined }
+            // The value carries the parse nodes above the literal, which it no longer stands for.
+            if (value) arg = { ...arg, type, value, literal: undefined, pendingOmitted: undefined }
           }
           const target = catalogScalarType(selected.item.args[index] ?? '')
           if (

@@ -4,6 +4,7 @@ import {
   type RegexCharacterProfileFacts,
 } from './check-regex-profile.js'
 import { isTextFormatCallable } from '../../sql-semantics/text-format-callables.js'
+import { routineSettingsContext } from '../../sql-semantics/sql-function-bodies.js'
 import { isJsonPopulateCallable } from '../../sql-semantics/json-populate-callables.js'
 import { isIntegerSumCallable } from '../../sql-semantics/integer-sum-callables.js'
 import {
@@ -963,6 +964,8 @@ export function emitCheckRustEvaluator(
 } {
   const inputs = new Map<string, Input>()
   const localInputs = new Map<string, Input>()
+  // The settings each SQL function body being lowered was entered under, innermost last.
+  const callerSettings: CheckExecutionContext[] = []
   const binaryEnums = new Map<string, EnumDefinition>()
   const collectBinaryEnums = (value: unknown): void => {
     if (!value || typeof value !== 'object') return
@@ -2243,6 +2246,28 @@ export function emitCheckRustEvaluator(
     bindings: Block,
     used: Set<string>,
   ): { name: string; type: string } => {
+    // A SQL function's body runs under the settings its SET clause entries give over those in
+    // force, and an argument in it under the caller's: the settings this lowering reads change
+    // for the node's operand alone.
+    if (node.kind === 'routine-settings' || node.kind === 'caller-settings') {
+      const current = executionContext
+      const entered = node.kind === 'routine-settings' ? null : callerSettings.pop()
+      if (entered === undefined)
+        throw new UnsupportedCheckRustExpression('An argument outside the call it is passed to')
+      const applied =
+        node.kind === 'routine-settings' ? routineSettingsContext(current, node.settings) : entered
+      if (applied === null)
+        throw new UnsupportedCheckRustExpression('A setting the evaluator does not model')
+      if (node.kind === 'routine-settings') callerSettings.push(current)
+      executionContext = applied
+      try {
+        return emitScalar(scope, node.operand, bindings, used)
+      } finally {
+        executionContext = current
+        if (node.kind === 'routine-settings') callerSettings.pop()
+        else callerSettings.push(entered!)
+      }
+    }
     // A CHECK runs this SQL-bodied call as its inlined body, so the escape translation can raise
     // before the regex call's collation and strictness apply.
     if (

@@ -36,6 +36,7 @@ import {
   builtinRoutineFacts,
   executableByEveryone,
   routineSettings,
+  type PlanCacheMode,
   activePath,
   pathSchema,
   routinePath,
@@ -365,6 +366,10 @@ export type CalledBody =
       readonly body: IrNode
       readonly plan: Simplification
       readonly parameters: readonly string[]
+      // The function's SET clause entries the evaluator computes the body under.
+      readonly settings: readonly string[]
+      // The plan cache mode the plan is chosen under, null for the session's.
+      readonly planCacheMode: PlanCacheMode | null
       // Where a custom plan, which folds the body over the arguments' values, may compute what
       // the generic plan's run does not, or in another order; 'maybe' where that is not told.
       readonly custom: readonly PlanHazard[] | 'maybe'
@@ -391,8 +396,13 @@ export type EngineAnswer =
     }
 
 // Asked of a node whose operands are all constants, none of them left uncomputed: a node the pass
-// executes, or a call that reads a constant the pass decides by.
-export type ConstantEngine = (node: Simplified) => EngineAnswer
+// executes, or a call that reads a constant the pass decides by. `settings` are the SET clause
+// entries of the SQL functions whose bodies the node is computed in, outermost first, each
+// applied over the settings before it.
+export type ConstantEngine = (
+  node: Simplified,
+  settings?: readonly (readonly string[])[],
+) => EngineAnswer
 
 export const noEngine: ConstantEngine = () => ({ kind: 'not-computed', reason: 'unsupported' })
 
@@ -2023,6 +2033,13 @@ export function deploymentTypeName(
   return null
 }
 
+// The settings a SQL function's body is planned under: the SET clause entries of the functions
+// it runs in, outermost first, and the plan cache mode.
+type BodyScope = {
+  readonly settings: readonly (readonly string[])[]
+  readonly planCacheMode: PlanCacheMode | null
+}
+
 class Simplifier {
   private caseValue: Simplified | null = null
   // Bound nodes whose COLLATE stands where the bound tree has it: where the parser coerced the
@@ -2071,6 +2088,11 @@ class Simplifier {
     // The role the planned body runs as where the catalog names it, null for the session's
     // current user.
     private user: string | null = null,
+    // The SET clause entries of the SQL functions whose body is planned, outermost first.
+    private settings: readonly (readonly string[])[] = [],
+    // The plan cache mode a SQL function's SET clause chooses plans under, null for the
+    // session's.
+    private planCacheMode: PlanCacheMode | null = null,
   ) {
     this.active.push(...calling)
     if (throughFailures) this.reached = 'maybe'
@@ -2224,7 +2246,7 @@ class Simplifier {
     const known = constantKnown(constant)
     if (known === null || known.isNull || known.truth !== null || constant.type !== bool)
       return known
-    const answer = this.engine(constant)
+    const answer = this.engine(constant, this.settings)
     return answer.kind === 'value' && !answer.value.isNull && answer.value.truth !== null
       ? { isNull: false, truth: answer.value.truth }
       : null
@@ -2240,7 +2262,7 @@ class Simplifier {
   private ask(node: Simplified, operands: readonly (Simplified | null)[]): EngineAnswer {
     if (!this.computable(operands))
       return { kind: 'not-computed', reason: this.uncomputedReason(operands) }
-    const answer = this.engine(node)
+    const answer = this.engine(node, this.settings)
     const pending = operands.some(
       (operand) => operand?.kind === 'constant' && operand.value.kind === 'not-computed',
     )
@@ -2452,7 +2474,7 @@ class Simplifier {
         origins: [literal],
         facts: plainFacts,
       }
-      const answer = this.engine(constant)
+      const answer = this.engine(constant, this.settings)
       // A constant computed without failing, told or not, leaves later failures reached.
       if (
         answer.kind === 'value' ||
@@ -2595,6 +2617,12 @@ class Simplifier {
 
   private simplifyNode(node: IrNode): Simplified {
     switch (node.kind) {
+      // A SQL function's kept call lowers its body to these, which the binder never builds.
+      case 'routine-settings':
+      case 'caller-settings':
+        return this.unknown(node.type, 'unported-node', 'a value computed under other settings', [
+          node,
+        ])
       case 'eval-scalar':
         return withOrigins(this.simplify(this.inPlace(node.expression)), [node])
       case 'check':
@@ -3135,7 +3163,13 @@ class Simplifier {
       const type = irType(operand)
       return parameter !== undefined && type !== null && catalogScalarType(parameter) === type
     }
-    const parameter = metadata.args[index]
+    // An argument past the parameters is one of a variadic "any" parameter, which the parser
+    // passes as it is.
+    const parameter =
+      metadata.args[index] ??
+      (metadata.kind === 'function' && metadata.variadic === 'pg_catalog."any"'
+        ? metadata.args.at(-1)
+        : undefined)
     const type = irType(operand)
     if (parameter === undefined || type === null) return false
     if (asWrittenPolymorphic.has(parameter)) return parsedTypeOf(operand) === type
@@ -3283,6 +3317,7 @@ class Simplifier {
       return refused(`a call of a SQL function whose SET clause sets ${settings.other}`)
     const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
     const user = this.runningUser(sql)
+    const scope = this.bodyScope(settings)
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
     if (!executableByEveryone(sql.acl))
       return {
@@ -3308,7 +3343,16 @@ class Simplifier {
     const calling = [...this.active, identity]
     // The body's query is planned with its parameters as they are, not folded, as the generic
     // plan plans it; a body kept as text is parsed first, and its literals read.
-    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, false, user)
+    const planner = new Simplifier(
+      this.engine,
+      this.facts,
+      calling,
+      searchPath,
+      false,
+      user,
+      scope.settings,
+      scope.planCacheMode,
+    )
     let plan: Simplification
     let custom: readonly PlanHazard[] | 'maybe'
     try {
@@ -3317,7 +3361,7 @@ class Simplifier {
       if (!(error instanceof PlanningFailed)) throw error
       // Both plans parse the body first, and fail there alike.
       plan = { outcome: 'raises', error: error.failure, evaluations: planner.evaluations }
-      return this.run(body.expression, plan, columns, [])
+      return this.run(body.expression, plan, columns, [], settings.evaluated, scope.planCacheMode)
     }
     try {
       plan = {
@@ -3338,9 +3382,10 @@ class Simplifier {
         calling,
         searchPath,
         user,
+        scope,
       )
     }
-    return this.run(body.expression, plan, columns, custom)
+    return this.run(body.expression, plan, columns, custom, settings.evaluated, scope.planCacheMode)
   }
 
   private run(
@@ -3348,6 +3393,8 @@ class Simplifier {
     plan: Simplification,
     columns: readonly CheckColumn[],
     custom: readonly PlanHazard[] | 'maybe',
+    settings: readonly string[],
+    planCacheMode: PlanCacheMode | null,
   ): CallOutcome {
     return {
       kind: 'kept',
@@ -3357,7 +3404,19 @@ class Simplifier {
         plan,
         parameters: columns.map((column) => column.name),
         custom,
+        settings,
+        planCacheMode,
       },
+    }
+  }
+
+  // The settings a SQL function's body is planned under: those in force with its SET clause
+  // entries applied, and the plan cache mode it sets, or the one in force.
+  private bodyScope(settings: ReturnType<typeof routineSettings>): BodyScope {
+    return {
+      settings:
+        settings.evaluated.length > 0 ? [...this.settings, settings.evaluated] : this.settings,
+      planCacheMode: settings.planCacheMode ?? this.planCacheMode,
     }
   }
 
@@ -3370,8 +3429,18 @@ class Simplifier {
     calling: readonly string[],
     searchPath: readonly string[] | null,
     user: string | null,
+    scope: BodyScope,
   ): readonly PlanHazard[] | 'maybe' {
-    const planner = new Simplifier(this.engine, this.facts, calling, searchPath, true, user)
+    const planner = new Simplifier(
+      this.engine,
+      this.facts,
+      calling,
+      searchPath,
+      true,
+      user,
+      scope.settings,
+      scope.planCacheMode,
+    )
     let tree: Simplified
     try {
       if (text) planner.parse(body)
@@ -3669,6 +3738,7 @@ class Simplifier {
     searchPath: readonly string[] | null,
     // The role the query runs as, null for the session's current user.
     user: string | null,
+    scope: BodyScope,
   ):
     | { readonly kind: 'tree'; readonly tree: Simplified; readonly clean: boolean }
     | { readonly kind: 'raises'; readonly error: PlanningError; readonly node: Evaluation } {
@@ -3677,9 +3747,13 @@ class Simplifier {
     const reached = this.reached
     const outerPath = this.searchPath
     const outerUser = this.user
+    const outerSettings = this.settings
+    const outerMode = this.planCacheMode
     this.reached = 'certain'
     this.searchPath = searchPath ?? outerPath
     this.user = user
+    this.settings = scope.settings
+    this.planCacheMode = scope.planCacheMode
     this.active.push(identity)
     this.substitutions.push(new Map(columns.map((column, index) => [column.name, stand(index)])))
     try {
@@ -3702,17 +3776,42 @@ class Simplifier {
       this.reached = reached
       this.searchPath = outerPath
       this.user = outerUser
+      this.settings = outerSettings
+      this.planCacheMode = outerMode
     }
   }
 
-  // The error the generic plan of a SQL function's query fails with when it runs over the
-  // arguments, the evaluator computing it as the executor does; null where it gives a value or
-  // its run is not told.
+  // An argument computed under the caller's settings, standing for a parameter of a body computed
+  // under the function's SET clause entries: a constant whose expression is read under the
+  // caller's; null where whether it is NULL is not told.
+  private callerConstant(operand: Simplified): Simplified | null {
+    if (operand.kind !== 'constant') return null
+    const value = operand.value
+    if (value.kind === 'made') return operand
+    const known = constantKnown(operand)
+    const expression =
+      value.kind === 'computed'
+        ? value.value.expression
+        : value.kind === 'literal'
+          ? value.literal
+          : null
+    const type = expression === null ? null : irType(expression)
+    if (known === null || expression === null || type === null) return null
+    const read = {
+      kind: 'caller-settings',
+      type: type as ScalarType,
+      operand: expression as EvalExpression,
+    } satisfies EvalExpression
+    return { ...operand, value: { kind: 'computed', value: { ...known, expression: read } } }
+  }
+
+  // What the generic plan of a SQL function's query computes when it runs over the arguments, the
+  // evaluator computing it as the executor does.
   private genericRun(
     tree: Simplified,
     columns: readonly CheckColumn[],
     operands: readonly Simplified[],
-  ): PlanningError | null {
+  ): EngineAnswer {
     const names = new Map(columns.map((column, index) => [column.name, operands[index]!]))
     const bind = (value: unknown): unknown => {
       if (Array.isArray(value)) return value.map(bind)
@@ -3735,15 +3834,14 @@ class Simplifier {
       ...run,
       origins: run.origins.filter((origin) => origin.kind !== 'eval-scalar'),
     } as Simplified
-    const answer = this.engine(value)
-    return answer.kind === 'raises' ? answer.error : null
+    return this.engine(value, this.settings)
   }
 
   // fmgr_sql running a SQL function over constant arguments while the planner simplifies a call:
   // the function's query is planned with its parameters as the constants when the plan cache
-  // builds a custom plan, and as parameters when it builds the generic one, which the session's
-  // plan_cache_mode and the function's earlier runs choose; the value is known where the two
-  // plans agree. A body other than one SELECT of one expression, or a function of another
+  // builds a custom plan, and as parameters when it builds the generic one, which plan_cache_mode
+  // and the function's earlier runs choose; the value is known where the two plans agree, or
+  // where plan_cache_mode forces one. A body other than one SELECT of one expression, or a function of another
   // language, is not computed.
   private executeBody(
     identity: string,
@@ -3770,7 +3868,15 @@ class Simplifier {
     if (settings.other !== null) return notComputed('unsupported')
     const searchPath = settings.searchPath === null ? this.searchPath : settings.searchPath.schemas
     const user = this.runningUser(sql)
+    const scope = this.bodyScope(settings)
     if (operands.some((operand) => operand.kind !== 'constant')) return notComputed('unsupported')
+    // The arguments were computed under the caller's settings, which the body's are not.
+    const standing =
+      settings.evaluated.length === 0
+        ? operands
+        : operands.map((operand) => this.callerConstant(operand))
+    if (standing.some((operand) => operand === null)) return notComputed('unsupported')
+    const values = standing as readonly Simplified[]
     const bound = this.boundBody(metadata, sql, operands, type, facts, searchPath, user)
     if (!('body' in bound))
       return notComputed(
@@ -3778,45 +3884,119 @@ class Simplifier {
       )
     const { body, columns } = bound
     // Running a body kept as text parses it first, and its literals with it, whichever plan runs.
-    if (bound.text) this.parse(body.expression)
-    const custom = this.bodyPlanned(
-      identity,
-      body.expression,
-      columns,
-      (index) => operands[index]!,
-      searchPath,
-      user,
-    )
-    const generic = this.bodyPlanned(
-      identity,
-      body.expression,
-      columns,
-      (index) => ({
-        kind: 'param',
-        type: operands[index]!.type,
-        name: columns[index]!.name,
-        origins: [],
-        facts: operands[index]!.facts,
-      }),
-      searchPath,
-      user,
-    )
-    if (generic.kind === 'tree' && !generic.clean) return notComputed('unsupported')
-    if (custom.kind === 'raises') {
-      // The generic plan fails too: while it is planned, or where its run computes what the
-      // custom plan computed while planning.
-      const failure =
-        generic.kind === 'raises' ? generic.error : this.genericRun(generic.tree, columns, operands)
-      if (failure === null || failure.code !== custom.error.code) return notComputed('database')
-      this.evaluations.push(custom.node)
-      if (this.reached === 'certain') throw new PlanningFailed(custom.error)
+    if (bound.text) {
+      const outerSettings = this.settings
+      this.settings = scope.settings
+      try {
+        this.parse(body.expression)
+      } finally {
+        this.settings = outerSettings
+      }
+    }
+    const custom = () =>
+      this.bodyPlanned(
+        identity,
+        body.expression,
+        columns,
+        (index) => values[index]!,
+        searchPath,
+        user,
+        scope,
+      )
+    const generic = () =>
+      this.bodyPlanned(
+        identity,
+        body.expression,
+        columns,
+        (index) => ({
+          kind: 'param',
+          type: operands[index]!.type,
+          name: columns[index]!.name,
+          origins: [],
+          facts: operands[index]!.facts,
+        }),
+        searchPath,
+        user,
+        scope,
+      )
+    // The run of the generic plan over the arguments, under the function's settings.
+    const genericRun = (tree: Simplified): EngineAnswer => {
+      const outerSettings = this.settings
+      this.settings = scope.settings
+      try {
+        return this.genericRun(tree, columns, values)
+      } finally {
+        this.settings = outerSettings
+      }
+    }
+    const fails = (error: PlanningError, node: Evaluation): CallOutcome => {
+      this.evaluations.push(node)
+      if (this.reached === 'certain') throw new PlanningFailed(error)
       return notComputed('unsupported')
     }
-    if (generic.kind === 'raises') return notComputed('database')
-    // A body the custom plan leaves something of runs it, which is not computed here.
-    const tree = custom.tree
-    if (!custom.clean || tree.kind !== 'constant') return notComputed('unsupported')
-    return { kind: 'replaced', node: { ...withOrigins(tree, origins), type, facts } as Simplified }
+    // A body the plan leaves something of runs it, which is not computed here. A body that is an
+    // argument gives the argument's value, which the caller computed.
+    const value = (planned: ReturnType<typeof custom>): CallOutcome => {
+      if (planned.kind !== 'tree' || !planned.clean || planned.tree.kind !== 'constant')
+        return notComputed('unsupported')
+      const tree = planned.tree
+      const result =
+        tree.value.kind === 'computed' && tree.value.value.expression.kind === 'caller-settings'
+          ? {
+              ...tree,
+              value: {
+                ...tree.value,
+                value: { ...tree.value.value, expression: tree.value.value.expression.operand },
+              },
+            }
+          : tree
+      return {
+        kind: 'replaced',
+        node: { ...withOrigins(result, origins), type, facts } as Simplified,
+      }
+    }
+    // plan_cache_mode forces one plan for every call.
+    if (scope.planCacheMode === 'force_custom_plan') {
+      const planned = custom()
+      return planned.kind === 'raises' ? fails(planned.error, planned.node) : value(planned)
+    }
+    if (scope.planCacheMode === 'force_generic_plan') {
+      const planned = generic()
+      if (planned.kind === 'raises') return fails(planned.error, planned.node)
+      if (!planned.clean) return notComputed('unsupported')
+      const run = genericRun(planned.tree)
+      if (run.kind === 'raises')
+        return fails(run.error, this.reachedEvaluation(call, { kind: 'raises', error: run.error }))
+      if (run.kind === 'not-computed') return notComputed(run.reason)
+      return {
+        kind: 'replaced',
+        node: {
+          kind: 'constant',
+          type,
+          value: { kind: 'computed', value: run.value },
+          origins,
+          facts,
+        },
+      }
+    }
+    const customPlan = custom()
+    const genericPlan = generic()
+    if (genericPlan.kind === 'tree' && !genericPlan.clean) return notComputed('unsupported')
+    if (customPlan.kind === 'raises') {
+      // The generic plan fails too: while it is planned, or where its run computes what the
+      // custom plan computed while planning.
+      const run = genericPlan.kind === 'raises' ? null : genericRun(genericPlan.tree)
+      const failure =
+        genericPlan.kind === 'raises'
+          ? genericPlan.error
+          : run?.kind === 'raises'
+            ? run.error
+            : null
+      if (failure === null || failure.code !== customPlan.error.code) return notComputed('database')
+      return fails(customPlan.error, customPlan.node)
+    }
+    if (genericPlan.kind === 'raises') return notComputed('database')
+    return value(customPlan)
   }
 
   // The columns a SQL body's parameters bind as: each of its declared type, or of its argument's
@@ -5422,7 +5602,13 @@ class Simplifier {
     if (this.loadedDomains.has(key)) return
     this.loadedDomains.add(key)
     for (const check of node.checks) {
-      const planned = simplifyExpression(check.expression, this.facts, this.engine, 'qual', false)
+      const planned = simplifyExpression(
+        check.expression,
+        this.facts,
+        (constant, settings = []) => this.engine(constant, [...this.settings, ...settings]),
+        'qual',
+        false,
+      )
       if (planned.outcome === 'raises') {
         if (this.reached === 'certain') {
           this.evaluations.push(...planned.evaluations)

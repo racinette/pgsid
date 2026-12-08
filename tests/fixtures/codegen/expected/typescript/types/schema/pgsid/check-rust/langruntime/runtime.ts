@@ -159,6 +159,92 @@ function textCharacters(text: string): string[] {
         throw new EngineLengthLimit('a text value has more characters than the longest array the engine holds');
     }
 }
+export // A text being built by appending. The pieces appended wait in a list and join into the text a
+// block at a time, so a text appended a character at a time holds a string for each block, not
+// one for each character.
+class TextBuffer {
+    text: string;
+    pieces: string[] = [];
+    constructor(text: string) {
+        this.text = text;
+    }
+}
+export const TEXT_BUFFER_BLOCK = 4096;
+export function textBuffer(text: string): TextBuffer {
+    return new TextBuffer(text);
+}
+export function bufferAppend(buffer: TextBuffer, more: string): void {
+    buffer.pieces.push(more);
+    if (buffer.pieces.length >= TEXT_BUFFER_BLOCK)
+        joinBuffer(buffer);
+}
+export function bufferedText(buffer: TextBuffer): string {
+    if (buffer.pieces.length > 0)
+        joinBuffer(buffer);
+    return buffer.text;
+}
+export // Whatever joining the pieces throws is the engine refusing the length of their text.
+function joinBuffer(buffer: TextBuffer): void {
+    let joined: string;
+    try {
+        joined = buffer.pieces.join('');
+    }
+    catch {
+        throw new EngineLengthLimit('a text value is longer than the longest string the engine holds');
+    }
+    buffer.pieces = [];
+    buffer.text = appendText(buffer.text, joined);
+}
+export // The characters of a text read only by their count and by position: the text itself where each
+// character is one code unit, and its code points otherwise. Either holds no string for each
+// character, so any text the engine holds can be read.
+class TextView {
+    readonly text: string;
+    readonly points: Uint32Array | null;
+    readonly length: number;
+    constructor(text: string, points: Uint32Array | null) {
+        this.text = text;
+        this.points = points;
+        this.length = points === null ? text.length : points.length;
+    }
+}
+export function textView(text: string): TextView {
+    let pairs = 0;
+    for (let at = 0; at < text.length; at++) {
+        const unit = text.charCodeAt(at);
+        if (unit >= 0xd800 && unit <= 0xdbff)
+            pairs++;
+    }
+    if (pairs === 0)
+        return new TextView(text, null);
+    let points: Uint32Array;
+    try {
+        points = new Uint32Array(text.length - pairs);
+    }
+    catch {
+        throw new EngineLengthLimit('a text value has more characters than the longest array the engine holds');
+    }
+    for (let at = 0, next = 0; at < text.length; next++) {
+        const point = text.codePointAt(at)!;
+        points[next] = point;
+        at += point > 0xffff ? 2 : 1;
+    }
+    return new TextView(text, points);
+}
+export function indexView(view: TextView, index: number): string {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= view.length)
+        throw new RangeError('index out of bounds');
+    return view.points === null ? view.text[index]! : String.fromCodePoint(view.points[index]!);
+}
+export // A vector grows only by pushing, so the engine's refusal of an array's length is met here.
+function pushed<T>(values: T[], value: T): void {
+    try {
+        values.push(value);
+    }
+    catch {
+        throw new EngineLengthLimit('a vector is longer than the longest array the engine holds');
+    }
+}
 export // How many times a function has answered unknown for a length the engine refused. An evaluation
 // that reads it before and after knows whether its unknown is that refusal, which no value it
 // returns says.
@@ -202,11 +288,11 @@ export function indexNumber(values: number[], index: number): number {
 }
 export function pushIndex(values: number[], value: number): void {
     checkedAdd(values.length, 1);
-    values.push(checkedIndex(value));
+    pushed(values, checkedIndex(value));
 }
 export function pushChar(values: string[], value: string): void {
     checkedAdd(values.length, 1);
-    values.push(checkedChar(value));
+    pushed(values, checkedChar(value));
 }
 export function indexChar(values: string[], index: number): string {
     if (!Number.isSafeInteger(index) || index < 0 || index >= values.length)
@@ -218,7 +304,7 @@ export function indexStruct<T>(values: T[], index: number, copyValue: (entry: T)
 }
 export function pushStruct<T>(values: T[], value: T, copyValue: (entry: T) => T): void {
     checkedAdd(values.length, 1);
-    values.push(copyValue(value));
+    pushed(values, copyValue(value));
 }
 export function checkedF64(value: number): number {
     if (typeof value !== 'number')

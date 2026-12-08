@@ -703,6 +703,14 @@ export function rustScalarOwnCanFail(node: EvalExpression, context: ValidityCont
       )
     case 'captured-range-call':
       return true
+    // Computed under other settings, the operand stands as one computation: none of its parts is
+    // computed apart from it.
+    case 'routine-settings':
+    case 'caller-settings':
+      return rustExpressionCanFail(node.operand, context)
+    // An error the server raises while it parses, which only the whole value raises.
+    case 'check':
+      return node.expression.kind === 'parse-error'
     // Reading the transaction's date or time cannot fail, nor can a constant the server holds.
     case 'session-value':
       return false
@@ -725,7 +733,6 @@ export function rustScalarOwnCanFail(node: EvalExpression, context: ValidityCont
     case 'case':
     case 'coalesce':
     case 'boolean-logic':
-    case 'check':
     case 'array-to-text':
     case 'clock-to-text':
     case 'uuid-to-text':

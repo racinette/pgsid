@@ -6,6 +6,7 @@ import {
   arrayPhysicalType,
   domainElementDefinition,
   isCatalogVectorType,
+  type ScalarType,
 } from '../sql-semantics/expressions.js'
 import {
   irType,
@@ -820,8 +821,31 @@ export class Lowering {
       plain: null,
     })
     // Whether the custom plans can compute the call otherwise than the generic plan; null where
-    // that is not told.
-    const divergent = called.custom === 'maybe' ? null : called.custom.some(diverges)
+    // that is not told. plan_cache_mode forcing the generic plan leaves no custom one.
+    const divergent =
+      called.planCacheMode === 'force_generic_plan'
+        ? false
+        : called.custom === 'maybe'
+          ? null
+          : called.custom.some(diverges)
+    if (called.planCacheMode === 'force_custom_plan' && divergent !== false)
+      throw new Unlowerable(`the custom plans of ${node.call.signature}`)
+    // The body is computed under the function's SET clause entries, and each argument in it under
+    // the caller's settings.
+    const settings = called.settings
+    const underSettings = (value: EvalExpression): EvalExpression =>
+      settings.length === 0
+        ? value
+        : {
+            kind: 'routine-settings',
+            type: irType(value) as ScalarType,
+            settings,
+            operand: value,
+          }
+    const fromCaller = (arg: EvalExpression): EvalExpression =>
+      settings.length === 0
+        ? arg
+        : { kind: 'caller-settings', type: irType(arg) as ScalarType, operand: arg }
     let value: EvalExpression
     if (planned.kind === 'undecided') {
       if (planned.reason !== 'database')
@@ -829,16 +853,28 @@ export class Lowering {
       value = unknown([...(planned.waits ?? []), ...(divergent === true ? [planCache] : [])])
     } else if (divergent !== false) value = unknown([planCache])
     else if (planned.kind === 'raises') {
-      // The failure is the call's, computed where the call runs.
-      const part = planned.failing === null ? null : deferredFailure(planned.failing, args[0])
-      const failing = part === null ? null : raising(part, node.type)
+      // The failure is the call's, computed where the call runs; an error the server raises
+      // while it parses the body is raised there as it is.
+      const part =
+        planned.failing === null
+          ? parseFailure(planned.error)
+          : args[0] === undefined
+            ? null
+            : deferredFailure(planned.failing, fromCaller(args[0]))
+      const failing =
+        part === null ? null : raising(underSettings(part as EvalExpression), node.type)
       if (failing === null)
         throw new Unlowerable(`the failure planning the body of ${node.call.signature}`)
       value = (failing.kind === 'eval-scalar' ? failing.expression : failing) as EvalExpression
     } else {
       const body = fit(planned.expression, 'scalar') as EvalExpression
       value = relabelled(
-        withArguments(body, new Map(called.parameters.map((name, at) => [name, args[at]!]))),
+        underSettings(
+          withArguments(
+            body,
+            new Map(called.parameters.map((name, at) => [name, fromCaller(args[at]!)])),
+          ) as EvalExpression,
+        ),
         node.type,
       ) as EvalExpression
     }
@@ -1494,6 +1530,15 @@ function deferredFailure(part: IrNode, arg: EvalExpression | undefined): IrNode 
   return { ...rest, operand: chosen(operand) } as IrNode
 }
 
+// A value that raises the error the server raises while it parses, whatever the row.
+function parseFailure(error: PlanningError): EvalExpression {
+  return {
+    kind: 'check',
+    type: bool,
+    expression: { kind: 'parse-error', state: error.code, message: error.message },
+  }
+}
+
 // An expression of the given type whose evaluation fails as the given one does, before it reads
 // anything: it computes the failing expression first, and nothing else.
 function raising(failing: IrNode, type: string | null): EvalBoolExpression | null {
@@ -1759,8 +1804,21 @@ export function evaluatedExpression(
   requirement?: (waits: readonly IrNode[]) => number,
 ): EvalBoolExpression {
   if (planned.kind === 'run') return planned.expression
+  // Planning precedes reading any row, so where it fails with no part of the expression that
+  // computes the failure, as with an error the server raises while it parses, the error is every
+  // row's.
   const failing =
-    planned.kind === 'raises' && planned.failing !== null ? raising(planned.failing, type) : null
+    planned.kind === 'raises'
+      ? planned.failing !== null
+        ? raising(planned.failing, type)
+        : type === bool
+          ? {
+              kind: 'parse-error' as const,
+              state: planned.error.code,
+              message: planned.error.message,
+            }
+          : raising(parseFailure(planned.error), type)
+      : null
   if (failing !== null) return failing
   const context = planned.kind === 'undecided' && planned.reason === 'database'
   const waits =

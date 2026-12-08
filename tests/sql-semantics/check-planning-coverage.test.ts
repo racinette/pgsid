@@ -151,6 +151,10 @@ const unreached: Readonly<Partial<Record<EvalExpression['kind'], string>>> = {
     'read from a stored multirange a container constant holds, not from a CHECK here',
   'interval-literal': 'the binder writes the interval literals of these CHECKs as constants',
   'input-null-test': 'built for a column of a type the binder reads no value of',
+  'routine-settings':
+    "built for a kept call of a SQL function with SET clauses, no node of the binder's",
+  'caller-settings':
+    "built for a kept call of a SQL function with SET clauses, no node of the binder's",
 }
 
 // Every kind of bound node, so that a kind added without a CHECK here fails to compile.
@@ -168,6 +172,8 @@ const kinds: Readonly<Record<EvalExpression['kind'], true>> = {
   'composite-constructor': true,
   'captured-range-call': true,
   check: true,
+  'routine-settings': true,
+  'caller-settings': true,
   input: true,
   certain: true,
   uncertain: true,

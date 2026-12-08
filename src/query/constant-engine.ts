@@ -1,5 +1,6 @@
 import type { EvalBoolExpression } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
+import type { ScalarType } from '../sql-semantics/expressions.js'
 import {
   irType,
   parsedLiteral,
@@ -297,10 +298,14 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
       typeof value === 'bigint' ? `${value}n` : value,
     )
 
-  // The closed bound expression the evaluator computes for a node the pass executes. A routine
-  // of the deployment's catalog is not computed here, but for the constructors a range type's
-  // creation makes, which the evaluator implements.
-  const question = (node: Simplified): Question | null => {
+  // The closed bound expression the evaluator computes for a node the pass executes, under the SET
+  // clause entries of the SQL functions it is computed in. A routine of the deployment's catalog
+  // is not computed here, but for the constructors a range type's creation makes, which the
+  // evaluator implements.
+  const question = (
+    node: Simplified,
+    settings: readonly (readonly string[])[] = [],
+  ): Question | null => {
     if (
       node.kind === 'call' &&
       !builtinCall(node.call.signature) &&
@@ -310,7 +315,19 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     const expression = closedBound(node, closed) as EvalExpression | null
     if (expression === null) return null
     const type = irType(expression)
-    return type === null ? null : { expression, type }
+    if (type === null) return null
+    return {
+      expression: settings.reduceRight<EvalExpression>(
+        (operand, entries) => ({
+          kind: 'routine-settings',
+          type: type as ScalarType,
+          settings: entries,
+          operand,
+        }),
+        expression,
+      ),
+      type,
+    }
   }
 
   // Runs the evaluator over the questions; a module that cannot be built for several says
@@ -379,8 +396,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
     for (const [key, question] of keyed) answerOf(key, question)
   }
 
-  const engine: ConstantEngine = (node) => {
-    const asked = question(node)
+  const engine: ConstantEngine = (node, settings) => {
+    const asked = question(node, settings)
     return asked === null ? unsupported : given(answerOf(keyOf(asked), asked), asked)
   }
 
@@ -437,8 +454,8 @@ export function createEvaluatorEngine(context: CheckExecutionContext = {}): Eval
       // gives.
       for (;;) {
         const missing = new Map<string, Question>()
-        const recording: ConstantEngine = (node) => {
-          const asked = question(node)
+        const recording: ConstantEngine = (node, settings) => {
+          const asked = question(node, settings)
           if (asked === null) return unsupported
           const key = keyOf(asked)
           const supposed = assumed.get(key)

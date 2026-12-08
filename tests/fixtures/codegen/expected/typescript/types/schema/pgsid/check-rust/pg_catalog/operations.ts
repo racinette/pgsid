@@ -496,7 +496,7 @@ function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkr
             return { kind: "Error", value: checkruntime.makeSqlError(jsonpathParseRange) };
         }
     }
-    let output: string = "";
+    const output = langruntime.textBuffer("");
     let index: number = words.length;
     let leading: boolean = true;
     while (index > 0) {
@@ -506,13 +506,13 @@ function jsonpathRadixLiteral(source: JsonpathScanSource, radix: number): checkr
         while (divisor > 0) {
             const digit: number = langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(word, divisor)), 10);
             if (leading === false || digit > 0 || divisor === 1) {
-                output = langruntime.appendText(output, langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(48, digit)), " ")));
+                langruntime.bufferAppend(output, langruntime.checkedChar(langruntime.characterFromI32((langruntime.checkedSignedAdd(48, digit)), " ")));
                 leading = langruntime.checkedBool(false);
             }
             divisor = langruntime.checkedI32(langruntime.checkedSignedDivide(divisor, 10));
         }
     }
-    return { kind: "Value", value: output };
+    return { kind: "Value", value: langruntime.bufferedText(output) };
 }
 function jsonpathNumericLiteral(input: string): checkruntime.TextValue {
     input = langruntime.checkedString(input);
@@ -533,9 +533,9 @@ function jsonpathNumericLiteral(input: string): checkruntime.TextValue {
             return jsonpathRadixLiteral(source, radix);
         }
     }
-    let clean: string = "";
+    const clean = langruntime.textBuffer("");
     if (langruntime.indexChar(source.characters, langruntime.checkedIndex(0)) === ".") {
-        clean = langruntime.appendText(clean, langruntime.checkedChar("0"));
+        langruntime.bufferAppend(clean, langruntime.checkedChar("0"));
     }
     let position: number = 0;
     while (position < source.characters.length) {
@@ -545,11 +545,11 @@ function jsonpathNumericLiteral(input: string): checkruntime.TextValue {
             appendCharacter = langruntime.checkedBool(false);
         }
         if (appendCharacter) {
-            clean = langruntime.appendText(clean, langruntime.checkedChar(character));
+            langruntime.bufferAppend(clean, langruntime.checkedChar(character));
         }
         position = langruntime.checkedAdd(position, 1);
     }
-    const parsed: checkruntime.JsonbValue = checkruntime.jsonbFromText({ kind: "Value", value: clean });
+    const parsed: checkruntime.JsonbValue = checkruntime.jsonbFromText({ kind: "Value", value: langruntime.bufferedText(clean) });
     return checkruntime.jsonbToText(parsed);
 }
 function numericCompare(left: checkruntime.NumericValue, right: checkruntime.NumericValue): checkruntime.Int4Value {
@@ -1215,230 +1215,250 @@ function numericRoundValue(arg: checkruntime.NumericVar, requested: number, mode
     return numericVarResult(result);
 }
 export function roundMmpo(input: checkruntime.NumericValue): checkruntime.NumericValue {
-    input = checkruntime.copyNumericValue(input);
-    let unresolvedFlavor: number = 0;
-    if (input.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (input.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (input.kind === "Error") {
-        const error: checkruntime.SqlError = input.value;
-        return { kind: "Error", value: error };
-    }
-    let numericUnknownInput10: boolean = false;
-    if (input.kind === "Unknown") {
-        numericUnknownInput10 = langruntime.checkedBool(true);
-    }
-    let numericUnimplementedInput11: boolean = false;
-    if (input.kind === "Unimplemented") {
-        numericUnimplementedInput11 = langruntime.checkedBool(true);
-    }
-    let conditionFlavor510: number = unresolvedFlavor;
-    if (input.kind === "Unknown") {
-        if (conditionFlavor510 < 1) {
-            conditionFlavor510 = langruntime.checkedI32(1);
+    try {
+        input = checkruntime.copyNumericValue(input);
+        let unresolvedFlavor: number = 0;
+        if (input.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
+        if (input.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
+        }
+        if (input.kind === "Error") {
+            const error: checkruntime.SqlError = input.value;
+            return { kind: "Error", value: error };
+        }
+        let numericUnknownInput10: boolean = false;
+        if (input.kind === "Unknown") {
+            numericUnknownInput10 = langruntime.checkedBool(true);
+        }
+        let numericUnimplementedInput11: boolean = false;
+        if (input.kind === "Unimplemented") {
+            numericUnimplementedInput11 = langruntime.checkedBool(true);
+        }
+        let conditionFlavor510: number = unresolvedFlavor;
+        if (input.kind === "Unknown") {
+            if (conditionFlavor510 < 1) {
+                conditionFlavor510 = langruntime.checkedI32(1);
+            }
+        }
+        if (input.kind === "Unimplemented") {
+            conditionFlavor510 = langruntime.checkedI32(2);
+        }
+        if (numericUnknownInput10 || numericUnimplementedInput11) {
+            return checkruntime.numericUnresolved(conditionFlavor510);
+        }
+        let numericNullInput12: boolean = false;
+        if (input.kind === "Null") {
+            numericNullInput12 = langruntime.checkedBool(true);
+        }
+        if (numericNullInput12) {
+            return { kind: "Null" };
+        }
+        if (input.kind === "Value") {
+            const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
+            return numericRoundValue(work, 0, 1);
+        }
+        return checkruntime.numericUnresolved(unresolvedFlavor);
     }
-    if (input.kind === "Unimplemented") {
-        conditionFlavor510 = langruntime.checkedI32(2);
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
-    if (numericUnknownInput10 || numericUnimplementedInput11) {
-        return checkruntime.numericUnresolved(conditionFlavor510);
-    }
-    let numericNullInput12: boolean = false;
-    if (input.kind === "Null") {
-        numericNullInput12 = langruntime.checkedBool(true);
-    }
-    if (numericNullInput12) {
-        return { kind: "Null" };
-    }
-    if (input.kind === "Value") {
-        const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
-        return numericRoundValue(work, 0, 1);
-    }
-    return checkruntime.numericUnresolved(unresolvedFlavor);
 }
 export function roundOtcq(input: checkruntime.NumericValue, scale: checkruntime.Int4Value): checkruntime.NumericValue {
-    input = checkruntime.copyNumericValue(input);
-    let unresolvedFlavor: number = 0;
-    if (input.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (scale.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (input.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (scale.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (input.kind === "Error") {
-        const error: checkruntime.SqlError = input.value;
-        return { kind: "Error", value: error };
-    }
-    if (scale.kind === "Error") {
-        const error: checkruntime.SqlError = scale.value;
-        return { kind: "Error", value: error };
-    }
-    let numericUnknownInput13: boolean = false;
-    if (input.kind === "Unknown") {
-        numericUnknownInput13 = langruntime.checkedBool(true);
-    }
-    let numericUnimplementedInput14: boolean = false;
-    if (input.kind === "Unimplemented") {
-        numericUnimplementedInput14 = langruntime.checkedBool(true);
-    }
-    let conditionFlavor690: number = unresolvedFlavor;
-    if (input.kind === "Unknown") {
-        if (conditionFlavor690 < 1) {
-            conditionFlavor690 = langruntime.checkedI32(1);
+    try {
+        input = checkruntime.copyNumericValue(input);
+        let unresolvedFlavor: number = 0;
+        if (input.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
-    }
-    if (input.kind === "Unimplemented") {
-        conditionFlavor690 = langruntime.checkedI32(2);
-    }
-    if (scale.kind === "Unknown") {
-        if (conditionFlavor690 < 1) {
-            conditionFlavor690 = langruntime.checkedI32(1);
+        if (scale.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
-    }
-    if (scale.kind === "Unimplemented") {
-        conditionFlavor690 = langruntime.checkedI32(2);
-    }
-    if ((numericUnknownInput13 || numericUnimplementedInput14) || (checkruntime.equalInt4Value(scale, { kind: "Unknown" }) || checkruntime.equalInt4Value(scale, { kind: "Unimplemented" }))) {
-        return checkruntime.numericUnresolved(conditionFlavor690);
-    }
-    let numericNullInput15: boolean = false;
-    if (input.kind === "Null") {
-        numericNullInput15 = langruntime.checkedBool(true);
-    }
-    if (numericNullInput15 || checkruntime.equalInt4Value(scale, { kind: "Null" })) {
-        return { kind: "Null" };
-    }
-    if (input.kind === "Value") {
-        const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
-        if (scale.kind === "Value") {
-            const precision: number = langruntime.checkedI32(scale.value);
-            return numericRoundValue(work, precision, 1);
+        if (input.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
         }
+        if (scale.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
+        }
+        if (input.kind === "Error") {
+            const error: checkruntime.SqlError = input.value;
+            return { kind: "Error", value: error };
+        }
+        if (scale.kind === "Error") {
+            const error: checkruntime.SqlError = scale.value;
+            return { kind: "Error", value: error };
+        }
+        let numericUnknownInput13: boolean = false;
+        if (input.kind === "Unknown") {
+            numericUnknownInput13 = langruntime.checkedBool(true);
+        }
+        let numericUnimplementedInput14: boolean = false;
+        if (input.kind === "Unimplemented") {
+            numericUnimplementedInput14 = langruntime.checkedBool(true);
+        }
+        let conditionFlavor690: number = unresolvedFlavor;
+        if (input.kind === "Unknown") {
+            if (conditionFlavor690 < 1) {
+                conditionFlavor690 = langruntime.checkedI32(1);
+            }
+        }
+        if (input.kind === "Unimplemented") {
+            conditionFlavor690 = langruntime.checkedI32(2);
+        }
+        if (scale.kind === "Unknown") {
+            if (conditionFlavor690 < 1) {
+                conditionFlavor690 = langruntime.checkedI32(1);
+            }
+        }
+        if (scale.kind === "Unimplemented") {
+            conditionFlavor690 = langruntime.checkedI32(2);
+        }
+        if ((numericUnknownInput13 || numericUnimplementedInput14) || (checkruntime.equalInt4Value(scale, { kind: "Unknown" }) || checkruntime.equalInt4Value(scale, { kind: "Unimplemented" }))) {
+            return checkruntime.numericUnresolved(conditionFlavor690);
+        }
+        let numericNullInput15: boolean = false;
+        if (input.kind === "Null") {
+            numericNullInput15 = langruntime.checkedBool(true);
+        }
+        if (numericNullInput15 || checkruntime.equalInt4Value(scale, { kind: "Null" })) {
+            return { kind: "Null" };
+        }
+        if (input.kind === "Value") {
+            const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
+            if (scale.kind === "Value") {
+                const precision: number = langruntime.checkedI32(scale.value);
+                return numericRoundValue(work, precision, 1);
+            }
+        }
+        return checkruntime.numericUnresolved(unresolvedFlavor);
     }
-    return checkruntime.numericUnresolved(unresolvedFlavor);
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 export function truncDghz(input: checkruntime.NumericValue): checkruntime.NumericValue {
-    input = checkruntime.copyNumericValue(input);
-    let unresolvedFlavor: number = 0;
-    if (input.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (input.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (input.kind === "Error") {
-        const error: checkruntime.SqlError = input.value;
-        return { kind: "Error", value: error };
-    }
-    let numericUnknownInput16: boolean = false;
-    if (input.kind === "Unknown") {
-        numericUnknownInput16 = langruntime.checkedBool(true);
-    }
-    let numericUnimplementedInput17: boolean = false;
-    if (input.kind === "Unimplemented") {
-        numericUnimplementedInput17 = langruntime.checkedBool(true);
-    }
-    let conditionFlavor840: number = unresolvedFlavor;
-    if (input.kind === "Unknown") {
-        if (conditionFlavor840 < 1) {
-            conditionFlavor840 = langruntime.checkedI32(1);
+    try {
+        input = checkruntime.copyNumericValue(input);
+        let unresolvedFlavor: number = 0;
+        if (input.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
+        if (input.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
+        }
+        if (input.kind === "Error") {
+            const error: checkruntime.SqlError = input.value;
+            return { kind: "Error", value: error };
+        }
+        let numericUnknownInput16: boolean = false;
+        if (input.kind === "Unknown") {
+            numericUnknownInput16 = langruntime.checkedBool(true);
+        }
+        let numericUnimplementedInput17: boolean = false;
+        if (input.kind === "Unimplemented") {
+            numericUnimplementedInput17 = langruntime.checkedBool(true);
+        }
+        let conditionFlavor840: number = unresolvedFlavor;
+        if (input.kind === "Unknown") {
+            if (conditionFlavor840 < 1) {
+                conditionFlavor840 = langruntime.checkedI32(1);
+            }
+        }
+        if (input.kind === "Unimplemented") {
+            conditionFlavor840 = langruntime.checkedI32(2);
+        }
+        if (numericUnknownInput16 || numericUnimplementedInput17) {
+            return checkruntime.numericUnresolved(conditionFlavor840);
+        }
+        let numericNullInput18: boolean = false;
+        if (input.kind === "Null") {
+            numericNullInput18 = langruntime.checkedBool(true);
+        }
+        if (numericNullInput18) {
+            return { kind: "Null" };
+        }
+        if (input.kind === "Value") {
+            const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
+            return numericRoundValue(work, 0, 0);
+        }
+        return checkruntime.numericUnresolved(unresolvedFlavor);
     }
-    if (input.kind === "Unimplemented") {
-        conditionFlavor840 = langruntime.checkedI32(2);
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
     }
-    if (numericUnknownInput16 || numericUnimplementedInput17) {
-        return checkruntime.numericUnresolved(conditionFlavor840);
-    }
-    let numericNullInput18: boolean = false;
-    if (input.kind === "Null") {
-        numericNullInput18 = langruntime.checkedBool(true);
-    }
-    if (numericNullInput18) {
-        return { kind: "Null" };
-    }
-    if (input.kind === "Value") {
-        const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
-        return numericRoundValue(work, 0, 0);
-    }
-    return checkruntime.numericUnresolved(unresolvedFlavor);
 }
 export function truncHay3(input: checkruntime.NumericValue, scale: checkruntime.Int4Value): checkruntime.NumericValue {
-    input = checkruntime.copyNumericValue(input);
-    let unresolvedFlavor: number = 0;
-    if (input.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (scale.kind === "Unknown") {
-        unresolvedFlavor = langruntime.checkedI32(1);
-    }
-    if (input.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (scale.kind === "Unimplemented") {
-        unresolvedFlavor = langruntime.checkedI32(2);
-    }
-    if (input.kind === "Error") {
-        const error: checkruntime.SqlError = input.value;
-        return { kind: "Error", value: error };
-    }
-    if (scale.kind === "Error") {
-        const error: checkruntime.SqlError = scale.value;
-        return { kind: "Error", value: error };
-    }
-    let numericUnknownInput19: boolean = false;
-    if (input.kind === "Unknown") {
-        numericUnknownInput19 = langruntime.checkedBool(true);
-    }
-    let numericUnimplementedInput20: boolean = false;
-    if (input.kind === "Unimplemented") {
-        numericUnimplementedInput20 = langruntime.checkedBool(true);
-    }
-    let conditionFlavor1020: number = unresolvedFlavor;
-    if (input.kind === "Unknown") {
-        if (conditionFlavor1020 < 1) {
-            conditionFlavor1020 = langruntime.checkedI32(1);
+    try {
+        input = checkruntime.copyNumericValue(input);
+        let unresolvedFlavor: number = 0;
+        if (input.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
-    }
-    if (input.kind === "Unimplemented") {
-        conditionFlavor1020 = langruntime.checkedI32(2);
-    }
-    if (scale.kind === "Unknown") {
-        if (conditionFlavor1020 < 1) {
-            conditionFlavor1020 = langruntime.checkedI32(1);
+        if (scale.kind === "Unknown") {
+            unresolvedFlavor = langruntime.checkedI32(1);
         }
-    }
-    if (scale.kind === "Unimplemented") {
-        conditionFlavor1020 = langruntime.checkedI32(2);
-    }
-    if ((numericUnknownInput19 || numericUnimplementedInput20) || (checkruntime.equalInt4Value(scale, { kind: "Unknown" }) || checkruntime.equalInt4Value(scale, { kind: "Unimplemented" }))) {
-        return checkruntime.numericUnresolved(conditionFlavor1020);
-    }
-    let numericNullInput21: boolean = false;
-    if (input.kind === "Null") {
-        numericNullInput21 = langruntime.checkedBool(true);
-    }
-    if (numericNullInput21 || checkruntime.equalInt4Value(scale, { kind: "Null" })) {
-        return { kind: "Null" };
-    }
-    if (input.kind === "Value") {
-        const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
-        if (scale.kind === "Value") {
-            const precision: number = langruntime.checkedI32(scale.value);
-            return numericRoundValue(work, precision, 0);
+        if (input.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
         }
+        if (scale.kind === "Unimplemented") {
+            unresolvedFlavor = langruntime.checkedI32(2);
+        }
+        if (input.kind === "Error") {
+            const error: checkruntime.SqlError = input.value;
+            return { kind: "Error", value: error };
+        }
+        if (scale.kind === "Error") {
+            const error: checkruntime.SqlError = scale.value;
+            return { kind: "Error", value: error };
+        }
+        let numericUnknownInput19: boolean = false;
+        if (input.kind === "Unknown") {
+            numericUnknownInput19 = langruntime.checkedBool(true);
+        }
+        let numericUnimplementedInput20: boolean = false;
+        if (input.kind === "Unimplemented") {
+            numericUnimplementedInput20 = langruntime.checkedBool(true);
+        }
+        let conditionFlavor1020: number = unresolvedFlavor;
+        if (input.kind === "Unknown") {
+            if (conditionFlavor1020 < 1) {
+                conditionFlavor1020 = langruntime.checkedI32(1);
+            }
+        }
+        if (input.kind === "Unimplemented") {
+            conditionFlavor1020 = langruntime.checkedI32(2);
+        }
+        if (scale.kind === "Unknown") {
+            if (conditionFlavor1020 < 1) {
+                conditionFlavor1020 = langruntime.checkedI32(1);
+            }
+        }
+        if (scale.kind === "Unimplemented") {
+            conditionFlavor1020 = langruntime.checkedI32(2);
+        }
+        if ((numericUnknownInput19 || numericUnimplementedInput20) || (checkruntime.equalInt4Value(scale, { kind: "Unknown" }) || checkruntime.equalInt4Value(scale, { kind: "Unimplemented" }))) {
+            return checkruntime.numericUnresolved(conditionFlavor1020);
+        }
+        let numericNullInput21: boolean = false;
+        if (input.kind === "Null") {
+            numericNullInput21 = langruntime.checkedBool(true);
+        }
+        if (numericNullInput21 || checkruntime.equalInt4Value(scale, { kind: "Null" })) {
+            return { kind: "Null" };
+        }
+        if (input.kind === "Value") {
+            const work: checkruntime.NumericVar = checkruntime.copyNumericVar(input.value);
+            if (scale.kind === "Value") {
+                const precision: number = langruntime.checkedI32(scale.value);
+                return numericRoundValue(work, precision, 0);
+            }
+        }
+        return checkruntime.numericUnresolved(unresolvedFlavor);
     }
-    return checkruntime.numericUnresolved(unresolvedFlavor);
+    catch (cause) {
+        return langruntime.beyondEngineLength(cause, { kind: "Unknown" });
+    }
 }
 function numericWireDecimalDigit(character: string): number {
     character = langruntime.checkedChar(character);
@@ -2338,18 +2358,18 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
                 }
                 return checkruntime.makeNumericValue("NaN");
             }
-            const characters: string[] = langruntime.textCharacters(value);
+            const characters = langruntime.textView(value);
             let start: number = 0;
             let end: number = characters.length;
-            while (start < end && checkruntime.numericSpace(langruntime.indexChar(characters, langruntime.checkedIndex(start)))) {
+            while (start < end && checkruntime.numericSpace(langruntime.indexView(characters, langruntime.checkedIndex(start)))) {
                 start = langruntime.checkedAdd(start, 1);
             }
-            while (end > start && checkruntime.numericSpace(langruntime.indexChar(characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1))))) {
+            while (end > start && checkruntime.numericSpace(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedSubtract(end, 1))))) {
                 end = langruntime.checkedIndex(langruntime.checkedSubtract(end, 1));
             }
             let negative: boolean = false;
-            if (start < end && (langruntime.indexChar(characters, langruntime.checkedIndex(start)) === "+" || langruntime.indexChar(characters, langruntime.checkedIndex(start)) === "-")) {
-                negative = langruntime.checkedBool(langruntime.indexChar(characters, langruntime.checkedIndex(start)) === "-");
+            if (start < end && (langruntime.indexView(characters, langruntime.checkedIndex(start)) === "+" || langruntime.indexView(characters, langruntime.checkedIndex(start)) === "-")) {
+                negative = langruntime.checkedBool(langruntime.indexView(characters, langruntime.checkedIndex(start)) === "-");
                 start = langruntime.checkedAdd(start, 1);
             }
             if (start === end) {
@@ -2357,8 +2377,8 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
             }
             let radix: number = 10;
             let prefixEnd: number = start;
-            if (langruntime.checkedAdd(start, 1) < end && langruntime.indexChar(characters, langruntime.checkedIndex(start)) === "0") {
-                const prefix: string = langruntime.asciiLowercase(langruntime.indexChar(characters, langruntime.checkedIndex(langruntime.checkedAdd(start, 1))));
+            if (langruntime.checkedAdd(start, 1) < end && langruntime.indexView(characters, langruntime.checkedIndex(start)) === "0") {
+                const prefix: string = langruntime.asciiLowercase(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedAdd(start, 1))));
                 if (prefix === "x") {
                     radix = langruntime.checkedI32(16);
                     prefixEnd = langruntime.checkedIndex(langruntime.checkedAdd(start, 2));
@@ -2372,39 +2392,39 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
                     prefixEnd = langruntime.checkedIndex(langruntime.checkedAdd(start, 2));
                 }
             }
-            let clean: string = "";
+            const clean = langruntime.textBuffer("");
             let position: number = start;
             while (position < end) {
-                const character: string = langruntime.indexChar(characters, langruntime.checkedIndex(position));
+                const character: string = langruntime.indexView(characters, langruntime.checkedIndex(position));
                 if (character === "_") {
                     if (position === start || langruntime.checkedAdd(position, 1) === end) {
                         return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
                     }
-                    const before: number = jsonpathScanHex(langruntime.indexChar(characters, langruntime.checkedIndex(langruntime.checkedSubtract(position, 1))));
-                    const after: number = jsonpathScanHex(langruntime.indexChar(characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))));
+                    const before: number = jsonpathScanHex(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedSubtract(position, 1))));
+                    const after: number = jsonpathScanHex(langruntime.indexView(characters, langruntime.checkedIndex(langruntime.checkedAdd(position, 1))));
                     if ((!(position === prefixEnd) && (before < 0 || before >= radix)) || after < 0 || after >= radix) {
                         return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
                     }
                 }
                 else {
-                    clean = langruntime.appendText(clean, langruntime.checkedChar(character));
+                    langruntime.bufferAppend(clean, langruntime.checkedChar(character));
                 }
                 position = langruntime.checkedAdd(position, 1);
             }
-            const content: string[] = langruntime.textCharacters(clean);
+            const content = langruntime.textView(langruntime.bufferedText(clean));
             let begin: number = 0;
             if (radix === 10) {
-                while (langruntime.checkedAdd(begin, 1) < content.length && langruntime.indexChar(content, langruntime.checkedIndex(begin)) === "0" && numericWireDecimalDigit(langruntime.indexChar(content, langruntime.checkedIndex(langruntime.checkedAdd(begin, 1)))) >= 0) {
+                while (langruntime.checkedAdd(begin, 1) < content.length && langruntime.indexView(content, langruntime.checkedIndex(begin)) === "0" && numericWireDecimalDigit(langruntime.indexView(content, langruntime.checkedIndex(langruntime.checkedAdd(begin, 1)))) >= 0) {
                     begin = langruntime.checkedAdd(begin, 1);
                 }
             }
-            let normalized: string = "";
+            const normalized = langruntime.textBuffer("");
             position = langruntime.checkedIndex(begin);
             while (position < content.length) {
-                normalized = langruntime.appendText(normalized, langruntime.checkedChar(langruntime.indexChar(content, langruntime.checkedIndex(position))));
+                langruntime.bufferAppend(normalized, langruntime.checkedChar(langruntime.indexView(content, langruntime.checkedIndex(position))));
                 position = langruntime.checkedAdd(position, 1);
             }
-            const source: JsonpathScanSource = { characters: langruntime.textCharacters(normalized) };
+            const source: JsonpathScanSource = { characters: langruntime.textCharacters(langruntime.bufferedText(normalized)) };
             if (source.characters.length === 0) {
                 return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
             }
@@ -2419,7 +2439,7 @@ export function scalarNumericFromText(input: checkruntime.TextValue): checkrunti
             if (!(token.error === 0) || !(token.end === source.characters.length) || (!(token.kind === jsonpathScanInt) && !(token.kind === jsonpathScanNumeric))) {
                 return { kind: "Error", value: checkruntime.makeSqlError(scalarInputInvalid) };
             }
-            const parsed: checkruntime.TextValue = jsonpathNumericLiteral(normalized);
+            const parsed: checkruntime.TextValue = jsonpathNumericLiteral(langruntime.bufferedText(normalized));
             if (parsed.kind === "Error") {
                 const error: checkruntime.SqlError = parsed.value;
                 return { kind: "Error", value: error };
