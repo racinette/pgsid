@@ -83,13 +83,17 @@ it('binds SQL-coerced jsonb values, source output, domains, SQL NULL and lazy co
     expect(
       bindProbe('document = document', [{ name: 'document', typeName: 'jsonb' }]).fullyBound,
     ).toBe(true)
+    // The parser refuses a modifier on a type that takes none before anything is computed; the
+    // binder gives that error, as the server raises it.
+    await expect(pg.query(`SELECT '{"a":2}'::pg_catalog.jsonb(2)`)).rejects.toMatchObject({
+      code: '42601',
+      message: 'type modifier is not allowed for type "pg_catalog.jsonb"',
+    })
     for (const sql of [
       'source_text::pg_catalog.jsonb(2) IS NOT NULL',
       '\'{"a":2}\'::pg_catalog.jsonb(2) IS NOT NULL',
     ])
-      expect(bindProbe(sql, [{ name: 'source_text', typeName: 'text' }]).fullyBound, sql).toBe(
-        false,
-      )
+      expect(bindProbe(sql, [{ name: 'source_text', typeName: 'text' }]).fullyBound, sql).toBe(true)
     const fixtures: { name: string; row: Row; expected: Outcome }[] = []
     const add = (name: string, row: Row, expected: Outcome) => {
       for (const suffix of ['_raw', '_stored'])

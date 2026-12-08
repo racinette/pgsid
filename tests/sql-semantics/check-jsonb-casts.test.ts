@@ -179,18 +179,26 @@ it('matches all JSONB scalar casts, JSON null, exact decimal scale, integer roun
         ),
         constraint.name,
       ).toBe(false)
-    for (const modifier of [
-      'numeric(0)',
-      'numeric(1001)',
-      'numeric(4,1001)',
-      'numeric(4,-1001)',
-      'numeric(4,2,1)',
-    ])
+    // numerictypmodin refuses these modifiers as the cast is parsed, before anything is computed;
+    // the binder gives that error, as the server raises it.
+    for (const [modifier, message] of [
+      ['numeric(0)', 'NUMERIC precision 0 must be between 1 and 1000'],
+      ['numeric(1001)', 'NUMERIC precision 1001 must be between 1 and 1000'],
+      ['numeric(4,1001)', 'NUMERIC scale 1001 must be between -1000 and 1000'],
+      ['numeric(4,-1001)', 'NUMERIC scale -1001 must be between -1000 and 1000'],
+      ['numeric(4,2,1)', 'invalid NUMERIC type modifier'],
+    ]) {
+      await expect(pg.query(`SELECT '1'::jsonb::${modifier}`)).rejects.toMatchObject({
+        code: '22023',
+        message,
+      })
       expect(
         bindProbe('document::' + modifier + ' IS NOT NULL', [
           { name: 'document', typeName: 'jsonb' },
         ]).fullyBound,
-      ).toBe(false)
+        modifier,
+      ).toBe(true)
+    }
     for (const [index, check] of group.checks.entries())
       expect(
         check.kind,

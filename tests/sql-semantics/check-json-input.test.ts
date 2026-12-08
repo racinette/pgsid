@@ -82,10 +82,16 @@ it('matches JSON input grammar, lossless I/O casts, eager literals and lazy runt
         ),
       ).rejects.toMatchObject({ code: '22P02' })
     }
+    // The parser refuses a modifier on a type that takes none before anything is computed; the
+    // binder gives that error, as the server raises it.
+    await expect(pg.query(`SELECT 'x'::pg_catalog.json(2)`)).rejects.toMatchObject({
+      code: '42601',
+      message: 'type modifier is not allowed for type "pg_catalog.json"',
+    })
     expect(
       bindProbe('source::pg_catalog.json(2) IS NOT NULL', [{ name: 'source', typeName: 'text' }])
         .fullyBound,
-    ).toBe(false)
+    ).toBe(true)
     const group = prepareCheckRustGroup(
       constraints.map((c) => ({
         // An invalid literal is in the source a CHECK is created from, which the server rejects
