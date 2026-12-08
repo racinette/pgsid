@@ -4,6 +4,7 @@ import type { DescribedType } from '../../contract-gate.js'
 import { catalogCheckGroups } from '../../sql-semantics/catalog-checks.js'
 import { go, type GoExpression } from './ast.js'
 import { goName } from './names.js'
+import { domainMessageName } from '../shared/check-inputs.js'
 import { PGX_DEFAULT_TYPES } from './pgx-types.generated.js'
 
 // pg_catalog receive functions by what they do with the bytes pgx sends: convert them from the
@@ -121,7 +122,8 @@ export function goParameterParts(
       }
       case 'domain': {
         // domain_recv sets the domain's checks up, reads the bottom base type under the bottom
-        // domain's type modifier, then checks NOT NULL and the CHECKs of every domain of the chain.
+        // domain's type modifier, then checks NOT NULL and the CHECKs of every domain of the chain,
+        // the bottom domain's first.
         const chain: DomainInfo[] = []
         let base: DescribedType | undefined = type
         while (base?.kind === 'domain') {
@@ -133,10 +135,18 @@ export function goParameterParts(
         }
         if (!base) return other()
         const value = read(base.oid, chain.at(-1)!.baseTypeMod ?? null, inner)
-        if (!chain.some((layer) => layer.notNull || layer.checks.length)) return value
+        const notNull = chain.some((layer) => layer.notNull)
+        const checked = chain.some((layer) => layer.checks.length > 0)
+        if (!notNull && !checked) return value
         return setupMayFail(chain[0]!, chain)
           ? part('ParameterUnread')
-          : part('ParameterChecked', [value])
+          : part('ParameterDomain', [
+              go.string(chain[0]!.quotedName),
+              go.string(domainMessageName(chain[0]!)),
+              go.ident(notNull ? 'true' : 'false'),
+              go.ident(checked ? 'true' : 'false'),
+              value,
+            ])
       }
       case 'enum':
         // enum_recv converts the label's text, then looks it up.

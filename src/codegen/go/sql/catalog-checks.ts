@@ -1289,6 +1289,31 @@ export function renderGoSchemaCheckArtifacts(
     (name) =>
       name.startsWith('sql__') && available && !available.has(name) && !callables.includes(name),
   )
+  // A statement's parameter whose part is a domain's value is read through the domain's checks, as
+  // a container's converter reads one; the domain is named as its quoted name.
+  const parameterDomainEntries = parameterReads
+    ? groups.flatMap((group) => {
+        const domain =
+          group.kind === 'domain'
+            ? domains.find(
+                (item) => item.schema === group.source.schema && item.name === group.source.name,
+              )
+            : undefined
+        const checks = domain && containers?.domainChecks(domain)
+        return domain && checks?.evaluate
+          ? [
+              {
+                kind: 'key-value' as const,
+                left: go.string(domain.quotedName),
+                right: go.composite(go.ident('parameterDomainCheck'), [
+                  go.keyValue('evaluate', go.ident(checks.evaluate)),
+                  go.keyValue('planned', go.number(checks.planned)),
+                ]),
+              },
+            ]
+          : []
+      })
+    : []
   if (containers) {
     const reached = [...containers.reachedDomains].filter(
       (domain) => !selectedDomains.includes(domain),
@@ -1567,6 +1592,30 @@ export function renderGoSchemaCheckArtifacts(
   const evaluator = evaluatorImportPath ?? `${rustImportPath}/checkrust`
   const checkDeclarations: GoDeclaration[] = [
     ...containerDeclarations,
+    ...(parameterReads
+      ? [
+          go.function(
+            'parameterDomainChecks',
+            [{ names: ['domain'], type: go.ident('string') }],
+            [{ type: go.ident('parameterDomainCheck') }, { type: go.ident('bool') }],
+            [
+              go.assign(
+                [go.ident('checks'), go.ident('ok')],
+                [
+                  go.index(
+                    go.composite(
+                      go.map(go.ident('string'), go.ident('parameterDomainCheck')),
+                      parameterDomainEntries,
+                    ),
+                    go.ident('domain'),
+                  ),
+                ],
+              ),
+              go.return(go.ident('checks'), go.ident('ok')),
+            ],
+          ),
+        ]
+      : []),
     ...readFunctions,
     ...emitted.flatMap(({ inputType, fields }) => [
       go.type(
@@ -2072,19 +2121,35 @@ func CheckUnsent(readings ...CheckReading) error {
   }
   return nil
 }
-// Failure is the error the server's input raises reading the parameter, before any check runs.
+// Failure is the error the server's input raises reading the parameter, before any check runs, or
+// errParameterUndecided where any check's reading of it is undecided, as every check reads the
+// same value.
 func (r CheckReading) Failure() error {
   if r.err != nil { return nil }
+  var failed error
   for _, check := range r.checks {
-    if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read { return sql }
+    if !check.read || check.failure == nil { continue }
+    sql, ok := check.failure.(*pgsid.SQLError)
+    if !ok { return errParameterUndecided }
+    if failed == nil { failed = sql }
   }
-  return nil
+  return failed
 }
 // DomainFailure is the first of the domain's checks that rejects the parameter read as that
-// domain, named as its validation names it.
+// domain, named as its validation names it; where one is undecided here before any rejects, the
+// reading is undecided.
 func (r CheckReading) DomainFailure(domain string) error {
+  for _, check := range r.checks {
+    value, failure := check.Result()
+    if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V { break }
+    if failure != nil { return errParameterUndecided }
+  }
   return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) { return r.checks, r.err }}))
 }
+// errParameterUndecided is a parameter's reading the server may fail, which is not decided here.
+var errParameterUndecided error = &parameterUndecided{}
+type parameterUndecided struct{}
+func (*parameterUndecided) Error() string { return "the server's reading of the parameter is undecided" }
 `
 
 // Where the server refuses a parameter's text as it converts it from the client's encoding.
@@ -2121,7 +2186,27 @@ func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string
 `
 
 // A statement's parameter pgx sends as a string, read the way the server converts its text.
-const goParameterTextSource = `// CheckParameterText is the error the server raises converting a parameter pgx sends as a string
+const goParameterTextSource = `// ParameterReading is the server's reading of a statement's parameters, in order, before the
+// statement runs. Once reading one is undecided here the server may fail it, so nothing after that
+// rejects the statement: it is sent.
+type ParameterReading struct { undecided bool }
+// Check is the error reading the parameters raises at this point, nil once the reading is
+// undecided.
+func (r *ParameterReading) Check(err error) error {
+  if err == errParameterUndecided { r.undecided = true }
+  if r.undecided { return nil }
+  return err
+}
+// Null leaves the reading undecided where pgx sends the value as NULL, which a domain's NOT NULL
+// refuses.
+func (r *ParameterReading) Null(value any) {
+  if _, set := parameterValue(value); !set { r.undecided = true }
+}
+// Given leaves the reading undecided where pgx sends the value, which an input may refuse.
+func (r *ParameterReading) Given(value any) {
+  if _, set := parameterValue(value); set { r.undecided = true }
+}
+// CheckParameterText is the error the server raises converting a parameter pgx sends as a string
 // from the client's encoding, before the parameter's input reads it.
 func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
   if nullable, ok := value.(interface { SQLValid() bool; SQLValue() any }); ok {
@@ -2134,18 +2219,22 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
     text = text.Elem()
   }
   if text.Kind() != reflect.String { return nil }
-  if message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8); decided && message != "" { return pgsid.NewSQLError("22021", message) }
+  message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8)
+  if !decided { return errParameterUndecided }
+  if message != "" { return pgsid.NewSQLError("22021", message) }
   return nil
 }
 // ParameterPart is how the server reads a part of an array or composite parameter: through a
 // receive function that converts the part's text from the client's encoding, one that reads it
-// without refusing anything pgx sends, or one that may refuse it, a NULL aside; or as the parts
-// of an array or a record, in the order the server reads them.
+// without refusing anything pgx sends, or one that may refuse it, a NULL aside; as a domain's
+// value; or as the parts of an array or a record, in the order the server reads them.
 type ParameterPart struct {
   kind byte
   characters int
   parts []ParameterPart
   fields []string
+  domain, printed string
+  notNull, checked bool
 }
 // ParameterField is a field of a record part, as the Go struct pgx sends it from names it.
 type ParameterField struct {
@@ -2163,6 +2252,13 @@ func ParameterOther() ParameterPart { return ParameterPart{kind: 'o'} }
 func ParameterUnread() ParameterPart { return ParameterPart{kind: 'u'} }
 // ParameterChecked is a part read as part is, whose value may be refused after that, NULL too.
 func ParameterChecked(part ParameterPart) ParameterPart { return ParameterPart{kind: 'c', parts: []ParameterPart{part}} }
+// ParameterDomain is a domain's value, by the domain's quoted name and as the server prints it: the
+// server sets the domain's checks up, reads the value as part is, then refuses NULL where the
+// domain or one beneath it is NOT NULL, then checks it against their CHECKs where they declare one.
+// Setting the checks up fails only for a check whose planning fails, which leads their order.
+func ParameterDomain(domain, printed string, notNull, checked bool, part ParameterPart) ParameterPart {
+  return ParameterPart{kind: 'd', parts: []ParameterPart{part}, domain: domain, printed: printed, notNull: notNull, checked: checked}
+}
 // ParameterArray is an array whose elements are read as element, first to last.
 func ParameterArray(element ParameterPart) ParameterPart { return ParameterPart{kind: 'a', parts: []ParameterPart{element}} }
 // ParameterRecordField is a record's field: its Go struct field's name and how it is read.
@@ -2176,15 +2272,22 @@ func ParameterRecord(fields ...ParameterField) ParameterPart {
   }
   return record
 }
-// CheckParameterParts is the error the server raises converting text inside an array or
-// composite parameter from the client's encoding, which its receive functions do part by part, in
-// order, so a part read earlier that may be refused leaves it undecided. In binary, as pgx sends a
-// value whose parts all have a binary form, the message names the bytes of the part alone;
-// otherwise the text form's bytes, the same where the bytes it names lie in the part and hold no
-// quote or backslash, which the text form escapes.
+// parameterDomainCheck is a domain's generated checks as a part of a parameter meets them, with
+// how many lead their order by failing while the server plans them.
+type parameterDomainCheck struct {
+  evaluate func(any) ([]CheckEvaluation, bool, bool)
+  planned int
+}
+// CheckParameterParts is the error the server raises reading an array or composite parameter part
+// by part, in order, as its receive functions do: converting a text part from the client's
+// encoding, or checking a domain's value; a part read earlier that may be refused leaves it
+// undecided. In binary, as pgx sends a value whose parts all have a binary form, a conversion's
+// message names the bytes of the part alone; otherwise the text form's bytes, the same where the
+// bytes it names lie in the part and hold no quote or backslash, which the text form escapes.
 func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
-  if message, decided := part.read(value, binary, clientUtf8, serverUtf8); decided && message != "" { return pgsid.NewSQLError("22021", message) }
-  return nil
+  failure, decided := part.read(value, binary, clientUtf8, serverUtf8)
+  if !decided { return errParameterUndecided }
+  return failure
 }
 // parameterValue is the value pgx sends for a part, and false where it sends NULL.
 func parameterValue(value any) (reflect.Value, bool) {
@@ -2217,67 +2320,98 @@ func parameterPlain(native reflect.Value) bool {
 func (p ParameterPart) slices() bool {
   switch p.kind {
   case 't', 'r': return false
-  case 'c': return p.parts[0].slices()
+  case 'c', 'd': return p.parts[0].slices()
   }
   return true
 }
-// The server's message refusing the part's text, true where that is decided.
-func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (string, bool) {
+// The first of a domain's checks that rejects its value, in order: one that is false, or one whose
+// evaluation raises an error, which is the value's own where reading it raises; false where one is
+// undecided before that.
+func parameterDomainFailure(checks []CheckEvaluation, printed string) (error, bool) {
+  for _, check := range checks {
+    value, failure := check.Result()
+    if failure == nil {
+      if value.Valid && !value.V { return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain " + printed + " violates check constraint \\"" + check.constraint + "\\""), true }
+      continue
+    }
+    sql, ok := failure.(*pgsid.SQLError)
+    if !ok { return nil, false }
+    if check.read { return sql, true }
+    return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
+  }
+  return nil, true
+}
+// The error the server raises reading the part, true where that is decided.
+func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (error, bool) {
   native, set := parameterValue(value)
   switch p.kind {
-  case 'u': return "", false
-  case 'f': return "", true
-  case 'o': return "", !set
+  case 'u': return nil, false
+  case 'f': return nil, true
+  case 'o': return nil, !set
   case 'c':
-    if message, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
-    return "", false
+    if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    return nil, false
+  case 'd':
+    // Checks not evaluated here leave the value undecided once it is read.
+    var checks []CheckEvaluation
+    planned, known := 0, !p.checked
+    if domain, ok := parameterDomainChecks(p.domain); ok && p.checked {
+      if evaluated, decided, ok := domain.evaluate(value); decided && ok && len(evaluated) >= domain.planned {
+        checks, planned, known = evaluated, domain.planned, true
+        if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided { return failure, decided }
+      }
+    }
+    if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
+    if !set && p.notNull { return pgsid.NewSQLError("23502", "domain " + p.printed + " does not allow null values"), true }
+    if !known { return nil, false }
+    return parameterDomainFailure(checks[planned:], p.printed)
   }
-  if !set { return "", true }
+  if !set { return nil, true }
   switch p.kind {
   case 't':
-    if native.Kind() != reflect.String || !parameterPlain(native) { return "", false }
+    if native.Kind() != reflect.String || !parameterPlain(native) { return nil, false }
     text := native.String()
     message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
-    if !decided { return "", false }
+    if !decided { return nil, false }
     if message != "" {
-      if !binary && !parameterTextWindow(text) { return "", false }
-      return message, true
+      if !binary && !parameterTextWindow(text) { return nil, false }
+      return pgsid.NewSQLError("22021", message), true
     }
     for index := 0; index < len(text) && !serverUtf8; index++ {
-      if text[index] >= 0x80 { return "", false }
+      if text[index] >= 0x80 { return nil, false }
     }
-    if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters { return "", false }
-    return "", true
+    if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters { return nil, false }
+    return nil, true
   case 'a':
     element := p.parts[0]
     lengths := []int{}
-    var walk func(items reflect.Value, depth int) (string, bool)
-    walk = func(items reflect.Value, depth int) (string, bool) {
-      if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) { return "", false }
-      if len(lengths) == depth { lengths = append(lengths, items.Len()) } else if lengths[depth] != items.Len() { return "", false }
+    var walk func(items reflect.Value, depth int) (error, bool)
+    walk = func(items reflect.Value, depth int) (error, bool) {
+      if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) { return nil, false }
+      if len(lengths) == depth { lengths = append(lengths, items.Len()) } else if lengths[depth] != items.Len() { return nil, false }
       inner := items.Type().Elem().Kind()
       for index := 0; index < items.Len(); index++ {
         item := items.Index(index)
-        if !item.CanInterface() { return "", false }
+        if !item.CanInterface() { return nil, false }
         if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-          if message, decided := walk(item, depth+1); message != "" || !decided { return message, decided }
+          if failure, decided := walk(item, depth+1); failure != nil || !decided { return failure, decided }
           continue
         }
-        if message, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
+        if failure, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
       }
-      return "", true
+      return nil, true
     }
     return walk(native, 0)
   case 'r':
-    if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) { return "", false }
+    if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) { return nil, false }
     for index, name := range p.fields {
       field := native.Field(index)
-      if native.Type().Field(index).Name != name || !field.CanInterface() { return "", false }
-      if message, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided { return message, decided }
+      if native.Type().Field(index).Name != name || !field.CanInterface() { return nil, false }
+      if failure, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided { return failure, decided }
     }
-    return "", true
+    return nil, true
   }
-  return "", false
+  return nil, false
 }
 // Whether the bytes the server's message names from the refused byte of text lie in it and hold no
 // quote or backslash.

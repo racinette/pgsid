@@ -1312,6 +1312,7 @@ func TestPartialCheckInputs(t *testing.T) {
       const helperDir = join(directory, 'pgsid', 'pgx')
       await mkdir(helperDir, { recursive: true })
       await writeFile(join(directory, 'go.mod'), 'module example.com/checks\n\ngo 1.24\n')
+      // The queries' helper package, as the Go target renders it: with the parameters' reading.
       const goSupport = renderGoSchemaCheckArtifacts(
         [plans[0]!.table],
         'pgsidpgx',
@@ -1321,6 +1322,11 @@ func TestPartialCheckInputs(t *testing.T) {
         config,
         undefined,
         'example.com/checks/pgsid/pgx',
+        false,
+        [],
+        undefined,
+        undefined,
+        true,
       )
       expect(goSupport.rust).not.toBeNull()
       await writeFile(join(helperDir, 'checks.go'), goSupport.checks)

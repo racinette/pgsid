@@ -2762,16 +2762,30 @@ const typescriptCheckColumnValueSource = `function checkColumnDomain(row: object
 }`
 
 // What reading the supplied values meets before any check runs: a value no driver sends, which
-// leaves nothing sent; or the error the server's input raises reading a value. A check's own
-// result is not read.
+// leaves nothing sent; or how the server's input reads a value: the error it raises, or why that
+// is undecided here, which any reading undecided makes it, as every check reads the same value. A
+// check's own result is not read, unless one is undecided before any rejects: the server's
+// reading of a value its checks constrain, as a domain's are, is then undecided too.
 const typescriptCheckReadingSource = `function checkUnsent(evaluated: CheckEvaluations): CheckInputError | undefined {
   return !evaluated.ok && evaluated.error.kind === 'conversion' ? evaluated.error : undefined
 }
-function checkReading(evaluated: CheckEvaluations): Extract<CheckFailure, { readonly kind: 'sql' }> | undefined {
+function checkReading(evaluated: CheckEvaluations): CheckFailure | undefined {
+  let failed: CheckFailure | undefined
   if (evaluated.ok)
     for (const { result, read } of evaluated.value)
-      if (read !== undefined && !result.ok && result.error.kind === 'sql') return result.error
-  return undefined
+      if (read !== undefined && !result.ok) {
+        if (result.error.kind !== 'sql') return result.error
+        failed ??= result.error
+      }
+  return failed
+}
+function checkUndecided(evaluated: CheckEvaluations): boolean {
+  if (evaluated.ok)
+    for (const { result } of evaluated.value) {
+      if (result.ok ? result.value === false : result.error.kind === 'sql') return false
+      if (!result.ok) return true
+    }
+  return false
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

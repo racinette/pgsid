@@ -15,7 +15,9 @@ import {
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
 import {
   checkInputCases,
+  checkParameterTypes,
   inParameterOrder,
+  parameterDomainConstraints,
   planCheckInputs,
   type CheckInputPlan,
 } from '../shared/check-inputs.js'
@@ -474,7 +476,7 @@ const renderQuery = (
     analysis.query.definition.stmt,
     analysis.writeLineage ?? [],
     options.catalog,
-    parameterTypes,
+    checkParameterTypes(parameterTypes, analysis.description?.parameterTypeOids),
     (column) =>
       typescriptPublicCheckInput(typescriptDomainBase(column.typeName, options.catalog)) ||
       publicContainer(typescriptCodec(column.typeName, options.catalog))
@@ -1401,8 +1403,7 @@ const renderWrapper = (
   const parameterName = (parameter: number) =>
     named.find((item) => item.index === parameter)?.name ?? `$${parameter}`
   // Each parameter is encoded in order, and one whose encoder may refuse its value is bound so a
-  // refusal fails the query; so is one read before a check where the encodings are declared, whose
-  // text the server converts.
+  // refusal fails the query; so is one read before a check, whose text the server converts.
   const refusals: ts.Statement[] = []
   const encodedTexts = new Map<number, ts.Identifier>()
   const values = factory.createArrayLiteralExpression(
@@ -1415,7 +1416,7 @@ const renderWrapper = (
         factory.createStringLiteral(parameterName(index + 1)),
       )
       const refuses = encodeRefuses(parameterCodecs[index]!)
-      const read = encodings.clientUtf8 && index + 1 <= lastChecked
+      const read = index + 1 <= lastChecked
       if (!refuses && !read) return encoded
       const input = factory.createIdentifier(`input${index + 1}`)
       refusals.push(constant(input, encoded), ...(refuses ? [refusal(input)] : []))
@@ -1426,14 +1427,28 @@ const renderWrapper = (
   for (const number of jsonParameters)
     if (number <= lastChecked) encodedTexts.set(number, jsonEncoded(number))
   // The server reads every parameter, in order, before the statement runs: it converts the text
-  // from the client's encoding, which refuses a NUL byte where the encodings are declared, then
-  // its type's input reads it, a domain's checking the value. Reading a parameter the way a table's
-  // checks read it finds what that input raises; a domain's checks read it the way the server does.
-  // A value no driver sends leaves nothing sent, whichever parameter holds it.
+  // from the client's encoding, which refuses a NUL byte, then its type's input reads it, a
+  // domain's checking the value. Reading a parameter the way a table's checks read it finds what
+  // that input raises; a domain's checks read it the way the server does. A value no driver sends
+  // leaves nothing sent, whichever parameter holds it. Where reading a parameter is undecided here,
+  // the server may fail it, so no later check rejects the statement: it is sent.
   const reads: ts.Statement[] = []
   const readings = new Map<number, ts.Statement[]>()
   const reading = (parameter: number, ...statements: ts.Statement[]) =>
     readings.set(parameter, [...(readings.get(parameter) ?? []), ...statements])
+  const label = factory.createIdentifier('reading')
+  const undecided = factory.createBreakStatement(label)
+  // The statements that may leave the readings.
+  const leaving = new Set<ts.Statement>()
+  const leaves = (statement: ts.Statement): ts.Statement => {
+    leaving.add(statement)
+    return statement
+  }
+  // A reading undecided where the condition holds.
+  const undecidedWhen = (condition: ts.Expression): ts.Statement =>
+    leaves(factory.createIfStatement(condition, undecided))
+  // A parameter whose reading is undecided whatever it holds: nothing after its text is read.
+  const unread = factory.createEmptyStatement()
   // A failure a helper finds, bound to a name of its own, fails the query with the error made of
   // it.
   const found = (
@@ -1445,37 +1460,69 @@ const renderWrapper = (
     constant(failed, search),
     factory.createIfStatement(factory.createStrictInequality(failed, missing), failure(error)),
   ]
+  const undefinedValue = factory.createIdentifier('undefined')
+  const nullish = (value: ts.Expression) =>
+    factory.createLogicalOr(
+      factory.createStrictEquality(value, factory.createNull()),
+      factory.createStrictEquality(value, undefinedValue),
+    )
   let refusesBytes = false
-  if (encodings.clientUtf8)
-    for (const [parameter, text] of [...encodedTexts].sort(([left], [right]) => left - right)) {
-      refusesBytes = true
-      const refused = factory.createIdentifier(`refused${parameter}`)
-      reading(
-        parameter,
-        ...found(
-          refused,
-          factory.createCallExpression(factory.createIdentifier('encodedBytesRefusal'), undefined, [
-            text,
-            encodings.serverUtf8 ? factory.createTrue() : factory.createFalse(),
-          ]),
-          factory.createNull(),
+  for (const [parameter, text] of [...encodedTexts].sort(([left], [right]) => left - right)) {
+    refusesBytes = true
+    const refused = factory.createIdentifier(`refused${parameter}`)
+    reading(
+      parameter,
+      constant(
+        refused,
+        factory.createCallExpression(factory.createIdentifier('encodedBytesRefusal'), undefined, [
+          text,
+          encodings.clientUtf8 ? factory.createTrue() : factory.createFalse(),
+          encodings.serverUtf8 ? factory.createTrue() : factory.createFalse(),
+        ]),
+      ),
+      undecidedWhen(factory.createStrictEquality(refused, undefinedValue)),
+      factory.createIfStatement(
+        factory.createStrictInequality(refused, factory.createNull()),
+        failure(
           factory.createNewExpression(runtime('SqlError'), undefined, [
             factory.createStringLiteral('22021'),
             refused,
           ]),
         ),
-      )
-    }
+      ),
+    )
+  }
+  // The domain constraints each parameter's type meets as the server reads it.
+  const constraints = (parameter: number) =>
+    parameterDomainConstraints(
+      analysis.description?.parameterTypeOids?.[parameter - 1],
+      analysis.description?.types,
+      domains,
+    )
+  const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
+  const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  for (let parameter = 1; parameter <= lastChecked; parameter++) {
+    const { domain, checked, notNull, within } = constraints(parameter)
+    // A domain parameter whose checks are not run here, as where the column's type maps to
+    // another value, may be refused by them.
+    if (domain && checked && !domainRead.has(parameter)) reading(parameter, unread)
+    // Its domain's NOT NULL refuses NULL before its checks.
+    else if (domain && notNull) reading(parameter, undecidedWhen(nullish(raw(parameter))))
+    // A value holding a constrained domain's value within it is read through that domain's input,
+    // which may refuse it, unless a table's checks read it the way the server does.
+    else if (!domain && within && !tableRead.has(parameter))
+      reading(parameter, undecidedWhen(factory.createLogicalNot(nullish(raw(parameter)))))
+  }
   const unsentReads: ts.Statement[] = []
   let readCount = 0
   // A parameter read through a group's checks: a value no driver sends fails the query before
-  // anything else, and the error the server's input raises reading it fails it in its turn.
+  // anything else, and the error the server's input raises reading it fails it in its turn, unless
+  // that reading is undecided here.
   const readThrough = (parameter: number, evaluation: ts.Expression): ts.Identifier => {
     const number = ++readCount
     const evaluated = factory.createIdentifier(`read${number}`)
     const unsent = factory.createIdentifier(`unsent${number}`)
     const failed = factory.createIdentifier(`failed${number}`)
-    const undefinedValue = factory.createIdentifier('undefined')
     reads.push(constant(evaluated, evaluation))
     unsentReads.push(
       ...found(
@@ -1494,16 +1541,34 @@ const renderWrapper = (
     )
     reading(
       parameter,
-      ...found(
+      constant(
         failed,
         factory.createCallExpression(factory.createIdentifier('checkReading'), undefined, [
           evaluated,
         ]),
-        undefinedValue,
-        factory.createNewExpression(runtime('SqlError'), undefined, [
-          factory.createPropertyAccessExpression(failed, 'code'),
-          factory.createPropertyAccessExpression(failed, 'message'),
-        ]),
+      ),
+      leaves(
+        factory.createIfStatement(
+          factory.createStrictInequality(failed, undefinedValue),
+          factory.createBlock(
+            [
+              factory.createIfStatement(
+                factory.createStrictInequality(
+                  factory.createPropertyAccessExpression(failed, 'kind'),
+                  factory.createStringLiteral('sql'),
+                ),
+                undecided,
+              ),
+              failure(
+                factory.createNewExpression(runtime('SqlError'), undefined, [
+                  factory.createPropertyAccessExpression(failed, 'code'),
+                  factory.createPropertyAccessExpression(failed, 'message'),
+                ]),
+              ),
+            ],
+            true,
+          ),
+        ),
       ),
     )
     return evaluated
@@ -1523,7 +1588,8 @@ const renderWrapper = (
     )
   // A parameter of a domain column meets the domain's checks as the server reads it through the
   // domain's input, whose message names the column's domain however deep the domain declaring the
-  // check lies. That input converts the value to the base type before any check reads it.
+  // check lies. That input converts the value to the base type before any check reads it. A check
+  // undecided here before any rejects leaves the reading undecided.
   for (const { parameter, domain } of domainParameters) {
     const evaluated = readThrough(
       parameter,
@@ -1539,6 +1605,11 @@ const renderWrapper = (
     )
     reading(
       parameter,
+      undecidedWhen(
+        factory.createCallExpression(factory.createIdentifier('checkUndecided'), undefined, [
+          evaluated,
+        ]),
+      ),
       rejection(
         factory.createCallExpression(factory.createIdentifier('checkFirstFailure'), undefined, [
           evaluated,
@@ -1548,16 +1619,25 @@ const renderWrapper = (
     )
   }
   if (lastChecked > 0) inputStatements.push(...refusals, ...reads, ...unsentReads)
-  for (const [, statements] of [...readings].sort(([left], [right]) => left - right))
-    inputStatements.push(...statements)
+  // The parameters' readings in order, up to one whose reading is undecided whatever it holds.
+  const readStatements: ts.Statement[] = []
+  let stopped = false
+  for (const [, statements] of [...readings].sort(([left], [right]) => left - right)) {
+    const end = statements.indexOf(unread)
+    readStatements.push(...(end < 0 ? statements : statements.slice(0, end)))
+    if (end >= 0) {
+      stopped = true
+      break
+    }
+  }
   // The tables' checks then run over the row.
-  for (const plan of checkedTables) {
+  for (const plan of stopped ? [] : checkedTables) {
     const row = factory.createObjectLiteralExpression(
       plan.columns.map(({ name, parameter }) =>
         factory.createPropertyAssignment(factory.createStringLiteral(name), raw(parameter)),
       ),
     )
-    inputStatements.push(
+    readStatements.push(
       rejection(
         factory.createCallExpression(
           factory.createIdentifier(
@@ -1569,6 +1649,11 @@ const renderWrapper = (
       ),
     )
   }
+  inputStatements.push(
+    ...(readStatements.some((statement) => leaving.has(statement))
+      ? [factory.createLabeledStatement(label, factory.createBlock(readStatements, true))]
+      : readStatements),
+  )
   const decodedRow = (values: ts.Expression) =>
     factory.createObjectLiteralExpression(
       outputCodecs.map(({ name, codec }, index) =>

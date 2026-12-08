@@ -21,6 +21,84 @@ type SqlInteger struct {
 	Error string
 }
 
+func checkPublicCell(value any) (any, bool) {
+	for {
+		if value == nil {
+			return nil, true
+		}
+		if wrapper, ok := value.(interface {
+			SQLValid() bool
+			SQLUnderlying() any
+		}); ok {
+			if !wrapper.SQLValid() {
+				return nil, true
+			}
+			value = wrapper.SQLUnderlying()
+			continue
+		}
+		native := reflect.ValueOf(value)
+		switch native.Kind() {
+		case reflect.Pointer:
+			if native.IsNil() {
+				return nil, true
+			}
+			value = native.Elem().Interface()
+			continue
+		case reflect.Slice, reflect.Map:
+			if native.IsNil() {
+				return nil, true
+			}
+		}
+		return value, false
+	}
+}
+func checkPublicNullElement() checkruntime.ArrayElement {
+	return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementNull}
+}
+func checkPublicAs[T any](cell any) (T, bool) {
+	value, ok := cell.(T)
+	return value, ok
+}
+func checkPublicString(cell any) (string, bool) {
+	if document, ok := cell.(interface{ Text() string }); ok {
+		return document.Text(), true
+	}
+	native := reflect.ValueOf(cell)
+	if native.Kind() != reflect.String {
+		return "", false
+	}
+	return native.String(), true
+}
+func checkPublicUnsigned(cell any) (uint64, bool) {
+	native := reflect.ValueOf(cell)
+	switch native.Kind() {
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uint:
+		return native.Uint(), true
+	}
+	return 0, false
+}
+func checkPublicOptional[X any](cell any, null bool) (CheckOptional[X], bool) {
+	if null {
+		return NullCheckValue[X](), true
+	}
+	var field X
+	target := reflect.ValueOf(&field).Elem()
+	value := reflect.ValueOf(cell)
+	switch {
+	case value.Type().AssignableTo(target.Type()):
+		target.Set(value)
+	case target.Kind() == reflect.Pointer && value.Type().AssignableTo(target.Type().Elem()):
+		pointer := reflect.New(target.Type().Elem())
+		pointer.Elem().Set(value)
+		target.Set(pointer)
+	case target.Kind() == reflect.Struct && target.FieldByName("V").IsValid() && value.Type().AssignableTo(target.FieldByName("V").Type()):
+		target.FieldByName("V").Set(value)
+		target.FieldByName("Valid").SetBool(true)
+	default:
+		return CheckOptional[X]{}, false
+	}
+	return KnownCheckValue(field), true
+}
 func checkPrimitive(raw any) (any, bool) {
 	if raw == nil {
 		return nil, true
@@ -320,17 +398,42 @@ func (r CheckReading) Failure() error {
 	if r.err != nil {
 		return nil
 	}
+	var failed error
 	for _, check := range r.checks {
-		if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read {
-			return sql
+		if !check.read || check.failure == nil {
+			continue
+		}
+		sql, ok := check.failure.(*pgsid.SQLError)
+		if !ok {
+			return errParameterUndecided
+		}
+		if failed == nil {
+			failed = sql
 		}
 	}
-	return nil
+	return failed
 }
 func (r CheckReading) DomainFailure(domain string) error {
+	for _, check := range r.checks {
+		value, failure := check.Result()
+		if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V {
+			break
+		}
+		if failure != nil {
+			return errParameterUndecided
+		}
+	}
 	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) {
 		return r.checks, r.err
 	}}))
+}
+
+var errParameterUndecided error = &parameterUndecided{}
+
+type parameterUndecided struct{}
+
+func (*parameterUndecided) Error() string {
+	return "the server's reading of the parameter is undecided"
 }
 func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string, decided bool) {
 	refused := -1
@@ -368,6 +471,28 @@ func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string
 	}
 	return message, true
 }
+
+type ParameterReading struct{ undecided bool }
+
+func (r *ParameterReading) Check(err error) error {
+	if err == errParameterUndecided {
+		r.undecided = true
+	}
+	if r.undecided {
+		return nil
+	}
+	return err
+}
+func (r *ParameterReading) Null(value any) {
+	if _, set := parameterValue(value); !set {
+		r.undecided = true
+	}
+}
+func (r *ParameterReading) Given(value any) {
+	if _, set := parameterValue(value); set {
+		r.undecided = true
+	}
+}
 func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
 	if nullable, ok := value.(interface {
 		SQLValid() bool
@@ -388,17 +513,23 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
 	if text.Kind() != reflect.String {
 		return nil
 	}
-	if message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8); decided && message != "" {
+	message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8)
+	if !decided {
+		return errParameterUndecided
+	}
+	if message != "" {
 		return pgsid.NewSQLError("22021", message)
 	}
 	return nil
 }
 
 type ParameterPart struct {
-	kind       byte
-	characters int
-	parts      []ParameterPart
-	fields     []string
+	kind             byte
+	characters       int
+	parts            []ParameterPart
+	fields           []string
+	domain, printed  string
+	notNull, checked bool
 }
 type ParameterField struct {
 	name string
@@ -420,6 +551,9 @@ func ParameterUnread() ParameterPart {
 func ParameterChecked(part ParameterPart) ParameterPart {
 	return ParameterPart{kind: 'c', parts: []ParameterPart{part}}
 }
+func ParameterDomain(domain, printed string, notNull, checked bool, part ParameterPart) ParameterPart {
+	return ParameterPart{kind: 'd', parts: []ParameterPart{part}, domain: domain, printed: printed, notNull: notNull, checked: checked}
+}
 func ParameterArray(element ParameterPart) ParameterPart {
 	return ParameterPart{kind: 'a', parts: []ParameterPart{element}}
 }
@@ -434,11 +568,18 @@ func ParameterRecord(fields ...ParameterField) ParameterPart {
 	}
 	return record
 }
+
+type parameterDomainCheck struct {
+	evaluate func(any) ([]CheckEvaluation, bool, bool)
+	planned  int
+}
+
 func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
-	if message, decided := part.read(value, binary, clientUtf8, serverUtf8); decided && message != "" {
-		return pgsid.NewSQLError("22021", message)
+	failure, decided := part.read(value, binary, clientUtf8, serverUtf8)
+	if !decided {
+		return errParameterUndecided
 	}
-	return nil
+	return failure
 }
 func parameterValue(value any) (reflect.Value, bool) {
 	for {
@@ -478,102 +619,143 @@ func (p ParameterPart) slices() bool {
 	switch p.kind {
 	case 't', 'r':
 		return false
-	case 'c':
+	case 'c', 'd':
 		return p.parts[0].slices()
 	}
 	return true
 }
-func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (string, bool) {
+func parameterDomainFailure(checks []CheckEvaluation, printed string) (error, bool) {
+	for _, check := range checks {
+		value, failure := check.Result()
+		if failure == nil {
+			if value.Valid && !value.V {
+				return pgsid.NewCheckViolation(check.owner, check.constraint, "value for domain "+printed+" violates check constraint \""+check.constraint+"\""), true
+			}
+			continue
+		}
+		sql, ok := failure.(*pgsid.SQLError)
+		if !ok {
+			return nil, false
+		}
+		if check.read {
+			return sql, true
+		}
+		return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
+	}
+	return nil, true
+}
+func (p ParameterPart) read(value any, binary, clientUtf8, serverUtf8 bool) (error, bool) {
 	native, set := parameterValue(value)
 	switch p.kind {
 	case 'u':
-		return "", false
+		return nil, false
 	case 'f':
-		return "", true
+		return nil, true
 	case 'o':
-		return "", !set
+		return nil, !set
 	case 'c':
-		if message, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); message != "" || !decided {
-			return message, decided
+		if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided {
+			return failure, decided
 		}
-		return "", false
+		return nil, false
+	case 'd':
+		var checks []CheckEvaluation
+		planned, known := 0, !p.checked
+		if domain, ok := parameterDomainChecks(p.domain); ok && p.checked {
+			if evaluated, decided, ok := domain.evaluate(value); decided && ok && len(evaluated) >= domain.planned {
+				checks, planned, known = evaluated, domain.planned, true
+				if failure, decided := parameterDomainFailure(checks[:planned], p.printed); failure != nil || !decided {
+					return failure, decided
+				}
+			}
+		}
+		if failure, decided := p.parts[0].read(value, binary, clientUtf8, serverUtf8); failure != nil || !decided {
+			return failure, decided
+		}
+		if !set && p.notNull {
+			return pgsid.NewSQLError("23502", "domain "+p.printed+" does not allow null values"), true
+		}
+		if !known {
+			return nil, false
+		}
+		return parameterDomainFailure(checks[planned:], p.printed)
 	}
 	if !set {
-		return "", true
+		return nil, true
 	}
 	switch p.kind {
 	case 't':
 		if native.Kind() != reflect.String || !parameterPlain(native) {
-			return "", false
+			return nil, false
 		}
 		text := native.String()
 		message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
 		if !decided {
-			return "", false
+			return nil, false
 		}
 		if message != "" {
 			if !binary && !parameterTextWindow(text) {
-				return "", false
+				return nil, false
 			}
-			return message, true
+			return pgsid.NewSQLError("22021", message), true
 		}
 		for index := 0; index < len(text) && !serverUtf8; index++ {
 			if text[index] >= 0x80 {
-				return "", false
+				return nil, false
 			}
 		}
 		if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters {
-			return "", false
+			return nil, false
 		}
-		return "", true
+		return nil, true
 	case 'a':
 		element := p.parts[0]
 		lengths := []int{}
-		var walk func(items reflect.Value, depth int) (string, bool)
-		walk = func(items reflect.Value, depth int) (string, bool) {
+		var walk func(items reflect.Value, depth int) (error, bool)
+		walk = func(items reflect.Value, depth int) (error, bool) {
 			if items.Kind() != reflect.Slice && items.Kind() != reflect.Array || !parameterPlain(items) {
-				return "", false
+				return nil, false
 			}
 			if len(lengths) == depth {
 				lengths = append(lengths, items.Len())
 			} else if lengths[depth] != items.Len() {
-				return "", false
+				return nil, false
 			}
 			inner := items.Type().Elem().Kind()
 			for index := 0; index < items.Len(); index++ {
 				item := items.Index(index)
 				if !item.CanInterface() {
-					return "", false
+					return nil, false
 				}
 				if (inner == reflect.Slice || inner == reflect.Array) && !element.slices() {
-					if message, decided := walk(item, depth+1); message != "" || !decided {
-						return message, decided
+					if failure, decided := walk(item, depth+1); failure != nil || !decided {
+						return failure, decided
 					}
 					continue
 				}
-				if message, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided {
-					return message, decided
+				if failure, decided := element.read(item.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided {
+					return failure, decided
 				}
 			}
-			return "", true
+			return nil, true
 		}
 		return walk(native, 0)
 	case 'r':
 		if native.Kind() != reflect.Struct || !parameterPlain(native) || native.NumField() != len(p.fields) {
-			return "", false
+			return nil, false
 		}
 		for index, name := range p.fields {
 			field := native.Field(index)
 			if native.Type().Field(index).Name != name || !field.CanInterface() {
-				return "", false
+				return nil, false
 			}
-			if message, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); message != "" || !decided {
-				return message, decided
+			if failure, decided := p.parts[index].read(field.Interface(), binary, clientUtf8, serverUtf8); failure != nil || !decided {
+				return failure, decided
 			}
 		}
-		return "", true
+		return nil, true
 	}
-	return "", false
+	return nil, false
 }
 func parameterTextWindow(text string) bool {
 	for index := 0; index < len(text); {
@@ -593,6 +775,34 @@ func parameterTextWindow(text string) bool {
 		index += width
 	}
 	return false
+}
+func checkPublicDomainChecks0(value any) ([]CheckEvaluation, bool, bool) {
+	cell, null := checkPublicCell(value)
+	given, ok := checkPublicOptional[public.DefaultEventId](cell, null)
+	if !ok {
+		return nil, false, false
+	}
+	results, err := EvaluatePublicDefaultEventIdDomainChecks(PublicDefaultEventIdCheckInput{Value: given})
+	if err != nil {
+		return nil, false, false
+	}
+	return results, true, true
+}
+func checkPublicDomainChecks1(value any) ([]CheckEvaluation, bool, bool) {
+	cell, null := checkPublicCell(value)
+	given, ok := checkPublicOptional[public.EventId](cell, null)
+	if !ok {
+		return nil, false, false
+	}
+	results, err := EvaluatePublicEventIdDomainChecks(PublicEventIdCheckInput{Value: given})
+	if err != nil {
+		return nil, false, false
+	}
+	return results, true, true
+}
+func parameterDomainChecks(domain string) (parameterDomainCheck, bool) {
+	checks, ok := map[string]parameterDomainCheck{"public.default_event_id": parameterDomainCheck{evaluate: checkPublicDomainChecks0, planned: 0}, "public.event_id": parameterDomainCheck{evaluate: checkPublicDomainChecks1, planned: 0}}[domain]
+	return checks, ok
 }
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {

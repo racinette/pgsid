@@ -379,54 +379,71 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
           ].includes(type),
         )
   }
+  // A domain's chain, from it down, with its group of generated checks and how many it declares.
+  const reachDomain = (domain: DomainInfo) => {
+    const chain: DomainInfo[] = []
+    for (
+      let layer: DomainInfo | undefined = domain;
+      layer && !chain.includes(layer);
+      layer = options.domains.find((item) => item.oid === layer!.baseTypeOid)
+    )
+      chain.push(layer)
+    const group = options.domainGroup(domain)
+    const declared = chain.reduce((count, layer) => count + layer.checks.length, 0)
+    // A domain reached only inside a value gets its checks generated too, on a second pass.
+    if (!group && declared) reachedDomains.add(domain)
+    return { chain, group, declared }
+  }
+  // A domain's checks as a value of it meets them: the caller of its generated checks, which take
+  // its public value, with how many lead their order by failing while the server plans them; none
+  // where it declares no CHECK; null where they are not decided here, as where a modifier the chain
+  // applies changes the value before they read it or a constraint has no generated check.
+  const domainChecks = (
+    domain: DomainInfo,
+  ): { evaluate: string | null; planned: number; notNull: boolean } | null => {
+    const { chain, group, declared } = reachDomain(domain)
+    const layers = (group?.owners ?? []).map((owner) =>
+      chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
+    )
+    if (
+      chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0) ||
+      layers.includes(-1) ||
+      layers.length !== declared
+    )
+      return null
+    const notNull = chain.some((layer) => layer.notNull)
+    if (!group || !declared) return { evaluate: null, planned: 0, notNull }
+    const name = `checkPublicDomainChecks${domainCalls.length}`
+    domainCalls.push({
+      name,
+      domain,
+      entry: `Evaluate${goName(group.name)}DomainChecks`,
+      input: `${goName(group.name)}CheckInput`,
+    })
+    // The group lists its checks in the order the server meets them, those whose planning fails
+    // first.
+    return { evaluate: name, planned: group.planned, notNull }
+  }
   // The server reads an element, field or bound of a domain type through the domain's input: it
   // plans the domain's CHECKs, then reads the base type's input, then applies the domain's NOT NULL
   // and CHECK constraints, base domains first.
   const domainConverter = (domain: DomainInfo, base: string): string =>
     define(`domain\0${domain.oid}\0${base}`, 'checkPublicDomain', 'ArrayElement', () => {
-      const chain: DomainInfo[] = []
-      for (
-        let layer: DomainInfo | undefined = domain;
-        layer && !chain.includes(layer);
-        layer = options.domains.find((item) => item.oid === layer!.baseTypeOid)
-      )
-        chain.push(layer)
-      const group = options.domainGroup(domain)
-      const declared = chain.reduce((count, layer) => count + layer.checks.length, 0)
-      // A domain reached only inside a value gets its checks generated too, on a second pass.
-      if (!group && declared) reachedDomains.add(domain)
-      const layers = (group?.owners ?? []).map((owner) =>
-        chain.findIndex((layer) => `${layer.schema}.${layer.name}` === owner),
-      )
-      // A modifier the chain applies, or a constraint without a generated check, is not decided here.
-      if (
-        undecided(base) ||
-        chain.some((layer) => (layer.baseTypeMod ?? -1) >= 0) ||
-        layers.includes(-1) ||
-        layers.length !== declared
-      )
+      if (undecided(base)) {
+        reachDomain(domain)
         return undecidedFor('ArrayElement')
-      // The group lists its checks in the order the server meets them, those whose planning
-      // fails first.
-      const planned = group?.planned ?? 0
-      helpers.add('checkPublicDomainCell')
-      let evaluate: GoExpression = go.ident('nil')
-      if (group && declared) {
-        const name = `checkPublicDomainChecks${domainCalls.length}`
-        domainCalls.push({
-          name,
-          domain,
-          entry: `Evaluate${goName(group.name)}DomainChecks`,
-          input: `${goName(group.name)}CheckInput`,
-        })
-        evaluate = go.ident(name)
       }
+      const checks = domainChecks(domain)
+      if (!checks) return undecidedFor('ArrayElement')
+      const { planned, notNull } = checks
+      helpers.add('checkPublicDomainCell')
+      const evaluate: GoExpression = go.ident(checks.evaluate ?? 'nil')
       return [
         go.return(
           go.call(go.ident('checkPublicDomainCell'), [
             value,
             go.string(domainMessageName(domain)),
-            literal(chain.some((layer) => layer.notNull)),
+            literal(notNull),
             go.ident(base),
             evaluate,
             go.number(planned),
@@ -699,6 +716,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
     multirangeConverter,
     arrayConverter,
     compositeConverter,
+    domainChecks,
     undecided,
     helpers,
     adapters,

@@ -318,17 +318,42 @@ func (r CheckReading) Failure() error {
 	if r.err != nil {
 		return nil
 	}
+	var failed error
 	for _, check := range r.checks {
-		if sql, ok := check.failure.(*pgsid.SQLError); ok && check.read {
-			return sql
+		if !check.read || check.failure == nil {
+			continue
+		}
+		sql, ok := check.failure.(*pgsid.SQLError)
+		if !ok {
+			return errParameterUndecided
+		}
+		if failed == nil {
+			failed = sql
 		}
 	}
-	return nil
+	return failed
 }
 func (r CheckReading) DomainFailure(domain string) error {
+	for _, check := range r.checks {
+		value, failure := check.Result()
+		if _, sql := failure.(*pgsid.SQLError); sql || failure == nil && value.Valid && !value.V {
+			break
+		}
+		if failure != nil {
+			return errParameterUndecided
+		}
+	}
 	return CheckParameter(r.parameter, checkFirstFailure(checkStage{domain: domain, evaluate: func() ([]CheckEvaluation, error) {
 		return r.checks, r.err
 	}}))
+}
+
+var errParameterUndecided error = &parameterUndecided{}
+
+type parameterUndecided struct{}
+
+func (*parameterUndecided) Error() string {
+	return "the server's reading of the parameter is undecided"
 }
 func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8Value) (checkruntime.Int8Value, *checkReadFault) {
 	if supplied && value.Kind == checkruntime.Int8ValueError {

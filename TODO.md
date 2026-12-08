@@ -108,9 +108,18 @@ again on every run.
 - [x] In Go, a parameter that is an array or composite holding bytes the server refuses is not read
       before a later domain parameter's checks, so that domain's violation is reported instead of the
       server's 22021.
-- [ ] When reading an earlier parameter is undecided (a constrained domain element before refused bytes,
+- [x] When reading an earlier parameter is undecided (a constrained domain element before refused bytes,
       a database-dependent read), TypeScript and Go still run the later checks before sending, so a later
       domain violation can be reported where the server raises reading that parameter. Send instead.
+- [ ] A row's table checks: an undecided check ahead of a false one reports the false one, where the
+      server may fail at the earlier one (the shared first-failure walk, every target).
+- [ ] A parameter no check reads is taken as read even where its type's input may refuse what the driver
+      sends (TypeScript: an out-of-range integer, a malformed uuid, an enum label; Go: an enum label, a
+      time past the timestamp range), so a later check can reject where the server fails that
+      parameter. Decide per type or send.
+- [ ] Text beyond ASCII is taken as converting where the client or server encoding is not declared
+      UTF8, though conversion may refuse a character the other encoding lacks (22P05); this affects the
+      CHECK runtimes and the parameter text read.
 - [x] Check: UPDATE ONLY on a partitioned table updates no rows, yet its CHECKs are still checked
       before sending, which can reject a statement the server always accepts.
 
@@ -299,12 +308,19 @@ expression handled and another not; the suites mostly take one feature at a time
       validation (the check input's type differs from the parameter's Go type); the server then decides.
 - [x] The domain violation message names the domain qualified, where the server qualifies it only when
       the session's search path does not show it: name the search path, or take a declared one.
-- [ ] Go reads a container parameter's domain element or field without that domain's checks (left
+- [x] Go reads a container parameter's domain element or field without that domain's checks (left
       undecided); read it through them, as the CHECK converters do.
-- [ ] TypeScript and Go queries skip a domain parameter's checks when its type prints unqualified and
+- [x] TypeScript and Go queries skip a domain parameter's checks when its type prints unqualified and
       domains of that name exist in several schemas.
-- [ ] Go leaves the table checks of array, other temporal, geometric, json and range columns of queries to
+- [x] Go leaves the table checks of array, other temporal, geometric, json and range columns of queries to
       the server; review per type whether what the checks call malformed is what pgx refuses to send.
+      (time, timetz, point, lseg and box enabled.)
+- [ ] Go still leaves date, timestamp, timestamptz, line, circle, path, polygon, json, jsonb, range,
+      multirange and array query columns to the server: port what pgx sends (its int32 and int64 day and
+      microsecond wrap onto the infinities, the 22P03 codes, an empty path or polygon, json as
+      json.Marshal writes it), carry the server's message and a domain element's constraint, then enable.
+- [ ] TypeScript reads a container parameter holding a constrained domain value only through a table's
+      checks, and otherwise sends; read it through the domain's checks, as Go does.
 - [ ] A SQL function with SET plan_cache_mode = force_custom_plan is refused where the custom plans may
       compute otherwise than the generic plan (their order of computing is not modelled); one that SETs
       client_encoding, a non-C lc_* locale, a timezone_abbreviations file other than Default, or an

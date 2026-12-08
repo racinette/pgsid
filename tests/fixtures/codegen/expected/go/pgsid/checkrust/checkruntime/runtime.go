@@ -34,6 +34,16 @@ type Int8Value struct {
 	Error SqlError
 }
 
+type EnumPayload struct {
+	Ordinal  int
+	LabelOid int64
+}
+
+type XmlKnowledge struct {
+	Document BoolValue
+	Content  BoolValue
+}
+
 func MakeInt4Value(value int) Int4Value {
 	value = langruntime.CheckedI32(value)
 	return Int4Value{Kind: Int4ValueValue, Value: value}
@@ -437,6 +447,186 @@ func BoolIsNull(value BoolValue) BoolValue {
 	return BoolValue{Kind: BoolValueValue, Value: value == (BoolValue{Kind: BoolValueNull})}
 }
 
+type JsonPayload struct {
+	Source string
+	Kind   int
+	Depth  int
+}
+
+type JsonbNode struct {
+	Kind      int
+	Child     int
+	Next      int
+	KeyStart  int
+	KeyEnd    int
+	TextStart int
+	TextEnd   int
+}
+
+type JsonbPayload struct {
+	Characters []rune
+	Nodes      []JsonbNode
+	Root       int
+}
+
+type JsonbKnowledge struct {
+	Maximum int64
+	Kind    int
+	Length  int
+	Shape   JsonbPayload
+}
+
+type NetworkAddress struct {
+	Family int
+	Prefix int
+	Word0  int
+	Word1  int
+	Word2  int
+	Word3  int
+	Word4  int
+	Word5  int
+	Word6  int
+	Word7  int
+}
+
+type MacAddress struct {
+	Word0 int
+	Word1 int
+	Word2 int
+	Word3 int
+}
+
+type Uuid struct {
+	Word0 int
+	Word1 int
+	Word2 int
+	Word3 int
+	Word4 int
+	Word5 int
+	Word6 int
+	Word7 int
+}
+
+type TimetzPayload struct {
+	Time int64
+	Zone int
+}
+
+type IntervalPayload struct {
+	Months int
+	Days   int
+	Time   int64
+}
+
+type PointPayload struct {
+	X         int64
+	Y         int64
+	WireKnown bool
+}
+
+type LinePayload struct {
+	A         int64
+	B         int64
+	C         int64
+	WireKnown bool
+}
+
+type LsegPayload struct {
+	X1        int64
+	Y1        int64
+	X2        int64
+	Y2        int64
+	WireKnown bool
+}
+
+type BoxPayload struct {
+	HighX     int64
+	HighY     int64
+	LowX      int64
+	LowY      int64
+	WireKnown bool
+}
+
+type BoxValueKind uint8
+
+type BoxValue struct {
+	Kind  BoxValueKind
+	Value BoxPayload
+	Error SqlError
+}
+
+type CirclePayload struct {
+	X         int64
+	Y         int64
+	Radius    int64
+	WireKnown bool
+}
+
+type PathPayload struct {
+	Closed bool
+	Points []PointPayload
+}
+
+type PolygonPayload struct {
+	Points []PointPayload
+	Bounds BoxValue
+}
+
+type AclitemPayload struct {
+	Grantee      int64
+	Grantor      int64
+	Privileges   int64
+	GrantOptions int64
+}
+
+type AclitemCatalogPayload struct {
+	Privileges     int64
+	GrantOptions   int64
+	PublicGrantee  bool
+	InvalidGrantor bool
+}
+
+type SnapshotXid struct {
+	Bits int64
+}
+
+type SnapshotPayload struct {
+	Xmin int64
+	Xmax int64
+	Xip  []SnapshotXid
+}
+
+type TsvectorPosition struct {
+	Position int
+	Weight   int
+}
+
+type TsvectorLexeme struct {
+	Text      string
+	Positions []TsvectorPosition
+}
+
+type TsvectorPayload struct {
+	Lexemes     []TsvectorLexeme
+	NativeBytes int
+}
+
+type TsqueryNode struct {
+	Kind     int
+	Text     string
+	Weight   int
+	Prefix   bool
+	Distance int
+	Left     int
+	Right    int
+}
+
+type TsqueryPayload struct {
+	Nodes       []TsqueryNode
+	Root        int
+	NativeBytes int
+}
+
 func BoolUnresolved(flavor int) BoolValue {
 	flavor = langruntime.CheckedI32(flavor)
 	if flavor == 1 {
@@ -459,6 +649,229 @@ func CheckUnresolved(flavor int) CheckOutcome {
 		return CheckOutcome{Kind: CheckOutcomeUnknown}
 	}
 	return CheckOutcome{Kind: CheckOutcomeUnimplemented}
+}
+
+type JsonpathNode struct {
+	Kind      int
+	Next      int
+	Left      int
+	Right     int
+	TextStart int
+	TextEnd   int
+	First     int
+	Last      int
+	Flags     int
+}
+
+type JsonpathPayload struct {
+	Characters []rune
+	Nodes      []JsonpathNode
+	Root       int
+	Lax        bool
+}
+
+type ArrayElementKind uint8
+
+const (
+	ArrayElementUnknown ArrayElementKind = iota
+	ArrayElementUnimplemented
+	ArrayElementNull
+	ArrayElementError
+	ArrayElementInt2
+	ArrayElementInt4
+	ArrayElementInt8
+	ArrayElementTimestamp
+	ArrayElementTimestamptz
+	ArrayElementEnum
+	ArrayElementDate
+	ArrayElementText
+	ArrayElementBool
+	ArrayElementNumeric
+	ArrayElementJson
+	ArrayElementJsonNonNull
+	ArrayElementJsonb
+	ArrayElementJsonbNonNull
+	ArrayElementNetwork
+	ArrayElementBit
+	ArrayElementBytea
+	ArrayElementMacaddr
+	ArrayElementMacaddr8
+	ArrayElementUuid
+	ArrayElementFloat4
+	ArrayElementFloat8
+	ArrayElementTime
+	ArrayElementTimetz
+	ArrayElementInterval
+	ArrayElementPoint
+	ArrayElementLine
+	ArrayElementLseg
+	ArrayElementBox
+	ArrayElementPath
+	ArrayElementPolygon
+	ArrayElementCircle
+	ArrayElementMoney
+	ArrayElementInternalChar
+	ArrayElementOid
+	ArrayElementXid
+	ArrayElementCid
+	ArrayElementSnapshot
+	ArrayElementXid8
+	ArrayElementPgLsn
+	ArrayElementTid
+	ArrayElementJsonpath
+	ArrayElementJsonpathStoredText
+	ArrayElementArray
+	ArrayElementFloat4UnspecifiedNan
+	ArrayElementFloat8UnspecifiedNan
+	ArrayElementByteaUnspecified
+	ArrayElementBoxNonNull
+	ArrayElementRange
+	ArrayElementMultirange
+	ArrayElementComposite
+	ArrayElementXml
+	ArrayElementXmlRenderedText
+	ArrayElementXmlNonNull
+	ArrayElementTextNonNull
+	ArrayElementAclitem
+	ArrayElementTsvector
+	ArrayElementTsquery
+	ArrayElementAclitemCatalog
+)
+
+type ArrayElement struct {
+	Kind               ArrayElementKind
+	Error              SqlError
+	Int2               int
+	Int4               int
+	Int8               int64
+	Timestamp          int64
+	Timestamptz        int64
+	Enum               EnumPayload
+	Date               int
+	Text               string
+	Bool               bool
+	Numeric            string
+	Json               JsonPayload
+	Jsonb              JsonbPayload
+	JsonbNonNull       JsonbKnowledge
+	Network            NetworkAddress
+	Bit                string
+	Bytea              string
+	Macaddr            MacAddress
+	Macaddr8           MacAddress
+	Uuid               Uuid
+	Float4             int
+	Float8             int64
+	Time               int64
+	Timetz             TimetzPayload
+	Interval           IntervalPayload
+	Point              PointPayload
+	Line               LinePayload
+	Lseg               LsegPayload
+	Box                BoxPayload
+	Path               PathPayload
+	Polygon            PolygonPayload
+	Circle             CirclePayload
+	Money              int64
+	InternalChar       int
+	Oid                int64
+	Xid                int64
+	Cid                int64
+	Snapshot           SnapshotPayload
+	Xid8               int64
+	PgLsn              int64
+	Tid                int64
+	Jsonpath           JsonpathPayload
+	JsonpathStoredText string
+	Array              ArrayPayload
+	ByteaUnspecified   int
+	Range              RangePayload
+	Multirange         MultirangePayload
+	Composite          CompositePayload
+	Xml                string
+	XmlRenderedText    string
+	XmlNonNull         XmlKnowledge
+	Aclitem            AclitemPayload
+	Tsvector           TsvectorPayload
+	Tsquery            TsqueryPayload
+	AclitemCatalog     AclitemCatalogPayload
+}
+
+type CompositePayload struct {
+	TypeName string
+	Fields   []ArrayElement
+}
+
+type RangeSupport struct {
+	Comparison int
+	Canonical  int
+}
+
+type RangeBoundField struct {
+	TypeName            string
+	Child               int
+	ComparisonAvailable bool
+}
+
+type RangeBoundProfile struct {
+	TypeName          string
+	Kind              int
+	Comparison        int
+	Canonical         int
+	MissingComparison bool
+	ElementType       string
+	Child             int
+	EnumLabels        string
+	EnumCount         int
+	Fields            []RangeBoundField
+}
+
+type RangeBoundContext struct {
+	Nodes []RangeBoundProfile
+}
+
+type RangePayload struct {
+	TypeName       string
+	ElementType    string
+	ElementKind    int
+	EnumLabels     string
+	EnumCount      int
+	BoundProfile   RangeBoundContext
+	Support        RangeSupport
+	Empty          bool
+	LowerInclusive bool
+	UpperInclusive bool
+	Bounds         []ArrayElement
+}
+
+type RangeValueKind uint8
+
+type RangeValue struct {
+	Kind  RangeValueKind
+	Error SqlError
+	Value RangePayload
+}
+
+type MultirangePayload struct {
+	TypeName    string
+	RangeType   string
+	ElementType string
+	ElementKind int
+	Support     RangeSupport
+	Ranges      []RangeValue
+}
+
+type ArrayDimension struct {
+	Lower  int
+	Length int
+}
+
+type ArrayPayload struct {
+	NullBitmap  BoolValue
+	ElementType string
+	ElementKind int
+	Dimensions  []ArrayDimension
+	Elements    []ArrayElement
 }
 
 func ArrayValueValidity(input BoolValue, unknownValid bool) CheckOutcome {

@@ -1,7 +1,7 @@
 import { goJsonSchemaBindings } from './json-schema-bindings.js'
 import { goValidationContract, goValidationSchema } from './json-schema-validation.js'
 import { planJsonSchemaInputs } from '../shared/json-schema-inputs.js'
-import { planCheckInputs } from '../shared/check-inputs.js'
+import { checkParameterTypes, planCheckInputs } from '../shared/check-inputs.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { goExecutorDeclaration, type GoCheckInputPlan } from './executor.js'
 import { goCheckColumnType, goCheckDomainType } from './sql/catalog-checks.js'
@@ -10,7 +10,12 @@ import type { GoTypeContext } from './type-mapping.js'
 import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
-import { catalogTemporalType } from '../../sql-semantics/catalog-types.js'
+import {
+  catalogBoxType,
+  catalogLsegType,
+  catalogPointType,
+  catalogTemporalType,
+} from '../../sql-semantics/catalog-types.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
   planArrayDimensionInputs,
@@ -205,14 +210,24 @@ const renderQuery = (
         analysis.query.definition.stmt,
         analysis.writeLineage ?? [],
         checkCatalog,
-        parameterTypes,
-        // The CHECK input reads an interval's public value, and calls malformed only the one pgx
-        // refuses to send.
-        (column) =>
-          catalogTemporalType(column.typeName, column.typeOid, checkCatalog?.domains ?? []) ===
-          'pg_catalog."interval"'
+        checkParameterTypes(parameterTypes, analysis.description?.parameterTypeOids),
+        // A column whose CHECK input reads the public value as the server reads what pgx sends of
+        // it, and calls malformed only the value pgx refuses to send: an interval, a time, a time
+        // with time zone (sent as text), a point, a line segment or a box (its corners ordered as
+        // box_recv orders them). Other types' inputs read some value otherwise, or raise an error
+        // with another message, and are left to the server.
+        (column) => {
+          const domains = checkCatalog?.domains ?? []
+          const temporal = catalogTemporalType(column.typeName, column.typeOid, domains)
+          return temporal === 'pg_catalog."interval"' ||
+            temporal === 'pg_catalog."time"' ||
+            temporal === 'pg_catalog.timetz' ||
+            catalogPointType(column.typeName, column.typeOid, domains) ||
+            catalogLsegType(column.typeName, column.typeOid, domains) ||
+            catalogBoxType(column.typeName, column.typeOid, domains)
             ? 'public'
-            : undefined,
+            : undefined
+        },
       )
     : []
   for (const unsupported of inputPlan.unsupported)
@@ -453,7 +468,7 @@ const renderQuery = (
             clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
             serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
             parts: new Map(
-              checkCatalog && config.sql.codegen?.checks?.clientEncoding === 'UTF8'
+              checkCatalog
                 ? (analysis.description?.parameterTypeOids ?? []).flatMap((oid, index) => {
                     const parts = goParameterParts(
                       oid,
@@ -465,6 +480,7 @@ const renderQuery = (
                   })
                 : [],
             ),
+            domains: checkCatalog?.domains ?? [],
           },
         ),
       )

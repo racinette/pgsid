@@ -9,6 +9,7 @@ import type { CheckCaseCatalog } from '../../query/types.js'
 import type { Node } from 'libpg-query'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../catalog/types.js'
 import type { WriteValueLineage } from '../../query/value-lineage.js'
+import type { DescribedType } from '../../contract-gate.js'
 import { catalogCheckGroups, catalogRoutedEntries } from '../../sql-semantics/catalog-checks.js'
 import {
   catalogCompositeArrayType,
@@ -231,24 +232,41 @@ const userTypeIdentity = (name: string, catalog: CatalogSnapshot): string => {
   return identities.size === 1 ? [...identities][0]! + name.slice(base.length) : name
 }
 
+// A statement's parameter types as the server describes them: their names, and with them their
+// OIDs where the description gives them. A name a search path shows unqualified can belong to types
+// of several schemas; the OID is the one type.
+export type CheckParameterTypes =
+  readonly string[] | { readonly names: readonly string[]; readonly oids: readonly number[] }
+
+// The parameter types with their OIDs, where the description gives one for each.
+export const checkParameterTypes = (
+  names: readonly string[],
+  oids: readonly number[] | undefined,
+): CheckParameterTypes => (oids?.length === names.length ? { names, oids } : names)
+
 const parameterSource = (
   number: number,
   column: ColumnInfo,
-  parameterTypes: readonly string[] | undefined,
+  parameterTypes: CheckParameterTypes | undefined,
   catalog: CatalogSnapshot,
 ): CheckColumnSource => {
-  const parameterType = parameterTypes?.[number - 1] ?? ''
+  const described = parameterTypes && 'names' in parameterTypes ? parameterTypes : undefined
+  const parameterType =
+    (described?.names ?? (parameterTypes as readonly string[] | undefined))?.[number - 1] ?? ''
+  const oid = described?.oids[number - 1]
   const type = catalogScalarType(column.typeName)
   // Composites are the same type when their definitions are.
   const composite = (name: string) =>
     catalogCompositeType(name, catalog.compositeTypeGraph, catalog.rangeTypes) ??
     catalogCompositeArrayType(name, catalog.compositeTypeGraph, catalog.rangeTypes)
   const same =
-    type !== null
-      ? type === catalogScalarType(parameterType)
-      : userTypeIdentity(column.typeName, catalog) === userTypeIdentity(parameterType, catalog) ||
-        (composite(column.typeName) !== null &&
-          composite(column.typeName) === composite(parameterType))
+    oid !== undefined
+      ? oid === column.typeOid
+      : type !== null
+        ? type === catalogScalarType(parameterType)
+        : userTypeIdentity(column.typeName, catalog) === userTypeIdentity(parameterType, catalog) ||
+          (composite(column.typeName) !== null &&
+            composite(column.typeName) === composite(parameterType))
   return same ? { kind: 'parameter', number } : { kind: 'unknown' }
 }
 
@@ -257,7 +275,7 @@ const columnSource = (
   column: ColumnInfo,
   row: CandidateRow,
   catalog: CatalogSnapshot,
-  parameterTypes: readonly string[] | undefined,
+  parameterTypes: CheckParameterTypes | undefined,
 ): CheckColumnSource => {
   if (row.rewritten) return { kind: 'unknown' }
   if (column.generated !== 'none') return { kind: 'generated' }
@@ -318,7 +336,7 @@ export function planCheckWrite(
   statement: Node,
   writes: readonly WriteValueLineage[],
   catalog: CatalogSnapshot | undefined,
-  parameterTypes: readonly string[] | undefined,
+  parameterTypes: CheckParameterTypes | undefined,
 ): CheckWritePlan | null {
   return planCheckWrites(statement, writes, catalog, parameterTypes)[0] ?? null
 }
@@ -331,7 +349,7 @@ export function planCheckWrites(
   statement: Node,
   writes: readonly WriteValueLineage[],
   catalog: CatalogSnapshot | undefined,
-  parameterTypes: readonly string[] | undefined,
+  parameterTypes: CheckParameterTypes | undefined,
 ): CheckWritePlan[] {
   if (!catalog) return []
   const insert = (
@@ -542,7 +560,7 @@ export function planCheckInputs(
   statement: Node,
   writes: readonly WriteValueLineage[],
   catalog: CatalogSnapshot | undefined,
-  parameterTypes: readonly string[] | undefined,
+  parameterTypes: CheckParameterTypes | undefined,
   inputMode: (column: ColumnInfo) => 'public' | 'skip' | undefined = () => undefined,
 ): CheckInputPlan[] {
   const plans = new Map<string, CheckInputPlan>()
@@ -574,6 +592,63 @@ export function inParameterOrder<Item extends { parameter: number }>(
   const first = new Map<number, Item>()
   for (const item of items) if (!first.has(item.parameter)) first.set(item.parameter, item)
   return [...first.values()].sort((left, right) => left.parameter - right.parameter)
+}
+
+// The domain constraints the server meets reading a statement's parameter as its described type:
+// the domain the type is, if it is one, whether that domain or one beneath it declares a CHECK,
+// and whether one declares NOT NULL; and whether a domain declaring either lies within the type,
+// as an array's element, a composite's field or a range's bound, which the server reads through
+// that domain's input.
+export function parameterDomainConstraints(
+  oid: number | undefined,
+  types: readonly DescribedType[] | undefined,
+  domains: readonly DomainInfo[],
+): { domain: DomainInfo | null; checked: boolean; notNull: boolean; within: boolean } {
+  const described = new Map((types ?? []).map((type) => [type.oid, type]))
+  const chain = (start: number): DomainInfo[] => {
+    const layers: DomainInfo[] = []
+    for (
+      let layer = domains.find((item) => item.oid === start);
+      layer && !layers.includes(layer);
+      layer = domains.find((item) => item.oid === layer!.baseTypeOid)
+    )
+      layers.push(layer)
+    return layers
+  }
+  const constrained = (layers: readonly DomainInfo[]) =>
+    layers.some((layer) => layer.notNull || layer.checks.length > 0)
+  // Whether a constrained domain lies at or below the type; a type not described may hold one.
+  const reaches = (typeOid: number, seen: ReadonlySet<number>): boolean => {
+    if (seen.has(typeOid)) return false
+    const type = described.get(typeOid)
+    if (!type) return true
+    const inner = new Set([...seen, typeOid])
+    switch (type.kind) {
+      case 'domain':
+        return constrained(chain(typeOid)) || reaches(type.base, inner)
+      case 'array':
+        return reaches(type.element, inner)
+      case 'composite':
+        return type.fields.some((field) => reaches(field.type, inner))
+      case 'range':
+        return reaches(type.subtype, inner)
+      case 'multirange':
+        return reaches(type.range, inner)
+    }
+    return false
+  }
+  if (oid === undefined) return { domain: null, checked: false, notNull: false, within: false }
+  const layers = chain(oid)
+  const top = described.get(oid)
+  return {
+    domain: layers[0] ?? null,
+    checked: layers.some((layer) => layer.checks.length > 0),
+    notNull: layers.some((layer) => layer.notNull),
+    within:
+      top?.kind === 'domain'
+        ? reaches(top.base, new Set([oid]))
+        : top === undefined || reaches(oid, new Set()),
+  }
 }
 
 const parameterColumns = (

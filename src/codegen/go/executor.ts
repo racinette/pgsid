@@ -11,7 +11,12 @@ import {
 import { runtimeSource } from './nulls.js'
 import { goRowGroupLocal } from './row-groups.js'
 import { goName } from './names.js'
-import { domainMessageName, inParameterOrder, type CheckInputPlan } from '../shared/check-inputs.js'
+import {
+  domainMessageName,
+  inParameterOrder,
+  parameterDomainConstraints,
+  type CheckInputPlan,
+} from '../shared/check-inputs.js'
 
 // A write's CHECK inputs, with each parameter of a column whose domain has CHECKs, as that
 // domain's checks take it, each with the name a value its type cannot read is reported by. The
@@ -182,13 +187,15 @@ export function goExecutorDeclaration(
   checkInputs: readonly GoCheckInputPlan[] = [],
   // The row's groups: each field is built from its columns, which are scanned into locals.
   groups: readonly { field: string; builder: string; columns: readonly number[] }[] = [],
-  // Whether the session's client encoding is declared UTF8, and its server encoding; and, by
-  // parameter, how the server reads an array or composite parameter's parts, and whether pgx sends
-  // it in binary.
+  // Whether the session's client encoding is declared UTF8, and its server encoding; by parameter,
+  // how the server reads an array or composite parameter's parts, and whether pgx sends it in
+  // binary; and the domains a parameter's type may be or hold.
   encodings: {
     readonly clientUtf8: boolean
     readonly serverUtf8: boolean
     readonly parts?: ReadonlyMap<number, { readonly part: GoExpression; readonly binary: boolean }>
+    // The catalog's domains, which the parameters' types may be or hold.
+    readonly domains?: readonly DomainInfo[]
   } = {
     clientUtf8: false,
     serverUtf8: false,
@@ -394,15 +401,21 @@ export function goExecutorDeclaration(
     ? parameterFields.length
     : (domainParameters.at(-1)?.parameter ?? 0)
   // The server reads every parameter, in order, before the statement runs: it converts a string's
-  // bytes from the client's encoding, which refuses some where the encodings are declared, then
-  // the parameter's input reads it, a domain's checking the value. Reading a parameter through a
-  // table's checks finds what that input raises; a domain's checks read it the way the server
-  // does. A value pgx cannot send leaves nothing sent, whichever parameter holds it.
+  // bytes from the client's encoding, which refuses some, then the parameter's input reads it, a
+  // domain's checking the value. Reading a parameter through a table's checks finds what that input
+  // raises; a domain's checks read it the way the server does. A value pgx cannot send leaves
+  // nothing sent, whichever parameter holds it. Where reading a parameter is undecided here, the
+  // server may fail it, so nothing after that rejects the statement: it is sent.
+  const readingState = id('reading')
+  const checked = (call: GoExpression): GoStatement =>
+    rejected(go.call(go.selector(readingState, 'Check'), [call]))
   const readings: GoStatement[] = []
   const reads: GoExpression[] = []
   const parameterReads = new Map<number, GoStatement[]>()
   const reading = (parameter: number, statement: GoStatement) =>
     parameterReads.set(parameter, [...(parameterReads.get(parameter) ?? []), statement])
+  // A parameter whose reading is undecided whatever it holds: nothing after its text is read.
+  const unread: GoStatement = go.expression(id('unread'))
   const readThrough = (
     parameter: number,
     parameterName: string,
@@ -424,33 +437,55 @@ export function goExecutorDeclaration(
         ],
       ),
     )
-    reading(parameter, rejected(go.call(go.selector(read, 'Failure'), [])))
+    reading(parameter, checked(go.call(go.selector(read, 'Failure'), [])))
     return read
   }
-  if (encodings.clientUtf8)
-    for (let parameter = 1; parameter <= lastChecked; parameter++) {
-      const item = parameterFields[parameter - 1]
-      if (!item?.names?.[0]) continue
-      const parts = encodings.parts?.get(parameter)
-      reading(
-        parameter,
-        rejected(
-          parts
-            ? go.call(member('pgsidpgx', 'CheckParameterParts'), [
-                member('params', item.names[0]),
-                parts.part,
-                id(parts.binary ? 'true' : 'false'),
-                id('true'),
-                id(encodings.serverUtf8 ? 'true' : 'false'),
-              ])
-            : go.call(member('pgsidpgx', 'CheckParameterText'), [
-                member('params', item.names[0]),
-                id('true'),
-                id(encodings.serverUtf8 ? 'true' : 'false'),
-              ]),
-        ),
-      )
-    }
+  const tableRead = new Set(tablePlans.flatMap((plan) => plan.columns.map((c) => c.parameter)))
+  const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  for (let parameter = 1; parameter <= lastChecked; parameter++) {
+    const item = parameterFields[parameter - 1]
+    if (!item?.names?.[0]) continue
+    const value = member('params', item.names[0])
+    const parts = encodings.parts?.get(parameter)
+    reading(
+      parameter,
+      checked(
+        parts
+          ? go.call(member('pgsidpgx', 'CheckParameterParts'), [
+              value,
+              parts.part,
+              id(parts.binary ? 'true' : 'false'),
+              id(encodings.clientUtf8 ? 'true' : 'false'),
+              id(encodings.serverUtf8 ? 'true' : 'false'),
+            ])
+          : go.call(member('pgsidpgx', 'CheckParameterText'), [
+              value,
+              id(encodings.clientUtf8 ? 'true' : 'false'),
+              id(encodings.serverUtf8 ? 'true' : 'false'),
+            ]),
+      ),
+    )
+    const {
+      domain,
+      checked: constrained,
+      notNull,
+      within,
+    } = parameterDomainConstraints(
+      analysis.description?.parameterTypeOids?.[parameter - 1],
+      analysis.description?.types,
+      encodings.domains ?? [],
+    )
+    // A domain parameter whose checks are not run here, as where its Go type is not the one they
+    // take, may be refused by them.
+    if (domain && constrained && !domainRead.has(parameter)) reading(parameter, unread)
+    // Its domain's NOT NULL refuses NULL before its checks.
+    else if (domain && notNull)
+      reading(parameter, go.expression(go.call(go.selector(readingState, 'Null'), [value])))
+    // A value holding a constrained domain's value within it, which no walk of its parts reads, is
+    // read through that domain's input, which may refuse it, unless a table's checks read it.
+    else if (!domain && within && !parts && !tableRead.has(parameter))
+      reading(parameter, go.expression(go.call(go.selector(readingState, 'Given'), [value])))
+  }
   for (const plan of tablePlans)
     for (const { name: column, parameter, parameterName, value } of plan.columns)
       readThrough(
@@ -461,7 +496,8 @@ export function goExecutorDeclaration(
         [go.keyValue(goName(column), go.call(member('pgsidpgx', 'KnownCheckValue'), [value]))],
       )
   // A domain parameter meets its domain's checks as the server reads it through the domain's
-  // input; the domain's validation reports a violation naming that domain.
+  // input; the domain's validation reports a violation naming that domain. A check undecided here
+  // before any rejects leaves the reading undecided.
   for (const { domain, parameter, name: parameterName, value } of domainParameters) {
     const read = readThrough(
       parameter,
@@ -472,20 +508,24 @@ export function goExecutorDeclaration(
     )
     reading(
       parameter,
-      rejected(go.call(go.selector(read, 'DomainFailure'), [go.string(domainMessageName(domain))])),
+      checked(go.call(go.selector(read, 'DomainFailure'), [go.string(domainMessageName(domain))])),
     )
   }
-  const readStatements: GoStatement[] = [
-    ...readings,
-    ...(reads.length ? [rejected(go.call(member('pgsidpgx', 'CheckUnsent'), reads))] : []),
-    ...[...parameterReads]
-      .sort(([left], [right]) => left - right)
-      .flatMap(([, statements]) => statements),
-  ]
+  // The parameters' readings in order, up to one whose reading is undecided whatever it holds.
+  const ordered: GoStatement[] = []
+  let stopped = false
+  for (const [, statements] of [...parameterReads].sort(([left], [right]) => left - right)) {
+    const end = statements.indexOf(unread)
+    ordered.push(...(end < 0 ? statements : statements.slice(0, end)))
+    if (end >= 0) {
+      stopped = true
+      break
+    }
+  }
   // The tables' checks then run over the row. A table's checks given none of its columns decide
   // nothing, nor those of a row whose relation only the stored data decides, as the server names
   // that relation in a violation and runs its checks.
-  const tableStatements: GoStatement[] = tablePlans.map((plan) => {
+  const tableStatements: GoStatement[] = (stopped ? [] : tablePlans).map((plan) => {
     const values = go.composite(
       member('pgsidpgx', `${goName(`${plan.table.schema}_${plan.table.name}`)}CheckInput`),
       plan.columns.map(({ name: column, value }) =>
@@ -498,12 +538,20 @@ export function goExecutorDeclaration(
     )
     // A row routed to a partition its parameters do not decide may violate a check every
     // partition shares, which the server reports naming the partition.
-    return rejected(
+    return checked(
       plan.table.relkind === 'p'
         ? go.call(member('pgsidpgx', 'CheckRejection'), [validation])
         : validation,
     )
   })
+  const readStatements: GoStatement[] = [
+    ...readings,
+    ...(reads.length ? [rejected(go.call(member('pgsidpgx', 'CheckUnsent'), reads))] : []),
+    ...(ordered.length || tableStatements.length
+      ? [go.variable('reading', member('pgsidpgx', 'ParameterReading'))]
+      : []),
+    ...ordered,
+  ]
   return go.function(
     name,
     parameters,
