@@ -99,10 +99,16 @@ it('matches JSONB literals, catalog text/JSON I/O casts, eager input errors and 
         ).rejects.toMatchObject({ code: state })
       }
     }
+    // The parser refuses a modifier on a type that takes none before anything is computed; the
+    // binder gives that error, as the server raises it.
+    await expect(pg.query(`SELECT 'x'::pg_catalog.jsonb(2)`)).rejects.toMatchObject({
+      code: '42601',
+      message: 'type modifier is not allowed for type "pg_catalog.jsonb"',
+    })
     expect(
       bindProbe('source::pg_catalog.jsonb(2) IS NOT NULL', [{ name: 'source', typeName: 'text' }])
         .fullyBound,
-    ).toBe(false)
+    ).toBe(true)
     // No table holds a CHECK whose literal the parser rejects, so each is bound as written: the
     // parser computes its literals before anything is planned.
     const unstorable = new Set(eager.map((item) => item.name))
