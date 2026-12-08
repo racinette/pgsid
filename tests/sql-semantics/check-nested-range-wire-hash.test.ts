@@ -172,8 +172,9 @@ CREATE TYPE missing_outer AS RANGE(subtype=documents,multirange_type_name=missin
           typeof value === 'object' &&
           (('kind' in value && value.kind === kind) ||
             Object.values(value).some((child) => contains(child, kind)))
-        const arrayWire = contains(v, 'Array'),
-          enumValue = contains(v, 'Enum')
+        // array_send writes its element type's OID, here a built-in type's (int4range, json),
+        // which is the catalog's own: an array's bytes are decided.
+        const enumValue = contains(v, 'Enum')
         for (const form of forms.filter((x) => x.index === f.index))
           for (const seed of form.extended ? [null, 0n, -9223372036854775808n] : [0n]) {
             let rendered: string | null = null,
@@ -213,11 +214,10 @@ CREATE TYPE missing_outer AS RANGE(subtype=documents,multirange_type_name=missin
                 const unknown =
                   !bypass &&
                   !failure &&
-                  ((form.name.includes('wire') && arrayWire) ||
-                    (!form.name.includes('literal') &&
-                      !form.name.includes('wire') &&
-                      enumValue &&
-                      (!form.extended || seed !== null)))
+                  !form.name.includes('literal') &&
+                  !form.name.includes('wire') &&
+                  enumValue &&
+                  (!form.extended || seed !== null)
                 const result: Outcome = unknown ? { kind: 'Unknown' } : native
                 if (unknown) deferred++
                 for (const origin of ['source', 'stored'])

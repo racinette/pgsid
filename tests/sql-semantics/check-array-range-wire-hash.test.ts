@@ -165,7 +165,14 @@ CREATE TYPE money_span AS RANGE(subtype=money[],multirange_type_name=money_set);
           expected: input(null),
           bypass: input(false),
         }
+        // array_send writes its element type's OID: a built-in type's is the catalog's own, a
+        // type the schema creates (stage, and the domain bag a nested array's elements are) is
+        // the database's. textsend converts text to the client encoding, which is not declared
+        // here, so text beyond ASCII is the database's too.
         const finite = v !== null && !v.empty && v.bounds.some((b) => b.kind !== 'Null'),
+          undecidedBytes =
+            ['enum_span', 'nested_span'].includes(f.p.name) ||
+            (f.p.name === 'text_span' && text !== null && /[^\x00-\x7f]/u.test(text)),
           enumValue =
             f.p.name === 'enum_span' &&
             text !== null &&
@@ -209,7 +216,7 @@ CREATE TYPE money_span AS RANGE(subtype=money[],multirange_type_name=money_set);
                 const unknown =
                   !bypass &&
                   !failure &&
-                  ((form.name.includes('wire') && finite) ||
+                  ((form.name.includes('wire') && finite && undecidedBytes) ||
                     (!form.name.includes('literal') &&
                       !form.name.includes('wire') &&
                       enumValue &&
