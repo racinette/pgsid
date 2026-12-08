@@ -125,3 +125,15 @@ answer to a plan choice.
 **29.** Unknown means the value depends on the database: its catalog, session,
 settings, platform, or plan. A value the evaluator merely does not compute is a
 refusal or a defect, never an unknown.
+
+## Scope
+
+**30.** Checking a write before it is sent to partitioned tables, through
+inheritance parents, and to foreign tables goes beyond the expression language:
+it models which constraints the server applies to a row (tuple routing, the
+child holding an updated row, a wrapper that applies none). It is built and
+tested, so keep it; but its use is narrow and it is not critical. If keeping it
+working becomes a heavy cost for other changes, ask the human operator to
+discuss removing it, so that such writes are sent undecided and the server
+decides. Do not remove it without that discussion, and do not extend it further
+without one.
