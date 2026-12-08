@@ -2225,6 +2225,41 @@ export function emitCheckRustEvaluator(
     destination.let(next, invoke('json_populate_accept_domain', state, result, hard))
     return next
   }
+  // A literal's value, computed in the literal preparation, which runs before anything else.
+  const readLiteral = (
+    scope: LoweringScope,
+    node: EvalExpression,
+    used: Set<string>,
+  ): { name: string; type: string } => {
+    const value = emitScalar(
+      { ...scope, valueLiteral: true, preparing: true },
+      node,
+      literalLines,
+      used,
+    )
+    const prefix = rustValuePrefix(rustType(value.type))
+    const name = fresh(`${prefix}_literal`)
+    declareConstant(name, rustType(value.type), invoke(`${prefix}_unknown`))
+    literalLines.assign(name, value.name)
+    return { name, type: value.type }
+  }
+  // The literals the parser computes, read in its order before the tree, which reads each where
+  // it stands.
+  const parsedLiteralValues = new Map<EvalExpression, { name: string; type: string }>()
+  const readParsedLiterals = (root: EvalBoolExpression, used: Set<string>): void => {
+    if (root.kind === 'parse-error' || !('literals' in root)) return
+    for (const literal of root.literals ?? [])
+      if (!parsedLiteralValues.has(literal))
+        parsedLiteralValues.set(
+          literal,
+          emitScalar(
+            { ...rootScope, validity: null, valueLiteral: true, preparing: true },
+            literal,
+            literalLines,
+            used,
+          ),
+        )
+  }
   const emitScalar = (
     scope: LoweringScope,
     node: EvalExpression,
@@ -2298,6 +2333,8 @@ export function emitCheckRustEvaluator(
         bindings,
         used,
       )
+    const read = scope.valueLiteral ? undefined : parsedLiteralValues.get(node)
+    if (read) return read
     if (
       !scope.valueLiteral &&
       (node.kind === 'interval-literal' ||
@@ -2323,19 +2360,8 @@ export function emitCheckRustEvaluator(
                 node.expression.type === 'pg_catalog."time"' ||
                 node.expression.type === 'pg_catalog.timetz'))) &&
           node.expression.value !== null))
-    ) {
-      const value = emitScalar(
-        { ...scope, valueLiteral: true, preparing: true },
-        node,
-        literalLines,
-        used,
-      )
-      const prefix = rustValuePrefix(rustType(value.type))
-      const name = fresh(`${prefix}_literal`)
-      declareConstant(name, rustType(value.type), invoke(`${prefix}_unknown`))
-      literalLines.assign(name, value.name)
-      return { name, type: value.type }
-    }
+    )
+      return readLiteral(scope, node, used)
     const callable =
       node.kind === 'call' && node.call.signature !== null
         ? builtinMetadata(node.call.signature)
@@ -12500,6 +12526,7 @@ export function emitCheckRustEvaluator(
       throw new UnsupportedCheckRustExpression('A Rust value entry needs a bound scalar')
     const used = new Set<string>()
     const bindings = block()
+    readParsedLiterals(expression, used)
     const result = emitScalar({ ...rootScope, validity }, expression.expression, bindings, used)
     if (result.type !== valueEntry.type)
       throw new UnsupportedCheckRustExpression(
@@ -12613,7 +12640,10 @@ export function emitCheckRustEvaluator(
       requiresRegex,
     }
   }
+  const literalInputs = new Set<string>()
+  readParsedLiterals(expression, literalInputs)
   const emitted = emit({ ...rootScope, validity }, expression)
+  for (const input of literalInputs) emitted.inputs.add(input)
   const validated = fresh('validated_expression')
   const entryRequirement = diagnostics.enabled
     ? bindingReason(fresh('entry_requirement'))

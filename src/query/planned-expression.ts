@@ -1,4 +1,5 @@
 import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
+import { parseFactKeys } from '../sql-semantics/parsed-literals.js'
 import type { EvalBoolExpression, Wait } from '../sql-semantics/check-expressions.js'
 import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
 import {
@@ -50,24 +51,13 @@ export type PlannedExpression =
       readonly waits?: readonly Wait[]
     }
 
-// The keys only a binding with parse facts records.
-const parseFactKeys: ReadonlySet<string> = new Set([
-  'facts',
-  'parsed',
-  'untyped',
-  'omitted',
-  'nominalType',
-  'parsedCollation',
-  'parsedOperand',
-  'parsedCall',
-  'parsedOperands',
-  'parameter',
-  'containerTypmod',
-  'parsedInput',
-  'parsedNode',
-])
-
 class Unlowerable extends Error {}
+
+const withoutLiteralOrder = (expression: EvalBoolExpression): EvalBoolExpression => {
+  if (!('literals' in expression) || expression.kind === 'parse-error') return expression
+  const { literals: _, ...rest } = expression
+  return rest
+}
 
 // Each object of a tree bound with parse facts and the object the same binding without them
 // gives in its place: the two differ only by the keys those facts add.
@@ -99,7 +89,10 @@ export function plainCounterparts(withFacts: unknown, plain: unknown): Map<objec
     for (const key of Object.keys(richFields))
       if (!(key in bareFields) && !parseFactKeys.has(key) && richFields[key] !== undefined)
         throw new Unlowerable('the bindings with and without parse facts differ')
-    for (const [key, item] of Object.entries(bareFields)) visit(richFields[key], item)
+    for (const [key, item] of Object.entries(bareFields))
+      // The literals the parser reads, in its order: the binding without parse facts reads that
+      // order without the deployment's routines, so it may hold others.
+      if (key !== 'literals' || !Array.isArray(item)) visit(richFields[key], item)
   }
   visit(withFacts, plain)
   return map
@@ -1784,7 +1777,9 @@ export function plannedExpression(
           !subsumed.has(evaluation.node),
       )
       .map((evaluation) => lowering.closedRoot(evaluation.node))
-    const first = computedFirst(planTime, expression)
+    // The parser's literals were read as the plan was made, those not computed here among the
+    // constants computed first.
+    const first = computedFirst(planTime, withoutLiteralOrder(expression))
     if (first === null) return { kind: 'undecided', reason: 'unsupported', detail: 'a typed NULL' }
     return { kind: 'run', expression: first }
   } catch (error) {

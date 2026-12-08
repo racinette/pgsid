@@ -1,5 +1,10 @@
 import { isTextFormatCallable } from './text-format-callables.js'
-import { parsedLiterals } from './parsed-literals.js'
+import {
+  parsedLiteral,
+  parsedLiterals,
+  templateFields,
+  withoutParseFacts,
+} from './parsed-literals.js'
 import {
   catalogArrayType,
   catalogBaseScalarType,
@@ -384,6 +389,8 @@ type ParseFailure = { readonly state: string; readonly message: string }
 // The parse failures met while binding the current tree, each keyed by the type modifiers of the
 // cast whose target's modifier input raises it.
 let parseFailures = new Map<unknown, ParseFailure>()
+// Whether the tree being bound is part of one whose literals' order is read.
+let literalsOrdered = false
 // The text typenameTypeMod hands a type's modifier input for a type modifier: an integer as
 // written in decimal, a decimal or string constant as written, or a bare identifier; null for
 // anything else, which it refuses.
@@ -2677,10 +2684,10 @@ function parseFailed<T extends { expression: EvalBoolExpression; inputs: readonl
       record !== null && (record['kind'] === 'uncertain' || Object.values(record).some(unbound))
     )
   }
-  const first = unbound(bound.expression)
+  const order = unbound(bound.expression)
     ? null
-    : (orderedParseFailure(root, failures, bound.expression, bindPart) ??
-      firstParseFailure(root, failures))
+    : (parseOrder(root, failures, bound.expression, bindPart) ?? firstParseFailure(root, failures))
+  const first = order?.failure ? { failure: order.failure, literals: order.literals } : null
   return {
     ...bound,
     expression: first
@@ -2712,15 +2719,34 @@ const present = (value: unknown): boolean =>
 const operatorNode = (name: string, lexpr: unknown, rexpr: unknown): Fields => ({
   A_Expr: { kind: 'AEXPR_OP', name: [{ String: { sval: name } }], lexpr, rexpr },
 })
-const booleanCast = (arg: unknown): Fields => ({
+const castTo = (type: string, arg: unknown): Fields => ({
   TypeCast: {
     arg,
     typeName: {
-      names: [{ String: { sval: 'pg_catalog' } }, { String: { sval: 'bool' } }],
+      names: [{ String: { sval: 'pg_catalog' } }, { String: { sval: type } }],
       typemod: -1,
     },
   },
 })
+const booleanCast = (arg: unknown): Fields => castTo('bool', arg)
+
+// The type transformXmlExpr coerces an argument of an XML function to at once, by its position;
+// null for one it leaves as it is.
+function xmlArgumentType(op: string, index: number): string | null {
+  switch (op) {
+    case 'IS_XMLCONCAT':
+    case 'IS_XMLFOREST':
+    case 'IS_DOCUMENT':
+      return 'xml'
+    case 'IS_XMLPARSE':
+      return index === 0 ? 'text' : 'bool'
+    case 'IS_XMLPI':
+      return 'text'
+    case 'IS_XMLROOT':
+      return index === 0 ? 'xml' : index === 1 ? 'text' : 'int4'
+  }
+  return null
+}
 
 // transformAExprBetween's rewriting of a range test into comparisons, each over the operand as
 // written.
@@ -2761,22 +2787,21 @@ const operatorKinds: ReadonlySet<string> = new Set([
   'AEXPR_SIMILAR',
 ])
 
-// The parse failure the server raises first, in the order transformExpr analyses the tree, and
-// the literals it reads before it, in the order it reads them: make_const reads a decimal or a
-// bit string where it meets one; a string literal is read where the node it is an operand of is
-// built, after all its operands (make_fn_arguments, coerce_to_common_type, coerce_to_boolean),
-// and a cast's target type, with its modifiers, is resolved before its operand is analysed. Each
-// point that reads literals is a part of the tree that binds on its own, whose literals are all
-// read by then; a literal read before is not read again. Null where the tree holds a node this
-// does not order that holds a literal the parser reads or a failure, where more than one result
-// of a CASE is read at once (the default first), or where a part's literals do not stand in the
-// binding of the whole.
-function orderedParseFailure(
+// The order transformExpr reads the literals of the tree in, and the parse failure it raises
+// first, if any: make_const reads a decimal or a bit string where it meets one; a string literal is
+// read where the node it is an operand of is built, after all its operands (make_fn_arguments,
+// coerce_to_common_type, coerce_to_boolean), and a cast's target type, with its modifiers, is
+// resolved before its operand is analysed. Each point that reads literals is a part of the tree
+// that binds on its own, whose literals are all read by then; a literal read before is not read
+// again. The literals are those read before the failure, or every one where none fails. Null
+// where the tree holds a node this does not order that holds a failure or a literal the parser
+// reads, or where a part's literals do not stand in the binding of the whole.
+function parseOrder(
   root: unknown,
   failures: ReadonlyMap<unknown, ParseFailure>,
   whole: EvalBoolExpression,
   bindPart: (part: unknown) => EvalBoolExpression | null,
-): { failure: ParseFailure; literals: EvalExpression[] } | null {
+): { failure: ParseFailure | null; literals: EvalExpression[] } | null {
   const failing = (node: unknown): ParseFailure | undefined => {
     const cast = fields(fields(node)?.['TypeCast'])
     return cast ? failures.get(fields(cast['typeName'])?.['typmods']) : undefined
@@ -2804,11 +2829,15 @@ function orderedParseFailure(
   }
   find(root)
   if (found.size !== failures.size) return null
-  const points: unknown[] = []
+  // A point, and the parts of its binding whose literals it reads before the others.
+  const points: { node: unknown; first?: (part: EvalBoolExpression) => unknown[] | null }[] = []
   let failure: ParseFailure | null = null
   let refused = false
+  // A node that binds on its own without a literal the parser computes reads nothing that fails.
   const unordered = (node: unknown): boolean => {
-    if (holdsEvent(node)) refused = true
+    if (!holdsEvent(node)) return false
+    const part = bindPart(node)
+    if (part === null || parsedLiterals(part).length > 0) refused = true
     return false
   }
   const stopped = () => failure !== null || refused
@@ -2820,7 +2849,7 @@ function orderedParseFailure(
     const constant = fields(wrapper['A_Const'])
     if (constant) {
       const read = readLiteral(constant)
-      if (read === 'made') points.push(node)
+      if (read === 'made') points.push({ node })
       return read === 'coerced'
     }
     if (wrapper['ColumnRef'] || wrapper['ParamRef'] || wrapper['SQLValueFunction']) return false
@@ -2834,15 +2863,32 @@ function orderedParseFailure(
         return false
       }
       const array = fields(fields(cast['arg'])?.['A_ArrayExpr'])
+      const rowArg = fields(fields(cast['arg'])?.['RowExpr'])
       // transformArrayExpr coerces an ARRAY's elements as it completes, to the cast's element
-      // type where the cast gives one.
-      const coerced = array ? walkArray(array) : walk(cast['arg'])
-      if (coerced && !stopped()) points.push(node)
+      // type where the cast gives one; coerce_record_to_complex coerces a row's fields in turn.
+      const coerced = array ? walkArray(array) : rowArg ? walkFields(rowArg) : walk(cast['arg'])
+      if (coerced && !stopped()) points.push({ node })
+      return false
+    }
+    const rowNode = fields(wrapper['RowExpr'])
+    if (rowNode) {
+      // transformRowExpr leaves a string field unknown for what the row stands in to coerce.
+      if (walkFields(rowNode) && !stopped()) unordered(node)
+      return false
+    }
+    const subLink = fields(wrapper['SubLink'])
+    if (subLink) {
+      // transformSubLink analyses the subquery, then the operand it compares with each row,
+      // through make_op.
+      walkSelect(subLink['subselect'])
+      if (subLink['testexpr'] === undefined) return false
+      if (fields(subLink['testexpr'])?.['RowExpr'] !== undefined) return unordered(node)
+      if (walk(subLink['testexpr']) && !stopped()) points.push({ node })
       return false
     }
     const array = fields(wrapper['A_ArrayExpr'])
     if (array) {
-      if (walkArray(array) && !stopped()) points.push(node)
+      if (walkArray(array) && !stopped()) points.push({ node })
       return false
     }
     const expression = fields(wrapper['A_Expr'])
@@ -2850,22 +2896,54 @@ function orderedParseFailure(
       const kind = String(expression['kind'])
       const between = betweenComparisons(kind, expression['lexpr'], items(expression['rexpr']))
       if (between) return walk(between)
-      const row = (side: unknown) => fields(side)?.['RowExpr'] !== undefined
-      if (!operatorKinds.has(kind) || row(expression['lexpr'])) return unordered(node)
+      if (kind === 'AEXPR_IN') {
+        // transformAExprIn analyses the operand, then each item. Items it puts in an array are
+        // coerced to their common type before make_scalar_array_op coerces the operand; an item
+        // it compares through make_op is coerced after the operand.
+        const left = walk(expression['lexpr'])
+        let right = false
+        for (const item of items(expression['rexpr'])) right = walk(item) || right
+        if (stopped()) return false
+        if (left && right) return unordered(node)
+        if (left || right) points.push({ node })
+        return false
+      }
+      const row = (side: unknown) => fields(fields(side)?.['RowExpr'])
+      const leftRow = row(expression['lexpr']),
+        rightRow = row(expression['rexpr'])
+      if (kind === 'AEXPR_OP' && leftRow && rightRow) {
+        // transformAExprOp analyses both rows' fields, then make_row_comparison_op compares each
+        // pair through make_op in turn.
+        const lefts = items(leftRow['args']),
+          rights = items(rightRow['args'])
+        if (lefts.length !== rights.length) return unordered(node)
+        const coerced = [...lefts, ...rights].map(walk)
+        if (stopped()) return false
+        lefts.forEach((left, index) => {
+          if (coerced[index] || coerced[lefts.length + index])
+            points.push({
+              node: {
+                A_Expr: { kind, name: expression['name'], lexpr: left, rexpr: rights[index] },
+              },
+            })
+        })
+        return false
+      }
+      if (!operatorKinds.has(kind) || leftRow) return unordered(node)
       const left = expression['lexpr'] === undefined ? false : walk(expression['lexpr'])
       const right = walk(expression['rexpr'])
-      if ((left || right) && !stopped()) points.push(node)
+      if ((left || right) && !stopped()) points.push({ node })
       return false
     }
     const logic = fields(wrapper['BoolExpr'])
     if (logic) {
       for (const arg of items(logic['args']))
-        if (walk(arg) && !stopped()) points.push(booleanCast(arg))
+        if (walk(arg) && !stopped()) points.push({ node: booleanCast(arg) })
       return false
     }
     const test = fields(wrapper['BooleanTest'])
     if (test) {
-      if (walk(test['arg']) && !stopped()) points.push(booleanCast(test['arg']))
+      if (walk(test['arg']) && !stopped()) points.push({ node: booleanCast(test['arg']) })
       return false
     }
     const nullTest = fields(wrapper['NullTest'])
@@ -2880,21 +2958,37 @@ function orderedParseFailure(
       if (
         ['agg_order', 'agg_filter', 'over', 'agg_within_group', 'agg_star', 'agg_distinct'].some(
           (key) => present(call[key]),
-        ) ||
-        call['func_variadic'] === true ||
-        args.some((arg) => fields(arg)?.['NamedArgExpr'] !== undefined)
+        )
       )
         return unordered(node)
+      // make_fn_arguments coerces the arguments as written, a named one's value in its place and
+      // a VARIADIC array as the last.
       let coerced = false
-      for (const arg of args) coerced = walk(arg) || coerced
-      if (coerced && !stopped()) points.push(node)
+      for (const arg of args) {
+        const named = fields(fields(arg)?.['NamedArgExpr'])
+        coerced = walk(named ? named['arg'] : arg) || coerced
+      }
+      if (coerced && !stopped()) points.push({ node })
       return false
     }
     const list = fields(wrapper['CoalesceExpr']) ?? fields(wrapper['MinMaxExpr'])
     if (list) {
       let coerced = false
       for (const arg of items(list['args'])) coerced = walk(arg) || coerced
-      if (coerced && !stopped()) points.push(node)
+      if (coerced && !stopped()) points.push({ node })
+      return false
+    }
+    const xml = fields(wrapper['XmlExpr'])
+    if (xml) {
+      const op = String(xml['op'])
+      if (op === 'IS_XMLSERIALIZE') return unordered(node)
+      // Its named arguments are analysed first, and left as they are.
+      for (const named of items(xml['named_args']))
+        walk(fields(fields(named)?.['ResTarget'])?.['val'])
+      items(xml['args']).forEach((arg, index) => {
+        const type = xmlArgumentType(op, index)
+        if (walk(arg) && type !== null && !stopped()) points.push({ node: castTo(type, arg) })
+      })
       return false
     }
     const conditional = fields(wrapper['CaseExpr'])
@@ -2908,21 +3002,101 @@ function orderedParseFailure(
         if (!when) return unordered(node)
         // A simple CASE compares its subject with each value through make_op.
         if (walk(when['expr']) && !stopped())
-          points.push(
-            subject === undefined
-              ? booleanCast(when['expr'])
-              : operatorNode('=', subject, when['expr']),
-          )
+          points.push({
+            node:
+              subject === undefined
+                ? booleanCast(when['expr'])
+                : operatorNode('=', subject, when['expr']),
+          })
         results.push(walk(when['result']))
       }
       const otherwise =
         conditional['defresult'] === undefined ? false : walk(conditional['defresult'])
       if (stopped()) return false
-      if (otherwise && results.some(Boolean)) refused = true
-      else if (otherwise || results.some(Boolean)) points.push(node)
+      // coerce_to_common_type converts the default result before the others.
+      if (otherwise && results.some(Boolean))
+        points.push({
+          node,
+          first: (part) => {
+            const value = part.kind === 'eval-scalar' ? part.expression : null
+            return value?.kind === 'case' ? [value.otherwise] : null
+          },
+        })
+      else if (otherwise || results.some(Boolean)) points.push({ node })
       return false
     }
     return unordered(node)
+  }
+  // The fields of a row, giving whether one is a string literal.
+  const walkFields = (row: Fields): boolean => {
+    let coerced = false
+    for (const field of items(row['args'])) coerced = walk(field) || coerced
+    return coerced
+  }
+  // transformSelectStmt's clauses in its order: the FROM items, the output list, WHERE, HAVING,
+  // ORDER BY, GROUP BY, DISTINCT ON, and OFFSET and LIMIT, a qualification and a count coerced as
+  // each is analysed. A set operation analyses its queries in turn, then its ORDER BY and counts;
+  // a string output of one of them is coerced only once all are analysed. A clause this does not
+  // order makes the query one it does not order.
+  const walkSelect = (node: unknown, setArm = false): void => {
+    // A set operation's queries are held without their node's name.
+    const select = setArm ? fields(node) : fields(fields(node)?.['SelectStmt'])
+    const distinct = items(select?.['distinctClause'])
+    if (
+      !select ||
+      ['withClause', 'valuesLists', 'windowClause', 'lockingClause', 'intoClause'].some((key) =>
+        present(select[key]),
+      ) ||
+      items(select['groupClause']).some((item) => fields(item)?.['GroupingSet'] !== undefined)
+    ) {
+      unordered(node)
+      return
+    }
+    if (select['op'] !== 'SETOP_NONE') {
+      walkSelect(select['larg'], true)
+      walkSelect(select['rarg'], true)
+    } else {
+      for (const item of items(select['fromClause'])) walkFrom(item)
+      for (const target of items(select['targetList'])) {
+        const value = fields(fields(target)?.['ResTarget'])?.['val']
+        if (walk(value) && setArm && !stopped()) unordered(value)
+      }
+      for (const key of ['whereClause', 'havingClause']) {
+        const qualification = select[key]
+        if (qualification !== undefined && walk(qualification) && !stopped())
+          points.push({ node: booleanCast(qualification) })
+      }
+    }
+    for (const sort of items(select['sortClause'])) walk(fields(fields(sort)?.['SortBy'])?.['node'])
+    for (const group of items(select['groupClause'])) walk(group)
+    for (const item of distinct) if (fields(item) && Object.keys(item as object).length) walk(item)
+    for (const key of ['limitOffset', 'limitCount']) {
+      const count = select[key]
+      if (count !== undefined && walk(count) && !stopped())
+        points.push({ node: castTo('int8', count) })
+    }
+  }
+  // A FROM item, as transformFromClauseItem analyses it.
+  const walkFrom = (node: unknown): void => {
+    const item = fields(node)
+    if (!item || item['RangeVar']) return
+    const range = fields(item['RangeFunction'])
+    if (range && !present(range['lateral']) && !present(range['ordinality'])) {
+      for (const pair of items(range['functions'])) walk(items(pair)[0])
+      return
+    }
+    const subquery = fields(item['RangeSubselect'])
+    if (subquery && !present(subquery['lateral'])) return walkSelect(subquery['subquery'])
+    const join = fields(item['JoinExpr'])
+    if (join && !present(join['usingClause'])) {
+      walkFrom(join['larg'])
+      walkFrom(join['rarg'])
+      const quals = join['quals']
+      if (quals !== undefined && walk(quals) && !stopped())
+        points.push({ node: booleanCast(quals) })
+      return
+    }
+    unordered(node)
   }
   // The elements of an ARRAY, giving whether one is a string literal the ARRAY coerces. A nested
   // ARRAY coerces its own elements, to a type the outer one may give it.
@@ -2938,23 +3112,117 @@ function orderedParseFailure(
     return coerced
   }
   walk(root)
-  if (refused || failure === null) return null
-  const key = (node: unknown) =>
-    JSON.stringify(node, (_, value: unknown) => (typeof value === 'bigint' ? `${value}n` : value))
+  if (refused || (failures.size > 0 && failure === null)) return null
+  // Each literal a point reads, as the whole holds it: the one alike in every field, or else the
+  // only one of its kind over the same text, which the binding of a part may type with less of
+  // the context the whole has.
+  const bound = parsedLiterals(whole) as EvalExpression[]
+  const strict = new Map<string, EvalExpression>(),
+    loose = new Map<string, Set<EvalExpression>>()
+  for (const literal of bound) {
+    const text = literalKey(literal)
+    if (!strict.has(text)) strict.set(text, literal)
+    const same = loose.get(looseLiteralKey(literal)) ?? new Set()
+    if (![...same].some((other) => literalKey(other) === text)) same.add(literal)
+    loose.set(looseLiteralKey(literal), same)
+  }
+  const inWhole = (literal: unknown): EvalExpression | null => {
+    const same = strict.get(literalKey(literal))
+    if (same) return same
+    const alike = loose.get(looseLiteralKey(literal))
+    return alike?.size === 1 ? [...alike][0]! : null
+  }
   const literals: EvalExpression[] = [],
-    read = new Set<string>()
+    read = new Set<EvalExpression>()
   for (const point of points) {
-    const part = bindPart(point)
+    const part = bindPart(point.node)
     if (part === null) return null
-    for (const literal of parsedLiterals(part)) {
-      const text = key(literal)
-      if (read.has(text)) continue
-      read.add(text)
-      literals.push(literal as EvalExpression)
+    const first = point.first ? point.first(part) : []
+    if (first === null) return null
+    for (const literal of [...parsedLiterals(first), ...parsedLiterals(part)]) {
+      const own = inWhole(literal)
+      if (own === null) return null
+      if (read.has(own)) continue
+      read.add(own)
+      literals.push(own)
     }
   }
-  const bound = new Set(parsedLiterals(whole).map(key))
-  return literals.every((literal) => bound.has(key(literal))) ? { failure, literals } : null
+  if (failure !== null) return { failure, literals }
+  // A constant of the whole no point reads is one the binder computed from a value the parser
+  // leaves to the planner, which computes it after the parser's literals.
+  for (const literal of strict.values())
+    if (!read.has(literal)) {
+      read.add(literal)
+      literals.push(literal)
+    }
+  return { failure, literals }
+}
+
+// A literal's kind and the texts it holds, outside the conversions it carries for its parts.
+const looseLiteralKey = (node: unknown): string => {
+  const texts: string[] = []
+  const visit = (value: unknown, key: string): void => {
+    if (templateFields.has(key)) return
+    if (typeof value === 'string' && key === 'value') texts.push(value)
+    else if (Array.isArray(value)) value.forEach((item) => visit(item, ''))
+    else if (value && typeof value === 'object')
+      for (const [field, item] of Object.entries(value)) visit(item, field)
+  }
+  visit(node, '')
+  return JSON.stringify([(node as { kind?: unknown }).kind, texts])
+}
+
+const literalKey = (node: unknown): string =>
+  JSON.stringify(node, (_, value: unknown) => (typeof value === 'bigint' ? `${value}n` : value))
+
+// A tree the parser reads literals of: the tree with the order it reads them in on its root,
+// read from the binding with parse facts (`rich`), which tells every literal. Unbound where that
+// order is not told and the parser reads more than one literal.
+function orderedLiterals<T extends { expression: EvalBoolExpression; inputs: readonly string[] }>(
+  root: unknown,
+  bound: T,
+  rich: { whole: EvalBoolExpression; bindPart: (part: unknown) => EvalBoolExpression | null },
+): T {
+  const expression = bound.expression
+  if (
+    expression.kind !== 'eval-scalar' &&
+    expression.kind !== 'eval-boolean-logic' &&
+    expression.kind !== 'eval-case' &&
+    expression.kind !== 'eval-test'
+  )
+    return bound
+  const nodes = new Map<string, EvalExpression>()
+  for (const literal of parsedLiterals(rich.whole).reverse())
+    nodes.set(literalKey(literal), literal as EvalExpression)
+  if (nodes.size === 0) return bound
+  const order =
+    nodes.size === 1
+      ? { literals: [...nodes.values()] }
+      : parseOrder(root, new Map(), rich.whole, rich.bindPart)
+  if (order === null) return { ...bound, expression: { kind: 'uncertain' }, inputs: [] }
+  // Each literal as this binding holds it where it stands in the tree, so that the tree reads the
+  // value read first; one this binding leaves to the database stands only here.
+  const own = new Map<unknown, unknown>()
+  const align = (richNode: unknown, plainNode: unknown): void => {
+    if (Array.isArray(richNode) && Array.isArray(plainNode))
+      return plainNode.forEach((item, index) => align(richNode[index], item))
+    const richFields = fields(richNode),
+      plainFields = fields(plainNode)
+    if (!richFields || !plainFields || plainFields['kind'] === 'uncertain') return
+    if (typeof richFields['kind'] === 'string' && parsedLiteral(richNode as EvalExpression))
+      own.set(richNode, plainNode)
+    for (const [key, value] of Object.entries(plainFields)) align(richFields[key], value)
+  }
+  align(rich.whole, expression)
+  return {
+    ...bound,
+    expression: {
+      ...expression,
+      literals: order.literals.map(
+        (literal) => (own.get(literal) as EvalExpression | undefined) ?? withoutParseFacts(literal),
+      ),
+    },
+  }
 }
 
 // The parse failure the server raises first where the parser reads no literal outside every
@@ -3083,12 +3351,47 @@ export function bindCatalogCheck(
   }
   const bind = () => {
     const outerFailures = parseFailures
+    const outerOrdering = literalsOrdered
+    // The parser reads the literals of the text it parses; a nested binding is part of that
+    // text, a stored tree's constants were read when it was stored, and a text bound beside the
+    // tree the server stored for it was parsed without a failure.
+    const ordering =
+      !literalsOrdered &&
+      literalOrigin === 'source' &&
+      [
+        coercionContext,
+        rowCoercionContext,
+        rowCoercionSites,
+        rowConstructorBindings,
+        rowFieldBindings,
+        arrayConstructorBindings,
+      ].every((context) => context === undefined)
     parseFailures = new Map()
+    literalsOrdered = true
     try {
       const bound = bindTree()
-      return parseFailures.size ? parseFailed(root, parseFailures, bound, bindPart) : bound
+      if (parseFailures.size) return parseFailed(root, parseFailures, bound, bindPart)
+      if (!ordering) return bound
+      if (parseFacts) return orderedLiterals(root, bound, { whole: bound.expression, bindPart })
+      // Only parse facts tell some literals the parser reads from other values.
+      const withFacts = <R>(run: () => R): R => {
+        const outer = parseFacts
+        parseFacts = true
+        try {
+          return run()
+        } finally {
+          parseFacts = outer
+        }
+      }
+      const rich = withFacts(() => bindTree(root, undefined))
+      if (parseFailures.size) return bound
+      return orderedLiterals(root, bound, {
+        whole: rich.expression,
+        bindPart: (part) => withFacts(() => bindPart(part)),
+      })
     } finally {
       parseFailures = outerFailures
+      literalsOrdered = outerOrdering
     }
   }
   if (options.parseFacts === undefined) return bind()

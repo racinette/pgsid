@@ -18,6 +18,34 @@ export const templateFields: ReadonlySet<string> = new Set([
   'equality',
 ])
 
+// The keys only a binding with parse facts records.
+export const parseFactKeys: ReadonlySet<string> = new Set([
+  'facts',
+  'parsed',
+  'untyped',
+  'omitted',
+  'nominalType',
+  'parsedCollation',
+  'parsedOperand',
+  'parsedCall',
+  'parsedOperands',
+  'parameter',
+  'containerTypmod',
+  'parsedInput',
+  'parsedNode',
+])
+
+// A bound node as the binding without parse facts has it.
+export function withoutParseFacts<T>(node: T): T {
+  if (Array.isArray(node)) return node.map(withoutParseFacts) as T
+  if (node === null || typeof node !== 'object') return node
+  return Object.fromEntries(
+    Object.entries(node)
+      .filter(([key]) => !parseFactKeys.has(key))
+      .map(([key, value]) => [key, withoutParseFacts(value)]),
+  ) as T
+}
+
 // The constants of a bound tree the parser computes from an untyped literal, in the order it
 // meets them.
 export function parsedLiterals(root: unknown, found: BoundNode[] = []): BoundNode[] {

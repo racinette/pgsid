@@ -2537,7 +2537,9 @@ class Simplifier {
   // whose computing fails, while every one before it is told, fails the statement; one whose
   // computing is not told leaves whether a later failure is reached not told.
   parse(root: IrNode): void {
-    for (const literal of parsedLiterals(root)) {
+    // Those the root orders first, then the rest as the tree holds them.
+    const ordered = 'literals' in root && root.kind !== 'parse-error' ? (root.literals ?? []) : []
+    for (const literal of new Set([...ordered, ...parsedLiterals(root)])) {
       const constant: Simplified = {
         kind: 'constant',
         type: irType(literal),

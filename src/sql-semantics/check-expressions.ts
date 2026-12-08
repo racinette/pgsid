@@ -1,8 +1,12 @@
 import type { SqlExpression } from './expressions.js'
 import type { EvalExpression } from './eval-expressions.js'
 
+// `literals`, on the root of a tree parsed from its text, are the constants the parser computes
+// from its literals, in the order it computes them, before it computes anything else.
+type ParsedLiterals = { literals?: readonly EvalExpression[] }
+
 export type EvalBoolExpression =
-  | { kind: 'eval-scalar'; expression: EvalExpression }
+  | ({ kind: 'eval-scalar'; expression: EvalExpression } & ParsedLiterals)
   | { kind: 'certain'; expression: SqlExpression }
   | { kind: 'uncertain'; preparation?: 'runtime'; reason?: undefined }
   // Left to the database, with the requirement code of the execution settings whose declaration
@@ -14,22 +18,22 @@ export type EvalBoolExpression =
       requirement?: number
       waits?: readonly Wait[]
     }
-  | {
+  | ({
       kind: 'eval-boolean-logic'
       operation: 'and' | 'or' | 'not'
       operands: readonly EvalBoolExpression[]
-    }
-  | {
+    } & ParsedLiterals)
+  | ({
       kind: 'eval-case'
       branches: readonly { when: EvalBoolExpression; then: EvalBoolExpression }[]
       otherwise: EvalBoolExpression
-    }
-  | {
+    } & ParsedLiterals)
+  | ({
       kind: 'eval-test'
       test: 'true' | 'false' | 'unknown'
       negated: boolean
       operand: EvalBoolExpression
-    }
+    } & ParsedLiterals)
   // An error the server raises while it parses and analyses the expression, before it computes
   // any part of it: the whole expression's outcome, wherever the failing part stands. `literals`
   // are the constants the parser computes from literals before it, in that order; the first of

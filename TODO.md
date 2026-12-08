@@ -111,7 +111,7 @@ again on every run.
 - [x] When reading an earlier parameter is undecided (a constrained domain element before refused bytes,
       a database-dependent read), TypeScript and Go still run the later checks before sending, so a later
       domain violation can be reported where the server raises reading that parameter. Send instead.
-- [ ] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
+- [x] Without a type modifier failure, the literals of an expression are read in the bound tree's order,
       not transformExpr's: int4pl('1x', '99999999999'::int4) gives 22P02 where the server gives 22003.
 - [x] A row's table checks: an undecided check ahead of a false one reports the false one, where the
       server may fail at the earlier one (the shared first-failure walk, every target).
@@ -302,9 +302,12 @@ expression handled and another not; the suites mostly take one feature at a time
       does not take such an error yet.
 - [ ] The targets give an error the server raises while parsing with the evaluator's general message, not
       the server's text: the crate's error value carries only the SQLSTATE.
-- [ ] A literal the parser reads in a construct the order walk does not cover (IN, ROW, a subquery,
-      subscripts, named or VARIADIC arguments, nested ARRAY, a CASE reading both its ELSE and a WHEN
-      result) still leaves a type modifier failure undecided.
+- [ ] An expression with more than one literal is left unbound where a node holding one is not put in the
+      parser's order: subscripts, WITH, VALUES, window and locking clauses, GROUPING SETS, a lateral FROM
+      item, JOIN USING, a row outside a comparison or cast, a nested ARRAY, an IN whose operand and items
+      are all bare strings, a string output of a set operation's arm, a part of a subquery that reads its
+      columns. Two literals alike in kind and text but of different types are refused rather than told
+      apart.
 - [ ] A decimal literal past numeric's range (1e2000000) is unimplemented: the evaluator does not read a
       decimal constant as numeric_in does.
 - [x] Extracting from a date of unknown value is proven unable to fail through a cast to an integer
