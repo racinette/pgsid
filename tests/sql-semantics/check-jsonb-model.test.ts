@@ -60,7 +60,7 @@ it('normalizes JSONB logical values with shared JSON grammar/decoding, exact num
     callables: [equal, kind],
   })
   source.modules
-    .find((m) => m.name === 'checks')!
+    .find((m) => m.name === 'pg_catalog')!
     .files.push({
       path: 'test/jsonb_snapshots.rs',
       source: `

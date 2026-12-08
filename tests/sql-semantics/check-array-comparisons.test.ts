@@ -654,7 +654,7 @@ it('preserves decisive prefixes, unknown cells and independent nested comparison
       callables: [],
     })
     source.modules
-      .find((module) => module.name === 'checks')!
+      .find((module) => module.name === 'pg_catalog')!
       .files.push({
         path: 'test/array_comparisons.rs',
         source: String.raw`

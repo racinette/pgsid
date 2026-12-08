@@ -190,7 +190,7 @@ it('reuses logical JSONB bounds in owned ranges and multiranges with exact order
         callables: [],
       })
     source.modules
-      .find((module) => module.name === 'checks')!
+      .find((module) => module.name === 'pg_catalog')!
       .files.push({
         path: 'tests/jsonb_range_values.rs',
         source: `

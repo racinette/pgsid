@@ -432,7 +432,7 @@ it('owns copied slice cells and bound snapshots independently and recovers known
       callables: [],
     })
     source.modules
-      .find((module) => module.name === 'checks')!
+      .find((module) => module.name === 'pg_catalog')!
       .files.push({
         path: 'test/array_subscripts.rs',
         source: String.raw`
