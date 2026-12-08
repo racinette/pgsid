@@ -844,6 +844,7 @@ describe('world CHECK INSERT parity', () => {
       ).rows,
     ).toEqual([{ datcollate: 'C', datctype: 'C.UTF-8' }])
     expect((await pg.query('SHOW server_encoding')).rows).toEqual([{ server_encoding: 'UTF8' }])
+    expect((await pg.query('SHOW client_encoding')).rows).toEqual([{ client_encoding: 'UTF8' }])
     await pg.exec("SET TimeZone='UTC'; SET array_nulls=on")
     const powerCapture = await pg.exec(
       await readFile('tools/check-rust/xpath-power-context.sql', 'utf8'),
@@ -964,6 +965,7 @@ describe('world CHECK INSERT parity', () => {
         ? { regexCharacterProfile: await captureRegexCharacterProfile(pg) }
         : {}),
       serverEncoding: 'UTF8',
+      clientEncoding: 'UTF8',
       arrayNulls: true,
       nativeByteOrder: 'little',
       maxIdentifierBytes,

@@ -436,6 +436,26 @@ pub fn routed_undecided(
     }
 }
 
+/// Where a row written through a partitioned table is checked, its values read first: wherever it
+/// lands, the server has read every value before it routes the row, so a value whose reading fails
+/// or is undecided in any check or test of the tree, `reads`, where the row's own results do not
+/// read it so, is met with them, and a row no partition takes, or whose key fails to compute, meets
+/// those readings instead.
+pub fn routed_read(routed: Routed, reads: Vec<super::super::CheckEvaluation>) -> Routed {
+    let failing = |evaluation: &super::super::CheckEvaluation| evaluation.read.is_some() && evaluation.result.is_err();
+    let seen: Vec<&'static str> = match &routed {
+        Routed::Checks(_, evaluations) => evaluations.iter().filter(|item| failing(item)).filter_map(|item| item.read).collect(),
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Vec::new(),
+    };
+    let unread: Vec<super::super::CheckEvaluation> =
+        reads.into_iter().filter(|item| failing(item) && !item.read.is_some_and(|read| seen.contains(&read))).collect();
+    match routed {
+        Routed::Checks(relation, evaluations) => Routed::Checks(relation, unread.into_iter().chain(evaluations).collect()),
+        rejected if unread.is_empty() => rejected,
+        Routed::Rejected { .. } | Routed::KeyFailed { .. } => Routed::Checks(None, unread),
+    }
+}
+
 // A row's results in the order the server meets them, each with the domain a value it checks is
 // read as, and the relation the row's own are checked in; or the rejection of a row no partition
 // takes. The server reads every value of a row before the row meets its relation's constraints, in

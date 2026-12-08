@@ -1251,7 +1251,8 @@ export function renderGoSchemaCheckArtifacts(
         // The server reads a supplied value before any check runs: a value its input rejects fails
         // every check that reads it, and one whose reading is undecided leaves each of them
         // undecided. An unset input stays undecided only where a check reaches it. Public values are
-        // read so; the evaluator's own values, which in-package tests supply, are read lazily.
+        // read so, a public field the evaluator reads as given too; the evaluator's own values,
+        // which in-package tests supply, are read lazily.
         const checkedRead = (
           item: (typeof prepared.inputs)[number],
           steps: GoReadSteps,
@@ -1259,11 +1260,9 @@ export function renderGoSchemaCheckArtifacts(
           readTypes.add(item.rustType)
           const field = group.fields.find((candidate) => candidate.name === item.name)
           const value = typedRead(item, steps)
+          const set = go.selector(go.selector(row, goName(item.name)), 'set')
           return go.call(go.ident(`checkRustRead${item.rustType}`), [
-            go.and(
-              go.selector(row, 'eager'),
-              go.selector(go.selector(row, goName(item.name)), 'set'),
-            ),
+            field && field.portable === undefined ? set : go.and(go.selector(row, 'eager'), set),
             go.string(item.name),
             ...(messagedReadTypes.has(item.rustType)
               ? [
@@ -1969,6 +1968,8 @@ export function renderGoSchemaCheckArtifacts(
         relation: { name: string; named: boolean } | null,
         notNull: readonly GoExpression[] = [],
         planned = 0,
+        // The row's columns, where its readings are to come first.
+        columns: readonly string[] | null = null,
       ): GoStatement[] => {
         const statements: GoStatement[] = []
         const computed = plans.map((plan) => evaluated(plan, statements))
@@ -1976,23 +1977,35 @@ export function renderGoSchemaCheckArtifacts(
           ...notNull,
           ...computed.slice(planned),
         ])
+        const met = relation
+          ? go.call(go.ident('checkRelation'), [
+              go.string(relation.name),
+              go.ident(relation.named ? 'true' : 'false'),
+              evaluations,
+            ])
+          : go.call(go.ident('checkDomainOrder'), [
+              go.composite(go.slice(resultType), computed.slice(0, planned)),
+              evaluations,
+            ])
         return [
           ...statements,
-          go.return(
-            relation
-              ? go.call(go.ident('checkRelation'), [
-                  go.string(relation.name),
-                  go.ident(relation.named ? 'true' : 'false'),
-                  evaluations,
-                ])
-              : go.call(go.ident('checkDomainOrder'), [
-                  go.composite(go.slice(resultType), computed.slice(0, planned)),
-                  evaluations,
-                ]),
-            go.ident('nil'),
-          ),
+          columns
+            ? go.return(readFirst(columns, met, go.ident('nil')))
+            : go.return(met, go.ident('nil')),
         ]
       }
+      // A row's results with the readings of its values first, in column order.
+      const readFirst = (columns: readonly string[], ...results: GoExpression[]): GoExpression =>
+        go.call(
+          go.selector(
+            go.composite(
+              go.ident('checkColumns'),
+              columns.map((column) => go.string(column)),
+            ),
+            'readFirst',
+          ),
+          results,
+        )
       const evaluationsType = [{ type: go.slice(resultType) }, { type: go.ident('error') }]
       const literal = (results: GoField[], body: GoStatement[]): GoExpression => ({
         kind: 'function-literal',
@@ -2141,12 +2154,21 @@ export function renderGoSchemaCheckArtifacts(
         rowParameter,
         returned,
         routing
-          ? [go.return(go.call(go.ident('checkRouted'), [routed(routing)]))]
+          ? [
+              go.return(
+                readFirst(
+                  readColumnsOf.get(name) ?? [],
+                  go.call(go.ident('checkRoutedRead'), [routed(routing)]),
+                ),
+              ),
+            ]
           : kind === 'table'
             ? checked(
                 checks.map((check) => check.plan),
                 { name: source.name, named: true },
                 ((written) => (written ? notNullEntries(written, written) : []))(tableOf(source)),
+                0,
+                readColumnsOf.get(name) ?? [],
               )
             : ((domain) => {
                 const planned = checks.findIndex((check) => !plannedFirst(check.plan))
@@ -2436,6 +2458,30 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
       if check.read != "" && check.failure != nil && listed[check.read] { continue }
       met = append(met, checkMet{check, stage.domain})
     }
+  }
+  return met, nil
+}
+// checkColumns is the columns whose values a row's results read, in column order.
+type checkColumns []string
+// readFirst is a row's own results in the order the server meets them: it reads every value before
+// the row meets any constraint, so a result that is the reading of a value comes in that value's
+// place, those undecided here first, as every check reads the same value, then the rest in order.
+func (columns checkColumns) readFirst(checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
+  if err != nil { return checks, err }
+  listed := map[string]bool{}
+  for _, column := range columns { listed[column] = true }
+  reading := func(check CheckEvaluation) bool { return check.read != "" && check.failure != nil && listed[check.read] }
+  var met []CheckEvaluation
+  for _, column := range columns {
+    for _, failed := range []bool{false, true} {
+      for _, check := range checks {
+        _, sql := check.failure.(*pgsid.SQLError)
+        if reading(check) && check.read == column && sql == failed { met = append(met, check) }
+      }
+    }
+  }
+  for _, check := range checks {
+    if !reading(check) { met = append(met, check) }
   }
   return met, nil
 }
@@ -2958,7 +3004,10 @@ func checkGiven[T any](nulls map[string]bool, column string, field CheckOptional
 // before it routes the row, so a reading that fails or is undecided in any such partition decides
 // the row, which meets those readings first. A level whose partitions are not all known leaves the
 // row undecided, as its test. A level's expression keys are computed before any bound is compared,
-// and an error that raises fails the row.
+// and an error that raises fails the row. Wherever the row lands, the server has read every value
+// first: a value whose reading fails or is undecided in any check or test of the tree, where the
+// row's own results do not read it so, is met with them, and a row no partition takes, or whose key
+// fails to compute, meets those readings instead.
 const goCheckRouteSource = `type checkRoute struct {
   keys func() (CheckEvaluation, error)
   partitions []checkPartition
@@ -2982,6 +3031,51 @@ func (s *checkShared) has(constraint string) bool {
     if name == constraint { return true }
   }
   return false
+}
+func checkRoutedRead(route *checkRoute) ([]CheckEvaluation, error) {
+  routed, rejected := checkRouted(route)
+  if _, conversion := rejected.(*pgsid.ConversionError); conversion { return nil, rejected }
+  var reads []CheckEvaluation
+  var visit func(node *checkRoute) error
+  visit = func(node *checkRoute) error {
+    if node.checks != nil {
+      checks, err := node.checks()
+      if err != nil { return err }
+      for _, check := range checks {
+        if check.read != "" && check.failure != nil { reads = append(reads, check) }
+      }
+      return nil
+    }
+    if node.otherwise == nil { return nil }
+    var tests []func() (CheckEvaluation, error)
+    if node.keys != nil { tests = append(tests, node.keys) }
+    for _, partition := range node.partitions { tests = append(tests, partition.accepts) }
+    for _, test := range tests {
+      check, err := test()
+      if err != nil { return err }
+      if check.read != "" && check.failure != nil { reads = append(reads, check) }
+    }
+    for _, partition := range node.partitions {
+      if err := visit(partition.route); err != nil { return err }
+    }
+    return visit(node.otherwise)
+  }
+  if err := visit(route); err != nil { return nil, err }
+  seen := map[string]bool{}
+  for _, check := range routed {
+    if check.read != "" && check.failure != nil { seen[check.read] = true }
+  }
+  var unread []CheckEvaluation
+  for _, check := range reads {
+    if seen[check.read] { continue }
+    check.relation, check.named = "", false
+    unread = append(unread, check)
+  }
+  if rejected != nil {
+    if len(unread) > 0 { return unread, nil }
+    return nil, rejected
+  }
+  return append(unread, routed...), nil
 }
 func checkRouted(route *checkRoute) ([]CheckEvaluation, error) {
   if route.checks != nil { return route.checks() }

@@ -940,6 +940,21 @@ export function rustCheckItems(
       ],
     }
   }
+  // Every check and test of the tree, whose readings of the values the server meets before it
+  // routes the row.
+  const treeReads = (node: CatalogRoute): RustExpression[] => {
+    if (node.kind === 'leaf')
+      return node.checks.checks.map((check) => evaluation(plan!.routed.get(check.plan)!))
+    if (node.kind !== 'level') return []
+    return [
+      ...(node.keys?.plan ? [evaluation(plan!.routed.get(node.keys.plan)!)] : []),
+      ...node.partitions.flatMap(({ accepts }) =>
+        accepts.plan ? [evaluation(plan!.routed.get(accepts.plan)!)] : [],
+      ),
+      ...node.partitions.flatMap(({ route: next }) => treeReads(next)),
+      ...treeReads(node.otherwise),
+    ]
+  }
   // The columns whose values the row's results read, in column order, and those its NOT NULL
   // constraints read.
   const names = [
@@ -1045,7 +1060,11 @@ export function rustCheckItems(
           body: [
             rust.return(
               routing
-                ? route(routing)
+                ? rust.call(
+                    checksModule('routed_read'),
+                    route(routing),
+                    reported(rust.macro('vec', ...treeReads(routing))),
+                  )
                 : rust.call(
                     checksModule('Routed', 'Checks'),
                     rust.call(rust.ident('Some'), rust.string(table.name)),

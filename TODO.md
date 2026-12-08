@@ -117,10 +117,10 @@ again on every run.
       without it (pg_read_file, pg_current_logfile are revoked from PUBLIC; a deployment may revoke its
       own) fails every row with 42501 before any verdict. No target models this: name the privilege as a
       session fact for every function not executable by PUBLIC, or take a declared role.
-- [ ] A row routing rejects (no partition, or a key error) is checked only against the readings of its
+- [x] A row routing rejects (no partition, or a key error) is checked only against the readings of its
       domain and key columns: a value only a partition's checks read, whose reading fails, is reported
       after the rejection, though the server reads every value first.
-- [ ] Go's Evaluate*Checks keeps an input's reading at its check's place, where TypeScript and Rust move
+- [x] Go's Evaluate*Checks keeps an input's reading at its check's place, where TypeScript and Rust move
       readings first: in world 012 (encoded_counts_unicode_syntax) Go reports encoded_bulk_count where the
       others report encoded_small_count; and Go names an undecided encoding reading with the general
       reason, not which encoding is undeclared (encoded_labels_unicode). check-worlds fails on these.
@@ -446,6 +446,11 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
+- [ ] check-worlds: under an undeclared client encoding, Go's in-package rows read payload types (json and
+      others) lazily where TypeScript reads them eagerly (no world runs undeclared any more); its public
+      TypeScript results and evaluator entries list constraints in different orders where entries
+      substitute catalog-dependent columns (041, 043); the scoped count does not exclude build-dependent
+      checks (016); a whole run exceeds 10 GB at go test.
 - [x] The module split suite fails: its small program leaves the language module empty, but every checks
       module now imports the engine's length counter from it.
 - [x] The catalog features list says no code reads a foreign table and that the test server cannot make

@@ -52,7 +52,10 @@ naming no relation, and decides nothing where they differ, since a partition's
 own check may come first. Routing computes each partitioned table's expression
 keys once the row's values are read and before any bound is compared, so an
 error a key raises rejects the row with that error, before any NOT NULL
-constraint or check.
+constraint or check. The values are read before the row is routed, whichever
+partition takes it, so a value whose reading fails or is undecided in a check
+or bound of any partition decides the row first, even where no partition takes
+it or its key fails to compute.
 
 Generated queries validate before sending the statement: each parameter
 assigned to a column of a domain with CHECKs against that domain, in column

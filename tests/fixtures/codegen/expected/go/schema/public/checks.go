@@ -350,6 +350,38 @@ func checkOrder(columns []string, stages []checkStage) ([]checkMet, error) {
 	}
 	return met, nil
 }
+
+type checkColumns []string
+
+func (columns checkColumns) readFirst(checks []CheckEvaluation, err error) ([]CheckEvaluation, error) {
+	if err != nil {
+		return checks, err
+	}
+	listed := map[string]bool{}
+	for _, column := range columns {
+		listed[column] = true
+	}
+	reading := func(check CheckEvaluation) bool {
+		return check.read != "" && check.failure != nil && listed[check.read]
+	}
+	var met []CheckEvaluation
+	for _, column := range columns {
+		for _, failed := range []bool{false, true} {
+			for _, check := range checks {
+				_, sql := check.failure.(*pgsid.SQLError)
+				if reading(check) && check.read == column && sql == failed {
+					met = append(met, check)
+				}
+			}
+		}
+	}
+	for _, check := range checks {
+		if !reading(check) {
+			met = append(met, check)
+		}
+	}
+	return met, nil
+}
 func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFailure, bool) {
 	met, err := checkOrder(columns, stages)
 	if err != nil {
@@ -646,7 +678,7 @@ func evaluatePublicDefaultEventIdDomainConstraints(row publicDefaultEventIdCheck
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
 		}
-		read1, fault := checkRustReadInt8Value(row.eager && row.Value.set, "value", value0)
+		read1, fault := checkRustReadInt8Value(row.Value.set, "value", value0)
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault
 		}
@@ -666,7 +698,7 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]Chec
 		if !ok {
 			return checkruntime.CheckOutcome{}, &checkReadFault{input: "value", malformed: true}
 		}
-		read1, fault := checkRustReadInt8Value(row.eager && row.Value.set, "value", value0)
+		read1, fault := checkRustReadInt8Value(row.Value.set, "value", value0)
 		if fault != nil {
 			return checkruntime.CheckOutcome{}, fault
 		}

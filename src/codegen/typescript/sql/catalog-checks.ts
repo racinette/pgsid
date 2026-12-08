@@ -1753,7 +1753,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         ],
       ])
     }
-    return factory.createCallExpression(identifier('checkRoute'), undefined, [node(route)])
+    return factory.createCallExpression(identifier('checkRouted'), undefined, [node(route)])
   }
   const rustStatements = rustGroup.source
     ? keepWithDependencies(
@@ -3021,12 +3021,45 @@ function checkNotNull(row: object, owner: string, constraint: string, name: stri
 // then the undecided test; so does a row whose partitions differ, or whose level does not let them
 // be compared, which the undecided test leaves undecided. A level whose partitions are not all
 // known leaves the row undecided, as its test. A level's expression keys are computed before any
-// bound is compared, and an error that raises fails the row.
+// bound is compared, and an error that raises fails the row. Wherever the row lands, the server
+// has read every value first: a value whose reading fails or is undecided in any check or test of
+// the tree, where the row's own results do not read it so, is met with them, and a row no partition
+// takes, or whose key fails to compute, meets those readings instead.
 const typescriptCheckRouteSource = `type CheckRoute =
   | { readonly keys: (() => CheckEvaluated | CheckInputError) | null; readonly partitions: readonly (readonly [() => CheckEvaluated | CheckInputError, CheckRoute])[]; readonly otherwise: CheckRoute; readonly undecided: { readonly owner: string; readonly constraints: readonly string[] } | null }
   | { readonly checks: () => CheckEvaluations }
   | { readonly rejected: CheckPartitionFailure }
   | { readonly unknown: () => CheckEvaluated }
+function checkRouted(route: CheckRoute): CheckEvaluations {
+  const routed = checkRoute(route)
+  if (!routed.ok && routed.error.kind === 'conversion') return routed
+  const reads: CheckEvaluation[] = []
+  const visit = (node: CheckRoute): CheckInputError | undefined => {
+    if ('checks' in node) {
+      const evaluated = node.checks()
+      if (!evaluated.ok) return evaluated.error.kind === 'conversion' ? evaluated.error : undefined
+      reads.push(...evaluated.value.filter(({ read, result }) => read !== undefined && !result.ok))
+      return undefined
+    }
+    if (!('partitions' in node)) return undefined
+    for (const test of [...(node.keys === null ? [] : [node.keys]), ...node.partitions.map(([accepts]) => accepts)]) {
+      const evaluated = test()
+      if ('kind' in evaluated) return evaluated
+      if (evaluated.read !== undefined && !evaluated.result.ok) reads.push({ ...evaluated, relation: null })
+    }
+    for (const next of [...node.partitions.map(([, next]) => next), node.otherwise]) {
+      const failed = visit(next)
+      if (failed !== undefined) return failed
+    }
+    return undefined
+  }
+  const failed = visit(route)
+  if (failed !== undefined) return { ok: false, error: failed }
+  const seen = new Set(routed.ok ? routed.value.flatMap(({ read, result }) => (read !== undefined && !result.ok ? [read] : [])) : [])
+  const unread = reads.filter(({ read }) => !seen.has(read!)).map((evaluation) => ('domain' in evaluation ? evaluation : { ...evaluation, relation: null }))
+  if (!routed.ok) return unread.length > 0 ? { ok: true, value: unread } : routed
+  return { ok: true, value: [...unread, ...routed.value] }
+}
 function checkRoute(route: CheckRoute): CheckEvaluations {
   if ('checks' in route) return route.checks()
   if ('rejected' in route) return { ok: false, error: route.rejected }
