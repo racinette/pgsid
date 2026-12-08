@@ -1,6 +1,7 @@
 package public
 
 import (
+	jsonschemas "example.com/pgsid-fixture/generated/go/jsonschemas"
 	pgsid "example.com/pgsid-fixture/generated/go/pgsid"
 	checkruntime "example.com/pgsid-fixture/generated/go/pgsid/checkrust/checkruntime"
 	checkrust "example.com/pgsid-fixture/generated/go/schema/public/checkrust"
@@ -603,6 +604,29 @@ func checkRustReadInt8Value(supplied bool, input string, value checkruntime.Int8
 	return value, nil
 }
 
+type publicEventsCheckInput struct {
+	Id        CheckOptional[EventId]
+	DefaultId CheckOptional[DefaultEventId]
+	AccountId CheckOptional[*int64]
+	State     CheckOptional[EventState]
+	Note      CheckOptional[*string]
+	eager     bool
+	nulls     map[string]bool
+	filled    []string
+}
+type PublicEventsCheckInput struct {
+	Id        CheckOptional[EventId]
+	DefaultId CheckOptional[DefaultEventId]
+	AccountId CheckOptional[*int64]
+	State     CheckOptional[EventState]
+	States    CheckOptional[[]EventState]
+	Payload   CheckOptional[pgsid.JSON[jsonschemas.EventPayload]]
+	Audit     CheckOptional[*pgsid.JSON[jsonschemas.EventAudit]]
+	Metadata  CheckOptional[*EventMetadata]
+	Note      CheckOptional[*string]
+	CreatedAt CheckOptional[pgsid.Timestamptz]
+	filled    []string
+}
 type publicDefaultEventIdCheckInput struct {
 	Value  CheckOptional[DefaultEventId]
 	eager  bool
@@ -656,6 +680,17 @@ func (e CheckEvaluation) Result() (pgsid.Null[bool], pgsid.CheckFailure) {
 func (e CheckEvaluation) Relation() (string, bool) {
 	return e.relation, e.named
 }
+func EvaluatePublicEventsConstraints(input PublicEventsCheckInput) ([]CheckEvaluation, error) {
+	nulls := map[string]bool{}
+	checkGiven(nulls, "id", input.Id)
+	checkGiven(nulls, "state", input.State)
+	checkGiven(nulls, "payload", input.Payload)
+	checkGiven(nulls, "created_at", input.CreatedAt)
+	return evaluatePublicEventsConstraints(publicEventsCheckInput{Id: input.Id, DefaultId: input.DefaultId, AccountId: input.AccountId, State: input.State, Note: input.Note, eager: true, nulls: nulls, filled: checkFilled(input.filled, []string{"state", "created_at"})})
+}
+func EvaluatePublicEventsChecks(input PublicEventsCheckInput) ([]CheckEvaluation, error) {
+	return checkChecksAlone(EvaluatePublicEventsConstraints(input))
+}
 func EvaluatePublicDefaultEventIdDomainConstraints(input PublicDefaultEventIdCheckInput) ([]CheckEvaluation, error) {
 	nulls := map[string]bool{}
 	checkGiven(nulls, "value", input.Value)
@@ -671,6 +706,12 @@ func EvaluatePublicEventIdDomainConstraints(input PublicEventIdCheckInput) ([]Ch
 }
 func EvaluatePublicEventIdDomainChecks(input PublicEventIdCheckInput) ([]CheckEvaluation, error) {
 	return checkChecksAlone(EvaluatePublicEventIdDomainConstraints(input))
+}
+func evaluatePublicEventsConstraints(row publicEventsCheckInput) ([]CheckEvaluation, error) {
+	return checkColumns{"id", "default_id"}.readFirst(checkRelation("events", true, []CheckEvaluation{checkNotNull(row.nulls, row.filled, "public.events", "events_id_not_null", "id", "null value in column \"id\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "public.events", "events_state_not_null", "state", "null value in column \"state\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "public.events", "events_payload_not_null", "payload", "null value in column \"payload\" of relation \"events\" violates not-null constraint"), checkNotNull(row.nulls, row.filled, "public.events", "events_created_at_not_null", "created_at", "null value in column \"created_at\" of relation \"events\" violates not-null constraint")}), nil)
+}
+func evaluatePublicEventsChecks(row publicEventsCheckInput) ([]CheckEvaluation, error) {
+	return checkChecksAlone(evaluatePublicEventsConstraints(row))
 }
 func evaluatePublicDefaultEventIdDomainConstraints(row publicDefaultEventIdCheckInput) ([]CheckEvaluation, error) {
 	check0, err := checkRustEvaluate("public.event_id", "event_id_check", []checkInput{checkInput{name: "value", set: row.Value.set}}, "", func() (checkruntime.CheckOutcome, *checkReadFault) {
@@ -711,6 +752,18 @@ func evaluatePublicEventIdDomainConstraints(row publicEventIdCheckInput) ([]Chec
 }
 func evaluatePublicEventIdDomainChecks(row publicEventIdCheckInput) ([]CheckEvaluation, error) {
 	return checkChecksAlone(evaluatePublicEventIdDomainConstraints(row))
+}
+func ValidatePublicEventsChecks(input PublicEventsCheckInput) pgsid.CheckValidationFailure {
+	return checkRowFailure([]string{"id", "default_id"}, checkStage{domain: "event_id", column: "id", evaluate: func() ([]CheckEvaluation, error) {
+		return EvaluatePublicEventIdDomainConstraints(PublicEventIdCheckInput{Value: input.Id})
+	}}, checkStage{domain: "default_event_id", column: "default_id", evaluate: func() ([]CheckEvaluation, error) {
+		return EvaluatePublicDefaultEventIdDomainConstraints(PublicDefaultEventIdCheckInput{Value: input.DefaultId})
+	}}, checkStage{evaluate: func() ([]CheckEvaluation, error) {
+		return EvaluatePublicEventsConstraints(input)
+	}})
+}
+func ValidatePublicEventsRow(row Events) pgsid.CheckValidationFailure {
+	return ValidatePublicEventsChecks(PublicEventsCheckInput{Id: KnownCheckValue(row.Id), DefaultId: KnownCheckValue(row.DefaultId), AccountId: KnownCheckValue(row.AccountId), State: KnownCheckValue(row.State), States: KnownCheckValue(row.States), Payload: KnownCheckValue(row.Payload), Audit: KnownCheckValue(row.Audit), Metadata: KnownCheckValue(row.Metadata), Note: KnownCheckValue(row.Note), CreatedAt: KnownCheckValue(row.CreatedAt)})
 }
 func ValidatePublicDefaultEventIdDomainChecks(input PublicDefaultEventIdCheckInput) pgsid.CheckValidationFailure {
 	return checkFirstFailure(checkStage{domain: "default_event_id", evaluate: func() ([]CheckEvaluation, error) {

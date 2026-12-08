@@ -14,7 +14,11 @@ import {
 } from '../../shared/check-array-types.js'
 import type { CatalogSnapshot, ColumnInfo, DomainInfo, TableInfo } from '../../../catalog/types.js'
 import type { Config, GoTypeImport } from '../../../config/schema.js'
-import { catalogRoutedEntries, type CatalogRoute } from '../../../sql-semantics/catalog-checks.js'
+import {
+  catalogRoutedEntries,
+  type CatalogCheckGroup,
+  type CatalogRoute,
+} from '../../../sql-semantics/catalog-checks.js'
 import { unknownRouteMessage } from '../../../sql-semantics/partition-routing.js'
 import {
   catalogTemporalType,
@@ -391,7 +395,7 @@ export function renderGoSchemaCheckArtifacts(
                 ? 'TimestamptzValue'
                 : null
   }
-  const groups = serverCheckGroups(
+  const catalogGroups = serverCheckGroups(
     tables,
     domains,
     selectedDomains,
@@ -402,6 +406,32 @@ export function renderGoSchemaCheckArtifacts(
     catalog.functions,
     catalog.tables,
   )
+  // A table without CHECKs of its own still has its domain columns' checks to evaluate.
+  const groups = [
+    ...tables.flatMap((table): CatalogCheckGroup[] => {
+      const own = catalogGroups.find(
+        (group) =>
+          group.kind === 'table' &&
+          group.source.schema === table.schema &&
+          group.source.name === table.name,
+      )
+      if (own) return [own]
+      return table.columns.some((column) => {
+        const domain = domains.find((item) => item.oid === column.typeOid)
+        return domain !== undefined && domainChecked(domain, domains)
+      })
+        ? [
+            {
+              name: `${table.schema}_${table.name}`,
+              kind: 'table',
+              source: { schema: table.schema, name: table.name },
+              checks: [],
+            },
+          ]
+        : []
+    }),
+    ...catalogGroups.filter((group) => group.kind === 'domain'),
+  ]
   if (!groups.length) return { checks: '', values: new Set(), rust: null, rustFiles: null }
   // A group's checks, then what its route runs beyond them.
   const groupEntries = new Map(
@@ -846,14 +876,18 @@ export function renderGoSchemaCheckArtifacts(
           if (!(error instanceof GoValuePackageError)) throw error
           return { name, internal, exposed: internal, portable }
         }
-        const conversion = containerTypes.has(portable)
-          ? containerConversion(name, portable, exposed.resolved.type)
-          : goCheckPublicConversion(
-              portable,
-              baseOid,
-              exposed.resolved.type,
-              config.sql.codegen?.checks,
-            )
+        // A column no check of the group reads is accepted as its public value and left unset,
+        // without converting it or pulling its runtime type into the evaluator.
+        const conversion = !inputTypes.get(group)?.has(name)
+          ? 'unread'
+          : containerTypes.has(portable)
+            ? containerConversion(name, portable, exposed.resolved.type)
+            : goCheckPublicConversion(
+                portable,
+                baseOid,
+                exposed.resolved.type,
+                config.sql.codegen?.checks,
+              )
         if (!conversion) return { name, internal, exposed: internal, portable }
         use(exposed)
         return {
@@ -1754,7 +1788,7 @@ export function renderGoSchemaCheckArtifacts(
         go.type(
           internalName(inputType),
           go.struct([
-            ...fields.map((field) => field.internal),
+            ...fields.filter((field) => !field.unread).map((field) => field.internal),
             ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
             ...(fields.some(convertedWithMessage)
               ? [{ names: ['messages'], type: go.map(go.ident('string'), go.ident('string')) }]
