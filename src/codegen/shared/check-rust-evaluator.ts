@@ -7443,6 +7443,7 @@ export function emitCheckRustEvaluator(
           int(executionContext.extraFloatDigits ?? 0),
           bool(executionContext.extraFloatDigits !== undefined),
           str(executionContext.xpathPowerOfTenBits?.join('') ?? ''),
+          bool(executionContext.mathLibrary === 'musl'),
         )
       const hashContext = nativeHashContext(implementation)
       if (hashContext) {

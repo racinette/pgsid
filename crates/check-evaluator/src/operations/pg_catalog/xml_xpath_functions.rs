@@ -28,7 +28,7 @@ pub(crate) fn xpath_apply_function(input: XPathArguments, kind: i32, context: XP
         if kind == 11 { return xpath_value_string(name.local); };
         return xpath_value_string(name.namespace);
     };
-    if kind == 4 { return xpath_value_to_string(first,tree,graph); };
+    if kind == 4 { return xpath_value_to_string(first,tree,graph,powers); };
     if kind == 5 || (kind >= 23 && kind <= 25) {
         let number = xpath_value_to_number(first,tree,graph,powers);
         if number.state != 0 || kind == 5 { return number; };
@@ -42,9 +42,9 @@ pub(crate) fn xpath_apply_function(input: XPathArguments, kind: i32, context: XP
         if value.state != 0 || kind == 6 { return value; };
         return xpath_value_boolean(value.boolean == false);
     };
-    if kind == 26 { return xpath_function_language(first,context,tree,graph); };
-    if kind == 27 { return xpath_function_ids(first,tree,graph); };
-    let a = xpath_value_to_string(first,tree,graph);
+    if kind == 26 { return xpath_function_language(first,context,tree,graph,powers); };
+    if kind == 27 { return xpath_function_ids(first,tree,graph,powers); };
+    let a = xpath_value_to_string(first,tree,graph,powers);
     if a.state != 0 { return a; };
     if kind == 19 { let characters: Vec<char> = a.text.as_str().chars().collect(); return xpath_value_number((characters.len() as i32) as f64); };
     if kind == 20 { return xpath_value_string(xpath_string_normalize(a.text.as_str())); };
@@ -60,22 +60,22 @@ pub(crate) fn xpath_apply_function(input: XPathArguments, kind: i32, context: XP
         let result = xpath_string_substring(a.text.as_str(),f64::from_bits(b.number as u64),length,count == 3);
         return xpath_value_string(result);
     };
-    let b = xpath_value_to_string(second,tree,graph);
+    let b = xpath_value_to_string(second,tree,graph,powers);
     if b.state != 0 { return b; };
     if kind == 13 {
         let mut output = a.text; output.push_str(b.text.as_str());
         if count >= 3 {
-            let c = xpath_value_to_string(third,tree,graph); if c.state != 0 { return c; }; output.push_str(c.text.as_str());
+            let c = xpath_value_to_string(third,tree,graph,powers); if c.state != 0 { return c; }; output.push_str(c.text.as_str());
         };
         let mut index: usize = 0;
         while index < rest.len() {
-            let argument = rest[index].clone(); let text = xpath_value_to_string(argument,tree,graph);
+            let argument = rest[index].clone(); let text = xpath_value_to_string(argument,tree,graph,powers);
             if text.state != 0 { return text; }; output.push_str(text.text.as_str()); index += 1;
         }
         return xpath_value_string(output);
     };
     if kind == 21 {
-        let c = xpath_value_to_string(third,tree,graph); if c.state != 0 { return c; };
+        let c = xpath_value_to_string(third,tree,graph,powers); if c.state != 0 { return c; };
         return xpath_value_string(xpath_string_translate(a.text.as_str(),b.text.as_str(),c.text.as_str()));
     };
     let found = xpath_string_find(a.text.as_str(),b.text.as_str());

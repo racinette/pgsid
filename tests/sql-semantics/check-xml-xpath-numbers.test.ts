@@ -60,6 +60,11 @@ pub fn xpath_number_probe(input: TextValue, expected: TextValue, bits: Int8Value
      let output = xpath_number_string(expected_bits); let actual = TextValue::Value(output);
      return sql__pg_catalog__texteq__aet8(actual,expected);
     };
+    if operation == 3 {
+     let formatted = xpath_number_string_value(expected_bits,false);
+     if formatted.state != 0 { return BoolValue::Unknown; };
+     return sql__pg_catalog__texteq__aet8(TextValue::Value(formatted.text),expected);
+    };
     let mut powers = xpath_powers_empty(); if operation == 1 { powers = xpath_test_powers(); };
     let result = xpath_number_text(raw.as_str(),&powers);
     if result.state != 0 { return BoolValue::Unknown; };
@@ -116,12 +121,23 @@ pub fn xpath_number_probe(input: TextValue, expected: TextValue, bits: Int8Value
       '0x10',
     ])
     const unresolved = new Set(['1e-1', '1e23', '1e-23', '0.000000000000000000000001'])
+    const mathBoundary = new Set([
+      '1.00000000000000059e-05',
+      '999.99999999999943157',
+      '99999.999999999898137',
+      '999999.99999999895226',
+      '999999999.99999785423',
+      '999999999.99999856949',
+    ])
+    const mathPortable = new Set(['1.2345678901234567', '99.999999999999985789', '0.00001', '1e10'])
     const cases = new Map<string, boolean>()
     const add = (input: string, format = false) =>
       cases.set(input, format || cases.get(input) === true)
     for (const input of [
       ...portable,
       ...unresolved,
+      ...mathBoundary,
+      ...mathPortable,
       '-Infinity',
       '- 1',
       '1 e2',
@@ -240,6 +256,18 @@ pub fn xpath_number_probe(input: TextValue, expected: TextValue, bits: Int8Value
           name: 'matches',
           row: { ...row, mode: value(0) },
           expected: { kind: 'Unknown' },
+        })
+      if (mathBoundary.has(input))
+        fixtures.push({
+          name: 'matches',
+          row: { ...row, mode: value(3) },
+          expected: { kind: 'Unknown' },
+        })
+      if (mathPortable.has(input))
+        fixtures.push({
+          name: 'matches',
+          row: { ...row, mode: value(3) },
+          expected: { kind: 'True' },
         })
       reference.push({
         input,

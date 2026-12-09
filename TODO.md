@@ -285,7 +285,7 @@ expression handled and another not; the suites mostly take one feature at a time
       there, because the other default cannot fail first; the evaluator should prove that too.
 - [x] Error 22021 (invalid byte sequence) gives the server's exact message in Rust and Go, naming the
       bytes. (TypeScript already does; Rust expression functions give the general message for it too.)
-- [ ] XPath number text is ported from the libxml2 that PGlite ships; whether other libxml2 releases
+- [x] XPath number text is ported from the libxml2 that PGlite ships; whether other libxml2 releases
       format numbers the same is not verified (if not, it is a platform fact to name).
 - [x] The declared regex character profile is read by every regex function, not only `substring`.
 - [x] A declarable server encoding, so text whose validity depends on it can be decided. (UTF8; the

@@ -95,7 +95,7 @@ pub fn xpath_comparison_probe(input: TextValue, a: TextValue, b: TextValue, ak: 
         if facts == 4 { right = xpath_value_fault(5); };
         let mut result = xpath_value_empty(XPATH_KIND_BOOLEAN,0);
         if operation == 10 { result = xpath_value_to_boolean(&left); }
-        else if operation == 11 { result = xpath_value_to_string(left,&tree,&graph); }
+        else if operation == 11 { result = xpath_value_to_string(left,&tree,&graph,&powers); }
         else if operation == 12 { result = xpath_value_to_number(left,&tree,&graph,&powers); }
         else { result = xpath_values_compare(&left,&right,operation,&tree,&graph,&powers); };
         if result.state < 0 { return BoolValue::Error(make_sql_error(XPATH_COMPARISON_SQLSTATE)); };

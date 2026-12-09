@@ -131,7 +131,7 @@ export function checkEngineLengthRequirement(): number {
 export function checkRequirementMessage(reason: number): TextValue {
     try {
         reason = langruntime.checkedI32(reason);
-        if (reason <= 0 || reason > 1023) {
+        if (reason <= 0 || reason > 2047) {
             return { kind: "Unknown" };
         }
         const output = langruntime.textBuffer("");
@@ -164,6 +164,9 @@ export function checkRequirementMessage(reason: number): TextValue {
         }
         if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 512)), 2) === 0)) {
             langruntime.bufferAppend(output, "A text the check builds is longer than the longest string or array the JavaScript engine holds; the server builds it or runs out of memory, which no setting declares. ");
+        }
+        if (!(langruntime.checkedSignedRemainder((langruntime.checkedSignedDivide(reason, 1024)), 2) === 0)) {
+            langruntime.bufferAppend(output, "XPath number text near a power-of-ten log10 boundary needs sql.codegen.checks.mathLibrary: musl. ");
         }
         if (langruntime.bufferedText(output) === "") {
             return { kind: "Unknown" };

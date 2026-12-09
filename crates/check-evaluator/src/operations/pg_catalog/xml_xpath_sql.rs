@@ -10,8 +10,8 @@ const XPATH_SQL_NAMESPACES: i32 = 12;
 #[derive(Clone)]
 pub(crate) struct XPathSqlResult { state: i32, present: BoolValue, output: ArrayValue }
 
-pub(crate) fn xpath_diagnostic_execute(expression: TextValue, input: XmlValue, mappings: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, serialize: bool) -> XPathSqlResult {
-    let powers = xpath_power_context(power_words);
+pub(crate) fn xpath_diagnostic_execute(expression: TextValue, input: XmlValue, mappings: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool, serialize: bool) -> XPathSqlResult {
+    let powers = xpath_power_context(power_words,musl);
     xpath_sql_execute_profile(expression,input,mappings,utf8,limit,extra,known,serialize,&powers)
 }
 
@@ -33,6 +33,7 @@ fn xpath_requirement_state(state: i32) -> i32 {
     if state == XPATH_SQL_ENCODING { return 64; };
     if state == XPATH_SQL_STORAGE { return 128; };
     if state == XPATH_SQL_NAMESPACES { return 256; };
+    if state == XPATH_NUMBER_MATH_LIBRARY { return 1024; };
     if state == XPATH_SQL_INPUT { return -1; };
     0
 }
@@ -155,28 +156,28 @@ pub(crate) fn xpath_sql_execute_profile(expression: TextValue, input: XmlValue, 
     xpath_sql_unknown(XPATH_SQL_INPUT)
 }
 
-pub fn sql__pg_catalog__xpath__abvz(expression: TextValue, input: XmlValue, namespaces: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str) -> ArrayValue {
-    let powers = xpath_power_context(power_words);
+pub fn sql__pg_catalog__xpath__abvz(expression: TextValue, input: XmlValue, namespaces: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool) -> ArrayValue {
+    let powers = xpath_power_context(power_words,musl);
     let result = xpath_sql_execute_profile(expression,input,namespaces,utf8,limit,extra,known,true,&powers); result.output
 }
 
-pub fn sql__pg_catalog__xpath__nuen(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str) -> ArrayValue {
+pub fn sql__pg_catalog__xpath__nuen(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool) -> ArrayValue {
     let namespaces = xpath_sql_empty_namespaces();
-    let powers = xpath_power_context(power_words);
+    let powers = xpath_power_context(power_words,musl);
     let result = xpath_sql_execute_profile(expression,input,namespaces,utf8,limit,extra,known,true,&powers); result.output
 }
 
-pub fn sql__pg_catalog__xpath_exists__1hns(expression: TextValue, input: XmlValue, namespaces: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str) -> BoolValue {
-    let powers = xpath_power_context(power_words);
+pub fn sql__pg_catalog__xpath_exists__1hns(expression: TextValue, input: XmlValue, namespaces: ArrayValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool) -> BoolValue {
+    let powers = xpath_power_context(power_words,musl);
     let result = xpath_sql_execute_profile(expression,input,namespaces,utf8,limit,extra,known,false,&powers); result.present
 }
 
-pub fn sql__pg_catalog__xpath_exists__s9ul(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str) -> BoolValue {
+pub fn sql__pg_catalog__xpath_exists__s9ul(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool) -> BoolValue {
     let namespaces = xpath_sql_empty_namespaces();
-    let powers = xpath_power_context(power_words);
+    let powers = xpath_power_context(power_words,musl);
     let result = xpath_sql_execute_profile(expression,input,namespaces,utf8,limit,extra,known,false,&powers); result.present
 }
 
-pub fn sql__pg_catalog__xmlexists__3gat(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str) -> BoolValue {
-    sql__pg_catalog__xpath_exists__s9ul(expression,input,utf8,limit,extra,known,power_words)
+pub fn sql__pg_catalog__xmlexists__3gat(expression: TextValue, input: XmlValue, utf8: bool, limit: i32, extra: i32, known: bool, power_words: &str, musl: bool) -> BoolValue {
+    sql__pg_catalog__xpath_exists__s9ul(expression,input,utf8,limit,extra,known,power_words,musl)
 }

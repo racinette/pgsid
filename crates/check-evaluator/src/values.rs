@@ -519,7 +519,7 @@ pub fn check_evaluation_reason(input: CheckEvaluationResult) -> Int4Value { Int4
 pub fn check_requirement_code(input: i32) -> i32 { input }
 
 pub fn check_requirement_merge(left: i32, right: i32) -> i32 {
-    if left < 0 || right < 0 || left > 1023 || right > 1023 { return -1; };
+    if left < 0 || right < 0 || left > 2047 || right > 2047 { return -1; };
     let mut a = left; let mut b = right; let mut weight: i32 = 1; let mut output: i32 = 0;
     while a > 0 || b > 0 {
         if a%2 != 0 || b%2 != 0 { output = output+weight; };
@@ -564,7 +564,7 @@ pub fn check_requirement_for_outcome(input: CheckOutcome, reason: i32) -> i32 {
 
 // A diagnostic text, not a CHECK value: Unknown here only means there is no message.
 pub fn check_requirement_message(reason: i32) -> TextValue {
-    if reason <= 0 || reason > 1023 { return TextValue::Unknown; };
+    if reason <= 0 || reason > 2047 { return TextValue::Unknown; };
     let mut output = String::new();
     if (reason/1)%2 != 0 { output.push_str("XPath decimal conversion needs sql.codegen.checks.xpathPowerOfTenBits captured from the target PostgreSQL. "); };
     if (reason/2)%2 != 0 { output.push_str("XPath evaluation reaches a cyclic XML traversal that cannot be completed locally. "); };
@@ -576,6 +576,7 @@ pub fn check_requirement_message(reason: i32) -> TextValue {
     if (reason/128)%2 != 0 { output.push_str("XPath evaluation needs the original XML storage bytes for this rendered value. "); };
     if (reason/256)%2 != 0 { output.push_str("XPath evaluation needs complete namespace mapping values. "); };
     if (reason/512)%2 != 0 { output.push_str("A text the check builds is longer than the longest string or array the JavaScript engine holds; the server builds it or runs out of memory, which no setting declares. "); };
+    if (reason/1024)%2 != 0 { output.push_str("XPath number text near a power-of-ten log10 boundary needs sql.codegen.checks.mathLibrary: musl. "); };
     if output.as_str() == "" { return TextValue::Unknown; };
     TextValue::Value(output)
 }
@@ -585,11 +586,12 @@ pub fn check_requirement_message(reason: i32) -> TextValue {
 // decides names none.
 pub fn check_requirement_waits(reason: i32) -> Vec<TextValue> {
     let mut waits: Vec<TextValue> = Vec::new();
-    if reason <= 0 || reason > 1023 { return waits; };
+    if reason <= 0 || reason > 2047 { return waits; };
     if (reason/1)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathPowerOfTenBits")); };
     if (reason/8)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.xpathRecursionLimit")); };
     if (reason/16)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.extraFloatDigits")); };
     if (reason/64)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.serverEncoding")); };
+    if (reason/1024)%2 != 0 { waits.push(make_text_value("sql.codegen.checks.mathLibrary")); };
     waits
 }
 

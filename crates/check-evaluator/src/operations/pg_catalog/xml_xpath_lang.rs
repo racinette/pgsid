@@ -10,8 +10,8 @@ fn xpath_language_prefix(actual: &str, wanted: &str) -> bool {
     source.len() == needle.len() || source[needle.len()] == '-'
 }
 
-pub(crate) fn xpath_function_language(input: XPathValue, context: XPathContext, tree: &XmlTree, graph: &XPathGraph) -> XPathValue {
-    let text = xpath_value_to_string(input,tree,graph);
+pub(crate) fn xpath_function_language(input: XPathValue, context: XPathContext, tree: &XmlTree, graph: &XPathGraph, powers: &XPathPowers) -> XPathValue {
+    let text = xpath_value_to_string(input,tree,graph,powers);
     if text.state != 0 { return xpath_value_empty(XPATH_KIND_BOOLEAN,text.state); };
     if context.node.kind == 2 { return xpath_value_boolean(false); };
     let mut cursor = context.node.node;

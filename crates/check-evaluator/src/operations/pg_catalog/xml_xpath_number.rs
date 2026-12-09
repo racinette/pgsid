@@ -1,5 +1,5 @@
 #[derive(Clone)]
-struct XPathPowers { bits: Vec<XPathPower> }
+struct XPathPowers { bits: Vec<XPathPower>, musl: bool }
 
 #[derive(Clone, Copy)]
 struct XPathPower { bits: i64 }
@@ -7,28 +7,32 @@ struct XPathPower { bits: i64 }
 #[derive(Clone, Copy)]
 struct XPathNumberParts { valid: bool, negative: bool, integer: i64, fraction: i64, places: i32, exponent: i32 }
 
+fn xpath_powers_empty_math(musl: bool) -> XPathPowers {
+    let bits: Vec<XPathPower> = Vec::new(); XPathPowers { bits, musl }
+}
+
 fn xpath_powers_empty() -> XPathPowers {
-    let bits: Vec<XPathPower> = Vec::new(); XPathPowers { bits }
+    xpath_powers_empty_math(false)
 }
 
 pub(crate) fn xpath_powers_push(input: XPathPowers, value: i64) -> XPathPowers {
-    let mut bits = input.bits; bits.push(XPathPower { bits: value }); XPathPowers { bits }
+    let mut bits = input.bits; bits.push(XPathPower { bits: value }); XPathPowers { bits, musl: input.musl }
 }
 
-fn xpath_power_context(input: &str) -> XPathPowers {
+fn xpath_power_context(input: &str, musl: bool) -> XPathPowers {
     let characters: Vec<char> = input.chars().collect();
-    if characters.len() != 10112 { return xpath_powers_empty(); };
-    let mut result = xpath_powers_empty(); let mut index: usize = 0;
+    if characters.len() != 10112 { return xpath_powers_empty_math(musl); };
+    let mut result = xpath_powers_empty_math(musl); let mut index: usize = 0;
     let mut previous = 0i64;
     let mut offset: usize = 0;
     while index < 632 {
         let mut word = 0i64; let mut digit_index: usize = 0;
         while digit_index < 16 {
             let digit = hex_digit(characters[offset+digit_index]);
-            if digit < 0 || (digit_index == 0 && digit > 7) { return xpath_powers_empty(); };
+            if digit < 0 || (digit_index == 0 && digit > 7) { return xpath_powers_empty_math(musl); };
             word = word*16i64+(digit as i64); digit_index += 1;
         }
-        if word <= previous || word >= 9218868437227405312i64 { return xpath_powers_empty(); };
+        if word <= previous || word >= 9218868437227405312i64 { return xpath_powers_empty_math(musl); };
         result = xpath_powers_push(result,word); previous = word; index += 1; offset += 16;
     }
     result

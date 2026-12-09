@@ -120,7 +120,7 @@ pub(crate) fn xpath_ids_tokens(input: XPathNodes, text: &str, graph: &XPathGraph
     result
 }
 
-pub(crate) fn xpath_function_ids(input: XPathValue, tree: &XmlTree, graph: &XPathGraph) -> XPathValue {
+pub(crate) fn xpath_function_ids(input: XPathValue, tree: &XmlTree, graph: &XPathGraph, powers: &XPathPowers) -> XPathValue {
     if input.state != 0 { return xpath_value_empty(XPATH_KIND_NODES,input.state); };
     let mut result = xpath_nodes_empty();
     if input.kind == XPATH_KIND_NODES {
@@ -130,7 +130,7 @@ pub(crate) fn xpath_function_ids(input: XPathValue, tree: &XmlTree, graph: &XPat
             result = xpath_ids_tokens(result,text.as_str(),graph); index += 1;
         }
     } else {
-        let value = xpath_value_to_string(input,tree,graph); if value.state != 0 { return xpath_value_empty(XPATH_KIND_NODES,value.state); };
+        let value = xpath_value_to_string(input,tree,graph,powers); if value.state != 0 { return xpath_value_empty(XPATH_KIND_NODES,value.state); };
         result = xpath_ids_tokens(result,value.text.as_str(),graph);
     };
     let values = result.values;

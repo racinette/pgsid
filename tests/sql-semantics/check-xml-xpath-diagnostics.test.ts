@@ -62,17 +62,20 @@ it('retains reached XPath requirement provenance through projections and lazy CH
       extraFloatDigits: 1,
       xpathRecursionLimit: 5000,
       xpathPowerOfTenBits: words,
+      mathLibrary: 'musl' as const,
     }
     const { extraFloatDigits: _digits, ...noDigits } = full,
       { serverEncoding: _encoding, ...noEncoding } = full,
       { xpathPowerOfTenBits: _powers, ...noPowers } = full,
-      { xpathRecursionLimit: _limit, ...noLimit } = full
+      { xpathRecursionLimit: _limit, ...noLimit } = full,
+      { mathLibrary: _math, ...noMath } = full
     const profiles = [
       { name: 'full', context: full },
       { name: 'no_digits', context: noDigits },
       { name: 'no_encoding', context: noEncoding },
       { name: 'no_powers', context: noPowers },
       { name: 'no_limit', context: noLimit },
+      { name: 'no_math', context: noMath },
       {
         name: 'no_numbers',
         context: {
@@ -224,6 +227,19 @@ it('retains reached XPath requirement provenance through projections and lazy CH
         patch: { p: known("number('1e23')") },
         reason: 1,
         outcome: { kind: 'Unknown' },
+      },
+      {
+        check: 'first',
+        profile: 'no_math',
+        patch: { p: known("string(number('999.99999999999943157'))") },
+        reason: 1024,
+        outcome: { kind: 'Unknown' },
+      },
+      {
+        check: 'first',
+        profile: 'full',
+        patch: { p: known("string(number('999.99999999999943157'))") },
+        reason: 0,
       },
       { check: 'exists', profile: 'no_encoding', reason: 64, outcome: { kind: 'Unknown' } },
       {
