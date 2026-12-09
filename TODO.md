@@ -361,7 +361,7 @@ expression handled and another not; the suites mostly take one feature at a time
       multirange and array query columns to the server: port what pgx sends (its int32 and int64 day and
       microsecond wrap onto the infinities, the 22P03 codes, an empty path or polygon, json as
       json.Marshal writes it), carry the server's message and a domain element's constraint, then enable.
-- [ ] TypeScript reads a container parameter holding a constrained domain value only through a table's
+- [x] TypeScript reads a container parameter holding a constrained domain value only through a table's
       checks, and otherwise sends; read it through the domain's checks, as Go does.
 - [x] A SQL function with SET plan_cache_mode = force_custom_plan is refused where the custom plans may
       compute otherwise than the generic plan (their order of computing is not modelled); one that SETs

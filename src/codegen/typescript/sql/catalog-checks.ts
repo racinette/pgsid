@@ -191,6 +191,8 @@ export function renderTypescriptSchemaCheckArtifacts(
     catalogTables?: readonly TableInfo[]
     // Whether statements read their parameters through the checks before running them.
     parameterReads?: boolean
+    // Whether statements walk container parameters holding constrained domains.
+    parameterDomainReads?: boolean
   } = {},
   // Set on a second pass when a value holds jsonpath parts, whose input needs the regex engine.
   regexInputs = false,
@@ -1903,6 +1905,9 @@ export function renderTypescriptSchemaCheckArtifacts(
         ? synthesizedStatements(typescriptCheckColumnValueSource)
         : []),
       ...(options.parameterReads ? synthesizedStatements(typescriptCheckReadingSource) : []),
+      ...(options.parameterDomainReads
+        ? synthesizedStatements(typescriptParameterDomainSource)
+        : []),
       ...rustStatements,
       ...(typedInputs
         ? groups.map((group) =>
@@ -3150,6 +3155,44 @@ function checkUndecided(evaluated: CheckEvaluations): boolean {
       if (!result.ok) return true
     }
   return false
+}`
+
+const typescriptParameterDomainSource = `function checkParameterDomain(
+  evaluate: (row: object) => CheckEvaluations,
+  value: unknown,
+):
+  | { readonly kind: 'sql'; readonly code: string; readonly message: string; readonly owner?: string; readonly constraint?: string }
+  | { readonly kind: 'conversion'; readonly error: CheckInputError }
+  | 'undecided'
+  | undefined {
+  const evaluated = evaluate({ value: value === undefined ? null : value })
+  const unsent = checkUnsent(evaluated)
+  if (unsent !== undefined) return { kind: 'conversion', error: unsent }
+  const failed = checkReading(evaluated)
+  if (failed !== undefined)
+    return failed.kind !== 'sql' ? 'undecided' : { kind: 'sql', code: failed.code, message: failed.message }
+  if (checkUndecided(evaluated)) return 'undecided'
+  const first = checkFirstFailure(evaluated)
+  if (!first.ok) {
+    const error = first.error
+    if (error.kind === 'conversion') return { kind: 'conversion', error }
+    if (error.kind === 'evaluation')
+      return error.read !== undefined
+        ? { kind: 'sql', code: error.error.code, message: error.error.message }
+        : error.column !== undefined
+          ? { kind: 'sql', code: error.error.code, message: error.error.message, owner: error.owner }
+          : { kind: 'sql', code: error.error.code, message: error.error.message, owner: error.owner, constraint: error.constraint }
+    if (error.kind === 'violation' && 'domain' in error)
+      return {
+        kind: 'sql',
+        code: '23514',
+        message: 'value for domain ' + error.domain + ' violates check constraint "' + error.constraint + '"',
+        owner: error.owner,
+        constraint: error.constraint,
+      }
+    return 'undecided'
+  }
+  return undefined
 }`
 
 const synthesizedStatements = (source: string): ts.Statement[] => {

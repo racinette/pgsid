@@ -25,6 +25,11 @@ import {
 import type { CheckCaseCatalog } from '../../query/types.js'
 import { checkTriggerWarning } from '../shared/check-trigger-warning.js'
 import { renderTypescriptSchemaCheckArtifacts } from './sql/catalog-checks.js'
+import {
+  typescriptParameterParts,
+  typescriptParameterPartsSource,
+  type TypescriptParameterParts,
+} from './parameter-parts.js'
 import type { CheckRustParts } from '../shared/check-rust-source.js'
 import { queryZodSchema } from './query-zod.js'
 import type { OutputLiterals } from '../../query/check-cases.js'
@@ -138,6 +143,9 @@ interface RenderedQuery {
   codecNames: ReadonlySet<string>
   hasValidators: boolean
   checkInputs: readonly CheckInputPlan[]
+  // Constrained domains reached inside container parameters, whose checks are generated too.
+  containerDomains: readonly DomainInfo[]
+  hasParameterParts: boolean
   // The query's zod schemas call the codecs' acceptance helper, or name zod at all.
   zod: { used: boolean; accepts: boolean }
 }
@@ -289,10 +297,18 @@ export function renderTypescriptQueryArtifacts(
       ),
     ).values(),
   ]
+  const containerDomains = [
+    ...new Map(
+      rendered.flatMap((query) =>
+        query.containerDomains.map((domain) => [domain.oid, domain] as const),
+      ),
+    ).values(),
+  ]
+  const hasParameterParts = rendered.some((query) => query.hasParameterParts)
   const checkRuntime = renderTypescriptSchemaCheckArtifacts(
     checkTables,
     options.catalog?.domains ?? [],
-    [],
+    containerDomains,
     {
       rustModuleSpecifier: options.checkRustModuleSpecifier,
       executionContext: config.sql.codegen?.checks,
@@ -301,7 +317,10 @@ export function renderTypescriptQueryArtifacts(
       compositeTypeGraph: options.catalog?.compositeTypeGraph,
       functions: options.catalog?.functions,
       ...(options.catalog ? { catalogTables: options.catalog.tables } : {}),
-      parameterReads: rendered.some((query) => query.checkInputs.length > 0),
+      parameterReads: rendered.some(
+        (query) => query.checkInputs.length > 0 || query.containerDomains.length > 0,
+      ),
+      parameterDomainReads: containerDomains.length > 0,
       columnMappings: config.sql.codegen?.typescript?.mappings.column,
       ...(options.deferCheckRust ? { deferRust: true } : {}),
     },
@@ -408,6 +427,7 @@ export function renderTypescriptQueryArtifacts(
           ]
         : []),
       ...synthesizedStatements(checkRuntime.checks),
+      ...(hasParameterParts ? synthesizedStatements(typescriptParameterPartsSource) : []),
       ...codecs,
       ...zodHelpers,
       ...rendered.flatMap((query) => query.runtimeDeclarations),
@@ -965,7 +985,8 @@ const renderQuery = (
     parameterCodecs,
     outputCodecs,
     options.queryableModuleSpecifier !== undefined,
-    options.catalog?.domains ?? [],
+    options.catalog,
+    config,
     {
       clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
       serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
@@ -996,6 +1017,8 @@ const renderQuery = (
     usesJsonSchemaRuntime,
     hasValidators: validators.length + inputValidators.length > 0,
     checkInputs,
+    containerDomains: wrapper.containerDomains,
+    hasParameterParts: wrapper.hasParameterParts,
     codecNames: new Set([
       ...parameterCodecs.flatMap((codec) => [...typescriptCodecNames(codec, 'encode')]),
       ...outputCodecs.flatMap(({ codec }) => [...typescriptCodecNames(codec, 'decode')]),
@@ -1127,10 +1150,17 @@ const renderWrapper = (
   parameterCodecs: readonly TypescriptCodec[],
   outputCodecs: readonly { name: string; codec: TypescriptCodec }[],
   importsRuntime: boolean,
-  domains: readonly DomainInfo[],
+  catalog: CatalogSnapshot | undefined,
+  config: Config,
   // Whether the session's client encoding is declared UTF8, and its server encoding.
   encodings: { readonly clientUtf8: boolean; readonly serverUtf8: boolean },
-): { declaration: ts.FunctionDeclaration; readers: ReadonlySet<string> } => {
+): {
+  declaration: ts.FunctionDeclaration
+  readers: ReadonlySet<string>
+  containerDomains: readonly DomainInfo[]
+  hasParameterParts: boolean
+} => {
+  const domains = catalog?.domains ?? []
   const runtime = (name: string): ts.Expression =>
     importsRuntime
       ? factory.createPropertyAccessExpression(factory.createIdentifier('pgsid'), name)
@@ -1428,11 +1458,43 @@ const renderWrapper = (
       (plan.columns.length > 0 || plan.notNullColumns.length > 0 || plan.nulls.length > 0) &&
       plan.relation !== 'stored',
   )
+  // The domain constraints each parameter's type meets as the server reads it.
+  const constraints = (parameter: number) =>
+    parameterDomainConstraints(
+      analysis.description?.parameterTypeOids?.[parameter - 1],
+      analysis.description?.types,
+      domains,
+    )
+  const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
+  const domainRead = new Set(domainParameters.map((item) => item.parameter))
+  // Container parameters holding a constrained domain that neither a table's checks nor a
+  // top-level domain check reads: walked part by part through each inner domain's checks.
+  const parameterParts = new Map<number, TypescriptParameterParts>()
+  const containerDomainsMap = new Map<number, DomainInfo>()
+  if (catalog) {
+    for (let parameter = 1; parameter <= analysis.contract.params.length; parameter++) {
+      if (tableRead.has(parameter) || domainRead.has(parameter)) continue
+      const { domain, checked, within } = constraints(parameter)
+      if ((domain && checked) || !within) continue
+      const parts = typescriptParameterParts(
+        analysis.description?.parameterTypeOids?.[parameter - 1],
+        parameterCodecs[parameter - 1],
+        analysis.description?.types ?? [],
+        catalog,
+        config,
+      )
+      if (!parts?.container) continue
+      parameterParts.set(parameter, parts)
+      for (const inner of parts.domains) containerDomainsMap.set(inner.oid, inner)
+    }
+  }
+  const lastContainerDomainParameter =
+    parameterParts.size > 0 ? Math.max(...parameterParts.keys()) : 0
   // The last parameter a check runs after: every one where a table's checks run, else the last
-  // domain parameter, whose domain's checks run as the server reads it.
+  // domain or constrained-container parameter, whose checks run as the server reads it.
   const lastChecked = checkedTables.length
     ? analysis.contract.params.length
-    : (domainParameters.at(-1)?.parameter ?? 0)
+    : Math.max(domainParameters.at(-1)?.parameter ?? 0, lastContainerDomainParameter)
   const parameterName = (parameter: number) =>
     named.find((item) => item.index === parameter)?.name ?? `$${parameter}`
   // Each parameter is encoded in order, and one whose encoder may refuse its value is bound so a
@@ -1526,15 +1588,6 @@ const renderWrapper = (
       ),
     )
   }
-  // The domain constraints each parameter's type meets as the server reads it.
-  const constraints = (parameter: number) =>
-    parameterDomainConstraints(
-      analysis.description?.parameterTypeOids?.[parameter - 1],
-      analysis.description?.types,
-      domains,
-    )
-  const tableRead = new Set(checkedTables.flatMap((plan) => plan.columns.map((c) => c.parameter)))
-  const domainRead = new Set(domainParameters.map((item) => item.parameter))
   // A parameter no check reads is read by its type's input all the same, which refuses some text a
   // driver sends: by the type's own rules where the generated code ports them, otherwise any value
   // but NULL leaves the reading undecided.
@@ -1614,6 +1667,55 @@ const renderWrapper = (
     ]
   }
   for (let parameter = 1; parameter <= lastChecked; parameter++) {
+    const parts = parameterParts.get(parameter)
+    if (parts) {
+      for (const reader of parts.readers) readers.add(reader)
+      const outcome = factory.createIdentifier(`parts${parameter}`)
+      reading(
+        parameter,
+        constant(
+          outcome,
+          factory.createCallExpression(factory.createIdentifier('checkParameterParts'), undefined, [
+            raw(parameter),
+            parts.expression,
+          ]),
+        ),
+        undecidedWhen(
+          factory.createStrictEquality(outcome, factory.createStringLiteral('undecided')),
+        ),
+        factory.createIfStatement(
+          factory.createStrictInequality(outcome, undefinedValue),
+          factory.createBlock(
+            [
+              factory.createIfStatement(
+                factory.createStrictEquality(
+                  factory.createPropertyAccessExpression(outcome, 'kind'),
+                  factory.createStringLiteral('conversion'),
+                ),
+                failure(
+                  factory.createNewExpression(runtime('ConversionError'), undefined, [
+                    factory.createStringLiteral(
+                      `Parameter ${parameterName(parameter)} holds a malformed value`,
+                    ),
+                    factory.createPropertyAccessExpression(outcome, 'error'),
+                  ]),
+                ),
+              ),
+              failure(
+                factory.createNewExpression(runtime('SqlError'), undefined, [
+                  factory.createPropertyAccessExpression(outcome, 'code'),
+                  factory.createPropertyAccessExpression(outcome, 'message'),
+                  factory.createPropertyAccessExpression(outcome, 'owner'),
+                  factory.createPropertyAccessExpression(outcome, 'constraint'),
+                ]),
+              ),
+            ],
+            true,
+          ),
+        ),
+      )
+      continue
+    }
     const { domain, checked, notNull, within } = constraints(parameter)
     if (!tableRead.has(parameter) && !domainRead.has(parameter) && !(domain && checked))
       reading(parameter, ...typeReading(parameter))
@@ -1999,7 +2101,12 @@ const renderWrapper = (
       true,
     ),
   )
-  return { declaration, readers }
+  return {
+    declaration,
+    readers,
+    containerDomains: [...containerDomainsMap.values()],
+    hasParameterParts: parameterParts.size > 0,
+  }
 }
 
 const outcome = (ok: boolean, name: 'value' | 'error', value: ts.Expression): ts.Statement =>

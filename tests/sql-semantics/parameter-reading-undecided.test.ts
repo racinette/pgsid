@@ -26,6 +26,7 @@ CREATE DOMAIN twofold AS text CONSTRAINT a_not_user CHECK (VALUE <> current_user
   CONSTRAINT b_short CHECK (length(VALUE) < 3);
 CREATE DOMAIN num AS oid CONSTRAINT num_large CHECK (VALUE > 10);
 CREATE TYPE worded AS (w word, n integer);
+CREATE TYPE bounded_word AS (v varchar(5), w word);
 CREATE TABLE notes (
   a tag,
   b text CONSTRAINT b_not_x CHECK (b <> 'x'),
@@ -34,11 +35,12 @@ CREATE TABLE notes (
   e twofold,
   words word[],
   wd worded,
+  bw bounded_word,
   dyns dyn[],
   n num,
   at app.tag
 );
-CREATE TABLE presents (p present, a tag);
+CREATE TABLE presents (p present, ps present[], a tag);
 `
 const queries = `-- name: InsertBA :exec
 INSERT INTO notes (b, a) VALUES (@b, @a);
@@ -58,8 +60,17 @@ INSERT INTO presents (p, a) VALUES (@p, @a);
 -- name: InsertWordsA :exec
 INSERT INTO notes (words, a) VALUES (@words, @a);
 
+-- name: InsertWords :exec
+INSERT INTO notes (words) VALUES (@words);
+
 -- name: InsertWdA :exec
 INSERT INTO notes (wd, a) VALUES (@wd, @a);
+
+-- name: InsertBwA :exec
+INSERT INTO notes (bw, a) VALUES (@bw, @a);
+
+-- name: InsertPs :exec
+INSERT INTO presents (ps) VALUES (@ps);
 
 -- name: InsertDynsA :exec
 INSERT INTO notes (dyns, a) VALUES (@dyns, @a);
@@ -80,7 +91,11 @@ const statements: Record<string, string> = {
   insertE: 'INSERT INTO notes (e) VALUES ($1)',
   insertPA: 'INSERT INTO presents (p, a) VALUES ($1, $2)',
   insertWordsA: 'INSERT INTO notes (words, a) VALUES ($1, $2)',
+  insertWords: 'INSERT INTO notes (words) VALUES ($1)',
   insertWdA: 'INSERT INTO notes (wd, a) VALUES ($1, $2)',
+  insertBwA: 'INSERT INTO notes (bw, a) VALUES ($1, $2)',
+  insertPs: 'INSERT INTO presents (ps) VALUES ($1)',
+  insertDynsA: 'INSERT INTO notes (dyns, a) VALUES ($1, $2)',
   insertNA: 'INSERT INTO notes (n, a) VALUES ($1, $2)',
   insertA: 'INSERT INTO notes (a) VALUES ($1)',
   insertAt: 'INSERT INTO notes (at) VALUES ($1)',
@@ -92,7 +107,11 @@ const named: Record<string, readonly string[]> = {
   insertE: ['e'],
   insertPA: ['p', 'a'],
   insertWordsA: ['words', 'a'],
+  insertWords: ['words'],
   insertWdA: ['wd', 'a'],
+  insertBwA: ['bw', 'a'],
+  insertPs: ['ps'],
+  insertDynsA: ['dyns', 'a'],
   insertNA: ['n', 'a'],
   insertA: ['a'],
   insertAt: ['at'],
@@ -139,12 +158,40 @@ const clientUtf8Cases: Case[] = [
     server: '23514 value for domain twofold violates check constraint "b_short" [b_short]',
     sends: true,
   },
-  // A domain's value within an array or a composite, which no check reads here.
+  // A domain's value within an array or a composite is read through its domain's checks.
   {
     query: 'insertWordsA',
     params: [['ok', '1'], long],
     sentParams: ['{ok,1}', long],
     server: wordNotOne,
+    sends: false,
+  },
+  {
+    query: 'insertWordsA',
+    params: [['1', 'x' + nul], long],
+    sentParams: ['{1,"x' + nul + '"}', long],
+    server: nulRefused,
+    sends: false,
+  },
+  {
+    query: 'insertWordsA',
+    params: [['ok'], long],
+    sentParams: ['{ok}', long],
+    server: tagShort,
+    sends: false,
+  },
+  {
+    query: 'insertWords',
+    params: [['1']],
+    sentParams: ['{1}'],
+    server: wordNotOne,
+    sends: false,
+  },
+  {
+    query: 'insertWords',
+    params: [['ok']],
+    sentParams: ['{ok}'],
+    server: 'stored',
     sends: true,
   },
   {
@@ -152,7 +199,49 @@ const clientUtf8Cases: Case[] = [
     params: [{ w: '1', n: 1 }, long],
     sentParams: ['(1,1)', long],
     server: wordNotOne,
+    sends: false,
+  },
+  {
+    query: 'insertWdA',
+    params: [{ w: 'ok', n: 2147483648 }, long],
+    sentParams: ['(ok,2147483648)', long],
+    server: '22003 value "2147483648" is out of range for type integer []',
+    sends: false,
+  },
+  {
+    query: 'insertBwA',
+    params: [{ v: '123456', w: '1' }, long],
+    sentParams: ['(123456,1)', long],
+    server: '22001 value too long for type character varying(5) []',
     sends: true,
+  },
+  {
+    query: 'insertBwA',
+    params: [{ v: '12345', w: '1' }, long],
+    sentParams: ['(12345,1)', long],
+    server: wordNotOne,
+    sends: false,
+  },
+  {
+    query: 'insertPs',
+    params: [['ok', null]],
+    sentParams: ['{ok,NULL}'],
+    server: '23502 domain present does not allow null values []',
+    sends: false,
+  },
+  {
+    query: 'insertDynsA',
+    params: [['postgres'], long],
+    sentParams: ['{postgres}', long],
+    server: '23514 value for domain dyn violates check constraint "dyn_not_user" [dyn_not_user]',
+    sends: true,
+  },
+  {
+    query: 'insertDynsA',
+    params: [[], long],
+    sentParams: ['{}', long],
+    server: tagShort,
+    sends: false,
   },
   {
     query: 'insertNA',
@@ -184,6 +273,13 @@ const clientUtf8Cases: Case[] = [
 const undeclaredCases: Case[] = [
   { query: 'insertCA', params: [nul, long], server: nulRefused, sends: true },
   { query: 'insertBA', params: ['x' + nul, long], server: nulRefused, sends: true },
+  {
+    query: 'insertWordsA',
+    params: [['x' + nul], long],
+    sentParams: ['{"x' + nul + '"}', long],
+    server: nulRefused,
+    sends: true,
+  },
   { query: 'insertCA', params: ['ok', long], server: tagShort, sends: false },
 ]
 
