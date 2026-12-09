@@ -232,7 +232,7 @@ export function resolveColumnCheckType(
 // Whether the server plans a check before it reaches any check's verdict and may fail there: one
 // whose planning fails, or one the evaluator leaves wholly undecided where a part the planner
 // computes may fail.
-export const plannedFirst = planningFirst
+export const plannedFirst = (plan: CatalogCheckPlan): boolean => planningFirst(plan)
 // Whether a check has planning-time constant parts computed only at run time (not statically
 // failing or wholly undecided): its planning probe runs at the planning position, and on success
 // its verdict runs at the verdict position.
