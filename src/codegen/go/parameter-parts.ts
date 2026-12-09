@@ -141,7 +141,9 @@ export function goParameterParts(
           ? part('ParameterUnread')
           : part('ParameterDomain', [
               go.string(chain[0]!.quotedName),
-              go.string(domainMessageName(chain[0]!)),
+              go.string(
+                domainMessageName(chain[0]!, config.sql.codegen?.checks?.quoteAllIdentifiers),
+              ),
               go.ident(notNull ? 'true' : 'false'),
               go.ident(checked ? 'true' : 'false'),
               value,

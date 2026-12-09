@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +7,8 @@ import { promisify } from 'node:util'
 import { PGlite } from '@electric-sql/pglite'
 import { buildProject } from '../../src/project-runtime.js'
 import { writeGoModule } from '../support/go-module.js'
+import { writeRustCrate } from '../support/rust-crate.js'
+import { sharedTempDirectory } from '../../tools/test-run-temp.js'
 
 // A domain violation names the domain as format_type_be prints it: unqualified where the session's
 // search path shows the domain (TypeIsVisible), qualified where the path leaves it out, or where a
@@ -335,3 +337,261 @@ sql:
   },
   300_000,
 )
+
+it('quotes every domain name part in messages when quoteAllIdentifiers is true, across TypeScript, Go and Rust', async () => {
+  const quotedSchema = `${schema}
+CREATE DOMAIN public.required_code AS text NOT NULL CONSTRAINT req_short CHECK (length(VALUE) < 4);
+CREATE TABLE public.bags (req public.required_code, items app.level[]);
+`
+  const quotedQueries = `${queries}
+-- name: InsertBag :exec
+INSERT INTO public.bags (req, items) VALUES (@req, @items);
+`
+  const project = join(root, 'quote-all-identifiers')
+  await mkdir(join(project, 'queries'), { recursive: true })
+  await symlink(join(process.cwd(), 'node_modules'), join(project, 'node_modules'))
+  await writeFile(join(project, 'schema.sql'), quotedSchema)
+  await writeFile(join(project, 'queries/items.sql'), quotedQueries)
+  await writeFile(
+    join(project, 'pgsid.yaml'),
+    `schema: schema.sql
+sql:
+  paths: [queries/*.sql]
+  searchPath: [public]
+  typecheck: { plpgsql: false }
+  codegen:
+    checks:
+      quoteAllIdentifiers: true
+      clientEncoding: UTF8
+      serverEncoding: UTF8
+    typescript:
+      schema: { outDir: generated/schema }
+      queries:
+        out:
+          queries:
+            types: generated/types
+            runtime: generated/runtime
+    go:
+      driver: pgx
+      schema: { outDir: generated/go/schema }
+      queries:
+        out:
+          queries: generated/go/queries
+    rust:
+      schema: { outDir: rust/src/db }
+`,
+  )
+  await writeGoModule(project, 'example.com/pgsid-check-domain-names')
+  await writeRustCrate(join(project, 'rust'), 'pgsid-quote-all-identifiers')
+  const built = await buildProject({ baseDirectory: project })
+  expect(built.state.diagnostics).toEqual([])
+
+  const session = new PGlite()
+  try {
+    await session.exec(quotedSchema)
+    await session.exec("SET search_path = 'public'; SET quote_all_identifiers = on;")
+    const server: Record<string, string> = {}
+    const checks: Record<string, { sql: string; code: string }> = {
+      publicCode: { sql: "SELECT 'long'::public.code", code: '23514' },
+      appCode: { sql: "SELECT 'long'::app.code", code: '23514' },
+      level: { sql: 'SELECT 0::app.level', code: '23514' },
+      int4: { sql: 'SELECT 0::public.int4', code: '23514' },
+      element: { sql: "SELECT ARRAY['long']::public.code[]", code: '23514' },
+      reqNull: { sql: 'SELECT NULL::public.required_code', code: '23502' },
+      bagElement: { sql: 'SELECT ARRAY[0]::app.level[]', code: '23514' },
+    }
+    for (const [name, { sql, code }] of Object.entries(checks))
+      server[name] = await session.query(sql).then(
+        () => {
+          throw new Error(`${sql} passed`)
+        },
+        (error: Error & { code: string }) => {
+          expect(error.code, sql).toBe(code)
+          return error.message
+        },
+      )
+    expect(server['publicCode']).toBe(
+      'value for domain "code" violates check constraint "code_short"',
+    )
+    expect(server['appCode']).toBe(
+      'value for domain "app"."code" violates check constraint "app_code_short"',
+    )
+    expect(server['reqNull']).toBe('domain "required_code" does not allow null values')
+    expect(server['bagElement']).toBe(
+      'value for domain "app"."level" violates check constraint "level_positive"',
+    )
+
+    const tsChecks = {
+      ...(await import(join(project, 'generated/schema/public/checks.ts'))),
+      ...(await import(join(project, 'generated/schema/app/checks.ts'))),
+    } as Record<string, (row: object) => Result>
+    const tsMessages: Record<string, string> = {}
+    for (const [name, validate, row] of [
+      ['publicCode', 'validatePublicCodeDomainChecks', { value: 'long' }],
+      ['appCode', 'validateAppCodeDomainChecks', { value: 'long' }],
+      ['level', 'validateAppLevelDomainChecks', { value: 0 }],
+      ['int4', 'validatePublicInt4DomainChecks', { value: 0 }],
+    ] as const) {
+      const { error } = tsChecks[validate]!(row)
+      tsMessages[name] =
+        `value for domain ${error?.domain} violates check constraint "${error?.constraint}"`
+    }
+    tsMessages['element'] =
+      tsChecks['validatePublicItemsChecks']!({
+        a: null,
+        c: null,
+        d: null,
+        codes: ['long'],
+      }).error?.error?.message ?? ''
+    tsMessages['reqNull'] =
+      tsChecks['validatePublicRequiredCodeDomainChecks']!({ value: null }).error?.error?.message ??
+      ''
+    expect(tsMessages).toEqual({
+      publicCode: server['publicCode'],
+      appCode: server['appCode'],
+      level: server['level'],
+      int4: server['int4'],
+      element: server['element'],
+      reqNull: server['reqNull'],
+    })
+
+    const { insertItem } = (await import(
+      join(project, 'generated/runtime/items/InsertItem.ts')
+    )) as {
+      insertItem: (db: unknown, params: Record<string, unknown>) => Promise<Result>
+    }
+    const { insertBag } = (await import(join(project, 'generated/runtime/items/InsertBag.ts'))) as {
+      insertBag: (db: unknown, params: Record<string, unknown>) => Promise<Result>
+    }
+    let calls = 0
+    const queryable = {
+      queryText: () => {
+        calls++
+        return Promise.resolve({ rows: [], fields: [] })
+      },
+    }
+    expect([
+      calls,
+      {
+        level: (await insertItem(queryable, { c: 0, d: null })).error?.message,
+        int4: (await insertItem(queryable, { c: null, d: 0 })).error?.message,
+        reqNull: (await insertBag(queryable, { req: null, items: null })).error?.message,
+        bagElement: (await insertBag(queryable, { req: 'ok', items: [0] })).error?.message,
+      },
+    ]).toEqual([
+      0,
+      {
+        level: server['level'],
+        int4: server['int4'],
+        reqNull: server['reqNull'],
+        bagElement: server['bagElement'],
+      },
+    ])
+
+    for (const schemaName of ['public', 'app'] as const)
+      await writeFile(
+        join(project, `generated/go/schema/${schemaName}/messages_test.go`),
+        goValidators(schemaName),
+      )
+    await writeFile(join(project, 'generated/go/queries/items/prevalidation_test.go'), goQueries)
+    const env = {
+      ...process.env,
+      GOTOOLCHAIN: 'local',
+      PGSID_MESSAGES_PUBLIC: join(project, 'public.json'),
+      PGSID_MESSAGES_APP: join(project, 'app.json'),
+      PGSID_PREVALIDATION: join(project, 'prevalidation.json'),
+    }
+    await promisify(execFile)(
+      process.env.PGSID_GO_BINARY ?? 'go',
+      [
+        'test',
+        '-count=1',
+        '-mod=readonly',
+        './generated/go/schema/public/',
+        './generated/go/schema/app/',
+        './generated/go/queries/items/',
+      ],
+      { cwd: project, env, timeout: 240_000 },
+    ).catch((error: { stdout: string; stderr: string }) => {
+      throw new Error(error.stdout + error.stderr, { cause: error })
+    })
+    expect({
+      ...JSON.parse(await readFile(env.PGSID_MESSAGES_PUBLIC, 'utf8')),
+      ...JSON.parse(await readFile(env.PGSID_MESSAGES_APP, 'utf8')),
+    }).toEqual({
+      publicCode: server['publicCode'],
+      appCode: server['appCode'],
+      level: server['level'],
+      int4: server['int4'],
+      element: server['element'],
+    })
+    expect(JSON.parse(await readFile(env.PGSID_PREVALIDATION, 'utf8'))).toEqual({
+      level: server['level'],
+      int4: server['int4'],
+    })
+
+    const rustDir = join(project, 'rust')
+    await writeFile(
+      join(rustDir, 'src/main.rs'),
+      `mod db;
+use db::app;
+use db::pgsid::*;
+use db::public;
+
+fn main() {
+    let public_code = public::Code("long".into()).validate_checks().unwrap_err();
+    let app_code = app::Code("long".into()).validate_checks().unwrap_err();
+    let level = app::Level(0).validate_checks().unwrap_err();
+    let int4 = public::Int4(0).validate_checks().unwrap_err();
+    let element = match (public::ItemsCheckInput {
+        a: CheckValue::Null,
+        c: CheckValue::Null,
+        d: CheckValue::Null,
+        codes: CheckValue::Value(vec![Some(public::Code("long".into()))]),
+    })
+    .validate()
+    .unwrap_err()
+    {
+        CheckError::Evaluation { error, .. } => error.message().to_owned(),
+        other => other.to_string(),
+    };
+    let req_null = public::BagsCheckInput {
+        req: CheckValue::Null,
+    }
+    .validate()
+    .unwrap_err();
+    println!("publicCode\\t{public_code}");
+    println!("appCode\\t{app_code}");
+    println!("level\\t{level}");
+    println!("int4\\t{int4}");
+    println!("element\\t{element}");
+    println!("reqNull\\t{req_null}");
+}
+`,
+    )
+    const targetDir = join(sharedTempDirectory, 'pgsid-cargo-target')
+    const rustRun = spawnSync('cargo', ['run', '--offline', '--quiet'], {
+      cwd: rustDir,
+      encoding: 'utf8',
+      env: { ...process.env, CARGO_TARGET_DIR: targetDir },
+      timeout: 240_000,
+    })
+    expect(rustRun.status, rustRun.stderr).toBe(0)
+    const rustMessages = Object.fromEntries(
+      rustRun.stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.split('\t') as [string, string]),
+    )
+    expect(rustMessages).toEqual({
+      publicCode: server['publicCode'],
+      appCode: server['appCode'],
+      level: server['level'],
+      int4: server['int4'],
+      element: server['element'],
+      reqNull: server['reqNull'],
+    })
+  } finally {
+    await session.close()
+  }
+}, 300_000)

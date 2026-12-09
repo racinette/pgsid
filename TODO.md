@@ -427,7 +427,7 @@ expression handled and another not; the suites mostly take one feature at a time
       index, a type the call decides, palloc's size) still give the SQLSTATE's general message: the
       error value holds no runtime text or number. Also the shared timestamp and date constructors, the
       collation conflict helpers and the jsonpath parse and temporal states (about 380 raising sites).
-- [ ] Generated messages quote names as the server does with quote_all_identifiers off; it is a
+- [x] Generated messages quote names as the server does with quote_all_identifiers off; it is a
       session setting the generated code cannot declare yet.
 - [x] A SQL function with SET clauses is refused, though one that sets only search_path names the
       schemas its body is parsed under; and a SECURITY DEFINER one is refused, though only what reads

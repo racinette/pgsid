@@ -813,7 +813,9 @@ export function renderTypescriptSchemaCheckArtifacts(
       return helperCall('checkRustDomainCell', [
         identifier('value'),
         identifier('name'),
-        factory.createStringLiteral(domainMessageName(domain)),
+        factory.createStringLiteral(
+          domainMessageName(domain, options.executionContext?.quoteAllIdentifiers),
+        ),
         chain.some((layer) => layer.notNull) ? factory.createTrue() : factory.createFalse(),
         identifier(base),
         group
@@ -1970,7 +1972,7 @@ export function renderTypescriptSchemaCheckArtifacts(
         // table's are checked in the table, which routing replaces.
         const label =
           domain !== undefined
-            ? { domain: domainMessageName(domain) }
+            ? { domain: domainMessageName(domain, options.executionContext?.quoteAllIdentifiers) }
             : { relation: routing ? null : source.name }
         const own = entries.slice(0, checks.length)
         const planned = own.findIndex((entry) => !plannedFirst(entry.plan))
@@ -2045,7 +2047,7 @@ export function renderTypescriptSchemaCheckArtifacts(
                   factory.createStringLiteral('NOT NULL'),
                   factory.createStringLiteral('value'),
                   factory.createStringLiteral(
-                    `domain ${domainMessageName(domain)} does not allow null values`,
+                    `domain ${domainMessageName(domain, options.executionContext?.quoteAllIdentifiers)} does not allow null values`,
                   ),
                   factory.createFalse(),
                 ]),

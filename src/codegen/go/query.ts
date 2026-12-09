@@ -498,6 +498,7 @@ const renderQuery = (
                 : [],
             ),
             domains: checkCatalog?.domains ?? [],
+            quoteAllIdentifiers: config.sql.codegen?.checks?.quoteAllIdentifiers,
           },
         ),
       )

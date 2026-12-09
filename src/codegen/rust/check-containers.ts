@@ -276,7 +276,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body = call(
           'domain_cell',
           base,
-          rust.string(domainMessageName(domain)),
+          rust.string(domainMessageName(domain, options.context.quoteAllIdentifiers)),
           rust.method(rust.ident('value'), 'is_none'),
           rust.bool(chain.some((layer) => layer.notNull)),
           checks.length

@@ -443,7 +443,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         go.return(
           go.call(go.ident('checkPublicDomainCell'), [
             value,
-            go.string(domainMessageName(domain)),
+            go.string(domainMessageName(domain, options.context?.quoteAllIdentifiers)),
             literal(notNull),
             go.ident(base),
             evaluate,

@@ -125,11 +125,18 @@ export const checkedRelations = (table: TableInfo, tables: readonly TableInfo[])
         )
         .flatMap((partition) => checkedRelations(partition, tables))
 
+const quoteIdentifierAlways = (name: string): string => `"${name.replaceAll('"', '""')}"`
+
 // The name the server's messages print for a domain (format_type_be), as the search path the
-// catalog was read under shows it; a domain read without that name is printed qualified, as the
-// server prints one its search path does not show.
-export const domainMessageName = (domain: DomainInfo): string =>
-  domain.printedName ?? domain.quotedName
+// catalog was read under shows it and quote_all_identifiers quotes it; a domain read without that
+// name is printed qualified, as the server prints one its search path does not show.
+export const domainMessageName = (domain: DomainInfo, quoteAllIdentifiers = false): string => {
+  if (!quoteAllIdentifiers) return domain.printedName ?? domain.quotedName
+  const visible = domain.printedName !== undefined && domain.printedName !== domain.quotedName
+  return visible
+    ? quoteIdentifierAlways(domain.name)
+    : `${quoteIdentifierAlways(domain.schema)}.${quoteIdentifierAlways(domain.name)}`
+}
 
 // Whether a domain or a domain beneath it declares a CHECK, so that its checks are evaluated.
 export function domainChecked(domain: DomainInfo, domains: readonly DomainInfo[]): boolean {

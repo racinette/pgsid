@@ -1541,7 +1541,12 @@ export function renderGoSchemaCheckArtifacts(
       const { schema, name } = owner.domain
       const domain = domains.find((item) => item.schema === schema && item.name === name)
       if (!domain) throw new Error(`No domain ${schema}.${name}`)
-      named.push(go.keyValue('domain', go.string(domainMessageName(domain))))
+      named.push(
+        go.keyValue(
+          'domain',
+          go.string(domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)),
+        ),
+      )
       if (owner.column !== undefined) named.push(go.keyValue('column', go.string(owner.column)))
     }
     return go.composite(go.ident('checkStage'), [
@@ -2252,7 +2257,7 @@ export function renderGoSchemaCheckArtifacts(
                           go.string('NOT NULL'),
                           go.string('value'),
                           go.string(
-                            `domain ${domainMessageName(domain)} does not allow null values`,
+                            `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
                           ),
                         ]),
                       ]

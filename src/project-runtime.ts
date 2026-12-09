@@ -516,11 +516,23 @@ const resolveColumnTypes = async (generation: SchemaGeneration, sql: string): Pr
 }
 
 const namePrintedDomains = async (generation: SchemaGeneration): Promise<void> => {
-  const result = await generation.pg.query<{ oid: number; name: string }>(
-    "SELECT t.oid::int AS oid, format_type(t.oid, NULL) AS name FROM pg_catalog.pg_type t WHERE t.typtype = 'd'",
-  )
-  const names = new Map(result.rows.map((row) => [row.oid, row.name]))
-  for (const domain of generation.snapshot.domains) domain.printedName = names.get(domain.oid)
+  const saved = (
+    await generation.pg.query<{ quote: string }>(
+      "SELECT current_setting('quote_all_identifiers') AS quote",
+    )
+  ).rows[0]!.quote
+  if (saved !== 'off')
+    await generation.pg.query("SELECT set_config('quote_all_identifiers', 'off', false)")
+  try {
+    const result = await generation.pg.query<{ oid: number; name: string }>(
+      "SELECT t.oid::int AS oid, format_type(t.oid, NULL) AS name FROM pg_catalog.pg_type t WHERE t.typtype = 'd'",
+    )
+    const names = new Map(result.rows.map((row) => [row.oid, row.name]))
+    for (const domain of generation.snapshot.domains) domain.printedName = names.get(domain.oid)
+  } finally {
+    if (saved !== 'off')
+      await generation.pg.query("SELECT set_config('quote_all_identifiers', $1, false)", [saved])
+  }
 }
 
 const setSearchPath = async (pg: PGlite, searchPath: readonly string[]): Promise<void> => {

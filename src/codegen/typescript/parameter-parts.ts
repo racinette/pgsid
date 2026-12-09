@@ -269,7 +269,12 @@ export function typescriptParameterParts(
         if (setupMayFail(top, chain)) return kindObject('unread')
         const extra: ts.PropertyAssignment[] = [
           property('owner', factory.createStringLiteral(`${top.schema}.${top.name}`)),
-          property('printed', factory.createStringLiteral(domainMessageName(top))),
+          property(
+            'printed',
+            factory.createStringLiteral(
+              domainMessageName(top, config.sql.codegen?.checks?.quoteAllIdentifiers),
+            ),
+          ),
           property('notNull', notNull ? factory.createTrue() : factory.createFalse()),
           property('base', value),
         ]

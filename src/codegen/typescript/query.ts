@@ -1733,7 +1733,7 @@ const renderWrapper = (
             factory.createNewExpression(runtime('SqlError'), undefined, [
               factory.createStringLiteral('23502'),
               factory.createStringLiteral(
-                `domain ${domainMessageName(domain)} does not allow null values`,
+                `domain ${domainMessageName(domain, config.sql.codegen?.checks?.quoteAllIdentifiers)} does not allow null values`,
               ),
               factory.createStringLiteral(`${domain.schema}.${domain.name}`),
             ]),

@@ -202,6 +202,7 @@ export function goExecutorDeclaration(
     >
     // The catalog's domains, which the parameters' types may be or hold.
     readonly domains?: readonly DomainInfo[]
+    readonly quoteAllIdentifiers?: boolean
   } = {
     clientUtf8: false,
     serverUtf8: false,
@@ -503,7 +504,7 @@ export function goExecutorDeclaration(
           go.call(member('pgsidpgx', 'CheckDomainNull'), [
             value,
             go.string(`${domain.schema}.${domain.name}`),
-            go.string(domainMessageName(domain)),
+            go.string(domainMessageName(domain, encodings.quoteAllIdentifiers)),
           ]),
         ),
       )
@@ -534,7 +535,11 @@ export function goExecutorDeclaration(
     )
     reading(
       parameter,
-      checked(go.call(go.selector(read, 'DomainFailure'), [go.string(domainMessageName(domain))])),
+      checked(
+        go.call(go.selector(read, 'DomainFailure'), [
+          go.string(domainMessageName(domain, encodings.quoteAllIdentifiers)),
+        ]),
+      ),
     )
   }
   // The parameters' readings in order, up to one whose reading is undecided whatever it holds.

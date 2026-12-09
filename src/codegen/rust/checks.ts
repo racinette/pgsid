@@ -674,7 +674,7 @@ export function rustCheckItems(
                 {
                   constraint: 'NOT NULL',
                   name: 'value',
-                  message: `domain ${domainMessageName(owner.domain)} does not allow null values`,
+                  message: `domain ${domainMessageName(owner.domain, context.quoteAllIdentifiers)} does not allow null values`,
                 },
                 rust.ref_(rust.ident('value')),
                 false,
@@ -747,7 +747,7 @@ export function rustCheckItems(
               rust.return(
                 rust.call(
                   valueExpression('validate_domain_checks'),
-                  rust.string(domainMessageName(owner.domain)),
+                  rust.string(domainMessageName(owner.domain, context.quoteAllIdentifiers)),
                   rust.method(rust.ident('self'), 'evaluate_checks'),
                 ),
               ),
