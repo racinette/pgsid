@@ -990,6 +990,7 @@ const renderQuery = (
     {
       clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
       serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
+      serverEncoding: config.sql.codegen?.checks?.serverEncoding,
     },
   )
   const runtimeDeclarations: ts.Statement[] = [
@@ -1153,7 +1154,11 @@ const renderWrapper = (
   catalog: CatalogSnapshot | undefined,
   config: Config,
   // Whether the session's client encoding is declared UTF8, and its server encoding.
-  encodings: { readonly clientUtf8: boolean; readonly serverUtf8: boolean },
+  encodings: {
+    readonly clientUtf8: boolean
+    readonly serverUtf8: boolean
+    readonly serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
+  },
 ): {
   declaration: ts.FunctionDeclaration
   readers: ReadonlySet<string>
@@ -1583,9 +1588,40 @@ const renderWrapper = (
     )
   // The codec runtime's readers the readings call.
   const readers = new Set<string>()
+  const serverEncodingArg =
+    encodings.serverEncoding === 'SQL_ASCII' || encodings.serverEncoding === 'LATIN1'
+      ? factory.createStringLiteral(encodings.serverEncoding)
+      : encodings.serverUtf8
+        ? factory.createTrue()
+        : factory.createFalse()
   for (const [parameter, text] of [...encodedTexts].sort(([left], [right]) => left - right)) {
     readers.add('encodedBytesRefusal')
     const refused = factory.createIdentifier(`refused${parameter}`)
+    const sqlError =
+      encodings.serverEncoding === 'LATIN1'
+        ? factory.createConditionalExpression(
+            factory.createStrictEquality(
+              factory.createTypeOfExpression(refused),
+              factory.createStringLiteral('string'),
+            ),
+            factory.createToken(ts.SyntaxKind.QuestionToken),
+            factory.createNewExpression(runtime('SqlError'), undefined, [
+              factory.createStringLiteral('22021'),
+              refused,
+            ]),
+            factory.createToken(ts.SyntaxKind.ColonToken),
+            factory.createNewExpression(runtime('SqlError'), undefined, [
+              factory.createPropertyAccessExpression(refused, 'code'),
+              factory.createPropertyAccessExpression(refused, 'message'),
+            ]),
+          )
+        : factory.createNewExpression(runtime('SqlError'), undefined, [
+            factory.createStringLiteral('22021'),
+            factory.createAsExpression(
+              refused,
+              factory.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+            ),
+          ])
     reading(
       parameter,
       constant(
@@ -1593,18 +1629,13 @@ const renderWrapper = (
         factory.createCallExpression(factory.createIdentifier('encodedBytesRefusal'), undefined, [
           text,
           encodings.clientUtf8 ? factory.createTrue() : factory.createFalse(),
-          encodings.serverUtf8 ? factory.createTrue() : factory.createFalse(),
+          serverEncodingArg,
         ]),
       ),
       undecidedWhen(factory.createStrictEquality(refused, undefinedValue)),
       factory.createIfStatement(
         factory.createStrictInequality(refused, factory.createNull()),
-        failure(
-          factory.createNewExpression(runtime('SqlError'), undefined, [
-            factory.createStringLiteral('22021'),
-            refused,
-          ]),
-        ),
+        failure(sqlError),
       ),
     )
   }

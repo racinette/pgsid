@@ -278,7 +278,7 @@ function callsOtherThanBuiltins(value: unknown): boolean {
 
 export function createEvaluatorEngine(context: CheckExecutionContext = {}): EvaluatorEngine {
   const validity = {
-    ...(context.serverEncoding === 'UTF8' ? { serverEncoding: 'UTF8' as const } : {}),
+    ...(context.serverEncoding ? { serverEncoding: context.serverEncoding } : {}),
     ...(context.defaultCollation === 'C' ? { defaultCollation: 'C' as const } : {}),
   }
   // An answer is a fact of the closed expression alone, so one learned for any statement serves

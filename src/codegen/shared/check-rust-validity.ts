@@ -136,7 +136,7 @@ const orderedElement = (type: string): boolean => {
   )
 }
 type ValidityContext = {
-  serverEncoding?: 'UTF8'
+  serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
   defaultCollation?: 'C'
   maxIdentifierBytes?: number
 }

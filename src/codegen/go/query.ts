@@ -599,7 +599,7 @@ const renderQuery = (
           [],
           {
             clientUtf8: config.sql.codegen?.checks?.clientEncoding === 'UTF8',
-            serverUtf8: config.sql.codegen?.checks?.serverEncoding === 'UTF8',
+            serverEncoding: config.sql.codegen?.checks?.serverEncoding ?? '',
             parts: new Map(
               checkCatalog
                 ? (analysis.description?.parameterTypeOids ?? []).flatMap((oid, index) => {

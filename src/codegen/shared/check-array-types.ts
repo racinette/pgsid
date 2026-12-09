@@ -160,7 +160,7 @@ export function rangeArrayHashPlan(profile: RangeProfile): RangeArrayHashPlan | 
 
 export function rangeBoundProfiles(
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' } = {},
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
 ): RangeBoundProfilePlan[] | null {
   if (!rangeContainerKind(profile.elementType)) return []
   if (!profile.subtypeDefinitions) return null

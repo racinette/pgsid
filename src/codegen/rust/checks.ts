@@ -215,6 +215,33 @@ export interface RustCheckSubject {
 const path = (...segments: string[]): RustExpression => ({ kind: 'path', path: segments })
 
 /**
+ * The text representation of a Rust input value whose text conversion under LATIN1 can fail with
+ * 22P05, or null for types whose wire form is always ASCII or binary.
+ */
+export function latin1TextExpression(
+  type: string,
+  rustType: string,
+  base: RustExpression,
+): RustExpression | null {
+  switch (rustType) {
+    case 'TextValue':
+      return type === 'pg_catalog.refcursor' ? rust.ref_(rust.field(base, '0')) : rust.ref_(base)
+    case 'JsonValue':
+    case 'JsonbValue':
+      return rust.ref_(rust.method(base, 'text'))
+    case 'JsonpathValue':
+    case 'XmlValue':
+    case 'TsvectorValue':
+    case 'TsqueryValue':
+    case 'AclitemValue':
+    case 'SnapshotValue':
+      return rust.ref_(rust.method(base, 'to_string'))
+    default:
+      return null
+  }
+}
+
+/**
  * The evaluator's value of an input, from the public value `value` refers to, or null where its
  * type is one the Rust inputs do not read.
  */
@@ -231,8 +258,13 @@ export function payload(
   const checks = (name: string, ...args: RustExpression[]) =>
     rust.call(evaluator('checks', name), ...args)
   const reference = rust.ref_(base)
-  const serverUtf8 = rust.bool(context.serverEncoding === 'UTF8')
-  const text = (value: RustExpression) => checks('text', rust.ref_(value), serverUtf8)
+  const serverEncoding = context.serverEncoding
+  const encodedMode = serverEncoding === 'SQL_ASCII' ? 2 : serverEncoding === 'LATIN1' ? 3 : null
+  const serverUtf8 = rust.bool(serverEncoding === 'UTF8')
+  const text = (value: RustExpression) =>
+    encodedMode !== null
+      ? checks('text_encoded', rust.ref_(value), rust.number(encodedMode))
+      : checks('text', rust.ref_(value), serverUtf8)
   const shown = rust.method(base, 'to_string')
   const textInput = (
     call: { module: 'operations' | 'runtime'; callable: string; args: (boolean | number)[] } | null,
@@ -259,6 +291,17 @@ export function payload(
     case 'Float8Value':
       return checks('float8', reference)
     case 'TextValue':
+      if (encodedMode !== null) {
+        if (input.type === 'pg_catalog.name')
+          return checks('name_text_encoded', reference, rust.number(encodedMode))
+        if (input.type === 'pg_catalog.refcursor')
+          return checks(
+            'refcursor_text_encoded',
+            rust.ref_(rust.field(base, '0')),
+            rust.number(encodedMode),
+          )
+        return checks('text_value_encoded', reference, rust.number(encodedMode))
+      }
       if (input.type === 'pg_catalog.name') return checks('name_text', reference, serverUtf8)
       if (input.type === 'pg_catalog.refcursor')
         return checks('refcursor_text', rust.ref_(rust.field(base, '0')), serverUtf8)
@@ -527,9 +570,28 @@ export function rustCheckItems(
         },
       )
     // A given text is undecided only where the server encoding decides its conversion.
-    return rustType === 'TextValue'
-      ? rust.call(valueExpression('evaluator', 'checks', 'text_fault'), rust.ref_(value))
-      : valueFault(rust.ref_(value))
+    const baseFault =
+      rustType === 'TextValue'
+        ? rust.call(valueExpression('evaluator', 'checks', 'text_fault'), rust.ref_(value))
+        : valueFault(rust.ref_(value))
+    if (context.serverEncoding === 'LATIN1') {
+      const found = subject.input(input.name)
+      const extracted =
+        found && latin1TextExpression(input.type, rustType, found.access(rust.ident('value')))
+      if (extracted) {
+        return rust.call(
+          valueExpression('evaluator', 'checks', 'latin1_text_fault'),
+          field(input.name),
+          {
+            kind: 'closure',
+            parameters: [{ pattern: rust.binding('value') }],
+            body: rust.call(valueExpression('evaluator', 'checks', 'latin1_fault'), extracted),
+          },
+          baseFault,
+        )
+      }
+    }
+    return baseFault
   }
   const evaluation = (check: (typeof checks)[number]): RustExpression => {
     const undecided = (reason: string): RustExpression =>

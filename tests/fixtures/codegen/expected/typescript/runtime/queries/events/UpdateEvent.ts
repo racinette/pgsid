@@ -338,11 +338,36 @@ function encodeRefused(name: string, type: string): {
 } {
     return { refused: "Parameter " + name + " holds a malformed " + type + " value" };
 }
-function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverUtf8: boolean): string | null | undefined {
+function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverEncoding: boolean | "SQL_ASCII" | "LATIN1"): string | {
+    readonly code: string;
+    readonly message: string;
+} | null | undefined {
     if (text === null)
         return null;
+    if (serverEncoding === "SQL_ASCII" || serverEncoding === "LATIN1") {
+        const nul = text.indexOf(String.fromCharCode(0));
+        if (!clientUtf8)
+            return nul >= 0 || /[^\u0000-\u007f]/u.test(text) ? undefined : null;
+        if (serverEncoding === "SQL_ASCII")
+            return nul < 0 ? null : "invalid byte sequence for encoding \"UTF8\": 0x00";
+        for (let i = 0; i < text.length; i++) {
+            const cp = text.codePointAt(i)!;
+            if (cp === 0)
+                return "invalid byte sequence for encoding \"UTF8\": 0x00";
+            if (cp > 255) {
+                const bytes = cp <= 2047 ? [192 | (cp >> 6), 128 | (cp & 63)] : cp <= 65535 ? [224 | (cp >> 12), 128 | ((cp >> 6) & 63), 128 | (cp & 63)] : [240 | (cp >> 18), 128 | ((cp >> 12) & 63), 128 | ((cp >> 6) & 63), 128 | (cp & 63)];
+                return {
+                    code: "22P05",
+                    message: "character with byte sequence " + bytes.map(b => "0x" + b.toString(16).padStart(2, "0")).join(" ") + " in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"",
+                };
+            }
+            if (cp > 65535)
+                i++;
+        }
+        return null;
+    }
     const nul = text.indexOf(String.fromCharCode(0));
-    if (!(clientUtf8 && serverUtf8) && /[^\u0000-\u007f]/u.test(nul < 0 ? text : text.slice(0, nul)))
+    if (!(clientUtf8 && serverEncoding) && /[^\u0000-\u007f]/u.test(nul < 0 ? text : text.slice(0, nul)))
         return undefined;
     if (nul < 0)
         return null;
@@ -586,7 +611,7 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
         if (refused1 === undefined)
             break reading;
         if (refused1 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused1) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused1 as string) };
         const input1Refused = encodedJsonbRefusal(jsonInput1, false);
         if (input1Refused === undefined)
             break reading;
@@ -596,12 +621,12 @@ export async function updateEvent(db: pgsid.Queryable, params: UpdateEventParams
         if (refused2 === undefined)
             break reading;
         if (refused2 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused2) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused2 as string) };
         const refused3 = encodedBytesRefusal(input3, false, false);
         if (refused3 === undefined)
             break reading;
         if (refused3 !== null)
-            return { ok: false, error: new pgsid.SqlError("22021", refused3) };
+            return { ok: false, error: new pgsid.SqlError("22021", refused3 as string) };
         const input3Refused = encodedIntegerRefusal(input3, -9223372036854775808n, 9223372036854775807n, "bigint");
         if (input3Refused === undefined)
             break reading;

@@ -34,6 +34,7 @@ import {
   type RustStatement,
   type RustType,
 } from './ast.js'
+import { latin1TextExpression } from './checks.js'
 import { rustFieldName } from './names.js'
 import {
   resolveRustType,
@@ -217,10 +218,22 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
   // A converter's result: the value, or how reading it failed.
   const result = (type: RustType): RustType => rust.generic('Result', type, rust.path('Fault'))
   // A part from its family's value; a container's converter gives how its own parts failed it.
-  const partOf = (valueFamily: string, converted: RustExpression): RustExpression =>
-    ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
+  const partOf = (
+    valueFamily: string,
+    converted: RustExpression,
+    type?: string,
+    base?: RustExpression,
+  ): RustExpression => {
+    const wrapped = ['composite', 'multirange', 'range', 'array'].includes(valueFamily)
       ? rust.method(converted, 'map', rust.ident(`array_element_from_${valueFamily}`))
       : rust.call(rust.ident('Ok'), call(`array_element_from_${valueFamily}`, converted))
+    if (options.context.serverEncoding === 'LATIN1' && type && base) {
+      const rustType = checkRustValueTypeOrNull(type)
+      const text = rustType && latin1TextExpression(type, rustType, base)
+      if (text) return call('latin1_part', text, wrapped)
+    }
+    return wrapped
+  }
   /**
    * A converter of a part that may be NULL: `fn(Option<&T>) -> Result<ArrayElement, Fault>`. A
    * part of a domain type is read through the domain's input: the base type's, then the domain's
@@ -271,7 +284,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         const base = call('cell', rust.ident('value'), {
           kind: 'closure',
           parameters: [{ pattern: rust.binding('value') }],
-          body: partOf(baseFamily, converted),
+          body: partOf(baseFamily, converted, baseType, inner),
         })
         body = call(
           'domain_cell',
@@ -297,7 +310,7 @@ export function createRustCheckContainers(options: RustCheckContainerOptions) {
         body = call('cell', rust.ident('value'), {
           kind: 'closure',
           parameters: [{ pattern: rust.binding('value') }],
-          body: partOf(valueFamily, converted),
+          body: partOf(valueFamily, converted, type, rust.ident('value')),
         })
       }
       return {

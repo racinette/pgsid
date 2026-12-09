@@ -6,11 +6,12 @@ import {
 } from '../../shared/check-rust-value-types.js'
 import { go, type GoExpression } from '../ast.js'
 
-// Text converters read whether the session's client and server encodings are declared UTF8.
-export const textEncoding = (context: CheckExecutionContext | undefined): GoExpression[] =>
-  [context?.clientEncoding, context?.serverEncoding].map((encoding) =>
-    go.ident(encoding === 'UTF8' ? 'true' : 'false'),
-  )
+// Text converters read whether the session's client encoding is declared UTF8 and the declared
+// server encoding ("" when undeclared).
+export const textEncoding = (context: CheckExecutionContext | undefined): GoExpression[] => [
+  go.ident(context?.clientEncoding === 'UTF8' ? 'true' : 'false'),
+  go.string(context?.serverEncoding ?? ''),
+]
 
 // The input adapters that report a supplied value no server input reads, beside the value they
 // read: such a value is malformed, and ends the whole evaluation.
@@ -166,12 +167,22 @@ func checkPublicJsonText(value any, binary bool) (string, bool) {
     dependencies: [],
     source: `// Raw bytes reach the server as sent, which converts them from the client's encoding before any
 // input function reads them, refusing some there; where the encodings decide that, the value is
-// undecided and the message names them.
-func checkPublicTextValue(value string, clientUtf8, serverUtf8 bool) (checkruntime.TextValue, string) {
-  message, decided := checkTextRefusal(value, clientUtf8, serverUtf8)
+// undecided and the message names them. Under a declared non-UTF8 server encoding (SQL_ASCII or
+// LATIN1), valid non-ASCII text is accepted by conversion but left unsupported by the evaluator.
+func checkPublicTextValue(value string, clientUtf8 bool, serverEncoding string) (checkruntime.TextValue, string) {
+  code, message, decided := checkTextRefusal(value, clientUtf8, serverEncoding)
   if !decided { return checkruntime.TextUnknown(), message }
-  if message == "" { return checkruntime.MakeTextValue(value), "" }
-  return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(3452617)}, message
+  if message != "" {
+    state := 3452617
+    if code == "22P05" { state = 3484949 }
+    return checkruntime.TextValue{Kind: checkruntime.TextValueError, Error: checkruntime.MakeSqlError(state)}, message
+  }
+  if serverEncoding == "SQL_ASCII" || serverEncoding == "LATIN1" {
+    for i := 0; i < len(value); i++ {
+      if value[i] >= 0x80 { return checkruntime.TextUnresolved(2), "" }
+    }
+  }
+  return checkruntime.MakeTextValue(value), ""
 }`,
   },
   checkPublicCivilDays: {
@@ -498,7 +509,7 @@ func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, che
   upper, ok := cell(upperType, upperValue)
   if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.note, true
   }
@@ -522,7 +533,7 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
     members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, parts.note, true
   }
@@ -576,7 +587,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.note, true
   }
@@ -600,7 +611,7 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
     composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), parts.note, true }
     if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, checkReadNote{}, true }
     return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: parts.failure}, parts.note, true
   }

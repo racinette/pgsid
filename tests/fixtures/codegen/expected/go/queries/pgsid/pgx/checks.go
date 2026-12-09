@@ -693,8 +693,10 @@ func checkGiven[T any](nulls map[string]bool, column string, field CheckOptional
 		nulls[column] = field.null || checkNullRaw(any(field.value))
 	}
 }
-func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string, decided bool) {
+func checkTextRefusal(value string, clientUtf8 bool, serverEncoding string) (code, message string, decided bool) {
 	refused := -1
+	untranslatable := -1
+	untranslatableWidth := 0
 	beyond := false
 	for index := 0; index < len(value); {
 		character, width := utf8.DecodeRuneInString(value[index:])
@@ -702,18 +704,32 @@ func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string
 			refused = index
 			break
 		}
-		beyond = beyond || character >= utf8.RuneSelf
+		if character >= utf8.RuneSelf {
+			beyond = true
+			if serverEncoding == "LATIN1" && character > 0xff {
+				untranslatable = index
+				untranslatableWidth = width
+				break
+			}
+		}
 		index += width
 	}
+	serverDeclared := serverEncoding != ""
 	switch {
-	case beyond && !clientUtf8 && !serverUtf8:
-		return checkBothEncodings, false
+	case beyond && !clientUtf8 && !serverDeclared:
+		return "", checkBothEncodings, false
 	case beyond && !clientUtf8, refused >= 0 && !clientUtf8:
-		return checkClientEncoding, false
-	case beyond && !serverUtf8:
-		return checkServerEncoding, false
+		return "", checkClientEncoding, false
+	case beyond && !serverDeclared:
+		return "", checkServerEncoding, false
+	case untranslatable >= 0:
+		message = "character with byte sequence"
+		for _, part := range []byte(value[untranslatable : untranslatable+untranslatableWidth]) {
+			message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
+		}
+		return "22P05", message + " in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"", true
 	case refused < 0:
-		return "", true
+		return "", "", true
 	}
 	lead, width := value[refused], 1
 	switch {
@@ -728,7 +744,7 @@ func checkTextRefusal(value string, clientUtf8, serverUtf8 bool) (message string
 	for _, part := range []byte(value[refused:min(refused+width, len(value))]) {
 		message += " 0x" + string("0123456789abcdef"[part>>4]) + string("0123456789abcdef"[part&15])
 	}
-	return message, true
+	return "22021", message, true
 }
 
 const (
@@ -831,7 +847,7 @@ func (r *ParameterReading) Given(value any) {
 		r.undecided = true
 	}
 }
-func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
+func CheckParameterText(value any, clientUtf8 bool, serverEncoding string) error {
 	if nullable, ok := value.(interface {
 		SQLValid() bool
 		SQLValue() any
@@ -851,12 +867,12 @@ func CheckParameterText(value any, clientUtf8, serverUtf8 bool) error {
 	if text.Kind() != reflect.String {
 		return nil
 	}
-	message, decided := checkTextRefusal(text.String(), clientUtf8, serverUtf8)
+	code, message, decided := checkTextRefusal(text.String(), clientUtf8, serverEncoding)
 	if !decided {
 		return errParameterUndecided
 	}
 	if message != "" {
-		return pgsid.NewSQLError("22021", message)
+		return pgsid.NewSQLError(code, message)
 	}
 	return nil
 }
@@ -964,8 +980,8 @@ type parameterDomainCheck struct {
 	planned  int
 }
 
-func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8, serverUtf8 bool) error {
-	failure, decided := part.read(value, binary, false, clientUtf8, serverUtf8)
+func CheckParameterParts(value any, part ParameterPart, binary, clientUtf8 bool, serverEncoding string) error {
+	failure, decided := part.read(value, binary, false, clientUtf8, serverEncoding)
 	if !decided {
 		return errParameterUndecided
 	}
@@ -1599,7 +1615,7 @@ func parameterNetworkRefusal(text string, cidr bool) string {
 	}
 	return ""
 }
-func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUtf8 bool) (error, bool) {
+func (p ParameterPart) read(value any, binary, inContainer, clientUtf8 bool, serverEncoding string) (error, bool) {
 	native, set := parameterValue(value)
 	switch p.kind {
 	case 'u':
@@ -1609,7 +1625,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 	case 'o':
 		return nil, !set
 	case 'c':
-		if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided {
+		if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided {
 			return failure, decided
 		}
 		return nil, false
@@ -1624,7 +1640,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 				}
 			}
 		}
-		if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided {
+		if failure, decided := p.parts[0].read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided {
 			return failure, decided
 		}
 		if !set && p.notNull {
@@ -1645,22 +1661,26 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			return nil, false
 		}
 		text := native.String()
-		message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+		code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
 		if !decided {
 			return nil, false
 		}
 		if message != "" {
-			if !binary && !parameterTextWindow(text) {
+			if code == "22021" && !binary && !parameterTextWindow(text) {
 				return nil, false
 			}
-			return pgsid.NewSQLError("22021", message), true
+			return pgsid.NewSQLError(code, message), true
 		}
-		if p.characters >= 0 && utf8.RuneCountInString(text) > p.characters {
+		length := utf8.RuneCountInString(text)
+		if serverEncoding == "SQL_ASCII" {
+			length = len(text)
+		}
+		if p.characters >= 0 && length > p.characters {
 			return nil, false
 		}
 		return nil, true
 	case 'e':
-		if failure, decided := ParameterText(-1).read(value, binary, inContainer, clientUtf8, serverUtf8); failure != nil || !decided {
+		if failure, decided := ParameterText(-1).read(value, binary, inContainer, clientUtf8, serverEncoding); failure != nil || !decided {
 			return failure, decided
 		}
 		for _, label := range p.labels {
@@ -1803,17 +1823,17 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 				raw, got = string(encoded), true
 			}
 		}
-		message, decided := checkTextRefusal(raw, clientUtf8, serverUtf8)
+		code, message, decided := checkTextRefusal(raw, clientUtf8, serverEncoding)
 		if !decided {
 			return nil, false
 		}
 		if message != "" {
-			if !binary && !parameterTextWindow(raw) {
+			if code == "22021" && !binary && !parameterTextWindow(raw) {
 				return nil, false
 			}
-			return pgsid.NewSQLError("22021", message), true
+			return pgsid.NewSQLError(code, message), true
 		}
-		return parameterJsonRead(raw, p.flag, serverUtf8)
+		return parameterJsonRead(raw, p.flag, serverEncoding == "UTF8")
 	case 'U':
 		if _, ok := rawVal.([16]byte); ok {
 			return nil, true
@@ -1829,15 +1849,15 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			return nil, false
 		}
 		text := native.String()
-		message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+		code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
 		if !decided {
 			return nil, false
 		}
 		if message != "" {
-			if inContainer && !parameterTextWindow(text) {
+			if code == "22021" && inContainer && !parameterTextWindow(text) {
 				return nil, false
 			}
-			return pgsid.NewSQLError("22021", message), true
+			return pgsid.NewSQLError(code, message), true
 		}
 		if refused := parameterUuidRefusal(text); refused != "" {
 			return pgsid.NewSQLError("22P02", refused), true
@@ -1861,15 +1881,15 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			return nil, false
 		}
 		text := native.String()
-		message, decided := checkTextRefusal(text, clientUtf8, serverUtf8)
+		code, message, decided := checkTextRefusal(text, clientUtf8, serverEncoding)
 		if !decided {
 			return nil, false
 		}
 		if message != "" {
-			if inContainer && !parameterTextWindow(text) {
+			if code == "22021" && inContainer && !parameterTextWindow(text) {
 				return nil, false
 			}
-			return pgsid.NewSQLError("22021", message), true
+			return pgsid.NewSQLError(code, message), true
 		}
 		if refused := parameterNetworkRefusal(text, p.flag); refused != "" {
 			return pgsid.NewSQLError("22P02", refused), true
@@ -1912,7 +1932,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			if _, set := parameterValue(loVal); !set {
 				return nil, false
 			}
-			if failure, decided := p.parts[0].read(loVal, binary, true, clientUtf8, serverUtf8); failure != nil || !decided {
+			if failure, decided := p.parts[0].read(loVal, binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
 				return failure, decided
 			}
 		}
@@ -1920,7 +1940,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			if _, set := parameterValue(hiVal); !set {
 				return nil, false
 			}
-			if failure, decided := p.parts[0].read(hiVal, binary, true, clientUtf8, serverUtf8); failure != nil || !decided {
+			if failure, decided := p.parts[0].read(hiVal, binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
 				return failure, decided
 			}
 		}
@@ -2065,7 +2085,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			return nil, true
 		}
 		for i := 0; i < valuer.Len(); i++ {
-			if failure, decided := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverUtf8); failure != nil || !decided {
+			if failure, decided := p.parts[0].read(valuer.Index(i), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
 				return failure, decided
 			}
 		}
@@ -2095,7 +2115,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 					}
 					continue
 				}
-				if failure, decided := element.read(item.Interface(), binary, true, clientUtf8, serverUtf8); failure != nil || !decided {
+				if failure, decided := element.read(item.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
 					return failure, decided
 				}
 			}
@@ -2111,7 +2131,7 @@ func (p ParameterPart) read(value any, binary, inContainer, clientUtf8, serverUt
 			if native.Type().Field(index).Name != name || !field.CanInterface() {
 				return nil, false
 			}
-			if failure, decided := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverUtf8); failure != nil || !decided {
+			if failure, decided := p.parts[index].read(field.Interface(), binary, true, clientUtf8, serverEncoding); failure != nil || !decided {
 				return failure, decided
 			}
 		}

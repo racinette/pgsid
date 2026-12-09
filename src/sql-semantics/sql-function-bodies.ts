@@ -393,9 +393,9 @@ const settingParsers: Readonly<
     return digits === null || digits < -15 || digits > 3 ? null : { extraFloatDigits: digits }
   },
   // check_client_encoding: the encoding pg_char_to_encoding names, which PrepareClientEncoding
-  // needs no conversion for where it is the server's. The evaluator converts to UTF8 alone.
+  // supports for UTF8 clients with UTF8, SQL_ASCII, or LATIN1 servers.
   client_encoding: (value, current) =>
-    utf8EncodingNames.has(cleanEncodingName(value)) && current.serverEncoding === 'UTF8'
+    utf8EncodingNames.has(cleanEncodingName(value)) && current.serverEncoding !== undefined
       ? { clientEncoding: 'UTF8' }
       : null,
   quote_all_identifiers: (value) => {

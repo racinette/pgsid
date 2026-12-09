@@ -110,6 +110,7 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
+    Untranslatable(char),
     Rejected(Rejection),
     Database,
     Encoding,
@@ -201,6 +202,22 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
         Fault::Error(error) => {
             super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(error), read_message(error)))
         }
+        Fault::Untranslatable(character) => {
+            let mut bytes = [0u8; 4];
+            let hex: String = character
+                .encode_utf8(&mut bytes)
+                .as_bytes()
+                .iter()
+                .map(|byte| format!("0x{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            super::super::CheckFailure::Sql(super::super::SqlError::new(
+                state_code(make_sql_error(UNTRANSLATABLE_CHARACTER)),
+                format!(
+                    "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
+                ),
+            ))
+        }
         Fault::Rejected(rejection) => super::super::CheckFailure::Sql(rejection_error(rejection)),
         Fault::Database => super::super::CheckFailure::Database {
             waits: Vec::new(),
@@ -261,7 +278,7 @@ pub fn not_null<T>(
 // Whether a result is a value's reading, and one undecided here.
 fn reading_of(decided: &Decided) -> Option<bool> {
     match decided.decision {
-        Decision::Reading(_, Fault::Error(_) | Fault::Rejected(_)) => Some(false),
+        Decision::Reading(_, Fault::Error(_) | Fault::Untranslatable(_) | Fault::Rejected(_)) => Some(false),
         Decision::Reading(..) => Some(true),
         _ => None,
     }
@@ -428,6 +445,8 @@ pub fn validate_row(
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
+
+const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
 
 /// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
 /// the one byte the server's validation of the text refuses is a NUL, which its message names.

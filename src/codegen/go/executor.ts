@@ -195,7 +195,7 @@ export function goExecutorDeclaration(
   // binary; and the domains a parameter's type may be or hold.
   encodings: {
     readonly clientUtf8: boolean
-    readonly serverUtf8: boolean
+    readonly serverEncoding: string
     readonly parts?: ReadonlyMap<
       number,
       { readonly part: GoExpression; readonly binary: boolean; readonly container: boolean }
@@ -205,7 +205,7 @@ export function goExecutorDeclaration(
     readonly quoteAllIdentifiers?: boolean
   } = {
     clientUtf8: false,
-    serverUtf8: false,
+    serverEncoding: '',
   },
 ): GoDeclaration {
   const grouped = new Set(groups.flatMap((group) => group.columns))
@@ -482,7 +482,7 @@ export function goExecutorDeclaration(
               parts.part,
               id(parts.binary ? 'true' : 'false'),
               id(encodings.clientUtf8 ? 'true' : 'false'),
-              id(encodings.serverUtf8 ? 'true' : 'false'),
+              go.string(encodings.serverEncoding),
             ]),
           )
         : untouched
@@ -491,7 +491,7 @@ export function goExecutorDeclaration(
               go.call(member('pgsidpgx', 'CheckParameterText'), [
                 value,
                 id(encodings.clientUtf8 ? 'true' : 'false'),
-                id(encodings.serverUtf8 ? 'true' : 'false'),
+                go.string(encodings.serverEncoding),
               ]),
             ),
     )

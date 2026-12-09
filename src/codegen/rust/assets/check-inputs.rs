@@ -49,6 +49,7 @@ fn rejection_error(rejection: Rejection) -> super::super::SqlError {
 #[derive(Clone, Copy)]
 pub enum Fault {
     Error(SqlError),
+    Untranslatable(char),
     Rejected(Rejection),
     Database,
     Encoding,
@@ -139,6 +140,22 @@ fn reading_result(input: &'static str, fault: Fault) -> Result<Option<bool>, sup
         Fault::Error(error) => {
             super::super::CheckFailure::Sql(super::super::SqlError::new(state_code(error), read_message(error)))
         }
+        Fault::Untranslatable(character) => {
+            let mut bytes = [0u8; 4];
+            let hex: String = character
+                .encode_utf8(&mut bytes)
+                .as_bytes()
+                .iter()
+                .map(|byte| format!("0x{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            super::super::CheckFailure::Sql(super::super::SqlError::new(
+                state_code(make_sql_error(UNTRANSLATABLE_CHARACTER)),
+                format!(
+                    "character with byte sequence {hex} in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\""
+                ),
+            ))
+        }
         Fault::Rejected(rejection) => super::super::CheckFailure::Sql(rejection_error(rejection)),
         Fault::Database => super::super::CheckFailure::Database {
             waits: Vec::new(),
@@ -218,7 +235,7 @@ pub fn not_null<T>(
 // Whether a result is a value's reading, and one undecided here.
 fn reading_of(decided: &Decided) -> Option<bool> {
     match decided.decision {
-        Decision::Reading(_, Fault::Error(_) | Fault::Rejected(_)) => Some(false),
+        Decision::Reading(_, Fault::Error(_) | Fault::Untranslatable(_) | Fault::Rejected(_)) => Some(false),
         Decision::Reading(..) => Some(true),
         _ => None,
     }
@@ -570,6 +587,7 @@ pub fn validate_routed(routed: Routed) -> Result<(), super::super::CheckError> {
 }
 
 const CHARACTER_NOT_IN_REPERTOIRE: u32 = 3452617;
+const UNTRANSLATABLE_CHARACTER: u32 = 3484949;
 
 /// The server's message for the error a given value's reading raises. Rust text is valid UTF-8, so
 /// the one byte the server's validation of the text refuses is a NUL, which its message names.
@@ -614,6 +632,74 @@ pub fn name_text(value: &str, server_utf8: bool) -> TextValue {
 }
 pub fn refcursor_text(value: &str, server_utf8: bool) -> TextValue {
     nul_refusal(value, server_utf8).unwrap_or_else(|| make_refcursor_text_value(value))
+}
+
+/// Text conversion under a declared non-UTF8 server encoding: mode 2 is SQL_ASCII, mode 3 is
+/// LATIN1. NUL bytes fail with 22021; under LATIN1 characters past U+00FF fail with 22P05; valid
+/// non-ASCII text is accepted by conversion and left unsupported by the evaluator.
+fn encoded_refusal(value: &str, mode: u8) -> Option<TextValue> {
+    if mode == 2 {
+        if value.contains('\0') {
+            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
+        }
+        return (!value.is_ascii()).then_some(TextValue::Unimplemented);
+    }
+    let mut non_ascii = false;
+    for character in value.chars() {
+        if character == '\0' {
+            return Some(TextValue::Error(make_sql_error(CHARACTER_NOT_IN_REPERTOIRE)));
+        }
+        if (character as u32) > 0xff {
+            return Some(TextValue::Error(make_sql_error(UNTRANSLATABLE_CHARACTER)));
+        }
+        if (character as u32) >= 0x80 {
+            non_ascii = true;
+        }
+    }
+    non_ascii.then_some(TextValue::Unimplemented)
+}
+
+pub fn text_encoded(value: &str, mode: u8) -> TextValue {
+    encoded_refusal(value, mode).unwrap_or_else(|| make_text_value(value))
+}
+pub fn text_value_encoded(value: &str, mode: u8) -> TextValue {
+    encoded_refusal(value, mode).unwrap_or_else(|| make_text_value(value))
+}
+pub fn name_text_encoded(value: &str, mode: u8) -> TextValue {
+    encoded_refusal(value, mode).unwrap_or_else(|| make_name_text_value(value))
+}
+pub fn refcursor_text_encoded(value: &str, mode: u8) -> TextValue {
+    encoded_refusal(value, mode).unwrap_or_else(|| make_refcursor_text_value(value))
+}
+
+/// Under LATIN1, the first untranslatable character (> U+00FF) ahead of any NUL byte, carrying the
+/// character so reading_result formats the exact UTF-8 hex byte sequence.
+pub fn latin1_fault(value: &str) -> Option<Fault> {
+    for character in value.chars() {
+        if character == '\0' {
+            return None;
+        }
+        if (character as u32) > 0xff {
+            return Some(Fault::Untranslatable(character));
+        }
+    }
+    None
+}
+pub fn latin1_text_fault<T>(
+    value: &super::super::CheckValue<T>,
+    check: impl FnOnce(&T) -> Option<Fault>,
+    fallback: Option<Fault>,
+) -> Option<Fault> {
+    match value {
+        super::super::CheckValue::Value(v) => check(v).or(fallback),
+        _ => fallback,
+    }
+}
+pub fn latin1_part<T>(text: &str, part: Result<T, Fault>) -> Result<T, Fault> {
+    match latin1_fault(text) {
+        Some(fault) => Err(fault),
+        None => part,
+    }
 }
 
 pub fn int2(value: &i16) -> Int2Value {

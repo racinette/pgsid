@@ -100,7 +100,7 @@ describe('config schema', () => {
     for (const checks of [
       '{ defaultCollation: default }',
       '{ defaultCollation: en_US }',
-      '{ serverEncoding: LATIN1 }',
+      '{ serverEncoding: WIN1252 }',
       '{ defaultCtype: en_US.UTF-8 }',
       '{ unknown: C }',
       '{ arrayNulls: on }',

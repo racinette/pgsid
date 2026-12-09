@@ -394,6 +394,8 @@ const regexCharacterProfileSchema = z
       'Regex profiles require contiguous complete class ranges and ordered single-character case mappings.',
   })
 
+export type ServerEncoding = 'UTF8' | 'SQL_ASCII' | 'LATIN1'
+
 export const codegenSchema = z
   .object({
     checks: z
@@ -401,7 +403,7 @@ export const codegenSchema = z
         defaultCollation: z.literal('C').optional(),
         defaultCtype: z.enum(['C', 'C.UTF-8']).optional(),
         regexCharacterProfile: regexCharacterProfileSchema.optional(),
-        serverEncoding: z.literal('UTF8').optional(),
+        serverEncoding: z.enum(['UTF8', 'SQL_ASCII', 'LATIN1']).optional(),
         nativeByteOrder: z.enum(['little', 'big']).optional(),
         maxIdentifierBytes: z.number().int().min(0).max(2147483647).optional(),
         trigonometry: z.literal('fdlibm').optional(),

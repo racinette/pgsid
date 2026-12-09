@@ -724,7 +724,7 @@ export function rangeTypeInput(type: string): string | null {
 
 export function rangeProfileSupport(
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' } = {},
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
 ): {
   comparison: number
   canonical: number

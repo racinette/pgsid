@@ -421,12 +421,18 @@ export function renderTypescriptSchemaCheckArtifacts(
           factory.createNumericLiteral(-value),
         )
       : factory.createNumericLiteral(value)
-  // Adapters reading text a driver sends read whether the session's client and server encodings
-  // are declared UTF8.
-  const textEncoding = (): ts.Expression[] =>
-    [options.executionContext?.clientEncoding, options.executionContext?.serverEncoding].map(
-      (encoding) => (encoding === 'UTF8' ? factory.createTrue() : factory.createFalse()),
-    )
+  // Adapters reading text a driver sends read the declared client and server encodings.
+  const textEncoding = (): ts.Expression[] => [
+    options.executionContext?.clientEncoding === 'UTF8'
+      ? factory.createTrue()
+      : factory.createFalse(),
+    options.executionContext?.serverEncoding === 'SQL_ASCII' ||
+    options.executionContext?.serverEncoding === 'LATIN1'
+      ? factory.createStringLiteral(options.executionContext.serverEncoding)
+      : options.executionContext?.serverEncoding === 'UTF8'
+        ? factory.createTrue()
+        : factory.createFalse(),
+  ]
   const textAdapters = new Set([
     'checkRustText',
     'checkRustName',
@@ -2284,7 +2290,7 @@ function checkRustCid(row: object, name: string): _checkRust.CidValue | CheckRea
   const read = checkRustUnsigned32(value, name, 'cid')
   return read instanceof CheckReadFault ? read : _checkRust.makeCidValue(read)
 }
-function checkRustInternalChar(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.InternalCharValue | CheckReadFault {
+function checkRustInternalChar(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.InternalCharValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.internalCharUnknown()
   if (value === null) return _checkRust.internalCharNull()
@@ -2736,7 +2742,7 @@ function checkRustFloat8(row: object, name: string): _checkRust.Float8Value {
   if (typeof value === 'number') return Number.isNaN(value) ? { kind: 'UnspecifiedNan' } : _checkRust.makeFloat8Value(value)
   return checkRustInvalid(name)
 }
-function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.BitValue | CheckReadFault {
+function checkRustBit(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.BitValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.bitUnknown()
   if (value === null) return _checkRust.bitNull()
@@ -2766,28 +2772,28 @@ function checkRustBytea(row: object, name: string): _checkRust.ByteaValue | Chec
   }
   return _checkRust.makeByteaValue(hex)
 }
-function checkRustNetwork(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.NetworkValue | CheckReadFault {
+function checkRustNetwork(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.NetworkValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.networkUnknown()
   if (value === null) return _checkRust.networkNull()
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeNetworkValue(value)
   return checkRustInvalid(name)
 }
-function checkRustUuid(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.UuidValue | CheckReadFault {
+function checkRustUuid(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.UuidValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.uuidUnknown()
   if (value === null) return _checkRust.uuidNull()
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeUuidValue(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.MacaddrValue | CheckReadFault {
+function checkRustMacaddr(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.MacaddrValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddrUnknown()
   if (value === null) return _checkRust.macaddrNull()
   if (typeof value === 'string') return checkRustTextRefusal(value, name, clientUtf8, serverUtf8) ?? _checkRust.makeMacaddrValue(value)
   return checkRustInvalid(name)
 }
-function checkRustMacaddr8(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.Macaddr8Value | CheckReadFault {
+function checkRustMacaddr8(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.Macaddr8Value | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.macaddr8Unknown()
   if (value === null) return _checkRust.macaddr8Null()
@@ -2848,10 +2854,45 @@ function checkRustInt8(row: object, name: string): _checkRust.Int8Value | CheckR
 // encoding first, which may refuse one it lacks unless it is UTF8 too. Under another client
 // encoding those bytes are other characters, and a NUL is named in another message. Where the
 // encodings decide the text, its reading is undecided, naming the settings that would decide it.
-function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, serverUtf8: boolean): CheckReadFault | undefined {
+function checkRustTextRefusal(value: string, name: string, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): CheckReadFault | undefined {
+  if (serverEncoding === 'SQL_ASCII' || serverEncoding === 'LATIN1') {
+    const nul = value.indexOf(String.fromCharCode(0))
+    const beyond = /[^\\u0000-\\u007f]/u.test(nul < 0 ? value : value.slice(0, nul))
+    if (!clientUtf8) return beyond || nul >= 0 ? checkRustEncodingFault(name, false, true) : undefined
+    if (serverEncoding === 'LATIN1') {
+      let hasNonAscii = false
+      for (let i = 0; i < value.length; i++) {
+        const cp = value.codePointAt(i)!
+        if (cp === 0) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
+        if (cp > 0xff) {
+          const bytes =
+            cp <= 0x7ff
+              ? [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)]
+              : cp <= 0xffff
+                ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
+                : [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
+          return checkRustSqlFault(
+            '22P05',
+            'character with byte sequence ' +
+              bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(' ') +
+              ' in encoding "UTF8" has no equivalent in encoding "LATIN1"',
+          )
+        }
+        if (cp >= 0x80) hasNonAscii = true
+        if (cp > 0xffff) i++
+      }
+      return hasNonAscii
+        ? new CheckReadFault({ kind: 'unsupported', message: 'The evaluator does not evaluate non-ASCII text under server encoding LATIN1.' }, name)
+        : undefined
+    }
+    if (nul >= 0) return checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
+    return beyond
+      ? new CheckReadFault({ kind: 'unsupported', message: 'The evaluator does not evaluate non-ASCII text under server encoding SQL_ASCII.' }, name)
+      : undefined
+  }
   const nul = value.indexOf(String.fromCharCode(0))
   const beyond = /[^\\u0000-\\u007f]/u.test(nul < 0 ? value : value.slice(0, nul))
-  if ((beyond && !(clientUtf8 && serverUtf8)) || (nul >= 0 && !clientUtf8)) return checkRustEncodingFault(name, clientUtf8, serverUtf8 || !beyond)
+  if ((beyond && !(clientUtf8 && serverEncoding)) || (nul >= 0 && !clientUtf8)) return checkRustEncodingFault(name, clientUtf8, serverEncoding || !beyond)
   return nul < 0 ? undefined : checkRustSqlFault('22021', 'invalid byte sequence for encoding "UTF8": 0x00')
 }
 // A reading the client and server encodings decide, waiting on the ones not declared UTF8 that
@@ -2860,7 +2901,7 @@ function checkRustEncodingFault(name: string, clientUtf8: boolean, serverUtf8: b
   const waits = [...(clientUtf8 ? [] : ['sql.codegen.checks.clientEncoding']), ...(serverUtf8 ? [] : ['sql.codegen.checks.serverEncoding'])]
   return new CheckReadFault({ kind: 'database', waits, message: 'How the server converts the text given for ' + name + ' depends on the ' + (clientUtf8 ? 'server encoding' : serverUtf8 ? 'client encoding' : 'client and server encodings') + ', which ' + (clientUtf8 || serverUtf8 ? 'is' : 'are') + ' not declared UTF8.' }, name)
 }
-function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
+function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
@@ -2868,7 +2909,7 @@ function checkRustName(row: object, name: string, clientUtf8: boolean, serverUtf
   if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
   return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeNameTextValue(raw)
 }
-function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
+function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   if (!Object.hasOwn(row, name) || Reflect.get(row, name) === undefined) return _checkRust.textUnknown()
   const raw = Reflect.get(row, name)
   if (raw === null) return _checkRust.textNull()
@@ -2876,7 +2917,7 @@ function checkRustRefcursor(row: object, name: string, clientUtf8: boolean, serv
   if (checkRustLoneSurrogate(raw)) return checkRustMalformed(name)
   return checkRustTextRefusal(raw, name, clientUtf8, serverUtf8) ?? _checkRust.makeRefcursorTextValue(raw)
 }
-function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
+function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
@@ -2884,7 +2925,7 @@ function checkRustText(row: object, name: string, clientUtf8: boolean, serverUtf
   return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
 // Text another type's input reads, which holds no lone surrogate, refused as any text sent is.
-function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
+function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.textUnknown()
   if (input.value === null) return _checkRust.textNull()
@@ -2892,7 +2933,7 @@ function checkRustTypeText(row: object, name: string, clientUtf8: boolean, serve
   return checkRustTextRefusal(input.value, name, clientUtf8, serverUtf8) ?? _checkRust.makeTextValue(input.value)
 }
 // A JSON value reaches the server as its container's text, exactly, and null as SQL NULL.
-function checkRustJsonText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean): _checkRust.TextValue | CheckReadFault {
+function checkRustJsonText(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1'): _checkRust.TextValue | CheckReadFault {
   const value = Reflect.get(row, name)
   if (!Object.hasOwn(row, name) || value === undefined) return _checkRust.textUnknown()
   if (value === null) return _checkRust.textNull()
@@ -2919,7 +2960,7 @@ function checkRustNullnessOf(row: object, name: string, read: () => { kind: stri
   return value instanceof CheckReadFault ? value : _checkRust.makeBoolValue(false)
 }
 // A captured label is one the server encoding holds, so it converts from a UTF8 client.
-function checkRustEnum(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean, labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
+function checkRustEnum(row: object, name: string, clientUtf8: boolean, serverUtf8: boolean | 'SQL_ASCII' | 'LATIN1', labels: readonly string[]): _checkRust.EnumValue | CheckReadFault {
   const input = checkInputText(row, name)
   if (!input.certain) return Object.hasOwn(row, name) && Reflect.get(row, name) !== undefined ? checkRustInvalid(name) : _checkRust.enumUnknown()
   if (input.value === null) return _checkRust.enumNull()

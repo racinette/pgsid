@@ -46,7 +46,7 @@ const scalar = (
 function rangeNodes(
   p: RangeProfile,
   multi: boolean,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
 ): RangeBoundProfilePlan[] | null {
   const offset = multi ? 2 : 1,
     support = rangeProfileSupport(p, context)
@@ -94,7 +94,7 @@ function rangeNodes(
 
 export function compositeNodes(
   type: string,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' } = {},
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' } = {},
 ): CompositeNodePlan[] | null {
   const base = arrayElementBaseType(type)
   if (base.startsWith('array:')) {
@@ -171,7 +171,7 @@ export function compositeNodes(
 // fresh name and returns the name.
 export function compositePlanExpression(
   type: string,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
   bind: (value: Value) => string,
 ): string | null {
   const nodes = compositeNodes(type, context)

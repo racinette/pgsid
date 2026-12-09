@@ -282,7 +282,7 @@ const preparedBindingNullness = (binding: { name: string; type: string }): Call 
 
 const rangeContextExpression = (
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
   bind: (value: Value) => string,
 ): string => {
   const nodes = rangeBoundProfiles(profile, context)
@@ -326,7 +326,7 @@ const rangeContextExpression = (
 // context of a container subtype, or an enum subtype's labels.
 const rangeDefinitionArguments = (
   profile: RangeProfile,
-  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' },
+  context: { defaultCollation?: 'C'; serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1' },
   bind: (value: Value) => string,
 ): OperandLike[] =>
   rangeContainerKind(profile.elementType) !== null
@@ -787,7 +787,7 @@ export type CheckExecutionContext = {
   defaultCollation?: 'C'
   defaultCtype?: 'C' | 'C.UTF-8'
   regexCharacterProfile?: RegexCharacterProfileFacts
-  serverEncoding?: 'UTF8'
+  serverEncoding?: 'UTF8' | 'SQL_ASCII' | 'LATIN1'
   nativeByteOrder?: 'little' | 'big'
   maxIdentifierBytes?: number
   trigonometry?: 'fdlibm'

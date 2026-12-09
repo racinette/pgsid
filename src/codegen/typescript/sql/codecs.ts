@@ -475,15 +475,42 @@ function encodeRefused(name: string, type: string): { readonly refused: string }
   return { refused: 'Parameter ' + name + ' holds a malformed ' + type + ' value' }
 }
 // The server converts a parameter's text from the client's encoding before its type's input reads
-// it, and refuses a NUL byte there: under a UTF8 client, the UTF-8 a driver makes of the string,
-// with this message; null where nothing is refused. Characters beyond ASCII ahead of any NUL
-// convert to the server encoding, which may refuse one it lacks unless it is UTF8 too; under
-// another client encoding they are other characters, and a NUL is named in another message. The
-// session decides such text: undefined.
-function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverUtf8: boolean): string | null | undefined {
+// it, and refuses a NUL byte or untranslatable character there: under a UTF8 client, the UTF-8 a
+// driver makes of the string, with PostgreSQL's message; null where nothing is refused. Characters
+// beyond ASCII ahead of any NUL convert to the server encoding: SQL_ASCII accepts valid UTF-8,
+// LATIN1 accepts U+0001..U+00FF and refuses U+0100+ with 22P05, and an undeclared server encoding
+// leaves it undecided (undefined).
+function encodedBytesRefusal(text: string | null, clientUtf8: boolean, serverEncoding: boolean | 'SQL_ASCII' | 'LATIN1'): string | { readonly code: string; readonly message: string } | null | undefined {
   if (text === null) return null
+  if (serverEncoding === 'SQL_ASCII' || serverEncoding === 'LATIN1') {
+    const nul = text.indexOf(String.fromCharCode(0))
+    if (!clientUtf8) return nul >= 0 || /[^\\u0000-\\u007f]/u.test(text) ? undefined : null
+    if (serverEncoding === 'SQL_ASCII')
+      return nul < 0 ? null : 'invalid byte sequence for encoding "UTF8": 0x00'
+    for (let i = 0; i < text.length; i++) {
+      const cp = text.codePointAt(i)!
+      if (cp === 0) return 'invalid byte sequence for encoding "UTF8": 0x00'
+      if (cp > 0xff) {
+        const bytes =
+          cp <= 0x7ff
+            ? [0xc0 | (cp >> 6), 0x80 | (cp & 0x3f)]
+            : cp <= 0xffff
+              ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
+              : [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f)]
+        return {
+          code: '22P05',
+          message:
+            'character with byte sequence ' +
+            bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(' ') +
+            ' in encoding "UTF8" has no equivalent in encoding "LATIN1"',
+        }
+      }
+      if (cp > 0xffff) i++
+    }
+    return null
+  }
   const nul = text.indexOf(String.fromCharCode(0))
-  if (!(clientUtf8 && serverUtf8) && /[^\\u0000-\\u007f]/u.test(nul < 0 ? text : text.slice(0, nul))) return undefined
+  if (!(clientUtf8 && serverEncoding) && /[^\\u0000-\\u007f]/u.test(nul < 0 ? text : text.slice(0, nul))) return undefined
   if (nul < 0) return null
   return clientUtf8 ? 'invalid byte sequence for encoding "UTF8": 0x00' : undefined
 }

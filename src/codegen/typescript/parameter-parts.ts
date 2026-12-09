@@ -376,6 +376,9 @@ export function typescriptParameterParts(
             if (typeMod !== null && typeMod >= varlenaHeader)
               return kindObject('limited', [
                 property('max', factory.createNumericLiteral(typeMod - varlenaHeader)),
+                ...(config.sql.codegen?.checks?.serverEncoding === 'SQL_ASCII'
+                  ? [property('bytes', factory.createTrue())]
+                  : []),
               ])
             return other()
           }
@@ -498,7 +501,7 @@ type ParameterPart =
   | { readonly kind: 'accepts' }
   | { readonly kind: 'other' }
   | { readonly kind: 'unread' }
-  | { readonly kind: 'limited'; readonly max: number }
+  | { readonly kind: 'limited'; readonly max: number; readonly bytes?: boolean }
   | { readonly kind: 'label'; readonly labels: readonly string[] }
   | { readonly kind: 'scalar'; readonly read: (value: unknown) => ParameterPartOutcome }
   | { readonly kind: 'domain'; readonly owner: string; readonly printed: string; readonly notNull: boolean; readonly base: ParameterPart; readonly check?: (value: unknown) => ParameterPartOutcome }
@@ -519,7 +522,16 @@ function checkParameterParts(value: unknown, part: ParameterPart): ParameterPart
       return value === null || value === undefined ? undefined : 'undecided'
     case 'limited':
       if (value === null || value === undefined) return undefined
-      return typeof value === 'string' && [...value].length <= part.max ? undefined : 'undecided'
+      if (typeof value !== 'string') return 'undecided'
+      if (part.bytes) {
+        let len = 0
+        for (const ch of value) {
+          const cp = ch.codePointAt(0)!
+          len += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4
+        }
+        return len <= part.max ? undefined : 'undecided'
+      }
+      return [...value].length <= part.max ? undefined : 'undecided'
     case 'label':
       if (value === null || value === undefined) return undefined
       return typeof value === 'string' && part.labels.includes(value) ? undefined : 'undecided'
