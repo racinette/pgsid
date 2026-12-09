@@ -484,7 +484,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 7. Subquery planning step
 
-- [ ] Port PostgreSQL's planner rules for queries with subqueries: constant sort keys, values pinned by
+- [x] Port PostgreSQL's planner rules for queries with subqueries: constant sort keys, values pinned by
       WHERE, postponed outputs, the order of WHERE conditions, pulling up a one-row VALUES, and subqueries
       whose planning fails. This replaces three guesswork rules in the binder.
 

@@ -2,6 +2,7 @@ import type { EvalBoolExpression, Wait } from './check-expressions.js'
 import type {
   CollationFact,
   EvalExpression,
+  FunctionRows,
   InputForm,
   OmittedNode,
   RowSet,
@@ -42,6 +43,31 @@ import { anonymousRecordProfile, canRelabelAnonymousRecords } from './anonymous-
 import { compositeProfile } from './composite-profiles.js'
 import { multirangeTypeProfile, rangeTypeProfile } from './range-profiles.js'
 import { splitQualifiedName } from '../catalog/qualified-name.js'
+import {
+  boundContainsVolatileOrSrf,
+  eliminateRedundantSortKeys,
+  flattenAndClauses,
+  makeSortInputTarget,
+  orderQualClauses,
+  outputIsConstantInEc,
+  plannedRowSetChildren,
+  processWhereQuals,
+  simplifiedReadsRow,
+  substituteRowSet,
+  type EquivalenceClass,
+  type PlannedAggregation,
+  type PlannedExpr,
+  type PlannedFunctionRows,
+  type PlannedRowSet,
+  type PlannedRowSource,
+} from './subquery-planner.js'
+export type {
+  PlannedAggregation,
+  PlannedExpr,
+  PlannedFunctionRows,
+  PlannedRowSet,
+  PlannedRowSource,
+}
 import {
   bodyParseFacts,
   bodyQuery,
@@ -350,6 +376,8 @@ type SimplifiedNode =
       readonly type: string
       readonly sublink: Extract<EvalExpression, { kind: 'sublink' }>
       readonly comparison: Simplified | null
+      // The subquery's RowSet after PostgreSQL's subquery_planner rules have run on it.
+      readonly plannedRows?: PlannedRowSet
       // A ROWCOMPARE the binding takes as correlated whose references to a query around it all
       // vanish in its own constant folding, which build_subplan then makes an initplan.
       readonly initPlan?: true
@@ -2271,24 +2299,6 @@ function outerNames(rows: RowSet): Set<string> {
   return found
 }
 
-// Whether a simplified tree still reads one of the given inputs: as a column it keeps, or inside
-// a subquery it keeps as bound.
-function readsOuter(node: unknown, outer: ReadonlySet<string>): boolean {
-  if (Array.isArray(node)) return node.some((item) => readsOuter(item, outer))
-  if (!node || typeof node !== 'object') return false
-  const record = node as Record<string, unknown>
-  if ((record['kind'] === 'var' || record['kind'] === 'param') && outer.has(String(record['name'])))
-    return true
-  if (record['kind'] === 'sublink' && 'sublink' in record) {
-    const bound = record['sublink'] as Extract<EvalExpression, { kind: 'sublink' }>
-    if ([...outerNames(bound.rows)].some((name) => outer.has(name))) return true
-    return readsOuter(record['comparison'], outer)
-  }
-  return Object.entries(record).some(
-    ([key, value]) => key !== 'origins' && key !== 'facts' && readsOuter(value, outer),
-  )
-}
-
 class Simplifier {
   private caseValue: Simplified | null = null
   // Bound nodes whose COLLATE stands where the bound tree has it: where the parser coerced the
@@ -2758,6 +2768,12 @@ class Simplifier {
   }
 
   root(root: IrNode, context: RootContext): Simplified {
+    const before = this.sublinks.length
+    const tree = this.rootWithoutSublinks(root, context)
+    return this.sublinks.length > before ? this.planSublinks(tree) : tree
+  }
+
+  private rootWithoutSublinks(root: IrNode, context: RootContext): Simplified {
     const top = root.kind === 'eval-scalar' ? root.expression : root
     const target = context === 'qual' ? bool : context === 'limit' ? int8 : null
     if (target === null) this.asWritten(top)
@@ -6243,20 +6259,11 @@ class Simplifier {
         for (const name of added) this.params.delete(name)
       }
     }
-    const initPlan = node.sublink === 'rowcompare' && !node.initPlan && this.uncorrelated(node.rows)
-    if (initPlan === null)
-      return this.unknown(
-        node.type,
-        'unported-node',
-        "whether a subquery's references to a query around it remain once it is planned",
-        [node],
-      )
     const result: Simplified = {
       kind: 'sublink',
       type: node.type,
       sublink: node,
       comparison,
-      ...(initPlan ? { initPlan } : {}),
       origins: [node],
       facts:
         node.sublink === 'expr' || node.sublink === 'array'
@@ -6267,37 +6274,580 @@ class Simplifier {
     return result
   }
 
-  // Whether a subquery reads no value of a query around it once its own expressions are
-  // simplified: subquery_planner's preprocess_expression folds them before
-  // SS_replace_correlation_vars makes a parameter of each outer reference left, whose absence
-  // makes the subplan an initplan (build_subplan). False where one is left; null where one is
-  // left that a constant not computed here, or a computation that fails, may remove.
-  private uncorrelated(rows: RowSet): boolean | null {
-    const outer = outerNames(rows)
-    if (outer.size === 0) return true
-    const planner = new Simplifier(
-      this.engine,
-      this.facts,
-      this.active,
-      this.searchPath,
-      false,
-      this.user,
-      this.settings,
-      this.planCacheMode,
-    )
-    try {
-      const left = rowSetExpressions(rows).some((expression) =>
-        readsOuter(planner.simplify(expression), outer),
-      )
-      if (!left) return true
-    } catch (error) {
-      if (!(error instanceof PlanningFailed)) throw error
-      return null
+  // Port of SS_process_sublinks: plan every surviving SubLink in the expression tree after
+  // eval_const_expressions and canonicalize_qual have finished (dropping any SubLink in a dead
+  // branch).
+  private planSublinks(node: Simplified): Simplified {
+    const mapList = (items: readonly Simplified[]): readonly Simplified[] => {
+      let changed = false
+      const next = items.map((item) => {
+        const planned = this.planSublinks(item)
+        if (planned !== item) changed = true
+        return planned
+      })
+      return changed ? next : items
     }
-    return planner.untold.length > 0 ||
-      planner.evaluations.some((evaluation) => evaluation.answer.kind !== 'value')
-      ? null
-      : false
+    const mapOptList = (items: readonly (Simplified | null)[]): readonly (Simplified | null)[] => {
+      let changed = false
+      const next = items.map((item) => {
+        if (item === null) return null
+        const planned = this.planSublinks(item)
+        if (planned !== item) changed = true
+        return planned
+      })
+      return changed ? next : items
+    }
+    switch (node.kind) {
+      case 'sublink': {
+        if (node.plannedRows !== undefined) return node
+        const comparison = node.comparison ? this.planSublinks(node.comparison) : null
+        return this.planSubquery(node, comparison)
+      }
+      case 'call':
+      case 'array':
+      case 'row':
+      case 'minmax':
+      case 'coalesce':
+      case 'xml':
+      case 'bool': {
+        const operands = mapList(node.operands)
+        return operands === node.operands ? node : { ...node, operands }
+      }
+      case 'scalar-array-op':
+      case 'distinct':
+      case 'nullif': {
+        const operands = mapList(node.operands) as readonly [Simplified, Simplified]
+        return operands === node.operands ? node : { ...node, operands }
+      }
+      case 'relabel':
+      case 'coerce-io':
+      case 'coerce-domain':
+      case 'convert-row':
+      case 'null-test':
+      case 'boolean-test':
+      case 'field': {
+        const operand = this.planSublinks(node.operand)
+        return operand === node.operand ? node : { ...node, operand }
+      }
+      case 'array-coerce': {
+        const operand = this.planSublinks(node.operand)
+        const element = this.planSublinks(node.element)
+        return operand === node.operand && element === node.element
+          ? node
+          : { ...node, operand, element }
+      }
+      case 'subscript': {
+        const upper = mapOptList(node.upper)
+        const lower = mapOptList(node.lower)
+        const operand = this.planSublinks(node.operand)
+        return upper === node.upper && lower === node.lower && operand === node.operand
+          ? node
+          : { ...node, upper, lower, operand }
+      }
+      case 'row-compare': {
+        const left = mapList(node.left)
+        const right = mapList(node.right)
+        return left === node.left && right === node.right ? node : { ...node, left, right }
+      }
+      case 'case': {
+        const arg = node.arg ? this.planSublinks(node.arg) : null
+        let changed = arg !== node.arg
+        const branches = node.branches.map((branch) => {
+          const condition = this.planSublinks(branch.condition)
+          const result = this.planSublinks(branch.result)
+          if (condition !== branch.condition || result !== branch.result) changed = true
+          return condition === branch.condition && result === branch.result
+            ? branch
+            : { condition, result }
+        })
+        const otherwise = this.planSublinks(node.otherwise)
+        if (otherwise !== node.otherwise) changed = true
+        return changed ? { ...node, arg, branches, otherwise } : node
+      }
+      default:
+        return node
+    }
+  }
+
+  // Extract the NULL-ness and int64 value of a simplified int8 constant (for simplify_EXISTS_query).
+  private constantLimitInt64(
+    node: Simplified,
+  ):
+    | { readonly kind: 'null' }
+    | { readonly kind: 'int64'; readonly value: bigint }
+    | { readonly kind: 'not-computed' }
+    | { readonly kind: 'non-constant' } {
+    if (node.kind !== 'constant') return { kind: 'non-constant' }
+    const val = node.value
+    if (val.kind === 'made') return val.isNull ? { kind: 'null' } : { kind: 'not-computed' }
+    if (val.kind === 'not-computed') return { kind: 'not-computed' }
+    const expr = val.kind === 'literal' ? val.literal : val.value.expression
+    const isNull = val.kind === 'literal' ? val.isNull : val.value.isNull
+    if (isNull === true) return { kind: 'null' }
+    const inner = expr.kind === 'certain' ? expr.expression : expr
+    if (inner.kind === 'integer') {
+      if (inner.value === null) return { kind: 'null' }
+      if (/^-?\d+$/u.test(inner.value)) return { kind: 'int64', value: BigInt(inner.value) }
+    }
+    return { kind: 'not-computed' }
+  }
+
+  // Port of make_subplan -> simplify_EXISTS_query -> subquery_planner.
+  private planSubquery(
+    node: Extract<Simplified, { kind: 'sublink' }>,
+    comparison: Simplified | null,
+  ): Simplified {
+    const sub = node.sublink
+    let rows: RowSet = sub.rows
+    let preSimplifiedLimitCount: PlannedExpr | undefined
+
+    // 1. simplify_EXISTS_query (subselect.c:1621): runs before subquery_planner.
+    if (
+      sub.sublink === 'exists' &&
+      !rows.union &&
+      !rows.aggregates &&
+      !rows.expand &&
+      !rows.limit?.offset
+    ) {
+      let canSimplify = true
+      if (rows.limit?.count) {
+        const simplifiedCount = this.root(rows.limit.count, 'limit')
+        const limitVal = this.constantLimitInt64(simplifiedCount)
+        if (limitVal.kind === 'not-computed') {
+          if (rows.targets.length > 0 || rows.order)
+            return this.unknown(
+              node.type,
+              'constant-value',
+              'whether an EXISTS subquery LIMIT is positive or NULL',
+              node.origins,
+            )
+          canSimplify = false
+          preSimplifiedLimitCount = { simplified: simplifiedCount, bound: rows.limit.count }
+        } else if (limitVal.kind === 'null' || (limitVal.kind === 'int64' && limitVal.value > 0n)) {
+          canSimplify = true
+        } else {
+          canSimplify = false
+          preSimplifiedLimitCount = { simplified: simplifiedCount, bound: rows.limit.count }
+        }
+      }
+      if (canSimplify) {
+        const { limit: _l, order: _o, junk: _j, lazy: _la, firstOnly: _f, ...rest } = rows
+        rows = { ...rest, targets: [] }
+      }
+    }
+
+    // 2. tuple_fraction (subselect.c:191-200).
+    const tupleFraction =
+      sub.sublink === 'exists' ? 1.0 : sub.sublink === 'any' || sub.sublink === 'all' ? 0.5 : 0.0
+
+    // 3. subquery_planner on the subquery's RowSet.
+    const planned = this.planRowSet(rows, tupleFraction, preSimplifiedLimitCount)
+
+    // 4. For ROWCOMPARE, check whether outer column references vanished during planning
+    //    (build_subplan turns uncorrelated ROWCOMPARE into an InitPlan).
+    let initPlan: true | undefined = sub.initPlan
+    if (sub.sublink === 'rowcompare' && !initPlan) {
+      const outer = outerNames(sub.rows)
+      const stillReadsOuter =
+        outer.size > 0 &&
+        plannedRowSetChildren(planned.rows).some((child) => simplifiedReadsRow(child, outer))
+      if (!stillReadsOuter) initPlan = true
+    }
+
+    return {
+      ...node,
+      comparison,
+      plannedRows: planned.rows,
+      ...(initPlan ? { initPlan } : {}),
+    }
+  }
+
+  // Port of subquery_planner (planner.c:664) for a table-free RowSet.
+  private planRowSet(
+    rawRows: RowSet,
+    tupleFraction: number,
+    preSimplifiedLimitCount?: PlannedExpr,
+  ): {
+    readonly rows: PlannedRowSet
+    readonly eqClasses: EquivalenceClass[]
+    readonly ownColumns: Set<string>
+  } {
+    const savedCase = this.caseValue
+    this.caseValue = null
+    try {
+      // UNION / UNION ALL: plan each leaf arm in order, then outer LIMIT/OFFSET and ORDER BY.
+      if (rawRows.union) {
+        const plannedArms = rawRows.union.map((arm) => this.planRowSet(arm, tupleFraction))
+        const union: PlannedRowSet[] = plannedArms.map(({ rows: arm, eqClasses, ownColumns }) => {
+          if (
+            rawRows.unionDistinct &&
+            !rawRows.unionCoerced &&
+            arm.columns.length > 0 &&
+            !arm.expand
+          ) {
+            const allConstant = arm.targets.every((target) =>
+              outputIsConstantInEc(
+                target.simplified,
+                target.simplified.type ?? (target.bound ? irType(target.bound) : null) ?? '',
+                eqClasses,
+                ownColumns,
+                this.facts,
+                null,
+                !!arm.aggregates,
+              ),
+            )
+            if (allConstant) return { ...arm, lazy: 'plan' as const }
+          }
+          return arm
+        })
+        const limit = rawRows.limit
+          ? {
+              offset: rawRows.limit.offset
+                ? {
+                    simplified: this.root(rawRows.limit.offset, 'limit'),
+                    bound: rawRows.limit.offset,
+                  }
+                : null,
+              count: rawRows.limit.count
+                ? (preSimplifiedLimitCount ?? {
+                    simplified: this.root(rawRows.limit.count, 'limit'),
+                    bound: rawRows.limit.count,
+                  })
+                : null,
+            }
+          : undefined
+        let order: PlannedRowSet['order']
+        if (rawRows.order) {
+          const seenCells = new Set<number>()
+          const keptKeys: NonNullable<RowSet['order']>['keys'][number][] = []
+          const writtenLimit = rawRows.order.distinct?.written ?? rawRows.order.keys.length
+          let keptWritten = 0
+          rawRows.order.keys.forEach((key, index) => {
+            if (seenCells.has(key.cell)) return
+            seenCells.add(key.cell)
+            keptKeys.push(key)
+            if (index < writtenLimit) keptWritten++
+          })
+          order = {
+            extras: [],
+            keys: keptKeys,
+            ...(rawRows.order.distinct ? { distinct: { written: keptWritten } } : {}),
+          }
+        }
+        return {
+          rows: {
+            columns: [],
+            source: { kind: 'rows', rows: [] },
+            filters: [],
+            union,
+            ...(limit ? { limit } : {}),
+            ...(order ? { order } : {}),
+            targets: [],
+          },
+          eqClasses: [],
+          ownColumns: new Set(),
+        }
+      }
+
+      let rows = rawRows
+
+      // Step 1: preprocess_function_rtes (planner.c:760) — const-fold RTE_FUNCTION arguments
+      // BEFORE targetList (SubLink expansion inside RTE_FUNCTION runs later in step 6).
+      let preFoldedFuncSource: PlannedFunctionRows | null = null
+      if (rows.source.kind === 'series') {
+        preFoldedFuncSource = {
+          kind: 'series',
+          type: rows.source.type,
+          start: {
+            simplified: this.rootWithoutSublinks(rows.source.start, 'target'),
+            bound: rows.source.start,
+          },
+          finish: {
+            simplified: this.rootWithoutSublinks(rows.source.finish, 'target'),
+            bound: rows.source.finish,
+          },
+          step: {
+            simplified: this.rootWithoutSublinks(rows.source.step, 'target'),
+            bound: rows.source.step,
+          },
+        }
+      } else if (rows.source.kind === 'unnest') {
+        preFoldedFuncSource = {
+          kind: 'unnest',
+          elementType: rows.source.elementType,
+          array: {
+            simplified: this.rootWithoutSublinks(rows.source.array, 'target'),
+            bound: rows.source.array,
+          },
+        }
+      }
+
+      // Step 2: pull_up_simple_values (prepjointree.c:1968-2103) — pull up a one-row VALUES RTE
+      // with no set-returning or volatile functions into the parent query, replacing it with
+      // RTE_RESULT before preprocess_expression runs.
+      if (rows.source.kind === 'rows' && rows.columns.length > 0 && rows.source.rows.length === 1) {
+        const row = rows.source.rows[0]!
+        if (boundContainsVolatileOrSrf(row, this.facts, true) === 'no') {
+          const substitutions = new Map<string, EvalExpression>(
+            rows.columns.map((col, idx) => [col.name, row[idx]!]),
+          )
+          const substituted = substituteRowSet(rows, substitutions)
+          rows = {
+            ...substituted,
+            columns: [],
+            source: { kind: 'rows', rows: [[]] },
+          }
+        }
+      }
+
+      // Step 3: preprocess_expression(targetList, EXPRKIND_TARGET) (planner.c:918):
+      // eval_const_expressions over targets (with expand.source inline at its target position),
+      // order.extras (resjunk), and aggregates' arguments, THEN SS_process_sublinks over them.
+      const sublinksBeforeTarget = this.sublinks.length
+      let foldedExpandSource: PlannedFunctionRows | null = null
+      const foldFuncRows = (src: FunctionRows): PlannedFunctionRows =>
+        src.kind === 'series'
+          ? {
+              kind: 'series',
+              type: src.type,
+              start: {
+                simplified: this.rootWithoutSublinks(src.start, 'target'),
+                bound: src.start,
+              },
+              finish: {
+                simplified: this.rootWithoutSublinks(src.finish, 'target'),
+                bound: src.finish,
+              },
+              step: { simplified: this.rootWithoutSublinks(src.step, 'target'), bound: src.step },
+            }
+          : {
+              kind: 'unnest',
+              elementType: src.elementType,
+              array: {
+                simplified: this.rootWithoutSublinks(src.array, 'target'),
+                bound: src.array,
+              },
+            }
+
+      const foldedAggregates: PlannedAggregation[] | undefined = rows.aggregates?.map((agg) => ({
+        name: agg.name,
+        type: agg.type,
+        state: agg.state,
+        transition: agg.transition,
+        initial: agg.initial,
+        final: agg.final,
+        arguments: agg.arguments.map((arg) => ({
+          simplified: this.rootWithoutSublinks(arg, 'target'),
+          bound: arg,
+        })),
+      }))
+
+      const foldedTargets: PlannedExpr[] = rows.targets.map((target) => {
+        if (
+          rows.expand &&
+          !foldedExpandSource &&
+          target.kind === 'input' &&
+          target.name === rows.expand.column.name
+        ) {
+          foldedExpandSource = foldFuncRows(rows.expand.source)
+        }
+        return {
+          simplified: this.rootWithoutSublinks(target, 'target'),
+          bound: target,
+        }
+      })
+      if (rows.expand && !foldedExpandSource) foldedExpandSource = foldFuncRows(rows.expand.source)
+
+      const foldedExtras: PlannedExpr[] = (rows.order?.extras ?? []).map((extra) => ({
+        simplified: this.rootWithoutSublinks(extra, 'target'),
+        bound: extra,
+      }))
+
+      const planIfSublinks = (expr: PlannedExpr): PlannedExpr =>
+        this.sublinks.length > sublinksBeforeTarget
+          ? { ...expr, simplified: this.planSublinks(expr.simplified) }
+          : expr
+      const planFuncSublinks = (src: PlannedFunctionRows): PlannedFunctionRows =>
+        src.kind === 'series'
+          ? {
+              ...src,
+              start: planIfSublinks(src.start),
+              finish: planIfSublinks(src.finish),
+              step: planIfSublinks(src.step),
+            }
+          : { ...src, array: planIfSublinks(src.array) }
+
+      const plannedAggregates: PlannedAggregation[] | undefined = foldedAggregates?.map((agg) => ({
+        ...agg,
+        arguments: agg.arguments.map(planIfSublinks),
+      }))
+      const plannedTargets: PlannedExpr[] = foldedTargets.map(planIfSublinks)
+      const plannedExpand =
+        rows.expand && foldedExpandSource
+          ? { column: rows.expand.column, source: planFuncSublinks(foldedExpandSource) }
+          : undefined
+      const plannedExtras: PlannedExpr[] = foldedExtras.map(planIfSublinks)
+
+      // Step 4: preprocess_qual_conditions(jointree) (planner.c:938): WHERE clause.
+      const simplifiedFilter: PlannedExpr | null =
+        rows.filter !== null
+          ? { simplified: this.root(rows.filter, 'qual'), bound: rows.filter }
+          : null
+
+      // Step 5: limitOffset and limitCount (planner.c:954-956).
+      const plannedLimit = rows.limit
+        ? {
+            offset: rows.limit.offset
+              ? { simplified: this.root(rows.limit.offset, 'limit'), bound: rows.limit.offset }
+              : null,
+            count: rows.limit.count
+              ? (preSimplifiedLimitCount ?? {
+                  simplified: this.root(rows.limit.count, 'limit'),
+                  bound: rows.limit.count,
+                })
+              : null,
+          }
+        : undefined
+
+      // Step 6: preprocess_expression on RTEs (planner.c:1030-1050).
+      let plannedSource: PlannedRowSource
+      if (preFoldedFuncSource !== null) {
+        const planFunc = (src: PlannedFunctionRows): PlannedFunctionRows =>
+          src.kind === 'series'
+            ? {
+                ...src,
+                start: { ...src.start, simplified: this.planSublinks(src.start.simplified) },
+                finish: { ...src.finish, simplified: this.planSublinks(src.finish.simplified) },
+                step: { ...src.step, simplified: this.planSublinks(src.step.simplified) },
+              }
+            : {
+                ...src,
+                array: { ...src.array, simplified: this.planSublinks(src.array.simplified) },
+              }
+        plannedSource = planFunc(preFoldedFuncSource)
+      } else if (rows.source.kind === 'rows') {
+        plannedSource = {
+          kind: 'rows',
+          rows: rows.source.rows.map((row) =>
+            row.map((cell) => ({ simplified: this.root(cell, 'target'), bound: cell })),
+          ),
+        }
+      } else {
+        plannedSource = foldFuncRows(rows.source)
+      }
+
+      // Step 7: distribute_qual_to_rels, process_equivalence, and order_qual_clauses.
+      const ownColumns = new Set(rows.columns.map((col) => col.name))
+      const hasFromScan = rows.columns.length > 0
+      const expandColName = rows.expand?.column.name ?? null
+      const conjuncts = simplifiedFilter
+        ? flattenAndClauses(simplifiedFilter.simplified, simplifiedFilter.bound)
+        : []
+      const { oneTimeQuals, rowQuals, eqClasses } = processWhereQuals(
+        conjuncts,
+        ownColumns,
+        this.facts,
+        expandColName,
+        hasFromScan,
+      )
+      const orderedOneTime = orderQualClauses(oneTimeQuals, this.facts, ownColumns)
+      const orderedFilters = orderQualClauses(rowQuals, this.facts, ownColumns)
+      const oneTimeFilter: PlannedExpr | undefined =
+        orderedOneTime.length === 0
+          ? undefined
+          : orderedOneTime.length === 1
+            ? orderedOneTime[0]!
+            : {
+                simplified: {
+                  kind: 'bool',
+                  type: bool,
+                  operation: 'and',
+                  operands: orderedOneTime.map((item) => item.simplified),
+                  origins: [],
+                  facts: plainFacts,
+                },
+              }
+
+      // Step 8: constant sort keys & WHERE-pinned keys (get_eclass_for_sort_expr /
+      // pathkey_is_redundant) and DISTINCT over constant outputs (create_final_distinct_paths).
+      let plannedOrder: PlannedRowSet['order']
+      let lazy: 'plan' | undefined
+      let firstOnly: true | undefined
+      let junk: PlannedExpr[] | undefined
+
+      if (rows.order) {
+        const cells = [...plannedTargets, ...plannedExtras]
+        const { keptKeys, keptWritten } = eliminateRedundantSortKeys(
+          rows.order.keys,
+          cells,
+          rows.order.distinct,
+          eqClasses,
+          ownColumns,
+          this.facts,
+          expandColName,
+          !!plannedAggregates,
+        )
+        if (keptKeys.length === 0) {
+          if (rows.order.distinct) {
+            if (hasFromScan && !plannedExpand) {
+              lazy = 'plan'
+              firstOnly = true
+            }
+          } else if (plannedExtras.length > 0) {
+            junk = plannedExtras
+          }
+        } else {
+          plannedOrder = {
+            extras: plannedExtras,
+            keys: keptKeys,
+            ...(rows.order.distinct ? { distinct: { written: keptWritten } } : {}),
+          }
+        }
+      }
+
+      // Step 9: postponed outputs (make_sort_input_target, planner.c:6574).
+      let postponed: number[] | undefined
+      let expandAfterSort: true | undefined
+      if (plannedOrder !== undefined && !rows.order?.distinct) {
+        const referencedTargets = new Set(rows.order?.referencedTargets ?? [])
+        const hasLimitCount = rows.limit?.count != null
+        const split = makeSortInputTarget(
+          plannedTargets,
+          plannedExtras,
+          referencedTargets,
+          expandColName,
+          hasLimitCount,
+          tupleFraction,
+          this.facts,
+          ownColumns,
+        )
+        if (split.postponed.length > 0) postponed = split.postponed
+        if (split.expandAfterSort) expandAfterSort = true
+      }
+
+      return {
+        rows: {
+          columns: rows.columns,
+          source: plannedSource,
+          ...(oneTimeFilter ? { oneTimeFilter } : {}),
+          filters: orderedFilters,
+          ...(plannedExpand ? { expand: plannedExpand } : {}),
+          ...(plannedAggregates ? { aggregates: plannedAggregates } : {}),
+          ...(plannedLimit ? { limit: plannedLimit } : {}),
+          ...(plannedOrder ? { order: plannedOrder } : {}),
+          ...(lazy ? { lazy } : {}),
+          ...(firstOnly ? { firstOnly } : {}),
+          ...(postponed ? { postponed } : {}),
+          ...(expandAfterSort ? { expandAfterSort } : {}),
+          ...(junk ? { junk } : {}),
+          targets: plannedTargets,
+        },
+        eqClasses,
+        ownColumns,
+      }
+    } finally {
+      this.caseValue = savedCase
+    }
   }
 
   // A cast the parser builds as a CoerceViaIO, which it does where the cast catalog names no
@@ -6754,7 +7304,7 @@ function simplifiedChildren(node: Simplified): (Simplified | null)[] {
       return children
     }
     case 'sublink':
-      return [node.comparison]
+      return [node.comparison, ...(node.plannedRows ? plannedRowSetChildren(node.plannedRows) : [])]
     default:
       return []
   }

@@ -5869,23 +5869,19 @@ function bindCatalogCheckTree(
   // read. A key sorts by its type's default btree comparison, ascending with NULLs last unless
   // written otherwise; descending puts NULLs first unless written otherwise.
   //
-  // Over a row source of its own, a key that reads none of the row's columns has one value
-  // across the rows, so the planner drops it from the sort (pathkey_is_redundant, as
-  // get_eclass_for_sort_expr marks an expression without Vars constant), and with every key
-  // dropped the rows are not sorted at all. A dropped key's expression is still computed for
-  // each row, as the projection computes it. The raw text of each key kept is collected, for a
-  // WHERE that may equate it with a constant.
+  // Constant and WHERE-pinned keys are eliminated later by the subquery planning step
+  // (get_eclass_for_sort_expr / pathkey_is_redundant), after expression simplification.
   const bindOrder = (
     clause: unknown,
     outputs: readonly { node: unknown; bound: Bound; name: string | null }[],
     expressions: boolean,
     distinct: boolean,
-    row?: { columns: ReadonlySet<string>; junk: EvalExpression[]; kept: unknown[] },
   ): RowSet['order'] | null | undefined => {
     if (clause === undefined && !distinct) return undefined
     if (clause !== undefined && (!Array.isArray(clause) || !clause.length)) return null
     const extras: EvalExpression[] = []
     const keys: NonNullable<RowSet['order']>['keys'][number][] = []
+    const referenced = new Set<number>()
     for (const item of (clause ?? []) as unknown[]) {
       const sortBy = fields(fields(item)?.['SortBy'])
       if (!sortBy || sortBy['useOp'] !== undefined) return null
@@ -5921,12 +5917,9 @@ function bindCatalogCheckTree(
         if (matches.length === 1) cell = matches[0]!
       }
       let key: Bound
-      let written: unknown
       if (cell !== null) {
         key = outputs[cell]!.bound
-        written = outputs[cell]!.node ?? {
-          ColumnRef: { fields: [{ String: { sval: outputs[cell]!.name } }] },
-        }
+        referenced.add(cell)
       } else {
         if (!expressions) return null
         // An aggregate here would make the query aggregate its rows.
@@ -5937,14 +5930,11 @@ function bindCatalogCheckTree(
         cell = outputs.length + extras.length
         extras.push(bound.value!)
         key = bound
-        written = node
       }
       // PostgreSQL finds the key's ordering operator before it knows the key is redundant.
       const sorted = sortKey(key, cell, descending, nullsFirst)
       if (!sorted) return null
-      if (row && !readsInput(key.value, row.columns)) continue
       keys.push(sorted)
-      row?.kept.push(written)
     }
     // DISTINCT sorts by every output after the keys written, so that equal rows meet.
     if (distinct) {
@@ -5952,154 +5942,21 @@ function bindCatalogCheckTree(
       for (const [cell, output] of outputs.entries()) {
         const sorted = sortKey(output.bound, cell, false, false)
         if (!sorted) return null
-        if (row && !readsInput(output.bound.value, row.columns)) continue
+        referenced.add(cell)
         keys.push(sorted)
       }
-      // Without a key left every output is one value; without FROM that is one row, and over
-      // FROM such a body is refused.
-      if (!keys.length) return undefined
-      return { extras, keys, distinct: { written } }
-    }
-    if (!keys.length) {
-      row?.junk.push(...extras)
-      return undefined
-    }
-    return { extras, keys }
-  }
-  // Whether a WHERE may equate each of these sort keys with a constant. The planner makes
-  // equivalence classes from the top-level equalities of WHERE whose operator is a btree
-  // equality (distribute_qual_to_rels, check_mergejoinable, process_equivalence); a class with
-  // a member without Vars is constant (add_eq_member), and a key equal to one of its members is
-  // redundant. Folding, negation and pulling up an IN subquery can bring an equality to the
-  // top level from deeper in the clause, so every equality, inequality, IN list and IN subquery
-  // anywhere in it counts. Sides and keys are compared as written, with casts transparent, a
-  // part without the row's columns made one constant, and a form folding could reshape made to
-  // match anything.
-  const mayPin = (
-    where: unknown,
-    keys: readonly unknown[],
-    alias: string | null,
-    scoped: ReadonlyMap<string, Bound>,
-  ): boolean => {
-    const equalities = new Set(['=', '<>', '!=', '*=', '*<>'])
-    // A part that is one value across the rows, and a part folding may make anything. A part
-    // holding a subquery may be either, as an uncorrelated one becomes a parameter.
-    const constant = { constant: true }
-    const wild = { wild: true }
-    type Normal = { form: unknown; row: boolean }
-    const own = (names: readonly string[]): boolean =>
-      scoped.has(names.at(-1)!) &&
-      (names.length === 1 || (names.length === 2 && names[0] === alias))
-    const scan = (node: unknown): { row: boolean; sublink: boolean } => {
-      const found = { row: false, sublink: false }
-      const walk = (item: unknown): void => {
-        if (Array.isArray(item)) return item.forEach(walk)
-        const value = fields(item)
-        if (!value) return
-        if (value['SubLink'] !== undefined) found.sublink = true
-        const names = strings(fields(value['ColumnRef'])?.['fields'])
-        if (names && own(names)) found.row = true
-        Object.values(value).forEach(walk)
-      }
-      walk(node)
-      return found
-    }
-    const normalize = (node: unknown): Normal => {
-      const value = fields(node)
-      const names = strings(fields(value?.['ColumnRef'])?.['fields'])
-      if (names)
-        return own(names)
-          ? { form: { row: names.at(-1) }, row: true }
-          : { form: constant, row: false }
-      const cast = fields(value?.['TypeCast'])
-      if (cast) return normalize(cast['arg'])
-      const expression = fields(value?.['A_Expr'])
-      if (expression?.['kind'] === 'AEXPR_OP') {
-        const left = normalize(expression['lexpr']),
-          right = normalize(expression['rexpr'])
-        const row = left.row || right.row
-        if (!row)
-          return { form: left.form === wild || right.form === wild ? wild : constant, row: false }
-        return {
-          form: { operator: strings(expression['name']), left: left.form, right: right.form },
-          row,
-        }
-      }
-      if (node === undefined) return { form: undefined, row: false }
-      const found = scan(node)
-      if (found.sublink) return { form: wild, row: false }
-      return found.row ? { form: wild, row: true } : { form: constant, row: false }
-    }
-    const matches = (left: unknown, right: unknown): boolean => {
-      if (left === wild || right === wild) return true
-      if (left && right && typeof left === 'object' && typeof right === 'object') {
-        const leftKeys = Object.keys(left),
-          rightKeys = Object.keys(right)
-        return (
-          leftKeys.length === rightKeys.length &&
-          leftKeys.every((key) =>
-            matches(
-              (left as Record<string, unknown>)[key],
-              (right as Record<string, unknown>)[key],
-            ),
-          )
-        )
-      }
-      return left === right
-    }
-    const sides: Normal[] = []
-    const links: [number, number][] = []
-    const side = (node: unknown): number => sides.push(normalize(node)) - 1
-    const visit = (node: unknown): void => {
-      if (Array.isArray(node)) return node.forEach(visit)
-      const value = fields(node)
-      if (!value) return
-      const expression = fields(value['A_Expr'])
-      const name = strings(expression?.['name'])?.at(-1)
-      if (expression && name && equalities.has(name)) {
-        if (expression['kind'] === 'AEXPR_OP' && expression['lexpr'] !== undefined)
-          links.push([side(expression['lexpr']), side(expression['rexpr'])])
-        const listed = expression['rexpr']
-        const items = Array.isArray(listed) ? listed : fields(fields(listed)?.['List'])?.['items']
-        if (expression['kind'] === 'AEXPR_IN' && Array.isArray(items)) {
-          const left = side(expression['lexpr'])
-          for (const item of items) links.push([left, side(item)])
-        }
-      }
-      const sublink = fields(value['SubLink'])
-      const operator = strings(sublink?.['operName'])?.at(-1)
-      if (
-        sublink?.['subLinkType'] === 'ANY_SUBLINK' &&
-        (operator === undefined || equalities.has(operator))
-      )
-        links.push([side(sublink['testexpr']), sides.push({ form: constant, row: false }) - 1])
-      Object.values(value).forEach(visit)
-    }
-    visit(where)
-    // The sides a constant reaches through the equalities, or through sides that may be equal.
-    const reached = new Set(sides.flatMap((item, index) => (item.row ? [] : [index])))
-    for (let grown = true; grown;) {
-      grown = false
-      for (let index = 0; index < sides.length; index++) {
-        if (reached.has(index)) continue
-        const linked = links.some(
-          ([left, right]) =>
-            (left === index && reached.has(right)) || (right === index && reached.has(left)),
-        )
-        const alike = [...reached].some(
-          (other) => sides[other]!.row && matches(sides[index]!.form, sides[other]!.form),
-        )
-        if (linked || alike) {
-          reached.add(index)
-          grown = true
-        }
+      return {
+        extras,
+        keys,
+        distinct: { written },
+        referencedTargets: [...referenced].sort((a, b) => a - b),
       }
     }
-    const pinned = [...reached].filter((index) => sides[index]!.row)
-    return keys.every((key) => {
-      const form = normalize(key).form
-      return pinned.some((index) => matches(form, sides[index]!.form))
-    })
+    return {
+      extras,
+      keys,
+      ...(referenced.size ? { referencedTargets: [...referenced].sort((a, b) => a - b) } : {}),
+    }
   }
   // A query whose rows the text writes out or a set-returning call yields: VALUES, or a SELECT
   // over no relation, one VALUES list or one such call, whose outputs may hold one such call, with
@@ -6110,8 +5967,6 @@ function bindCatalogCheckTree(
   ): {
     rows: RowSet
     outputs: { node: unknown; bound: Bound; name: string | null }[]
-    pinned?: boolean
-    fixed?: 'constant' | 'equated'
   } | null => {
     const shaping = [
       'intoClause',
@@ -6220,16 +6075,9 @@ function bindCatalogCheckTree(
           if (!value) return null
           targets.push(value)
         }
-        // An arm whose outputs are each one value across its rows counts as sorted for the
-        // union's merge (build_setop_child_paths), which then reads it only as far as the
-        // consumer asks; a hashed or sorted union reads it whole, and cost picks between them.
-        // Outputs a WHERE may equate with constants may instead leave the arm one plan that
-        // reads it whole.
-        const lazy = !all && !coerced && arm.fixed
         union.push({
           ...arm.rows,
           targets,
-          ...(lazy ? { lazy: lazy === 'constant' ? 'plan' : 'equated' } : {}),
         })
       }
       // The result's columns take the first arm's names, which ORDER BY reads.
@@ -6246,6 +6094,8 @@ function bindCatalogCheckTree(
           source: { kind: 'rows', rows: [] },
           filter: null,
           union,
+          ...(all ? {} : { unionDistinct: true as const }),
+          ...(!all && coerced ? { unionCoerced: true as const } : {}),
           ...(limit ? { limit } : {}),
           ...(order ? { order } : {}),
           targets: [],
@@ -6445,55 +6295,9 @@ function bindCatalogCheckTree(
         if (condition.kind === 'uncertain') return null
         filter = { kind: 'check', type: 'pg_catalog.bool', expression: condition }
       }
-      const read = new Set(columns.map((column) => (column.bound.value as { name: string }).name))
-      if (expand) read.add(expand.column.name)
-      const row = { columns: read, junk: [] as EvalExpression[], kept: [] as unknown[] }
       // Under DISTINCT, ORDER BY may only name outputs, which PostgreSQL requires.
-      const order = bindOrder(select['sortClause'], outputs, !distinct, distinct, row)
+      const order = bindOrder(select['sortClause'], outputs, !distinct, distinct)
       if (order === null) return null
-      // A set-returning output no sort key names is expanded after the sort, row by row as the
-      // consumer reads them (make_sort_input_target postpones it unconditionally).
-      const expandAfterSort =
-        !!order &&
-        !!expand &&
-        !order.keys.some(
-          (key) =>
-            (outputs[key.cell]?.bound.value as { name?: string } | undefined)?.name ===
-            expand!.column.name,
-        )
-      // Whether every output is one value across the rows to the planner: it reads no column of
-      // the row, or a WHERE may equate it with a constant. Without FROM there is one row, and a
-      // set-returning output is never such a value.
-      const reading = outputs.filter((output) => readsInput(output.bound.value, read))
-      const fixed: 'constant' | 'equated' | null =
-        from === undefined || expand
-          ? null
-          : !reading.length
-            ? 'constant'
-            : select['whereClause'] !== undefined &&
-                mayPin(
-                  select['whereClause'],
-                  reading.map(
-                    (output) =>
-                      output.node ?? { ColumnRef: { fields: [{ String: { sval: output.name } }] } },
-                  ),
-                  alias,
-                  scoped,
-                )
-              ? 'equated'
-              : null
-      // DISTINCT over such outputs leaves every key redundant: the planner may keep the first
-      // row by a LIMIT 1 and compute none after it, or hash every row
-      // (create_final_distinct_paths), as cost decides. With no key left at all the rows are
-      // all one row, the first. Where only a WHERE may make them so, the one plan left
-      // otherwise reads every row.
-      const deduplication: Partial<RowSet> = !distinct
-        ? {}
-        : fixed === 'constant'
-          ? { lazy: 'plan', firstOnly: true }
-          : fixed === 'equated'
-            ? { lazy: 'equated' }
-            : {}
       const rows: RowSet = {
         columns: columnsOf(columns),
         source,
@@ -6501,20 +6305,9 @@ function bindCatalogCheckTree(
         ...(expand ? { expand } : {}),
         ...(limit ? { limit } : {}),
         ...(order ? { order } : {}),
-        ...(row.junk.length ? { junk: row.junk } : {}),
-        ...(expandAfterSort ? { expandAfterSort } : {}),
-        ...deduplication,
         targets: outputs.map((output) => output.bound.value!),
       }
-      // A WHERE that may equate every key kept with a constant leaves the planner no key to
-      // sort by, and then it reads the rows lazily; which equalities make classes with constants
-      // is not modelled here, so the consumer marks the outcome it cannot tell apart.
-      const pinned =
-        !distinct &&
-        !!order &&
-        select['whereClause'] !== undefined &&
-        mayPin(select['whereClause'], row.kept, alias, scoped)
-      return { rows, outputs, ...(pinned ? { pinned } : {}), ...(fixed ? { fixed } : {}) }
+      return { rows, outputs }
     })
   }
   const subLinkKinds = {
@@ -6531,44 +6324,17 @@ function bindCatalogCheckTree(
     if (!sublink || !select) return unbound()
     const bound = bindRowSet(select)
     if (!bound) return unbound()
-    const { outputs } = bound
-    // A sort a WHERE may leave without keys reads every row here; the consumer that stops early
-    // marks the outcome a lazy read would change. ARRAY over all the rows reads them either way.
-    const rows: RowSet =
-      bound.pinned && (sublink !== 'array' || bound.rows.limit)
-        ? { ...bound.rows, lazy: 'unsorted' }
-        : bound.rows
-    // PostgreSQL drops an EXISTS body's outputs and ORDER BY before planning it, with a LIMIT of
-    // a positive or NULL constant, unless they hold a set-returning call, the body aggregates or
-    // combines rows, or it has an OFFSET or another LIMIT.
+    const { outputs, rows } = bound
+    // EXISTS simplification (simplify_EXISTS_query) runs during the subquery planning step so
+    // computed LIMIT expressions are folded before deciding whether to drop outputs and ORDER BY.
     if (sublink === 'exists') {
-      // A LIMIT a literal writes, positive or NULL; the planner would fold a computed one first,
-      // which this does not.
-      const literal = fields(fields(select['limitCount'])?.['A_Const'])
-      const digits = String(
-        fields(literal?.['ival'])?.['ival'] ?? fields(literal?.['fval'])?.['fval'] ?? '',
-      )
-      const droppable =
-        !rows.limit ||
-        (rows.limit.offset === null &&
-          (literal?.['isnull'] === true || (/^\d+$/u.test(digits) && BigInt(digits) > 0n)))
-      const simplified = !rows.expand && !rows.aggregates && !rows.union && droppable
-      const {
-        limit: _limit,
-        order: _order,
-        junk: _junk,
-        lazy: _lazy,
-        firstOnly: _first,
-        expandAfterSort: _after,
-        ...unlimited
-      } = rows
       return {
         type: 'pg_catalog.bool',
         value: {
           kind: 'sublink',
           type: 'pg_catalog.bool',
           sublink,
-          rows: simplified ? { ...unlimited, targets: [] } : rows,
+          rows,
         },
       }
     }

@@ -4,6 +4,7 @@ import {
   type RegexCharacterProfileFacts,
 } from './check-regex-profile.js'
 import { isTextFormatCallable } from '../../sql-semantics/text-format-callables.js'
+import { irType } from '../../sql-semantics/expression-simplification.js'
 import { routineSettingsContext } from '../../sql-semantics/sql-function-bodies.js'
 import { isJsonPopulateCallable } from '../../sql-semantics/json-populate-callables.js'
 import { isIntegerSumCallable } from '../../sql-semantics/integer-sum-callables.js'
@@ -11722,7 +11723,8 @@ export function emitCheckRustEvaluator(
       // holds a NULL.
       const order = node.rows.order
       const sorter = order ? fresh('sublink_sort') : null
-      const shift = node.rows.expandAfterSort ? node.rows.columns.length : 0
+      const hasPostponed = !!node.rows.expandAfterSort || (node.rows.postponed?.length ?? 0) > 0
+      const shift = hasPostponed ? node.rows.columns.length : 0
       const cellOf = (cell: number): number => (cell < outputWidth(node.rows) ? cell : cell + shift)
       const cellTypes: string[] = []
       if (sorter) {
@@ -11803,19 +11805,30 @@ export function emitCheckRustEvaluator(
         const targets: { name: string; type: string }[] = []
         const extras = set === node.rows ? (order?.extras ?? []) : []
         const waiting = set.expandAfterSort ? set.expand!.column : null
-        for (const target of set.targets)
+        const postponedSet = new Set(set.postponed ?? [])
+        set.targets.forEach((target, index) =>
           steps.push((lines) => {
-            if (waiting && target.kind === 'input' && target.name === waiting.name) {
+            if (
+              (waiting && target.kind === 'input' && target.name === waiting.name) ||
+              postponedSet.has(index)
+            ) {
               const absent = fresh('sublink_unexpanded')
-              lines.let(absent, invoke(`${rustValuePrefix(rustType(waiting.type))}_null`))
-              targets.push({ name: absent, type: waiting.type })
+              const type =
+                waiting && target.kind === 'input' && target.name === waiting.name
+                  ? waiting.type
+                  : irType(target)
+              if (type === null)
+                throw new UnsupportedCheckRustExpression('Missing postponed target type')
+              lines.let(absent, invoke(`${rustValuePrefix(rustType(type))}_null`))
+              targets.push({ name: absent, type })
               return
             }
             const value = emitScalar(rowsScope, target, lines, used)
             targets.push(value)
             stopOn(value, lines)
-          })
-        if (waiting)
+          }),
+        )
+        if (waiting || postponedSet.size > 0)
           for (const column of set.columns)
             steps.push((lines) =>
               targets.push(emitScalar(rowsScope, { kind: 'input', ...column }, lines, used)),
@@ -12150,16 +12163,30 @@ export function emitCheckRustEvaluator(
           return
         }
         // A late failure parts the plans, but the evaluator's own choice of one plan decides it.
-        const parting = !!set.lazy && (set.lazy === 'unsorted' || !chosen)
+        const parting = !!set.lazy && !chosen
         const past = set.firstOnly || parting ? fresh('sublink_past') : null
         if (past) {
           bindings.declare(past, 'CheckOutcome', proceeds)
           pasts.set(set, past)
         }
-        scanRows(set)
-        if (past && parting) leaveLate(past, set.lazy !== 'plan')
+        if (set.oneTimeFilter) {
+          const oneTime = set.oneTimeFilter
+          bindings.when(invoke('case_guard_takes', scanning), (gated) => {
+            const value = emitScalar(rowsScope, oneTime, gated, used)
+            const guard = fresh('sublink_onetime')
+            gated.let(guard, invoke('check_from_bool', value.name))
+            gated.when(invoke('case_guard_stops', guard), (stops) => {
+              stops.assign(result, invoke(fromGuard, guard))
+              stopAll(stops)
+            })
+            gated.when(invoke('case_guard_takes', guard), (passes) => scanRows(set, passes))
+          })
+        } else {
+          scanRows(set, bindings)
+        }
+        if (past && parting) leaveLate(past, false)
       }
-      const scanRows = (set: RowSet): void => {
+      const scanRows = (set: RowSet, target: Block): void => {
         const source = set.source
         if (source.kind === 'rows')
           for (const row of source.rows) {
@@ -12171,12 +12198,12 @@ export function emitCheckRustEvaluator(
               stopOn(value, lines)
             })
             steps.push(...rowBody(set))
-            bindings.when(invoke('case_guard_takes', scanning), nest(steps))
+            target.when(invoke('case_guard_takes', scanning), nest(steps))
           }
         else {
           const lines = block()
           functionRows(source, set.columns[0]!, () => rowBody(set))(lines)
-          bindings.append(lines)
+          target.append(lines)
         }
       }
       // The held rows sorted, each comparison computed key by key until one orders the two rows,
@@ -12284,30 +12311,44 @@ export function emitCheckRustEvaluator(
           return { name: value, type }
         }
         const waiting = node.rows.expandAfterSort ? node.rows.expand! : null
-        const expanded = (index: number): boolean => {
+        const postponedSet = new Set(node.rows.postponed ?? [])
+        const isPostponed = (index: number): boolean => {
           const target = node.rows.targets[index]!
-          return !!waiting && target.kind === 'input' && target.name === waiting.column.name
+          return (
+            postponedSet.has(index) ||
+            (!!waiting && target.kind === 'input' && target.name === waiting.column.name)
+          )
         }
         const values = cellTypes
           .slice(0, read)
-          .map((type, index) => (expanded(index) ? null : fetch(index, type)))
-        if (!waiting) deliver(body, values as { name: string; type: string }[])
+          .map((type, index) => (isPostponed(index) ? null : fetch(index, type)))
+        if (!waiting && postponedSet.size === 0)
+          deliver(body, values as { name: string; type: string }[])
         else {
-          // The row's columns come back for the set-returning call, made only for the rows the
-          // consumer reaches, each of its values a row of its own.
+          // The row's columns come back for postponed outputs (set-returning, volatile, or
+          // expensive expressions), evaluated only for rows the consumer reaches.
           node.rows.columns.forEach((column, index) =>
             bindLocal(column.name, fetch(width + index, column.type)),
           )
-          functionRows(waiting.source, waiting.column, () => [
-            (row) =>
-              deliver(
-                row,
-                values.map(
-                  (value, index) =>
-                    value ?? emitScalar(rowsScope, node.rows.targets[index]!, row, used),
-                ),
-              ),
-          ])(body)
+          const emitPostponed = (): Step[] => {
+            const completed: ({ name: string; type: string } | null)[] = [...values]
+            const steps: Step[] = []
+            values.forEach((value, index) => {
+              if (value !== null) return
+              steps.push((lines) => {
+                const computed = emitScalar(rowsScope, node.rows.targets[index]!, lines, used)
+                completed[index] = computed
+                stopOn(computed, lines)
+              })
+            })
+            steps.push((lines) => deliver(lines, completed as { name: string; type: string }[]))
+            return steps
+          }
+          if (waiting) {
+            functionRows(waiting.source, waiting.column, emitPostponed)(body)
+          } else {
+            body.append(nest(emitPostponed()))
+          }
         }
         lines.declare(position, 'Int4Value', zero)
         lines.loop(invoke('row_sorted_more', scanning, position, borrow(sorter!)), (sorted) => {

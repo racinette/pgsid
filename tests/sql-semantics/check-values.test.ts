@@ -489,6 +489,7 @@ const planned = [
   'EXISTS (SELECT 1 FROM generate_series(1, 3) x WHERE 10 / x > 0 UNION SELECT 2)',
   'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
   'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1)',
+  'ARRAY(SELECT DISTINCT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x = 10)',
   'ARRAY(SELECT DISTINCT x FROM generate_series(1, 3) x WHERE x = 2)',
   '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
@@ -505,18 +506,15 @@ const planned = [
 // row by row or a hash for IN and ANY.
 const parted = [
   'ARRAY(SELECT DISTINCT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0)',
+  'ARRAY(SELECT DISTINCT 10 / x FROM generate_series(1, 0, -1) x WHERE 10 / x = 10)',
   'EXISTS (SELECT 1 FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 UNION SELECT 2)',
   '5 = ANY (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   '5 NOT IN (SELECT 10 / x FROM generate_series(2, 0, -1) x)',
   '3 = ANY (SELECT generate_series(1, 10 / x) FROM generate_series(1, 0, -1) x ORDER BY x DESC)',
 ]
-// Whether the WHERE equality leaves those plans, or one that reads every row, is not modelled.
-const equated = [
-  'ARRAY(SELECT DISTINCT x FROM generate_series(1, 0, -1) x WHERE 10 / x > 0 AND x = 1)',
-]
 it('leaves open what the plan cost picks decides, unless the context takes its own', async () => {
   const { rowOrder: _rowOrder, ...undeclared } = context
-  await verify(planned, parted, undeclared, [...equated, ...typeHashed])
+  await verify(planned, parted, undeclared, typeHashed)
 }, 900_000)
 
 // A value the evaluator computes whole may hold a part it does not tell; a planned constant over

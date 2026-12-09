@@ -1,7 +1,7 @@
 import { bindCatalogValue } from '../sql-semantics/catalog-check-binder.js'
 import { parseFactKeys } from '../sql-semantics/parsed-literals.js'
 import type { EvalBoolExpression, Wait } from '../sql-semantics/check-expressions.js'
-import type { EvalExpression } from '../sql-semantics/eval-expressions.js'
+import type { EvalExpression, FunctionRows, RowSet } from '../sql-semantics/eval-expressions.js'
 import {
   arrayLikeElementType,
   arrayPhysicalType,
@@ -21,6 +21,8 @@ import {
   type CustomPlan,
   type PlanningError,
   type PlanPart,
+  type PlannedFunctionRows,
+  type PlannedRowSet,
   type Simplification,
   type Simplified,
   type SimplifiedConstant,
@@ -742,12 +744,143 @@ export class Lowering {
       : ({ ...plain, operands: lowered } as IrNode)
   }
 
+  private lowerFunctionRows(source: PlannedFunctionRows): FunctionRows {
+    if (source.kind === 'series') {
+      return {
+        kind: 'series',
+        type: source.type,
+        start: this.lower(source.start.simplified, source.start.bound, 'scalar') as EvalExpression,
+        finish: this.lower(
+          source.finish.simplified,
+          source.finish.bound,
+          'scalar',
+        ) as EvalExpression,
+        step: this.lower(source.step.simplified, source.step.bound, 'scalar') as EvalExpression,
+      }
+    }
+    return {
+      kind: 'unnest',
+      elementType: source.elementType,
+      array: this.lower(source.array.simplified, source.array.bound, 'scalar') as EvalExpression,
+    }
+  }
+
+  private lowerRowSet(planned: PlannedRowSet): RowSet {
+    const source: RowSet['source'] =
+      planned.source.kind === 'rows'
+        ? {
+            kind: 'rows',
+            rows: planned.source.rows.map((row) =>
+              row.map(
+                (cell) => this.lower(cell.simplified, cell.bound, 'scalar') as EvalExpression,
+              ),
+            ),
+          }
+        : this.lowerFunctionRows(planned.source)
+    const lowerFilter = (
+      clauses: readonly { readonly simplified: Simplified; readonly bound?: EvalExpression }[],
+    ): EvalExpression | null => {
+      if (clauses.length === 0) return null
+      if (clauses.length === 1) {
+        const only = clauses[0]!
+        return this.lower(only.simplified, only.bound, 'scalar') as EvalExpression
+      }
+      const operands = clauses.map(
+        (clause) => this.lower(clause.simplified, clause.bound, 'bool') as EvalBoolExpression,
+      )
+      return {
+        kind: 'check',
+        type: bool,
+        expression: { kind: 'eval-boolean-logic', operation: 'and', operands },
+      }
+    }
+    const oneTimeFilter = planned.oneTimeFilter
+      ? (this.lower(
+          planned.oneTimeFilter.simplified,
+          planned.oneTimeFilter.bound,
+          'scalar',
+        ) as EvalExpression)
+      : undefined
+    const filter = lowerFilter(planned.filters)
+    const expand = planned.expand
+      ? {
+          column: planned.expand.column,
+          source: this.lowerFunctionRows(planned.expand.source),
+        }
+      : undefined
+    const aggregates = planned.aggregates?.map((agg) => ({
+      name: agg.name,
+      type: agg.type,
+      state: agg.state,
+      transition: this.plain(agg.transition),
+      initial: agg.initial ? this.plain(agg.initial) : null,
+      final: agg.final ? this.plain(agg.final) : null,
+      arguments: agg.arguments.map(
+        (arg) => this.lower(arg.simplified, arg.bound, 'scalar') as EvalExpression,
+      ),
+    }))
+    const limit = planned.limit
+      ? {
+          offset: planned.limit.offset
+            ? (this.lower(
+                planned.limit.offset.simplified,
+                planned.limit.offset.bound,
+                'scalar',
+              ) as EvalExpression)
+            : null,
+          count: planned.limit.count
+            ? (this.lower(
+                planned.limit.count.simplified,
+                planned.limit.count.bound,
+                'scalar',
+              ) as EvalExpression)
+            : null,
+        }
+      : undefined
+    const union = planned.union?.map((arm) => this.lowerRowSet(arm))
+    const order = planned.order
+      ? {
+          extras: planned.order.extras.map(
+            (extra) => this.lower(extra.simplified, extra.bound, 'scalar') as EvalExpression,
+          ),
+          keys: planned.order.keys.map((key) => this.plain(key)),
+          ...(planned.order.distinct ? { distinct: planned.order.distinct } : {}),
+        }
+      : undefined
+    const junk = planned.junk?.map(
+      (item) => this.lower(item.simplified, item.bound, 'scalar') as EvalExpression,
+    )
+    const targets = planned.targets.map(
+      (target) => this.lower(target.simplified, target.bound, 'scalar') as EvalExpression,
+    )
+    return {
+      columns: planned.columns,
+      source,
+      ...(oneTimeFilter ? { oneTimeFilter } : {}),
+      filter,
+      ...(expand ? { expand } : {}),
+      ...(aggregates ? { aggregates } : {}),
+      ...(limit ? { limit } : {}),
+      ...(union ? { union } : {}),
+      ...(order ? { order } : {}),
+      ...(planned.lazy ? { lazy: planned.lazy } : {}),
+      ...(planned.firstOnly ? { firstOnly: planned.firstOnly } : {}),
+      ...(planned.postponed ? { postponed: planned.postponed } : {}),
+      ...(planned.expandAfterSort ? { expandAfterSort: planned.expandAfterSort } : {}),
+      ...(junk ? { junk } : {}),
+      targets,
+    }
+  }
+
   private sublink(node: Extract<Simplified, { kind: 'sublink' }>, own: IrNode | undefined): IrNode {
     const bound = kindOf(own, 'sublink')
     if (bound === null) throw new Unlowerable('a subquery without its bound node')
     const plain = this.plain(bound)
+    const rows = node.plannedRows ? this.lowerRowSet(node.plannedRows) : plain.rows
     // A subquery its own planning leaves uncorrelated runs as an initplan.
-    const kept = node.initPlan && !plain.initPlan ? { ...plain, initPlan: true as const } : plain
+    const withRows = rows === plain.rows ? plain : { ...plain, rows }
+    const kept =
+      node.initPlan && !withRows.initPlan ? { ...withRows, initPlan: true as const } : withRows
     if (node.comparison === null) return kept
     if (bound.combine === undefined || kept.combine === undefined)
       throw new Unlowerable('a subquery comparison without its bound node')

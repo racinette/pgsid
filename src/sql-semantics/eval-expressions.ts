@@ -607,6 +607,9 @@ type EvalNode =
 export type RowSet = {
   columns: readonly { name: string; type: ScalarType }[]
   source: RowSource
+  // Pseudoconstant WHERE clauses (reading no column of this query and non-volatile), evaluated
+  // once before scanning `source` when `columns.length > 0` (Result One-Time Filter).
+  oneTimeFilter?: EvalExpression
   filter: EvalExpression | null
   expand?: { column: { name: string; type: ScalarType }; source: FunctionRows }
   // Aggregates over the rows that pass the filter: the query then yields one row, whose targets
@@ -614,8 +617,13 @@ export type RowSet = {
   aggregates?: readonly Aggregation[]
   // LIMIT and OFFSET as int8 counts, NULL for none, applied to the rows the targets yield.
   limit?: { offset: EvalExpression | null; count: EvalExpression | null }
-  // UNION ALL: the rows of each arm in turn, whose targets yield this set's rows.
+  // UNION / UNION ALL: the rows of each arm in turn, whose targets yield this set's rows.
   union?: readonly RowSet[]
+  // UNION without ALL: deduplicate rows across arms.
+  unionDistinct?: true
+  // UNION without ALL where at least one arm coerced an output to a wider union column type,
+  // preventing MergeAppend from reading arms lazily.
+  unionCoerced?: true
   // ORDER BY: every row is read before any reaches the limit or the consumer, sorted by each key
   // in turn. A key reads one of the row's cells: its targets, then the extra values computed
   // after them for keys no target yields. Two rows' keys are compared by reading them as the
@@ -635,19 +643,20 @@ export type RowSet = {
     // the sorted order. The first `written` keys are the ones ORDER BY wrote; the order among
     // rows that share them is left open.
     distinct?: { written: number }
+    // Target indices (0..targets.length-1) that carried a sortgroupref in the written ORDER BY or
+    // DISTINCT clause, so make_sort_input_target knows which outputs may be postponed.
+    referencedTargets?: readonly number[]
   }
   // Where the server may stop reading these rows after the first that passes the filter, or
-  // read them all, which a failure in a later row tells apart. 'plan': cost picks between such
-  // plans, and a context that declares the evaluator's own choice takes one, otherwise the
-  // result is unknown. 'equated': a WHERE equality this does not model makes them such plans or
-  // leaves one that reads every row, which the evaluator's choice is; otherwise the result is
-  // not computed. 'unsorted': a WHERE equality this does not model may leave the sort no key,
-  // so the one plan reads lazily or reads every row, and the result is not computed in any
-  // context.
-  lazy?: 'plan' | 'equated' | 'unsorted'
+  // read them all, which a failure in a later row tells apart: cost picks between such plans,
+  // and a context that declares the evaluator's own choice takes one, otherwise the result is
+  // unknown.
+  lazy?: 'plan'
   // DISTINCT whose every output is one value across the rows: the first row is the one row, and
   // the evaluator's own choice is the plan that stops there, which the planner always offers.
   firstOnly?: true
+  // Target indices (0..targets.length-1) postponed by make_sort_input_target until after the sort.
+  postponed?: readonly number[]
   // A set-returning output no sort key names, expanded only once the rows are sorted.
   expandAfterSort?: true
   // Values computed for each row after its targets and then dropped: the ORDER BY expressions
