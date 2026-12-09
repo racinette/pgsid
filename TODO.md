@@ -418,7 +418,7 @@ expression handled and another not; the suites mostly take one feature at a time
       42P19) or a window frame (no in_range 0A000, not one ORDER BY key 42P20, rejected window copies)
       leave the expression undecided; a typed RANGE offset is not checked against the in_range functions;
       a string offset is undecided for a key ordered with USING or duplicate keys the server merges.
-- [ ] A DEFAULT partition alone at its level has no partition constraint, so the snapshot captures no bound
+- [x] A DEFAULT partition alone at its level has no partition constraint, so the snapshot captures no bound
       and routing through its table is left to the database.
 - [x] Errors the evaluator raises while computing a value carry the general message of their SQLSTATE
       (22003 "numeric value out of range" where the server says "integer out of range"); carry the

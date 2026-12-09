@@ -368,7 +368,11 @@ export interface PartitionBoundInfo {
   strategy: 'range' | 'list' | 'hash'
   /** DEFAULT partition: its bound is the negated union of its siblings'. */
   isDefault: boolean
-  definition: string
+  /**
+   * `pg_get_partition_constraintdef(c.oid)`, or `null` for a DEFAULT partition
+   * alone at its level (PostgreSQL generates no partition constraint for it).
+   */
+  definition: string | null
   /** The partitioned table this partition is attached to. */
   parent: { schema: string; name: string }
   /**

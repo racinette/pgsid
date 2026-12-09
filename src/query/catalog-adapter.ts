@@ -353,6 +353,7 @@ export async function buildNullabilityCatalog(
     if (
       t.partitionBound &&
       !t.partitionBound.isDefault &&
+      t.partitionBound.definition !== null &&
       (t.partitionBound.strategy === 'range' || t.partitionBound.strategy === 'list')
     ) {
       const parsed = await parseSql(

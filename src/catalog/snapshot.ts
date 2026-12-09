@@ -1223,9 +1223,11 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
   const partitionBoundByRel = new Map<number, PartitionBoundInfo>()
   for (const b of partitionBoundRows) {
     const strategy = PART_STRATEGIES[b.strategy]
-    // An unknown strategy or a NULL rendering contributes no capture — an
-    // uncaptured bound is refused downstream, the safe direction.
-    if (!strategy || b.definition === null) continue
+    // An unknown strategy or a NULL rendering on a non-DEFAULT partition
+    // contributes no capture — an uncaptured bound is refused downstream, the
+    // safe direction. A DEFAULT partition alone at its level has no partition
+    // constraint (definition is NULL), while its spec is 'DEFAULT'.
+    if (!strategy || (b.definition === null && !b.is_default)) continue
     partitionBoundByRel.set(b.oid, {
       strategy,
       isDefault: b.is_default,
@@ -1735,8 +1737,8 @@ interface PartitionBoundRow {
  * (pg_partitioned_table.partdefid), and the bound as the boolean
  * expression PostgreSQL enforces. Captured for every strategy; the
  * adapter gates which become facts. pg_get_partition_constraintdef
- * returns NULL only for non-partitions (measured), so a NULL definition
- * here just drops the row.
+ * returns NULL for non-partitions and for a DEFAULT partition alone at
+ * its level (no sibling bounds to negate).
  */
 async function queryPartitionBounds(pg: PGlite): Promise<PartitionBoundRow[]> {
   const res = await pg.query<PartitionBoundRow>(
