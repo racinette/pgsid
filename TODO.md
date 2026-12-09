@@ -458,7 +458,7 @@ expression handled and another not; the suites mostly take one feature at a time
 
 ## 6. Project rule violations in tests
 
-- [ ] check-worlds: under an undeclared client encoding, Go's in-package rows read payload types (json and
+- [x] check-worlds: under an undeclared client encoding, Go's in-package rows read payload types (json and
       others) lazily where TypeScript reads them eagerly (no world runs undeclared any more); its public
       TypeScript results and evaluator entries list constraints in different orders where entries
       substitute catalog-dependent columns (041, 043); a whole run exceeds 10 GB at go test.

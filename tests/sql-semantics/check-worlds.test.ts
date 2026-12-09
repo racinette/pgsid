@@ -784,6 +784,9 @@ describe('world CHECK INSERT parity', () => {
   // Cases with an exact public value of every input where the entries Go is compared with take
   // the evaluator's value of some inputs anyway, and why.
   const entryOnlyInputs = new Map<string, string[]>()
+  // Constraints whose public evaluation reads a column substituted in evaluator entries (e.g.
+  // reg* OID aliases or money), so checkOrder hoists their read deferrals ahead of verdicts.
+  const substitutedConstraints = new Map<string, ReadonlySet<string>>()
   // Each case's results from the public CHECK API and from the evaluator entries.
   const typescriptResults = new Map<string, Result[]>()
   const evaluatorResults = new Map<string, Result[]>()
@@ -1025,17 +1028,24 @@ describe('world CHECK INSERT parity', () => {
       )
       return { target, rendered }
     }
-    const typescript = renderSchema('typescript').rendered.artifacts
-    await progress('go-generation')
-    const go = renderSchema('go')
-    await progress('typescript-source-write')
     const typescriptDirectory = join(directory, 'typescript')
-    await write(typescript)
-    await write(go.rendered.artifacts)
-    const checkSources = [...new Set(tables.map((table) => table.schema))].map((schema) => {
-      const path = join(typescriptDirectory, typescriptSchemaDirectory(schema), 'checks.ts')
-      return { schema, path, source: typescript.find((file) => file.path === path)!.content }
-    })
+    let checkSources: { schema: string; path: string; source: string }[] = []
+    let goTarget: CodegenTarget<GoEvaluatorUse>
+    let goUses: readonly GoEvaluatorUse[] | undefined
+    {
+      const typescript = renderSchema('typescript').rendered.artifacts
+      await progress('go-generation')
+      const go = renderSchema('go')
+      goTarget = go.target
+      goUses = go.rendered.shared
+      await progress('typescript-source-write')
+      await write(typescript)
+      await write(go.rendered.artifacts)
+      checkSources = [...new Set(tables.map((table) => table.schema))].map((schema) => {
+        const path = join(typescriptDirectory, typescriptSchemaDirectory(schema), 'checks.ts')
+        return { schema, path, source: typescript.find((file) => file.path === path)!.content }
+      })
+    }
     const substitutablePath = (path: string) => join(dirname(path), 'checks-substitutable.ts')
     const valuesDirectory = join(typescriptDirectory, 'values')
     await write([
@@ -1126,6 +1136,7 @@ describe('world CHECK INSERT parity', () => {
         ),
       ),
     )
+    checkSources = []
     const runtime = await load<
       EvaluatorFunctions<'checkruntime/runtime.js'> & EvaluatorFunctions<'pg_catalog/operations.js'>
     >(join(valuesDirectory, 'evaluator-values.ts'))
@@ -2352,11 +2363,17 @@ describe('world CHECK INSERT parity', () => {
             )
       }
       evaluatorResults.set(item.name, entryResults)
-      if (entryValues.size > withoutPublicValue.size)
+      if (entryValues.size > withoutPublicValue.size) {
         entryOnlyInputs.set(
           item.name,
           [...entryValues].filter(([name]) => !withoutPublicValue.has(name)).map(([, why]) => why),
         )
+        const hoisted = new Set<string>()
+        for (const [key, reads] of entryInputs)
+          if (key.startsWith(`${owner}\0`) && reads.some(({ column }) => entryValues.has(column)))
+            hoisted.add(key.slice(owner.length + 1))
+        if (hoisted.size) substitutedConstraints.set(item.name, hoisted)
+      }
       if (withoutPublicValue.size)
         internalCases.set(item.name, {
           reason: [...new Set(withoutPublicValue.values())].sort().join('; '),
@@ -2413,38 +2430,48 @@ describe('world CHECK INSERT parity', () => {
       goCases.set(item.schema, schemaCases)
     }
     await progress('go-test-source-write')
-    const uses = go.rendered.shared!
-    const goTests = new Map(
-      [...goCases].map(([schema, schemaCases]) => {
-        const packageDirectory = join(directory, 'schema', goSchemaDirectory(schema))
-        const use = uses.find((item) => item.checks.path.startsWith(packageDirectory + sep))!
-        return [
-          use,
-          {
-            path: join(packageDirectory, 'checks_test.go'),
-            content: renderGoCheckTests(schema, schemaCases, {
-              values: 'worldchecks/pgsid',
-              dateRuntime: `${use.location.importPath}/checkruntime`,
-            }),
-          },
-        ] as const
-      }),
-    )
-    await write([...goTests.values()])
-    // The packages' one evaluator holds what their checks and their tests reach.
-    await progress('go-evaluator')
-    const evaluator = go.target.renderShared!(
-      uses.map((use) => {
-        const test = goTests.get(use)
-        return test ? { ...use, sources: [...use.sources, test.content] } : use
-      }),
-    )
-    expect(evaluator.diagnostics).toEqual([])
-    await write(evaluator.artifacts)
+    {
+      const uses = goUses!
+      goUses = undefined
+      const goTests = new Map(
+        [...goCases].map(([schema, schemaCases]) => {
+          const packageDirectory = join(directory, 'schema', goSchemaDirectory(schema))
+          const use = uses.find((item) => item.checks.path.startsWith(packageDirectory + sep))!
+          return [
+            use,
+            {
+              path: join(packageDirectory, 'checks_test.go'),
+              content: renderGoCheckTests(schema, schemaCases, {
+                values: 'worldchecks/pgsid',
+                dateRuntime: `${use.location.importPath}/checkruntime`,
+              }),
+            },
+          ] as const
+        }),
+      )
+      goCases.clear()
+      await write([...goTests.values()])
+      // The packages' one evaluator holds what their checks and their tests reach.
+      await progress('go-evaluator')
+      const evaluator = goTarget.renderShared!(
+        uses.map((use) => {
+          const test = goTests.get(use)
+          return test ? { ...use, sources: [...use.sources, test.content] } : use
+        }),
+      )
+      goTests.clear()
+      expect(evaluator.diagnostics).toEqual([])
+      await write(evaluator.artifacts)
+    }
     await progress('go-test')
-    await run('go', ['test', '-mod=mod', './...'], {
+    await run('go', ['test', '-mod=mod', '-p', '2', './...'], {
       cwd: directory,
-      env: { ...process.env, GOCACHE: checkGoCacheDirectory },
+      env: {
+        ...process.env,
+        GOCACHE: checkGoCacheDirectory,
+        GOGC: process.env['GOGC'] ?? '50',
+        GOMEMLIMIT: process.env['GOMEMLIMIT'] ?? '4GiB',
+      },
     }).catch((error: { stdout: string; stderr: string }) => {
       throw new Error(error.stdout + error.stderr, { cause: error })
     })
@@ -2632,10 +2659,26 @@ describe('world CHECK INSERT parity', () => {
     ])
     const results = evaluatorResults.get(item.name)!
     const publicResults = typescriptResults.get(item.name)
-    if (publicResults)
-      expect(publicResults.map(({ constraint }) => constraint)).toEqual(
-        results.map(({ constraint }) => constraint),
-      )
+    if (publicResults) {
+      const publicNames = publicResults.map(({ constraint }) => constraint)
+      const entryNames = results.map(({ constraint }) => constraint)
+      const substituted = substitutedConstraints.get(item.name)
+      if (!substituted) expect(publicNames).toEqual(entryNames)
+      else {
+        // When evaluator entries substitute a catalog-dependent column (reg*, money), public
+        // results defer while reading that column and checkOrder hoists those readings ahead of
+        // verdicts; non-hoisted constraints keep the exact same order.
+        expect([...publicNames].sort()).toEqual([...entryNames].sort())
+        const hoisted = new Set(
+          publicResults
+            .filter((check) => !check.result.certain && substituted.has(check.constraint))
+            .map(({ constraint }) => constraint),
+        )
+        expect(publicNames.filter((name) => !hoisted.has(name))).toEqual(
+          entryNames.filter((name) => !hoisted.has(name)),
+        )
+      }
+    }
     if (checkWorlds.has(item.name.split('/')[0]!))
       for (const check of results)
         expect(
