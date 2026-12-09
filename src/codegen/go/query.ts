@@ -11,11 +11,27 @@ import type { CatalogSnapshot } from '../../catalog/types.js'
 import type { Config, GoTypeImport, JsonSchemaDocument } from '../../config/schema.js'
 import type { QueryAnalysisItem } from '../../query-analysis.js'
 import {
+  catalogArrayType,
   catalogBoxType,
+  catalogCircleType,
+  catalogJsonType,
+  catalogJsonbType,
+  catalogLineType,
   catalogLsegType,
+  catalogMultirangeType,
+  catalogPathType,
   catalogPointType,
+  catalogPolygonType,
+  catalogRangeType,
   catalogTemporalType,
 } from '../../sql-semantics/catalog-types.js'
+import {
+  arrayLikeElementType,
+  domainElementDefinition,
+  isArrayLikeType,
+} from '../../sql-semantics/expressions.js'
+import { compositeFieldType, compositeProfile } from '../../sql-semantics/composite-profiles.js'
+import { multirangeTypeProfile, rangeTypeProfile } from '../../sql-semantics/range-profiles.js'
 import { interpretValueLineage } from '../../query/value-lineage.js'
 import {
   planArrayDimensionInputs,
@@ -212,21 +228,121 @@ const renderQuery = (
         checkCatalog,
         checkParameterTypes(parameterTypes, analysis.description?.parameterTypeOids),
         // A column whose CHECK input reads the public value as the server reads what pgx sends of
-        // it, and calls malformed only the value pgx refuses to send: an interval, a time, a time
-        // with time zone (sent as text), a point, a line segment or a box (its corners ordered as
-        // box_recv orders them). Other types' inputs read some value otherwise, or raise an error
-        // with another message, and are left to the server.
+        // it, and calls malformed only the value pgx refuses to send.
         (column) => {
           const domains = checkCatalog?.domains ?? []
-          const temporal = catalogTemporalType(column.typeName, column.typeOid, domains)
-          return temporal === 'pg_catalog."interval"' ||
-            temporal === 'pg_catalog."time"' ||
-            temporal === 'pg_catalog.timetz' ||
+          const enums = checkCatalog?.enums ?? []
+          const rangeTypes = checkCatalog?.rangeTypes ?? []
+          const compositeGraph = checkCatalog?.compositeTypeGraph
+          const supportedScalars = new Set([
+            'pg_catalog.int2',
+            'pg_catalog.int4',
+            'pg_catalog.int8',
+            'pg_catalog.float8',
+            'pg_catalog.bool',
+            'pg_catalog.text',
+            'pg_catalog."varchar"',
+            'pg_catalog."numeric"',
+            'pg_catalog.bytea',
+            'pg_catalog.uuid',
+            'pg_catalog.inet',
+            'pg_catalog.cidr',
+            'pg_catalog.macaddr',
+            'pg_catalog.macaddr8',
+            'pg_catalog."interval"',
+            'pg_catalog."time"',
+            'pg_catalog.timetz',
+            'pg_catalog.date',
+            'pg_catalog."timestamp"',
+            'pg_catalog.timestamptz',
+            'pg_catalog.point',
+            'pg_catalog.lseg',
+            'pg_catalog.box',
+            'pg_catalog.line',
+            'pg_catalog.circle',
+            'pg_catalog.path',
+            'pg_catalog.polygon',
+            'pg_catalog."json"',
+            'pg_catalog.jsonb',
+          ])
+          const typeSupported = (
+            type: string,
+            typeMod: number,
+            seen: ReadonlySet<string>,
+          ): boolean => {
+            if (seen.has(type)) return false
+            const next = new Set([...seen, type])
+            const dom = domainElementDefinition(type)
+            if (dom) {
+              if (typeMod >= 0) return false
+              const info = domains.find(
+                (item) => item.schema === dom.schema && item.name === dom.name,
+              )
+              if (!info || (info.baseTypeMod ?? -1) >= 0) return false
+              return typeSupported(dom.base, -1, next)
+            }
+            if (isArrayLikeType(type)) {
+              const element = arrayLikeElementType(type)
+              return element !== null && typeSupported(element, typeMod, next)
+            }
+            const multirange = multirangeTypeProfile(type)
+            if (multirange) return typeSupported(multirange.elementType, -1, next)
+            const range = rangeTypeProfile(type)
+            if (range) return typeSupported(range.elementType, -1, next)
+            const composite = compositeProfile(type)
+            if (composite) {
+              const def = composite.graph.definitions.find(
+                (item) => item.identity === composite.identity,
+              )
+              if (!def) return false
+              return def.fields.every((field) => {
+                const fieldType = compositeFieldType(composite, field.name)
+                return fieldType !== null && typeSupported(fieldType, field.typeMod ?? -1, next)
+              })
+            }
+            if (type.startsWith('enum:')) return true
+            if (
+              typeMod >= 0 &&
+              (type === 'pg_catalog."varchar"' || type === 'pg_catalog."numeric"')
+            )
+              return false
+            return supportedScalars.has(type)
+          }
+          if (
+            catalogTemporalType(column.typeName, column.typeOid, domains) ||
             catalogPointType(column.typeName, column.typeOid, domains) ||
             catalogLsegType(column.typeName, column.typeOid, domains) ||
-            catalogBoxType(column.typeName, column.typeOid, domains)
-            ? 'public'
-            : undefined
+            catalogBoxType(column.typeName, column.typeOid, domains) ||
+            catalogLineType(column.typeName, column.typeOid, domains) ||
+            catalogCircleType(column.typeName, column.typeOid, domains) ||
+            catalogPathType(column.typeName, column.typeOid, domains) ||
+            catalogPolygonType(column.typeName, column.typeOid, domains) ||
+            catalogJsonType(column.typeName, column.typeOid, domains) ||
+            catalogJsonbType(column.typeName, column.typeOid, domains)
+          )
+            return 'public'
+          const range = catalogRangeType(column.typeName, column.typeOid, domains, rangeTypes)
+          if (range) return typeSupported(range, -1, new Set()) ? 'public' : undefined
+          const multirange = catalogMultirangeType(
+            column.typeName,
+            column.typeOid,
+            domains,
+            rangeTypes,
+          )
+          if (multirange) return typeSupported(multirange, -1, new Set()) ? 'public' : undefined
+          const array = catalogArrayType(
+            column.typeName,
+            column.typeOid,
+            domains,
+            enums,
+            rangeTypes,
+            undefined,
+            compositeGraph,
+          )
+          if (array) {
+            return typeSupported(array, column.typeMod ?? -1, new Set()) ? 'public' : undefined
+          }
+          return undefined
         },
       )
     : []

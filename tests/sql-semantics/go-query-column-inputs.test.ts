@@ -10,18 +10,38 @@ import { servePglite } from '../support/pglite-server.js'
 import { writeGoModule } from '../support/go-module.js'
 
 // A Go query writing a column of a type whose CHECK input reads the value pgx sends as the server
-// reads it checks the row before sending: a time, a time with time zone, a point, a line segment,
-// a box, each also under a type modifier or a domain. Each value goes through the generated query
-// and through pgx alone; the generated query gives the server's answer, sending the statement only
-// where the server stores the row.
+// reads it checks the row before sending: date, time, timetz, timestamp, timestamptz, point, line,
+// lseg, box, path, polygon, circle, json, jsonb, range, multirange and array, each also under a
+// type modifier or a domain. Each value goes through the generated query and through pgx alone;
+// the generated query gives the server's answer, sending the statement only where the server stores
+// the row.
 const schema = `CREATE DOMAIN spot AS point CONSTRAINT spot_not_left CHECK (point_send(VALUE) <> '\\xbff00000000000000000000000000000');
+CREATE DOMAIN pos AS int4 CONSTRAINT pos_check CHECK (VALUE > 0);
 CREATE TABLE shapes (
   tm time CONSTRAINT tm_late CHECK (tm > '01:00'),
   tr time(0) CONSTRAINT tr_late CHECK (tr >= '01:00'),
   tz timetz CONSTRAINT tz_late CHECK (tz > '01:00+00'),
+  d date CONSTRAINT d_recent CHECK (d > '2024-01-01'),
+  ts timestamp CONSTRAINT ts_recent CHECK (ts > '2024-01-01 00:00:00'),
+  ts0 timestamp(0) CONSTRAINT ts0_recent CHECK (ts0 >= '2024-01-01 00:00:01'),
+  tstz timestamptz CONSTRAINT tstz_recent CHECK (tstz > '2024-01-01 00:00:00+00'),
   p point CONSTRAINT p_not_left CHECK (point_send(p) <> '\\xbff00000000000000000000000000000'),
+  ln line CONSTRAINT ln_not_this CHECK (line_send(ln) <> '\\x3ff000000000000000000000000000000000000000000000'),
   ls lseg CONSTRAINT ls_not_this CHECK (lseg_send(ls) <> '\\xbff0000000000000000000000000000040000000000000004000000000000000'),
   b box CONSTRAINT b_not_this CHECK (box_send(b) <> '\\x40000000000000004000000000000000bff0000000000000bff0000000000000'),
+  pa path CONSTRAINT pa_closed CHECK (isclosed(pa)),
+  po polygon CONSTRAINT po_small CHECK (npoints(po) >= 3),
+  c circle CONSTRAINT c_big CHECK (radius(c) >= 2),
+  j json CONSTRAINT j_text CHECK (j::text COLLATE "C" = '  { "a" : "<>&" }  '),
+  jb jsonb CONSTRAINT jb_ok CHECK (jb->>'k' COLLATE "C" = 'ok'),
+  ir int4range CONSTRAINT ir_pos CHECK (lower(ir) > 0),
+  dr daterange CONSTRAINT dr_recent CHECK (lower(dr) >= '2024-01-01'),
+  trr tstzrange CONSTRAINT trr_recent CHECK (lower(trr) >= '2024-01-01 00:00:00+00'),
+  imr int4multirange CONSTRAINT imr_nonempty CHECK (NOT isempty(imr)),
+  ia int4[] CONSTRAINT ia_first CHECK (ia[1] > 0),
+  da date[] CONSTRAINT da_first CHECK (da[1] > '2024-01-01'),
+  ja json[] CONSTRAINT ja_first CHECK (ja[1]::text COLLATE "C" = '{"a":"\\u003c\\u003e\\u0026"}'),
+  pa_dom pos[] CONSTRAINT pa_dom_len CHECK (array_length(pa_dom, 1) >= 1),
   sp spot
 );
 `
@@ -34,14 +54,68 @@ INSERT INTO shapes (tr) VALUES (@tr);
 -- name: InsertTz :exec
 INSERT INTO shapes (tz) VALUES (@tz);
 
+-- name: InsertD :exec
+INSERT INTO shapes (d) VALUES (@d);
+
+-- name: InsertTs :exec
+INSERT INTO shapes (ts) VALUES (@ts);
+
+-- name: InsertTs0 :exec
+INSERT INTO shapes (ts0) VALUES (@ts0);
+
+-- name: InsertTstz :exec
+INSERT INTO shapes (tstz) VALUES (@tstz);
+
 -- name: InsertP :exec
 INSERT INTO shapes (p) VALUES (@p);
+
+-- name: InsertLn :exec
+INSERT INTO shapes (ln) VALUES (@ln);
 
 -- name: InsertLs :exec
 INSERT INTO shapes (ls) VALUES (@ls);
 
 -- name: InsertB :exec
 INSERT INTO shapes (b) VALUES (@b);
+
+-- name: InsertPa :exec
+INSERT INTO shapes (pa) VALUES (@pa);
+
+-- name: InsertPo :exec
+INSERT INTO shapes (po) VALUES (@po);
+
+-- name: InsertC :exec
+INSERT INTO shapes (c) VALUES (@c);
+
+-- name: InsertJ :exec
+INSERT INTO shapes (j) VALUES (@j);
+
+-- name: InsertJb :exec
+INSERT INTO shapes (jb) VALUES (@jb);
+
+-- name: InsertIr :exec
+INSERT INTO shapes (ir) VALUES (@ir);
+
+-- name: InsertDr :exec
+INSERT INTO shapes (dr) VALUES (@dr);
+
+-- name: InsertTrr :exec
+INSERT INTO shapes (trr) VALUES (@trr);
+
+-- name: InsertImr :exec
+INSERT INTO shapes (imr) VALUES (@imr);
+
+-- name: InsertIa :exec
+INSERT INTO shapes (ia) VALUES (@ia);
+
+-- name: InsertDa :exec
+INSERT INTO shapes (da) VALUES (@da);
+
+-- name: InsertJa :exec
+INSERT INTO shapes (ja) VALUES (@ja);
+
+-- name: InsertPaDom :exec
+INSERT INTO shapes (pa_dom) VALUES (@pa_dom);
 
 -- name: InsertSp :exec
 INSERT INTO shapes (sp) VALUES (@sp);
@@ -52,11 +126,14 @@ const goTest = `package shapes
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"testing"
+	"time"
 
 	pgsid "example.com/pgsid-query-column-inputs/generated/go/pgsid"
 	pgsidpgx "example.com/pgsid-query-column-inputs/generated/go/queries/pgsid/pgx"
+	schema "example.com/pgsid-query-column-inputs/generated/go/schema/public"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -107,6 +184,18 @@ func zoned(microseconds int64, offset int32) *pgsid.Timetz {
 	return &value
 }
 
+func jsonText(text string) *pgsid.JSON[any] {
+	value, err := pgsid.JSONText[any](text)
+	if err != nil {
+		panic(err)
+	}
+	return &value
+}
+
+func datePtr(value pgsid.Date) *pgsid.Date             { return &value }
+func tsPtr(value pgsid.Timestamp) *pgsid.Timestamp     { return &value }
+func tstzPtr(value pgsid.Timestamptz) *pgsid.Timestamptz { return &value }
+
 func TestColumnInputs(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, os.Getenv("PGSID_GO_TEST_DATABASE_URL"))
@@ -120,6 +209,76 @@ func TestColumnInputs(t *testing.T) {
 	const hour = int64(3600000000)
 	point := func(x, y float64) pgsid.Point { return pgsid.Point{X: x, Y: y} }
 	pointer := func(value pgsid.Point) *pgsid.Point { return &value }
+	dateOk := datePtr(pgsid.DateOf(time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)))
+	dateEarly := datePtr(pgsid.DateOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
+	dateInf := datePtr(pgsid.DateInfinity)
+	dateNegInf := datePtr(pgsid.DateNegInfinity)
+	dateOutOfRange := datePtr(pgsid.DateOf(time.Date(6000000, 1, 1, 0, 0, 0, 0, time.UTC)))
+	dateWrapInf := datePtr(pgsid.DateOf(time.Unix(946684800+int64(math.MaxInt32)*86400, 0).UTC()))
+	dateWrapOk := datePtr(pgsid.DateOf(time.Unix(946684800+((int64(1)<<32)+9000)*86400, 0).UTC()))
+	dateWrapEarly := datePtr(pgsid.DateOf(time.Unix(946684800+((int64(1)<<32)+100)*86400, 0).UTC()))
+
+	tsOk := tsPtr(pgsid.TimestampOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
+	tsEarly := tsPtr(pgsid.TimestampOf(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)))
+	tsZoned := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 1, 0, time.FixedZone("PLUS", 5*3600))))
+	tsRoundUp := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 0, 600000000, time.UTC)))
+	tsRoundDown := tsPtr(pgsid.TimestampOf(time.Date(2024, 1, 1, 0, 0, 0, 400000000, time.UTC)))
+	tsOutOfRange := tsPtr(pgsid.TimestampOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC)))
+	tsWrapInf := tsPtr(pgsid.TimestampOf(time.Unix(946684800+math.MaxInt64/1000000, (math.MaxInt64%1000000)*1000).UTC()))
+	tsWrapOk := tsPtr(pgsid.TimestampOf(time.Unix(946684800+18446744073709+800000000, 551616000).UTC()))
+
+	tstzOk := tstzPtr(pgsid.TimestamptzOf(time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)))
+	tstzEarly := tstzPtr(pgsid.TimestamptzOf(time.Date(2024, 1, 1, 2, 0, 0, 0, time.FixedZone("PLUS", 5*3600))))
+	tstzOutOfRange := tstzPtr(pgsid.TimestamptzOf(time.Date(300000, 1, 1, 0, 0, 0, 0, time.UTC)))
+	tstzWrapInf := tstzPtr(pgsid.TimestamptzOf(time.Unix(946684800+math.MaxInt64/1000000, (math.MaxInt64%1000000)*1000).UTC()))
+
+	lineBad := &pgsid.Line{A: 0, B: 0, C: 1}
+	lineRefused := &pgsid.Line{A: 1, B: 0, C: 0}
+	lineOk := &pgsid.Line{A: 1, B: 1, C: 0}
+
+	circleNeg := &pgsid.Circle{Center: point(0, 0), Radius: -1}
+	circleSmall := &pgsid.Circle{Center: point(0, 0), Radius: 1}
+	circleOk := &pgsid.Circle{Center: point(0, 0), Radius: 3}
+
+	pathEmpty := &pgsid.Path{Closed: true}
+	pathOpen := &pgsid.Path{Closed: false, Points: []pgsid.Point{point(0, 0), point(1, 1)}}
+	pathClosed := &pgsid.Path{Closed: true, Points: []pgsid.Point{point(0, 0), point(1, 1)}}
+
+	polyEmpty := &pgsid.Polygon{}
+	polySmall := &pgsid.Polygon{Points: []pgsid.Point{point(0, 0), point(1, 1)}}
+	polyOk := &pgsid.Polygon{Points: []pgsid.Point{point(0, 0), point(1, 0), point(0, 1)}}
+
+	jsonOk := jsonText(${JSON.stringify('  { "a" : "<>&" }  ')})
+	jsonBad := jsonText(${JSON.stringify('{"a":"other"}')})
+	jsonbOk := jsonText(${JSON.stringify('{"k":"ok"}')})
+	jsonbWrong := jsonText(${JSON.stringify('{"k":"no"}')})
+	jsonbNul := jsonText(${JSON.stringify('{"k":"\\u0000"}')})
+
+	irOk := pgsid.RangeOf(pgsid.Inclusive(int32(1)), pgsid.Exclusive(int32(5)))
+	irBad := pgsid.RangeOf(pgsid.Inclusive(int32(0)), pgsid.Exclusive(int32(5)))
+	irRev := pgsid.RangeOf(pgsid.Inclusive(int32(5)), pgsid.Inclusive(int32(1)))
+	irEmpty := pgsid.EmptyRange[int32]()
+
+	drOk := pgsid.RangeOf(pgsid.Inclusive(*dateOk), pgsid.Unbounded[pgsid.Date]())
+	drEarly := pgsid.RangeOf(pgsid.Inclusive(*dateEarly), pgsid.Unbounded[pgsid.Date]())
+	drOutOfRange := pgsid.RangeOf(pgsid.Inclusive(*dateOutOfRange), pgsid.Unbounded[pgsid.Date]())
+
+	trrOk := pgsid.RangeOf(pgsid.Inclusive(*tstzOk), pgsid.Unbounded[pgsid.Timestamptz]())
+	trrOutOfRange := pgsid.RangeOf(pgsid.Inclusive(*tstzOutOfRange), pgsid.Unbounded[pgsid.Timestamptz]())
+
+	imrOk := pgsid.Multirange[int32]{irOk}
+	imrNil := pgsid.Multirange[int32](nil)
+	imrRev := pgsid.Multirange[int32]{irRev}
+
+	iaOk := []int32{1, 2}
+	iaBad := []int32{-1, 2}
+	daOk := []pgsid.Date{*dateOk}
+	daOutOfRange := []pgsid.Date{*dateOutOfRange}
+	jaOk := []pgsid.JSON[any]{*jsonOk}
+	jaBad := []pgsid.JSON[any]{*jsonBad}
+	paDomOk := []schema.Pos{1, 2}
+	paDomBad := []schema.Pos{1, -3}
+
 	for _, c := range []struct {
 		name      string
 		sql       string
@@ -138,10 +297,56 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertTz(ctx, InsertTzParams{Tz: zoned(3*hour, 3*3600)}) }},
 		{"a late zoned time", "INSERT INTO shapes (tz) VALUES ($1)", zoned(3*hour, -3600),
 			func(q *Queries) error { return q.InsertTz(ctx, InsertTzParams{Tz: zoned(3*hour, -3600)}) }},
+		{"a recent date", "INSERT INTO shapes (d) VALUES ($1)", dateOk,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateOk}) }},
+		{"an early date", "INSERT INTO shapes (d) VALUES ($1)", dateEarly,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateEarly}) }},
+		{"date infinity", "INSERT INTO shapes (d) VALUES ($1)", dateInf,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateInf}) }},
+		{"date negative infinity", "INSERT INTO shapes (d) VALUES ($1)", dateNegInf,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateNegInf}) }},
+		{"date out of range", "INSERT INTO shapes (d) VALUES ($1)", dateOutOfRange,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateOutOfRange}) }},
+		{"date int32 wrap to infinity", "INSERT INTO shapes (d) VALUES ($1)", dateWrapInf,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateWrapInf}) }},
+		{"date int32 wrap to recent", "INSERT INTO shapes (d) VALUES ($1)", dateWrapOk,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateWrapOk}) }},
+		{"date int32 wrap to early", "INSERT INTO shapes (d) VALUES ($1)", dateWrapEarly,
+			func(q *Queries) error { return q.InsertD(ctx, InsertDParams{D: dateWrapEarly}) }},
+		{"a recent timestamp", "INSERT INTO shapes (ts) VALUES ($1)", tsOk,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsOk}) }},
+		{"an early timestamp", "INSERT INTO shapes (ts) VALUES ($1)", tsEarly,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsEarly}) }},
+		{"timestamp discards zone", "INSERT INTO shapes (ts) VALUES ($1)", tsZoned,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsZoned}) }},
+		{"timestamp(0) rounds up", "INSERT INTO shapes (ts0) VALUES ($1)", tsRoundUp,
+			func(q *Queries) error { return q.InsertTs0(ctx, InsertTs0Params{Ts0: tsRoundUp}) }},
+		{"timestamp(0) rounds down", "INSERT INTO shapes (ts0) VALUES ($1)", tsRoundDown,
+			func(q *Queries) error { return q.InsertTs0(ctx, InsertTs0Params{Ts0: tsRoundDown}) }},
+		{"timestamp out of range", "INSERT INTO shapes (ts) VALUES ($1)", tsOutOfRange,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsOutOfRange}) }},
+		{"timestamp int64 wrap to infinity", "INSERT INTO shapes (ts) VALUES ($1)", tsWrapInf,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsWrapInf}) }},
+		{"timestamp int64 wrap to recent", "INSERT INTO shapes (ts) VALUES ($1)", tsWrapOk,
+			func(q *Queries) error { return q.InsertTs(ctx, InsertTsParams{Ts: tsWrapOk}) }},
+		{"a recent timestamptz", "INSERT INTO shapes (tstz) VALUES ($1)", tstzOk,
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: tstzOk}) }},
+		{"an early timestamptz with zone", "INSERT INTO shapes (tstz) VALUES ($1)", tstzEarly,
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: tstzEarly}) }},
+		{"timestamptz out of range", "INSERT INTO shapes (tstz) VALUES ($1)", tstzOutOfRange,
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: tstzOutOfRange}) }},
+		{"timestamptz int64 wrap to infinity", "INSERT INTO shapes (tstz) VALUES ($1)", tstzWrapInf,
+			func(q *Queries) error { return q.InsertTstz(ctx, InsertTstzParams{Tstz: tstzWrapInf}) }},
 		{"a point left", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(-1, 0)),
 			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pointer(point(-1, 0))}) }},
 		{"a point right", "INSERT INTO shapes (p) VALUES ($1)", pointer(point(1, 0)),
 			func(q *Queries) error { return q.InsertP(ctx, InsertPParams{P: pointer(point(1, 0))}) }},
+		{"an invalid line", "INSERT INTO shapes (ln) VALUES ($1)", lineBad,
+			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: lineBad}) }},
+		{"a refused line", "INSERT INTO shapes (ln) VALUES ($1)", lineRefused,
+			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: lineRefused}) }},
+		{"a valid line", "INSERT INTO shapes (ln) VALUES ($1)", lineOk,
+			func(q *Queries) error { return q.InsertLn(ctx, InsertLnParams{Ln: lineOk}) }},
 		{"the refused segment", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.Lseg{Start: point(-1, 0), End: point(2, 2)},
 			func(q *Queries) error { return q.InsertLs(ctx, InsertLsParams{Ls: &pgsid.Lseg{Start: point(-1, 0), End: point(2, 2)}}) }},
 		{"its reverse", "INSERT INTO shapes (ls) VALUES ($1)", pgsid.Lseg{Start: point(2, 2), End: point(-1, 0)},
@@ -154,6 +359,74 @@ func TestColumnInputs(t *testing.T) {
 			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: &pgsid.Box{High: point(-1, 2), Low: point(2, -1)}}) }},
 		{"another box", "INSERT INTO shapes (b) VALUES ($1)", pgsid.Box{High: point(3, 2), Low: point(-1, -1)},
 			func(q *Queries) error { return q.InsertB(ctx, InsertBParams{B: &pgsid.Box{High: point(3, 2), Low: point(-1, -1)}}) }},
+		{"an empty path", "INSERT INTO shapes (pa) VALUES ($1)", pathEmpty,
+			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pathEmpty}) }},
+		{"an open path", "INSERT INTO shapes (pa) VALUES ($1)", pathOpen,
+			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pathOpen}) }},
+		{"a closed path", "INSERT INTO shapes (pa) VALUES ($1)", pathClosed,
+			func(q *Queries) error { return q.InsertPa(ctx, InsertPaParams{Pa: pathClosed}) }},
+		{"an empty polygon", "INSERT INTO shapes (po) VALUES ($1)", polyEmpty,
+			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: polyEmpty}) }},
+		{"a small polygon", "INSERT INTO shapes (po) VALUES ($1)", polySmall,
+			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: polySmall}) }},
+		{"a triangle polygon", "INSERT INTO shapes (po) VALUES ($1)", polyOk,
+			func(q *Queries) error { return q.InsertPo(ctx, InsertPoParams{Po: polyOk}) }},
+		{"a negative circle", "INSERT INTO shapes (c) VALUES ($1)", circleNeg,
+			func(q *Queries) error { return q.InsertC(ctx, InsertCParams{C: circleNeg}) }},
+		{"a small circle", "INSERT INTO shapes (c) VALUES ($1)", circleSmall,
+			func(q *Queries) error { return q.InsertC(ctx, InsertCParams{C: circleSmall}) }},
+		{"a big circle", "INSERT INTO shapes (c) VALUES ($1)", circleOk,
+			func(q *Queries) error { return q.InsertC(ctx, InsertCParams{C: circleOk}) }},
+		{"json top-level verbatim", "INSERT INTO shapes (j) VALUES ($1)", jsonOk,
+			func(q *Queries) error { return q.InsertJ(ctx, InsertJParams{J: jsonOk}) }},
+		{"json violating", "INSERT INTO shapes (j) VALUES ($1)", jsonBad,
+			func(q *Queries) error { return q.InsertJ(ctx, InsertJParams{J: jsonBad}) }},
+		{"jsonb valid", "INSERT INTO shapes (jb) VALUES ($1)", jsonbOk,
+			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: jsonbOk}) }},
+		{"jsonb violating", "INSERT INTO shapes (jb) VALUES ($1)", jsonbWrong,
+			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: jsonbWrong}) }},
+		{"jsonb nul escape", "INSERT INTO shapes (jb) VALUES ($1)", jsonbNul,
+			func(q *Queries) error { return q.InsertJb(ctx, InsertJbParams{Jb: jsonbNul}) }},
+		{"int4range valid", "INSERT INTO shapes (ir) VALUES ($1)", &irOk,
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irOk}) }},
+		{"int4range violating", "INSERT INTO shapes (ir) VALUES ($1)", &irBad,
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irBad}) }},
+		{"int4range reversed bounds", "INSERT INTO shapes (ir) VALUES ($1)", &irRev,
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irRev}) }},
+		{"int4range empty", "INSERT INTO shapes (ir) VALUES ($1)", &irEmpty,
+			func(q *Queries) error { return q.InsertIr(ctx, InsertIrParams{Ir: &irEmpty}) }},
+		{"daterange valid", "INSERT INTO shapes (dr) VALUES ($1)", &drOk,
+			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: &drOk}) }},
+		{"daterange violating", "INSERT INTO shapes (dr) VALUES ($1)", &drEarly,
+			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: &drEarly}) }},
+		{"daterange out-of-range bound", "INSERT INTO shapes (dr) VALUES ($1)", &drOutOfRange,
+			func(q *Queries) error { return q.InsertDr(ctx, InsertDrParams{Dr: &drOutOfRange}) }},
+		{"tstzrange valid", "INSERT INTO shapes (trr) VALUES ($1)", &trrOk,
+			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: &trrOk}) }},
+		{"tstzrange out-of-range bound", "INSERT INTO shapes (trr) VALUES ($1)", &trrOutOfRange,
+			func(q *Queries) error { return q.InsertTrr(ctx, InsertTrrParams{Trr: &trrOutOfRange}) }},
+		{"int4multirange valid", "INSERT INTO shapes (imr) VALUES ($1)", &imrOk,
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrOk}) }},
+		{"int4multirange nil is empty not null", "INSERT INTO shapes (imr) VALUES ($1)", &imrNil,
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrNil}) }},
+		{"int4multirange reversed element", "INSERT INTO shapes (imr) VALUES ($1)", &imrRev,
+			func(q *Queries) error { return q.InsertImr(ctx, InsertImrParams{Imr: &imrRev}) }},
+		{"int4 array valid", "INSERT INTO shapes (ia) VALUES ($1)", iaOk,
+			func(q *Queries) error { return q.InsertIa(ctx, InsertIaParams{Ia: iaOk}) }},
+		{"int4 array violating", "INSERT INTO shapes (ia) VALUES ($1)", iaBad,
+			func(q *Queries) error { return q.InsertIa(ctx, InsertIaParams{Ia: iaBad}) }},
+		{"date array valid", "INSERT INTO shapes (da) VALUES ($1)", daOk,
+			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: daOk}) }},
+		{"date array out-of-range element", "INSERT INTO shapes (da) VALUES ($1)", daOutOfRange,
+			func(q *Queries) error { return q.InsertDa(ctx, InsertDaParams{Da: daOutOfRange}) }},
+		{"json array compacted and html-escaped", "INSERT INTO shapes (ja) VALUES ($1)", jaOk,
+			func(q *Queries) error { return q.InsertJa(ctx, InsertJaParams{Ja: jaOk}) }},
+		{"json array violating", "INSERT INTO shapes (ja) VALUES ($1)", jaBad,
+			func(q *Queries) error { return q.InsertJa(ctx, InsertJaParams{Ja: jaBad}) }},
+		{"domain array valid", "INSERT INTO shapes (pa_dom) VALUES ($1)", paDomOk,
+			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: paDomOk}) }},
+		{"domain array violating element", "INSERT INTO shapes (pa_dom) VALUES ($1)", paDomBad,
+			func(q *Queries) error { return q.InsertPaDom(ctx, InsertPaDomParams{PaDom: paDomBad}) }},
 		{"a domain point left", "INSERT INTO shapes (sp) VALUES ($1)", pointer(point(-1, 0)),
 			func(q *Queries) error { return q.InsertSp(ctx, InsertSpParams{Sp: pointer(point(-1, 0))}) }},
 		{"a domain point right", "INSERT INTO shapes (sp) VALUES ($1)", pointer(point(1, 0)),
@@ -192,6 +465,7 @@ sql:
   paths: [queries/*.sql]
   typecheck: { plpgsql: false }
   codegen:
+    checks: { defaultCollation: C, clientEncoding: UTF8, serverEncoding: UTF8 }
     go:
       driver: pgx
       schema: { outDir: generated/go/schema }
@@ -212,7 +486,7 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-it('checks a Go query writing time, timetz, point, lseg and box columns before sending', async () => {
+it('checks a Go query writing temporal, geometric, json, range, multirange and array columns before sending', async () => {
   const built = await buildProject({ baseDirectory: root })
   expect(built.state.diagnostics).toEqual([])
   await writeFile(join(root, 'generated/go/queries/shapes/column_inputs_test.go'), goTest)

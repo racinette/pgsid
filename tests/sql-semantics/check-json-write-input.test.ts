@@ -8,7 +8,7 @@ import { buildProject } from '../../src/project-runtime.js'
 import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 
-it('preserves raw JSON query parameters and validates SQL-coerced Go wrappers without trusting cached type metadata', async () => {
+it('validates JSON query parameters before sending and validates SQL-coerced Go wrappers without trusting cached type metadata', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-json-write-'))
   try {
     await mkdir(join(root, 'queries'))
@@ -72,7 +72,9 @@ func TestRawJSONReachesDatabase(t *testing.T){
  params:=InsertDocumentParams{Document:document,DomainDocument:&domainDocument,ExpectedKind:&kind,ExpectedSource:&source}
  if err:=queries.InsertDocument(context.Background(),params);err!=nil{t.Fatal(err)}
  if db.calls!=1 || len(db.arguments)!=4 || db.arguments[0]!=params.Document || db.arguments[1]!=params.DomainDocument || db.arguments[2]!=params.ExpectedKind || db.arguments[3]!=params.ExpectedSource{t.Fatal("raw JSON parameters changed")}
- document=documentText(t,"[1]");db.failure=errors.New("database JSON input rejection")
+ invalid:=params;invalid.Document=documentText(t,"[1]")
+ if err:=queries.InsertDocument(context.Background(),invalid);err==nil || db.calls!=1{t.Fatal("violating JSON query reached database",err)}
+ db.failure=errors.New("database JSON input rejection")
  if err:=queries.InsertDocument(context.Background(),params);!errors.Is(err,db.failure) || db.calls!=2{t.Fatal("database JSON error lost",err)}
 }
 func TestPublicJSONInputs(t *testing.T){
@@ -125,7 +127,9 @@ func TestJSONFieldValues(t *testing.T){
  if err:=pgsid.ValidatePublicJsonFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSON extraction failed",err)}
  db:=&recordingJSONDB{};queries:=New(db);raw:=schema.NestedDocument(documentText(t,source));bypass=false
  params:=InsertDocumentFieldParams{Document:&raw,FieldName:&key,ExpectedText:&expected,Bypass:&bypass}
- if err:=queries.InsertDocumentField(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("raw JSON field input failed",err)}
+ if err:=queries.InsertDocumentField(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSON field reached database",err)}
+ expected="last"
+ if err:=queries.InsertDocumentField(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid JSON field input failed",err)}
  if db.arguments[0]!=params.Document||db.arguments[1]!=params.FieldName||db.arguments[2]!=params.ExpectedText||db.arguments[3]!=params.Bypass{t.Fatal("raw JSON extraction parameters changed")}
 }
 `,

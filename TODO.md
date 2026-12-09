@@ -357,7 +357,7 @@ expression handled and another not; the suites mostly take one feature at a time
 - [x] Go leaves the table checks of array, other temporal, geometric, json and range columns of queries to
       the server; review per type whether what the checks call malformed is what pgx refuses to send.
       (time, timetz, point, lseg and box enabled.)
-- [ ] Go still leaves date, timestamp, timestamptz, line, circle, path, polygon, json, jsonb, range,
+- [x] Go still leaves date, timestamp, timestamptz, line, circle, path, polygon, json, jsonb, range,
       multirange and array query columns to the server: port what pgx sends (its int32 and int64 day and
       microsecond wrap onto the infinities, the 22P03 codes, an empty path or polygon, json as
       json.Marshal writes it), carry the server's message and a domain element's constraint, then enable.

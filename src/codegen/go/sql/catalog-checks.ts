@@ -829,7 +829,7 @@ export function renderGoSchemaCheckArtifacts(
           parameters: [{ names: ['value'], type: goBase }],
           results: [
             { type: go.selector(go.ident('checkruntime'), portable) },
-            { type: go.ident('string') },
+            { type: go.ident('checkReadNote') },
             { type: go.ident('bool') },
           ],
           body: [go.return(go.call(go.ident(converter), [go.ident('value')]))],
@@ -1302,7 +1302,11 @@ export function renderGoSchemaCheckArtifacts(
               ? [
                   convertedWithMessage(field)
                     ? go.index(go.selector(row, 'messages'), go.string(item.name))
-                    : (steps.messages.get(item.name) ?? go.string('')),
+                    : steps.messages.has(item.name)
+                      ? go.composite(go.ident('checkReadNote'), [
+                          go.keyValue('message', steps.messages.get(item.name)!),
+                        ])
+                      : go.composite(go.ident('checkReadNote')),
                 ]
               : []),
             value,
@@ -1504,7 +1508,7 @@ export function renderGoSchemaCheckArtifacts(
       [
         { names: ['supplied'], type: go.ident('bool') },
         { names: ['input'], type: go.ident('string') },
-        ...(messaged ? [{ names: ['message'], type: go.ident('string') }] : []),
+        ...(messaged ? [{ names: ['note'], type: go.ident('checkReadNote') }] : []),
         { names: ['value'], type: runtimeName(rustType) },
       ],
       [{ type: runtimeName(rustType) }, { type: go.pointer(go.ident('checkReadFault')) }],
@@ -1512,13 +1516,19 @@ export function renderGoSchemaCheckArtifacts(
         when(
           'Error',
           go.keyValue('failure', go.selector(go.ident('value'), 'Error')),
-          ...(messaged ? [go.keyValue('message', go.ident('message'))] : []),
+          ...(messaged
+            ? [
+                go.keyValue('message', go.selector(go.ident('note'), 'message')),
+                go.keyValue('owner', go.selector(go.ident('note'), 'owner')),
+                go.keyValue('constraint', go.selector(go.ident('note'), 'constraint')),
+              ]
+            : []),
         ),
         // A text's reading the encodings decide names them.
         when(
           'Unknown',
           go.keyValue('database', go.ident('true')),
-          ...(messaged ? [go.keyValue('message', go.ident('message'))] : []),
+          ...(messaged ? [go.keyValue('message', go.selector(go.ident('note'), 'message'))] : []),
         ),
         when('Unimplemented', go.keyValue('unsupported', go.ident('true'))),
         go.return(go.ident('value'), go.ident('nil')),
@@ -1800,7 +1810,12 @@ export function renderGoSchemaCheckArtifacts(
             ...fields.filter((field) => !field.unread).map((field) => field.internal),
             ...(rustGroup.source ? [{ names: ['eager'], type: go.ident('bool') }] : []),
             ...(fields.some(convertedWithMessage)
-              ? [{ names: ['messages'], type: go.map(go.ident('string'), go.ident('string')) }]
+              ? [
+                  {
+                    names: ['messages'],
+                    type: go.map(go.ident('string'), go.ident('checkReadNote')),
+                  },
+                ]
               : []),
             // Whether each value a NOT NULL constraint reads is NULL, by column, where it is given,
             // and the columns whose value left to the database is not NULL.
@@ -1914,7 +1929,7 @@ export function renderGoSchemaCheckArtifacts(
           ? [
               go.keyValue(
                 'messages',
-                go.composite(go.map(go.ident('string'), go.ident('string')), messages),
+                go.composite(go.map(go.ident('string'), go.ident('checkReadNote')), messages),
               ),
             ]
           : []),
@@ -2303,6 +2318,7 @@ export function renderGoSchemaCheckArtifacts(
         ...(publicPackages.has('strings') ? [{ path: 'strings' }] : []),
         ...(publicPackages.has('pgtype') ? [{ path: 'github.com/jackc/pgx/v5/pgtype' }] : []),
         ...(publicPackages.has('time') ? [{ path: 'time' }] : []),
+        ...(publicPackages.has('json') ? [{ path: 'encoding/json' }] : []),
         ...(publicPackages.has('operations')
           ? [{ path: `${evaluator}/pg_catalog`, as: 'pg_catalog' }]
           : []),
@@ -2409,6 +2425,8 @@ const checkResultDeclarations = (): GoDeclaration[] => {
         { names: ['named'], type: go.ident('bool') },
         // The input whose reading gave the result, before the check ran.
         { names: ['read'], type: go.ident('string') },
+        // For a domain element's CHECK violation raised while reading a container input.
+        { names: ['readOwner', 'readConstraint'], type: go.ident('string') },
         // The column a table's NOT NULL constraint holds, or a domain's value.
         { names: ['column'], type: go.ident('string') },
       ]),
@@ -2566,6 +2584,7 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
   for _, check := range met {
     value, failure := check.Result()
     if sql, ok := failure.(*pgsid.SQLError); ok {
+      if check.readConstraint != "" { return pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message()), true }
       if check.column != "" { return pgsid.NewNotNullViolation(check.owner, check.column, sql.Message()), true }
       return pgsid.NewCheckEvaluationFailure(check.owner, check.constraint, sql), true
     }
@@ -2697,13 +2716,27 @@ func CheckUnsent(readings ...CheckReading) error {
 func (r CheckReading) Failure() error {
   if r.err != nil { return nil }
   var failed error
+  evaluated, unsupported := false, false
   for _, check := range r.checks {
-    if check.read == "" || check.failure == nil { continue }
+    if check.read == "" {
+      if check.failure == nil { evaluated = true }
+      if _, ok := check.failure.(*pgsid.Unsupported); ok { unsupported = true }
+      continue
+    }
+    if check.failure == nil { continue }
     sql, ok := check.failure.(*pgsid.SQLError)
     if !ok { return errParameterUndecided }
-    if failed == nil { failed = sql }
+    if failed == nil {
+      if check.readConstraint != "" {
+        failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
+      } else {
+        failed = sql
+      }
+    }
   }
-  return failed
+  if failed != nil { return failed }
+  if !evaluated && unsupported { return errParameterUndecided }
+  return nil
 }
 // DomainFailure is the first of the domain's checks that rejects the parameter read as that
 // domain, named as its validation names it; where one is undecided here before any rejects, the
@@ -2953,6 +2986,10 @@ func parameterValue(value any) (reflect.Value, bool) {
       value = native.Elem().Interface()
       continue
     case reflect.Slice, reflect.Map:
+      if nullable, ok := value.(interface{ IsNull() bool }); ok {
+        if nullable.IsNull() { return reflect.Value{}, false }
+        return native, true
+      }
       if native.IsNil() { return reflect.Value{}, false }
     }
     return native, true
@@ -3270,18 +3307,22 @@ func checkRouteOutcome(checks []CheckEvaluation, err error, shared *checkShared)
 // the server's input raises, undecided as only the database decides the reading, or with a value
 // the evaluator does not read. A supplied input no server input reads is malformed: it ends the
 // whole evaluation with a conversion error instead.
-const goRustResultSource = `type checkReadFault struct {
+const goRustResultSource = `type checkReadNote struct {
+  message, owner, constraint string
+}
+type checkReadFault struct {
   input string
   failure checkruntime.SqlError
-  // The server's message for the failure, where it names more than the failure's SQLSTATE does.
-  message string
+  // The server's message for the failure, where it names more than the failure's SQLSTATE does,
+  // and the domain owner and constraint where a domain element's CHECK failed while reading.
+  message, owner, constraint string
   database, unsupported, malformed bool
 }
 // A check's result where reading its inputs failed it before it ran, or the conversion error a
 // malformed input ends the evaluation with.
 func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEvaluation, error) {
   if fault.malformed { return CheckEvaluation{}, checkMalformed(fault.input) }
-  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input}, nil
+  return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input, readOwner: fault.owner, readConstraint: fault.constraint}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
   if read.database && read.message != "" {

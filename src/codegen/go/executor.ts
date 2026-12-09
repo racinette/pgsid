@@ -469,7 +469,10 @@ export function goExecutorDeclaration(
     // A parameter no check reads is read by its type's receive function all the same, which may
     // refuse what pgx sends: as the parts of a container are.
     const untouched = !tableRead.has(parameter) && !domainRead.has(parameter) && !constrained
-    const parts = described?.container || untouched ? described : undefined
+    const parts =
+      !tableRead.has(parameter) && !domainRead.has(parameter) && (described?.container || untouched)
+        ? described
+        : undefined
     reading(
       parameter,
       parts

@@ -41,14 +41,16 @@ const element = runtime('ArrayElement')
 const cell = go.ident('cell')
 const value = go.ident('value')
 const anyParameter = [{ names: ['value'], type: go.any() }]
-// A converter's results: the runtime value, the server's message for its error where that names
-// more than the error does, and false where the public value is malformed.
+// A converter's results: the runtime value, the server's message and domain constraint for its
+// error where that names more than the error does, and false where the public value is malformed.
 const converterResults = (returnType: string) => [
   { type: runtime(returnType) },
-  { type: go.ident('string') },
+  { type: go.ident('checkReadNote') },
   { type: go.ident('bool') },
 ]
-const noMessage = go.string('')
+const noMessage = go.composite(go.ident('checkReadNote'))
+const noteOf = (message: GoExpression): GoExpression =>
+  go.composite(go.ident('checkReadNote'), [go.keyValue('message', message)])
 
 // The fixed converters each family's public value goes through, by runtime value type.
 const typedConverters: Readonly<
@@ -64,8 +66,8 @@ const typedConverters: Readonly<
   LineValue: { name: 'checkPublicLine', type: 'Line' },
   LsegValue: { name: 'checkPublicLseg', type: 'Lseg' },
   BoxValue: { name: 'checkPublicBox', type: 'Box' },
-  PathValue: { name: 'checkPublicPath', type: 'Path', malformable: true },
-  PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon', malformable: true },
+  PathValue: { name: 'checkPublicPath', type: 'Path' },
+  PolygonValue: { name: 'checkPublicPolygon', type: 'Polygon' },
   CircleValue: { name: 'checkPublicCircle', type: 'Circle' },
   NumericValue: { name: 'checkPublicNumeric', type: 'Numeric' },
 }
@@ -167,8 +169,9 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       // Text the server validates, with its message for a refusal.
       text(expression: GoExpression): GoExpression {
         const value = go.ident(`part${count}`)
-        steps.message = go.ident(`message${count++}`)
-        statements.push(go.assign([value, steps.message], [expression]))
+        const raw = go.ident(`message${count++}`)
+        steps.message = noteOf(raw)
+        statements.push(go.assign([value, raw], [expression]))
         return value
       },
     }
@@ -296,6 +299,17 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
       ])
       return wrap(typed.malformable ? steps.checked(converted) : converted)
     }
+    // JSON and JSONB values inside binary containers bypass pgtype.TextValuer in pgx and go
+    // through JSONCodec (verbatim for string/[]byte/json.RawMessage, encoding/json.Marshal else).
+    if (type === 'pg_catalog."json"' || type === 'pg_catalog.jsonb') {
+      helpers.add('checkPublicJsonText')
+      const input = textInput(
+        type,
+        () => steps.checked(go.call(go.ident('checkPublicJsonText'), [cell, go.ident('true')])),
+        steps,
+      )
+      return input ? wrap(input) : null
+    }
     // A value sent as text goes through its type's input, as array input reads each element.
     const input = textInput(type, text, steps)
     if (input) return wrap(input)
@@ -341,7 +355,7 @@ export function createGoCheckPublicContainers(options: GoCheckPublicContainerOpt
         const read = steps.converted(
           go.call(go.ident(textAdapter), [known, ...textEncoding(options.context)]),
         )
-        steps.message = read.message
+        steps.message = noteOf(read.message)
         return wrap(read.value)
       }
       case 'EnumValue': {

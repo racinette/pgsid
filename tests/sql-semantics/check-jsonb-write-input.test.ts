@@ -9,7 +9,7 @@ import { writeGoEvaluatorFor } from '../support/go-evaluator.js'
 import { goCheckResultHelpers } from '../support/go-check-results.js'
 import { PGlite } from '@electric-sql/pglite'
 
-it('validates SQL-coerced Go JSONB graphs and forwards raw JSONB query parameters unchanged', async () => {
+it('validates SQL-coerced Go JSONB graphs and checks JSONB query parameters before forwarding unchanged', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pgsid-jsonb-write-'))
   try {
     const oracle = await PGlite.create()
@@ -119,6 +119,7 @@ import (
  "context"
  "encoding/json"
  "errors"
+ "reflect"
  "testing"
  pgsid "example.com/pgsid-fixture/generated/queries/pgsid/pgx"
  schema "example.com/pgsid-fixture/generated/schema/public"
@@ -134,9 +135,11 @@ func TestRawJSONBReachesDatabase(t *testing.T){
  db:=&recordingJSONBDB{};queries:=New(db)
  raw:=documentText(t,${JSON.stringify('{"a":9007199254740993,"a":2}')});domain:=schema.RetainedDocument(raw);kind:="object";source:="deliberately wrong"
  params:=InsertDocumentParams{Document:raw,DomainDocument:&domain,ExpectedKind:&kind,ExpectedSource:&source}
+ if err:=queries.InsertDocument(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSONB query reached database",err)}
+ source=${JSON.stringify('{"a": 2}')}
  if err:=queries.InsertDocument(context.Background(),params);err!=nil||db.calls!=1{t.Fatal(err)}
  if len(db.arguments)!=4||db.arguments[0]!=params.Document||db.arguments[1]!=params.DomainDocument||db.arguments[2]!=params.ExpectedKind||db.arguments[3]!=params.ExpectedSource{t.Fatal("raw JSONB parameters changed")}
- db.failure=&pgconn.PgError{Code:"22P02",Message:"invalid JSONB input"};raw=documentText(t,"[1]")
+ db.failure=&pgconn.PgError{Code:"22P02",Message:"invalid JSONB input"}
  if err:=queries.InsertDocument(context.Background(),params);!errors.Is(err,db.failure)||db.calls!=2{t.Fatal("database conversion error lost",err)}
 }
 func TestCoercedJSONBValues(t *testing.T){
@@ -177,7 +180,9 @@ func TestJSONBFieldWrites(t *testing.T){
  bypass=true;if err:=pgsid.ValidatePublicJsonbFieldWritesChecks(input);err!=nil{t.Fatal("skipped JSONB read failed",err)}
  db:=&recordingJSONBDB{};queries:=New(db);bypass=false;raw:=documentText(t,${JSON.stringify('{"a":1,"a":2}')});domain:=schema.RetainedDocument(raw)
  params:=InsertDocumentFieldParams{Document:&domain,FieldName:&key,ExpectedText:&expected,ExpectedExists:&exists,Bypass:&bypass}
- if err:=queries.InsertDocumentField(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("raw JSONB extraction input failed",err)}
+ if err:=queries.InsertDocumentField(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSONB extraction reached database",err)}
+ expected="2"
+ if err:=queries.InsertDocumentField(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid JSONB extraction input failed",err)}
  if len(db.arguments)!=5||db.arguments[0]!=params.Document||db.arguments[1]!=params.FieldName||db.arguments[2]!=params.ExpectedText||db.arguments[3]!=params.ExpectedExists||db.arguments[4]!=params.Bypass{t.Fatal("raw JSONB read parameters changed")}
 }
 func TestJSONBCustomConversionBoundary(t *testing.T){
@@ -198,7 +203,7 @@ func TestJSONBConversionWrites(t *testing.T){
  saved:=input;held:=[]any{&text,number,&flag,&integer,sourceJson,sourceStored,targetText,targetNumber,targetFlag,targetInteger,targetJson,targetStored,&bypass}
  before,_:=json.Marshal(held)
  if err:=pgsid.ValidatePublicJsonbConversionWritesChecks(input);err!=nil{t.Fatal(err)}
- after,_:=json.Marshal(held);if input!=saved||string(before)!=string(after){t.Fatal("conversion mutated input")}
+ after,_:=json.Marshal(held);if !reflect.DeepEqual(input,saved)||string(before)!=string(after){t.Fatal("conversion mutated input")}
  input.ExpectedText=pgsid.KnownCheckValue(jsonbDocument(t,"false"))
  if err:=pgsid.ValidatePublicJsonbConversionWritesChecks(input);err==nil{t.Fatal("string category lost")}
  input.SourceText=pgsid.NullCheckValue[*string]();input.ExpectedText=pgsid.NullCheckValue[*values.JSON[any]]()
@@ -227,7 +232,10 @@ func TestJSONBFormatWrites(t *testing.T){
  bypass=true;if err:=pgsid.ValidatePublicJsonbFormatWritesChecks(input);err!=nil{t.Fatal("skipped format failed",err)};bypass=false
  db:=&recordingJSONBDB{};queries:=New(db);raw:=documentText(t,${JSON.stringify('{"a":null,"b":[null,1]}')});domain:=schema.RetainedDocument(raw)
  params:=InsertDocumentFormatParams{Document:&domain,StripArrays:&arrays,ExpectedDefault:&raw,ExpectedStrip:&raw,ExpectedPretty:&pretty,Bypass:&bypass}
- if err:=queries.InsertDocumentFormat(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("raw format rejected locally",err)}
+ if err:=queries.InsertDocumentFormat(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating format reached database",err)}
+ expectedDefault:=documentText(t,${JSON.stringify('{"b":[null,1]}')});expectedStrip:=documentText(t,${JSON.stringify('{"b":[1]}')});pretty=${JSON.stringify(['{', '    "b": [', '        1', '    ]', '}'].join('\n'))}
+ params=InsertDocumentFormatParams{Document:&domain,StripArrays:&arrays,ExpectedDefault:&expectedDefault,ExpectedStrip:&expectedStrip,ExpectedPretty:&pretty,Bypass:&bypass}
+ if err:=queries.InsertDocumentFormat(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid format rejected locally",err)}
  if len(db.arguments)!=6||db.arguments[0]!=params.Document||db.arguments[1]!=params.StripArrays||db.arguments[2]!=params.ExpectedDefault||db.arguments[3]!=params.ExpectedStrip||db.arguments[4]!=params.ExpectedPretty||db.arguments[5]!=params.Bypass{t.Fatal("raw format parameters changed")}
 }
 func TestJSONBEditWrites(t *testing.T){
@@ -241,7 +249,10 @@ func TestJSONBEditWrites(t *testing.T){
  bypass=true;if err:=pgsid.ValidatePublicJsonbEditWritesChecks(input);err!=nil{t.Fatal("skipped edits failed",err)};bypass=false
  db:=&recordingJSONBDB{};queries:=New(db);raw:=documentText(t,"[1,2]");domain:=schema.RetainedDocument(raw)
  params:=InsertDocumentEditParams{Lhs:&domain,Rhs:&raw,KeyName:&key,ElementIndex:&index,ExpectedConcat:&raw,ExpectedKey:&raw,ExpectedIndex:&raw,Bypass:&bypass}
- if err:=queries.InsertDocumentEdit(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("raw edits rejected locally",err)}
+ if err:=queries.InsertDocumentEdit(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating edits reached database",err)}
+ expectedConcat:=documentText(t,"[1,2,1,2]");expectedIndex:=documentText(t,"[1]")
+ params=InsertDocumentEditParams{Lhs:&domain,Rhs:&raw,KeyName:&key,ElementIndex:&index,ExpectedConcat:&expectedConcat,ExpectedKey:&raw,ExpectedIndex:&expectedIndex,Bypass:&bypass}
+ if err:=queries.InsertDocumentEdit(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid edits rejected locally",err)}
  if len(db.arguments)!=8||db.arguments[0]!=params.Lhs||db.arguments[1]!=params.Rhs||db.arguments[2]!=params.KeyName||db.arguments[3]!=params.ElementIndex||db.arguments[4]!=params.ExpectedConcat||db.arguments[5]!=params.ExpectedKey||db.arguments[6]!=params.ExpectedIndex||db.arguments[7]!=params.Bypass{t.Fatal("raw edit parameters changed")}
 }
 func TestJSONBScalarWrites(t *testing.T){
@@ -275,7 +286,9 @@ func TestJSONBRelationWrites(t *testing.T){
  bypass=true;if err:=pgsid.ValidatePublicJsonbRelationWritesChecks(input);err!=nil{t.Fatal("skipped JSONB relation failed",err)}
  db:=&recordingJSONBDB{};queries:=New(db);bypass=false;raw:=documentText(t,${JSON.stringify('{"a":1}')});domain:=schema.RetainedDocument(raw)
  params:=InsertDocumentRelationParams{Lhs:&domain,Rhs:&raw,ExpectedEqual:&equal,ExpectedContains:&contains,ExpectedOrder:&order,Bypass:&bypass}
- if err:=queries.InsertDocumentRelation(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("raw JSONB relation failed locally",err)}
+ if err:=queries.InsertDocumentRelation(context.Background(),params);err==nil||db.calls!=0{t.Fatal("violating JSONB relation reached database",err)}
+ order=0
+ if err:=queries.InsertDocumentRelation(context.Background(),params);err!=nil||db.calls!=1{t.Fatal("valid JSONB relation failed locally",err)}
  if len(db.arguments)!=6||db.arguments[0]!=params.Lhs||db.arguments[1]!=params.Rhs||db.arguments[2]!=params.ExpectedEqual||db.arguments[3]!=params.ExpectedContains||db.arguments[4]!=params.ExpectedOrder||db.arguments[5]!=params.Bypass{t.Fatal("raw JSONB relation parameters changed")}
 }
 `,

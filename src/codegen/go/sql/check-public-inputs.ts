@@ -56,7 +56,8 @@ export const goMalformableAdapter = (expression: GoExpression): boolean =>
 // value pgx sends: a value its input rejects becomes that error, and a value no input reads at
 // all is a malformed input. Converters are fixed per family; the ones a check file uses are
 // emitted with it.
-type GoPublicPackage = 'time' | 'math' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings'
+type GoPublicPackage =
+  'time' | 'math' | 'operations' | 'reflect' | 'pgtype' | 'strconv' | 'strings' | 'json'
 const converters: Record<
   string,
   { dependencies: readonly string[]; source: string; packages?: readonly GoPublicPackage[] }
@@ -91,13 +92,20 @@ func checkPublicNull[P any](field CheckOptional[pgsid.Null[P]]) CheckOptional[P]
   checkPublicNilable: {
     dependencies: [],
     packages: ['reflect'],
-    source: `// A nil slice, map or interface is NULL, as pgx sends it.
+    source: `// A nil slice, map or interface is NULL, as pgx sends it, unless the value itself declares
+// otherwise (such as pgsid.Multirange, whose nil slice is the empty multirange).
 func checkPublicNilable[P any](field CheckOptional[P]) CheckOptional[P] {
   if !field.set || field.null { return field }
   native := reflect.ValueOf(any(field.value))
   if !native.IsValid() { return CheckOptional[P]{set: true, null: true} }
   switch native.Kind() {
-  case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
+  case reflect.Pointer, reflect.Interface:
+    if native.IsNil() { return CheckOptional[P]{set: true, null: true} }
+  case reflect.Slice, reflect.Map:
+    if nullable, ok := any(field.value).(interface{ IsNull() bool }); ok {
+      if nullable.IsNull() { return CheckOptional[P]{set: true, null: true} }
+      return field
+    }
     if native.IsNil() { return CheckOptional[P]{set: true, null: true} }
   }
   return field
@@ -116,13 +124,42 @@ func checkPublicChecked[P, R any](field CheckOptional[P], convert func(P) (R, bo
   checkPublicContainer: {
     dependencies: [],
     source: `// checkPublicContainer converts an input's value as checkPublicChecked does, with the server's
-// message for the error reading it raises where that names more than the error does: for a
-// container, the error a part fails it with.
-func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, string, bool)) (CheckOptional[R], string, bool) {
-  if !field.set { return CheckOptional[R]{}, "", true }
-  if field.null { return CheckOptional[R]{set: true, null: true}, "", true }
-  value, message, ok := convert(field.value)
-  return KnownCheckValue(value), message, ok
+// message and domain constraint for the error reading it raises where that names more than the
+// error does: for a container, the error a part fails it with.
+func checkPublicContainer[P, R any](field CheckOptional[P], convert func(P) (R, checkReadNote, bool)) (CheckOptional[R], checkReadNote, bool) {
+  if !field.set { return CheckOptional[R]{}, checkReadNote{}, true }
+  if field.null { return CheckOptional[R]{set: true, null: true}, checkReadNote{}, true }
+  value, note, ok := convert(field.value)
+  return KnownCheckValue(value), note, ok
+}`,
+  },
+  checkPublicJsonText: {
+    dependencies: [],
+    packages: ['json', 'pgtype'],
+    source: `// Top-level json/jsonb uses pgx's preferred text format, where pgtype.TextValuer (such as
+// pgsid.JSON) sends its raw text verbatim; binary containers (arrays, composites) bypass
+// TextValuer and go through JSONCodec, which sends string/[]byte/json.RawMessage verbatim and
+// marshals every other value through encoding/json.Marshal.
+func checkPublicJsonText(value any, binary bool) (string, bool) {
+  if !binary {
+    if raw, ok := value.(string); ok { return raw, true }
+    if textValuer, ok := value.(pgtype.TextValuer); ok {
+      text, err := textValuer.TextValue()
+      if err != nil || !text.Valid { return "", false }
+      return text.String, true
+    }
+  }
+  switch raw := value.(type) {
+  case string:
+    return raw, true
+  case []byte:
+    return string(raw), true
+  case json.RawMessage:
+    return string(raw), true
+  }
+  encoded, err := json.Marshal(value)
+  if err != nil { return "", false }
+  return string(encoded), true
 }`,
   },
   checkPublicTextValue: {
@@ -152,30 +189,39 @@ func checkPublicCivilDays(year, month, day int) int {
 }`,
   },
   checkPublicDate: {
-    dependencies: ['checkPublicCivilDays'],
-    source: `// The server keeps a date as days from 2000-01-01, its infinities as the int32 extremes.
+    dependencies: [],
+    packages: ['time'],
+    source: `// pgx sends a date as int32 days from 2000-01-01, wrapping out-of-int32 dates; date_recv takes
+// the int32 extremes as infinities and rejects dates outside [-4713-11-24, 5874897-12-31].
 func checkPublicDate(value pgsid.Date) checkruntime.DateValue {
   day, finite := value.Time()
   if !finite {
     if value.Infinity() > 0 { return checkruntime.MakeStoredDateValue(2147483647) }
     return checkruntime.MakeStoredDateValue(-2147483648)
   }
-  days := checkPublicCivilDays(day.Year(), int(day.Month()), day.Day()) - 10957
-  if days < -2451545 || days > 2145031948 {
-    return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlError(3452552)}
+  tUnix := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC).Unix()
+  days := int32((tUnix - 946684800) / 86400)
+  if days == 2147483647 || days == -2147483648 {
+    return checkruntime.MakeStoredDateValue(int(days))
   }
-  return checkruntime.MakeStoredDateValue(days)
+  if days < -2451545 || days > 2145031948 {
+    return checkruntime.DateValue{Kind: checkruntime.DateValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "date out of range")}
+  }
+  return checkruntime.MakeStoredDateValue(int(days))
 }`,
   },
   checkPublicInstant: {
     dependencies: [],
     packages: ['time'],
-    source: `// Microseconds from 2000-01-01, as pgx sends a time, or false when the server's input rejects it:
-// from 4714-11-24 00:00 BC up to, not including, 294277-01-01.
-func checkPublicInstant(instant time.Time) (int64, bool) {
-  if year := instant.Year(); year < -4713 || year > 294276 { return 0, false }
-  shifted := instant.UnixMicro() - 946684800000000
-  return shifted, shifted >= -211813488000000000 && shifted < 9223371331200000000
+    source: `// Microseconds from 2000-01-01 as pgx encodes them in binary (wrapping int64 as pgx does), or
+// false when timestamp_recv/timestamptz_recv rejects the wire int64 as out of range.
+func checkPublicInstant(instant time.Time, discardZone bool) (int64, bool) {
+  if discardZone {
+    instant = time.Date(instant.Year(), instant.Month(), instant.Day(), instant.Hour(), instant.Minute(), instant.Second(), instant.Nanosecond(), time.UTC)
+  }
+  micros := instant.Unix()*1000000 + int64(instant.Nanosecond())/1000 - 946684800000000
+  if micros == 9223372036854775807 || micros == -9223372036854775808 { return micros, true }
+  return micros, micros >= -211813488000000000 && micros < 9223371331200000000
 }`,
   },
   checkPublicTimestamp: {
@@ -186,8 +232,8 @@ func checkPublicInstant(instant time.Time) (int64, bool) {
     if value.Infinity() > 0 { return checkruntime.MakeStoredTimestampValue(9223372036854775807) }
     return checkruntime.MakeStoredTimestampValue(-9223372036854775808)
   }
-  micros, ok := checkPublicInstant(instant)
-  if !ok { return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlError(3452552)} }
+  micros, ok := checkPublicInstant(instant, true)
+  if !ok { return checkruntime.TimestampValue{Kind: checkruntime.TimestampValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "timestamp out of range")} }
   return checkruntime.MakeStoredTimestampValue(micros)
 }`,
   },
@@ -199,8 +245,8 @@ func checkPublicInstant(instant time.Time) (int64, bool) {
     if value.Infinity() > 0 { return checkruntime.MakeStoredTimestamptzValue(9223372036854775807) }
     return checkruntime.MakeStoredTimestamptzValue(-9223372036854775808)
   }
-  micros, ok := checkPublicInstant(instant)
-  if !ok { return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlError(3452552)} }
+  micros, ok := checkPublicInstant(instant, false)
+  if !ok { return checkruntime.TimestamptzValue{Kind: checkruntime.TimestamptzValueError, Error: checkruntime.MakeSqlErrorMessage(3452552, "timestamp out of range")} }
   return checkruntime.MakeStoredTimestamptzValue(micros)
 }`,
   },
@@ -249,10 +295,10 @@ func checkPublicFloat8Lt(left, right float64) bool { return !math.IsNaN(left) &&
   },
   checkPublicLine: {
     dependencies: ['checkPublicFloatBits'],
-    source: `// line_in rejects coefficients A and B that are both within 1e-6 of zero.
+    source: `// line_recv rejects coefficients A and B that are both within 1e-6 of zero with 22P03.
 func checkPublicLine(value pgsid.Line) checkruntime.LineValue {
   if math.Abs(value.A) <= 1e-6 && math.Abs(value.B) <= 1e-6 {
-    return checkruntime.LineValue{Kind: checkruntime.LineValueError, Error: checkruntime.MakeSqlError(3484946)}
+    return checkruntime.LineValue{Kind: checkruntime.LineValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid line specification: A and B cannot both be zero")}
   }
   return checkruntime.MakeLineBits(checkPublicFloatBits(value.A), checkPublicFloatBits(value.B), checkPublicFloatBits(value.C))
 }`,
@@ -275,29 +321,34 @@ func checkPublicBox(value pgsid.Box) checkruntime.BoxValue {
   },
   checkPublicPoints: {
     dependencies: ['checkPublicFloatBits'],
-    source: `func checkPublicPoints(points []pgsid.Point) ([]checkruntime.PointPayload, bool) {
-  if len(points) == 0 { return nil, false }
+    source: `func checkPublicPoints(points []pgsid.Point) []checkruntime.PointPayload {
   result := make([]checkruntime.PointPayload, len(points))
   for index, point := range points {
     result[index] = checkruntime.PointPayload{X: checkPublicFloatBits(point.X), Y: checkPublicFloatBits(point.Y), WireKnown: true}
   }
-  return result, true
+  return result
 }`,
   },
   checkPublicPath: {
     dependencies: ['checkPublicPoints'],
-    source: `func checkPublicPath(value pgsid.Path) (checkruntime.PathValue, bool) {
-  points, ok := checkPublicPoints(value.Points)
-  if !ok { return checkruntime.PathValue{}, false }
-  return checkruntime.MakePathValue(checkruntime.PathPayload{Closed: value.Closed, Points: points}), true
+    source: `// pgx sends an empty path in binary; path_recv rejects npts <= 0 with 22P03.
+func checkPublicPath(value pgsid.Path) checkruntime.PathValue {
+  npts := int32(len(value.Points))
+  if npts <= 0 || npts >= 134217726 {
+    return checkruntime.PathValue{Kind: checkruntime.PathValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid number of points in external \\"path\\" value")}
+  }
+  return checkruntime.MakePathValue(checkruntime.PathPayload{Closed: value.Closed, Points: checkPublicPoints(value.Points)})
 }`,
   },
   checkPublicPolygon: {
     dependencies: ['checkPublicPoints'],
-    source: `// poly_in caches the bounding box make_bound_box computes from the points in order.
-func checkPublicPolygon(value pgsid.Polygon) (checkruntime.PolygonValue, bool) {
-  points, ok := checkPublicPoints(value.Points)
-  if !ok { return checkruntime.PolygonValue{}, false }
+    source: `// poly_recv rejects npts <= 0 with 22P03 and caches the bounding box make_bound_box computes.
+func checkPublicPolygon(value pgsid.Polygon) checkruntime.PolygonValue {
+  npts := int32(len(value.Points))
+  if npts <= 0 || npts >= 134217725 {
+    return checkruntime.PolygonValue{Kind: checkruntime.PolygonValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid number of points in external \\"polygon\\" value")}
+  }
+  points := checkPublicPoints(value.Points)
   low, high := value.Points[0], value.Points[0]
   for _, point := range value.Points[1:] {
     if checkPublicFloat8Lt(point.X, low.X) { low.X = point.X }
@@ -306,15 +357,15 @@ func checkPublicPolygon(value pgsid.Polygon) (checkruntime.PolygonValue, bool) {
     if checkPublicFloat8Lt(high.Y, point.Y) { high.Y = point.Y }
   }
   bounds := checkruntime.MakeBoxBits(checkPublicFloatBits(high.X), checkPublicFloatBits(high.Y), checkPublicFloatBits(low.X), checkPublicFloatBits(low.Y))
-  return checkruntime.MakePolygonValue(checkruntime.PolygonPayload{Points: points, Bounds: bounds}), true
+  return checkruntime.MakePolygonValue(checkruntime.PolygonPayload{Points: points, Bounds: bounds})
 }`,
   },
   checkPublicCircle: {
     dependencies: ['checkPublicFloatBits'],
-    source: `// circle_in rejects a negative radius.
+    source: `// circle_recv rejects a negative radius with 22P03.
 func checkPublicCircle(value pgsid.Circle) checkruntime.CircleValue {
   if value.Radius < 0 {
-    return checkruntime.CircleValue{Kind: checkruntime.CircleValueError, Error: checkruntime.MakeSqlError(3484946)}
+    return checkruntime.CircleValue{Kind: checkruntime.CircleValueError, Error: checkruntime.MakeSqlErrorMessage(3484947, "invalid radius in external \\"circle\\" value")}
   }
   return checkruntime.MakeCircleBits(checkPublicFloatBits(value.Center.X), checkPublicFloatBits(value.Center.Y), checkPublicFloatBits(value.Radius))
 }`,
@@ -364,6 +415,10 @@ func checkPublicCell(value any) (any, bool) {
       value = native.Elem().Interface()
       continue
     case reflect.Slice, reflect.Map:
+      if nullable, ok := value.(interface{ IsNull() bool }); ok {
+        if nullable.IsNull() { return nil, true }
+        return value, false
+      }
       if native.IsNil() { return nil, true }
     }
     return value, false
@@ -395,24 +450,25 @@ func checkPublicUnsigned(cell any) (uint64, bool) {
     dependencies: [],
     source: `// The server reads a container's parts in order: the first part its input rejects fails the
 // whole value, and an undecided part leaves it undecided as that part is, since that part may be
-// the one rejected. A converter gives, beside a part's error, the server's message for it where
-// that names more than the error does, such as a domain's rejection of the part.
+// the one rejected. A converter gives, beside a part's error, the server's message and domain
+// constraint for it where that names more than the error does, such as a domain's rejection of
+// the part.
 type checkPublicParts struct {
   failed bool
   // The kind of the first failed part: an error, Unknown or Unimplemented.
   kind checkruntime.ArrayElementKind
   failure checkruntime.SqlError
-  message string
+  note checkReadNote
 }
-func (p *checkPublicParts) read(part checkruntime.ArrayElement, message string) checkruntime.ArrayElement {
+func (p *checkPublicParts) read(part checkruntime.ArrayElement, note checkReadNote) checkruntime.ArrayElement {
   switch part.Kind {
-  case checkruntime.ArrayElementError, checkruntime.ArrayElementUnknown, checkruntime.ArrayElementUnimplemented: p.fail(part.Kind, part.Error, message)
+  case checkruntime.ArrayElementError, checkruntime.ArrayElementUnknown, checkruntime.ArrayElementUnimplemented: p.fail(part.Kind, part.Error, note)
   }
   return part
 }
-func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure checkruntime.SqlError, message string) {
+func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure checkruntime.SqlError, note checkReadNote) {
   if p.failed { return }
-  p.failed, p.kind, p.failure, p.message = true, kind, failure, message
+  p.failed, p.kind, p.failure, p.note = true, kind, failure, note
 }`,
   },
   checkPublicRange: {
@@ -420,52 +476,57 @@ func (p *checkPublicParts) fail(kind checkruntime.ArrayElementKind, failure chec
     packages: ['pgtype'],
     source: `// A range's bounds go through the subtype's input, then the evaluator's range constructor orders
 // and canonicalizes them as range input does.
-func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, string, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue) (checkruntime.RangeValue, string, bool) {
+func checkPublicRange(value any, bound func(any) (checkruntime.ArrayElement, checkReadNote, bool), empty func() checkruntime.RangeValue, construct func(lower, upper checkruntime.ArrayElement, flags checkruntime.TextValue) checkruntime.RangeValue) (checkruntime.RangeValue, checkReadNote, bool) {
   span, ok := value.(interface{ BoundTypes() (pgtype.BoundType, pgtype.BoundType); Bounds() (any, any) })
-  if !ok { return checkruntime.RangeValue{}, "", false }
+  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
   lowerType, upperType := span.BoundTypes()
-  if lowerType == pgtype.Empty { return empty(), "", true }
+  if lowerType == pgtype.Empty { return empty(), checkReadNote{}, true }
+  if (lowerType != pgtype.Inclusive && lowerType != pgtype.Exclusive && lowerType != pgtype.Unbounded) ||
+    (upperType != pgtype.Inclusive && upperType != pgtype.Exclusive && upperType != pgtype.Unbounded) {
+    return checkruntime.RangeValue{}, checkReadNote{}, false
+  }
   lowerValue, upperValue := span.Bounds()
   var parts checkPublicParts
   cell := func(kind pgtype.BoundType, item any) (checkruntime.ArrayElement, bool) {
     if kind == pgtype.Unbounded { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementNull}, true }
-    part, message, ok := bound(item)
-    return parts.read(part, message), ok
+    part, note, ok := bound(item)
+    if !ok || part.Kind == checkruntime.ArrayElementNull { return checkruntime.ArrayElement{}, false }
+    return parts.read(part, note), true
   }
   lower, ok := cell(lowerType, lowerValue)
-  if !ok { return checkruntime.RangeValue{}, "", false }
+  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
   upper, ok := cell(upperType, upperValue)
-  if !ok { return checkruntime.RangeValue{}, "", false }
+  if !ok { return checkruntime.RangeValue{}, checkReadNote{}, false }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), "", true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, "", true }
-    return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.message, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.RangeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.RangeValue{Kind: checkruntime.RangeValueUnimplemented}, checkReadNote{}, true }
+    return checkruntime.RangeValue{Kind: checkruntime.RangeValueError, Error: parts.failure}, parts.note, true
   }
   flags := "("
   if lowerType == pgtype.Inclusive { flags = "[" }
   if upperType == pgtype.Inclusive { flags += "]" } else { flags += ")" }
-  return construct(lower, upper, checkruntime.MakeTextValue(flags)), "", true
+  return construct(lower, upper, checkruntime.MakeTextValue(flags)), checkReadNote{}, true
 }`,
   },
   checkPublicMultirange: {
     dependencies: ['checkPublicParts'],
     source: `// The evaluator's multirange constructor sorts, drops empty ranges and merges as multirange input does.
-func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, string, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue) (checkruntime.MultirangeValue, string, bool) {
+func checkPublicMultirange(value any, rangeType string, span func(any) (checkruntime.RangeValue, checkReadNote, bool), construct func(checkruntime.ArrayValue) checkruntime.MultirangeValue) (checkruntime.MultirangeValue, checkReadNote, bool) {
   items, ok := value.(interface{ Len() int; Index(int) any })
-  if !ok { return checkruntime.MultirangeValue{}, "", false }
+  if !ok { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
   members := checkruntime.MakeArrayArguments(rangeType, 42)
   var parts checkPublicParts
   for index := 0; index < items.Len(); index++ {
-    member, message, ok := span(items.Index(index))
-    if !ok { return checkruntime.MultirangeValue{}, "", false }
-    members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), message))
+    member, note, ok := span(items.Index(index))
+    if !ok { return checkruntime.MultirangeValue{}, checkReadNote{}, false }
+    members = checkruntime.AppendArrayArgument(members, parts.read(checkruntime.ArrayElementFromRange(member), note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), "", true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, "", true }
-    return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, parts.message, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.MultirangeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueUnimplemented}, checkReadNote{}, true }
+    return checkruntime.MultirangeValue{Kind: checkruntime.MultirangeValueError, Error: parts.failure}, parts.note, true
   }
-  return construct(checkruntime.FinishArrayConstructor(members)), "", true
+  return construct(checkruntime.FinishArrayConstructor(members)), checkReadNote{}, true
 }`,
   },
   checkPublicArray: {
@@ -474,14 +535,14 @@ func checkPublicMultirange(value any, rangeType string, span func(any) (checkrun
     source: `// An array has the dimension count its column declares, each level a slice, or one of several
 // declared counts as the dimension type it holds; below the declared levels a slice is one element.
 // Array input's rules apply: sub-arrays must match and an array without elements has no dimensions.
-func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, string, bool)) (checkruntime.ArrayValue, string, bool) {
+func checkPublicArray(value any, counts []int, elementType string, kind int, element func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.ArrayValue, checkReadNote, bool) {
   depth := counts[0]
   native := reflect.ValueOf(value)
   if len(counts) > 1 {
     // The dimension types are named for their counts.
     name := native.Type().Name()
     count, err := strconv.Atoi(strings.TrimPrefix(name[:max(strings.IndexByte(name, '['), 0)], "D"))
-    if err != nil { return checkruntime.ArrayValue{}, "", false }
+    if err != nil { return checkruntime.ArrayValue{}, checkReadNote{}, false }
     depth = count
   }
   var parts checkPublicParts
@@ -493,7 +554,7 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     if len(lengths) == level {
       lengths = append(lengths, items.Len())
     } else if lengths[level] != items.Len() {
-      parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946), "")
+      parts.fail(checkruntime.ArrayElementError, checkruntime.MakeSqlError(3484946), checkReadNote{})
     }
     for index := 0; index < items.Len(); index++ {
       if level+1 >= depth {
@@ -504,46 +565,46 @@ func checkPublicArray(value any, counts []int, elementType string, kind int, ele
     }
     return true
   }
-  if !walk(native, 0) { return checkruntime.ArrayValue{}, "", false }
+  if !walk(native, 0) { return checkruntime.ArrayValue{}, checkReadNote{}, false }
   arguments := checkruntime.MakeArrayArguments(elementType, kind)
   if len(cells) > 0 {
     for _, length := range lengths { arguments = checkruntime.AppendArrayDimension(arguments, 1, length) }
   }
   for _, cell := range cells {
-    part, message, ok := element(cell)
-    if !ok { return checkruntime.ArrayValue{}, "", false }
-    arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, message))
+    part, note, ok := element(cell)
+    if !ok { return checkruntime.ArrayValue{}, checkReadNote{}, false }
+    arguments = checkruntime.AppendArrayArgument(arguments, parts.read(part, note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), "", true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, "", true }
-    return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.message, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.ArrayUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueUnimplemented}, checkReadNote{}, true }
+    return checkruntime.ArrayValue{Kind: checkruntime.ArrayValueError, Error: parts.failure}, parts.note, true
   }
-  return checkruntime.FinishArrayArguments(arguments), "", true
+  return checkruntime.FinishArrayArguments(arguments), checkReadNote{}, true
 }`,
   },
   checkPublicComposite: {
     dependencies: ['checkPublicParts'],
     packages: ['reflect'],
     source: `// A composite is the struct of its fields, read in attribute order.
-func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, string, bool)) (checkruntime.CompositeValue, string, bool) {
+func checkPublicComposite(value any, typeName string, fields []string, convert []func(any) (checkruntime.ArrayElement, checkReadNote, bool)) (checkruntime.CompositeValue, checkReadNote, bool) {
   native := reflect.ValueOf(value)
-  if native.Kind() != reflect.Struct { return checkruntime.CompositeValue{}, "", false }
+  if native.Kind() != reflect.Struct { return checkruntime.CompositeValue{}, checkReadNote{}, false }
   composite := checkruntime.MakeCompositeFields(typeName)
   var parts checkPublicParts
   for index, name := range fields {
     field := native.FieldByName(name)
-    if !field.IsValid() { return checkruntime.CompositeValue{}, "", false }
-    part, message, ok := convert[index](field.Interface())
-    if !ok { return checkruntime.CompositeValue{}, "", false }
-    composite = checkruntime.AppendCompositeField(composite, parts.read(part, message))
+    if !field.IsValid() { return checkruntime.CompositeValue{}, checkReadNote{}, false }
+    part, note, ok := convert[index](field.Interface())
+    if !ok { return checkruntime.CompositeValue{}, checkReadNote{}, false }
+    composite = checkruntime.AppendCompositeField(composite, parts.read(part, note))
   }
   if parts.failed {
-    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), "", true }
-    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, "", true }
-    return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: parts.failure}, parts.message, true
+    if parts.kind == checkruntime.ArrayElementUnknown { return checkruntime.CompositeUnknown(), checkReadNote{}, true }
+    if parts.kind == checkruntime.ArrayElementUnimplemented { return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueUnimplemented}, checkReadNote{}, true }
+    return checkruntime.CompositeValue{Kind: checkruntime.CompositeValueError, Error: parts.failure}, parts.note, true
   }
-  return composite, "", true
+  return composite, checkReadNote{}, true
 }`,
   },
   checkPublicDomainCell: {
@@ -553,49 +614,49 @@ func checkPublicComposite(value any, typeName string, fields []string, convert [
 // there, come before the base type's input; the domain's NOT NULL and its other CHECKs follow it,
 // base domains first. A rejection names domain, the domain the part is read as, as the server's
 // message prints it.
-func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, string, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, string, bool) {
-  element, message, ok := base(value)
-  if !ok { return checkruntime.ArrayElement{}, "", false }
+func checkPublicDomainCell(value any, domain string, notNull bool, base func(any) (checkruntime.ArrayElement, checkReadNote, bool), evaluate func(any) ([]CheckEvaluation, bool, bool), planned int) (checkruntime.ArrayElement, checkReadNote, bool) {
+  element, note, ok := base(value)
+  if !ok { return checkruntime.ArrayElement{}, checkReadNote{}, false }
   var results []CheckEvaluation
   evaluated := evaluate == nil
   // The first check in the range, which ends at the last where its end is negative, that rejects
   // the value or leaves it undecided, if any.
-  first := func(from, to int) (checkruntime.ArrayElement, string, bool, bool) {
+  first := func(from, to int) (checkruntime.ArrayElement, checkReadNote, bool, bool) {
     if !evaluated {
       var decided, ok bool
       results, decided, ok = evaluate(value)
-      if !ok { return checkruntime.ArrayElement{}, "", false, true }
+      if !ok { return checkruntime.ArrayElement{}, checkReadNote{}, false, true }
       // A domain whose checks take no public value is one the evaluator does not read.
-      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, "", true, true }
+      if !decided { return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, checkReadNote{}, true, true }
       evaluated = true
     }
     if to < 0 { to = len(results) }
     for _, result := range results[from:to] {
       value, failure := result.Result()
       switch failure := failure.(type) {
-      case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, "", true, true
-      case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, "", true, true
+      case *pgsid.Unsupported: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnimplemented}, checkReadNote{}, true, true
+      case *pgsid.UndecidedDatabase: return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementUnknown}, checkReadNote{}, true, true
       case *pgsid.SQLError:
         state, ok := checkRustState(failure.SQLState())
         if !ok { panic("invalid Rust CHECK outcome") }
-        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, failure.Message(), true, true
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: state}, checkReadNote{message: failure.Message(), owner: result.readOwner, constraint: result.readConstraint}, true, true
       }
       if value.Valid && !value.V {
-        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, "value for domain " + domain + " violates check constraint \\"" + result.Constraint() + "\\"", true, true
+        return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23514', 36)})}, checkReadNote{message: "value for domain " + domain + " violates check constraint \\"" + result.Constraint() + "\\"", owner: result.Owner(), constraint: result.Constraint()}, true, true
       }
     }
-    return checkruntime.ArrayElement{}, "", true, false
+    return checkruntime.ArrayElement{}, checkReadNote{}, true, false
   }
   if planned > 0 {
-    if failed, message, ok, done := first(0, planned); done { return failed, message, ok }
+    if failed, note, ok, done := first(0, planned); done { return failed, note, ok }
   }
-  if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, message, true }
+  if element.Kind == checkruntime.ArrayElementError || element.Kind == checkruntime.ArrayElementUnknown || element.Kind == checkruntime.ArrayElementUnimplemented { return element, note, true }
   if _, null := checkPublicCell(value); null && notNull {
-    return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, "domain " + domain + " does not allow null values", true
+    return checkruntime.ArrayElement{Kind: checkruntime.ArrayElementError, Error: checkruntime.MakeSqlError(${parseInt('23502', 36)})}, checkReadNote{message: "domain " + domain + " does not allow null values"}, true
   }
-  if evaluate == nil { return element, "", true }
-  if failed, message, ok, done := first(planned, -1); done { return failed, message, ok }
-  return element, "", true
+  if evaluate == nil { return element, checkReadNote{}, true }
+  if failed, note, ok, done := first(planned, -1); done { return failed, note, ok }
+  return element, checkReadNote{}, true
 }`,
   },
   checkPublicOptional: {
@@ -771,7 +832,7 @@ export function goCheckPublicConversion(
       parameters: [{ names: ['value'], type: goBase }],
       results: [
         { type: go.selector(go.ident('checkruntime'), runtimeType) },
-        { type: go.ident('string') },
+        { type: go.ident('checkReadNote') },
         { type: go.ident('bool') },
       ],
       body: [
@@ -792,7 +853,7 @@ export function goCheckPublicConversion(
             ),
             [go.ident('text'), ...call.args.map(literal)],
           ),
-          go.ident('message'),
+          go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
           go.ident('true'),
         ),
       ],
@@ -801,11 +862,64 @@ export function goCheckPublicConversion(
     converters: ['checkPublicTextValue'],
     packages: call.module === 'operations' ? ['operations'] : [],
   })
+  // JSON and JSONB values are marshaled by pgx via encoding/json.Marshal (unless string/[]byte/RawMessage),
+  // failing locally before sending if marshaling fails.
+  const jsonText = (call: {
+    module: 'operations' | 'runtime'
+    callable: string
+    args: (boolean | number)[]
+  }): GoCheckPublicConversion => ({
+    convert: {
+      kind: 'function-literal',
+      parameters: [{ names: ['value'], type: goBase }],
+      results: [
+        { type: go.selector(go.ident('checkruntime'), runtimeType) },
+        { type: go.ident('checkReadNote') },
+        { type: go.ident('bool') },
+      ],
+      body: [
+        go.assign(
+          [go.ident('raw'), go.ident('ok')],
+          [go.call(go.ident('checkPublicJsonText'), [go.ident('value'), go.ident('false')])],
+        ),
+        go.if(go.not(go.ident('ok')), [
+          go.return(
+            go.composite(go.selector(go.ident('checkruntime'), runtimeType)),
+            go.composite(go.ident('checkReadNote')),
+            go.ident('false'),
+          ),
+        ]),
+        go.assign(
+          [go.ident('text'), go.ident('message')],
+          [go.call(go.ident('checkPublicTextValue'), [go.ident('raw'), ...textEncoding(context)])],
+        ),
+        go.return(
+          go.call(
+            go.selector(
+              go.ident(call.module === 'runtime' ? 'checkruntime' : 'pg_catalog'),
+              goCallable(call.callable),
+            ),
+            [go.ident('text'), ...call.args.map(literal)],
+          ),
+          go.composite(go.ident('checkReadNote'), [go.keyValue('message', go.ident('message'))]),
+          go.ident('true'),
+        ),
+      ],
+    },
+    malformable: true,
+    message: true,
+    converters: ['checkPublicJsonText', 'checkPublicTextValue'],
+    packages: [
+      ...(call.module === 'operations' ? (['operations'] as const) : []),
+      'json',
+      'pgtype',
+    ],
+  })
   const asString = (value: GoExpression) => go.call(go.ident('string'), [value])
   const utf8 = context.serverEncoding === 'UTF8'
   switch (runtimeType) {
     case 'DateValue':
-      return named('checkPublicDate')
+      return named('checkPublicDate', ['time'])
     case 'TimestampValue':
       return named('checkPublicTimestamp', ['time'])
     case 'TimestamptzValue':
@@ -825,9 +939,9 @@ export function goCheckPublicConversion(
     case 'BoxValue':
       return named('checkPublicBox', ['math'])
     case 'PathValue':
-      return { ...named('checkPublicPath', ['math']), malformable: true }
+      return named('checkPublicPath', ['math'])
     case 'PolygonValue':
-      return { ...named('checkPublicPolygon', ['math']), malformable: true }
+      return named('checkPublicPolygon', ['math'])
     case 'CircleValue':
       return named('checkPublicCircle', ['math'])
     case 'XidValue':
@@ -859,10 +973,7 @@ export function goCheckPublicConversion(
       }
     case 'JsonValue':
     case 'JsonbValue':
-      return text(
-        (value) => go.call(go.selector(value, 'Text'), []),
-        checkRustTextInput(baseType!, context)!,
-      )
+      return jsonText(checkRustTextInput(baseType!, context)!)
     case 'JsonpathValue':
       return text(asString, checkRustJsonpathTextInput(context))
   }

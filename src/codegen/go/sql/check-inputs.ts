@@ -22,7 +22,11 @@ const helpers: Record<string, { dependencies: readonly string[]; source: string 
     return !nullable.SQLValid()
   }
   switch value.Kind() {
-  case reflect.Slice, reflect.Map: return value.IsNil()
+  case reflect.Slice, reflect.Map:
+    if nullable, ok := value.Interface().(interface{ IsNull() bool }); ok {
+      return nullable.IsNull()
+    }
+    return value.IsNil()
   }
   return false
 }`,

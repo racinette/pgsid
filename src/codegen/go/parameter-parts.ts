@@ -25,6 +25,9 @@ const fixedReceives: ReadonlySet<string> = new Set([
   'bytearecv',
   'uuid_recv',
   'oidrecv',
+  'point_recv',
+  'lseg_recv',
+  'box_recv',
 ])
 // The types of pgx's default map whose codec has no binary form (TextFormatOnlyCodec). pgx sends
 // an array or a composite in binary where every type in it has one, and a type outside its map,

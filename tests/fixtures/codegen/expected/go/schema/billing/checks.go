@@ -129,15 +129,19 @@ func checkNullRaw(raw any) bool {
 	}
 	switch value.Kind() {
 	case reflect.Slice, reflect.Map:
+		if nullable, ok := value.Interface().(interface{ IsNull() bool }); ok {
+			return nullable.IsNull()
+		}
 		return value.IsNil()
 	}
 	return false
 }
 
+type checkReadNote struct{ message, owner, constraint string }
 type checkReadFault struct {
 	input                            string
 	failure                          checkruntime.SqlError
-	message                          string
+	message, owner, constraint       string
 	database, unsupported, malformed bool
 }
 
@@ -145,7 +149,7 @@ func checkReadDecided(owner, constraint string, fault *checkReadFault) (CheckEva
 	if fault.malformed {
 		return CheckEvaluation{}, checkMalformed(fault.input)
 	}
-	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input}, nil
+	return CheckEvaluation{owner: owner, constraint: constraint, failure: checkReadFailure(*fault), read: fault.input, readOwner: fault.owner, readConstraint: fault.constraint}, nil
 }
 func checkReadFailure(read checkReadFault) pgsid.CheckFailure {
 	if read.database && read.message != "" {
@@ -391,6 +395,9 @@ func checkWalk(columns []string, stages ...checkStage) (pgsid.CheckValidationFai
 	for _, check := range met {
 		value, failure := check.Result()
 		if sql, ok := failure.(*pgsid.SQLError); ok {
+			if check.readConstraint != "" {
+				return pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message()), true
+			}
 			if check.column != "" {
 				return pgsid.NewNotNullViolation(check.owner, check.column, sql.Message()), true
 			}
@@ -532,8 +539,18 @@ func (r CheckReading) Failure() error {
 		return nil
 	}
 	var failed error
+	evaluated, unsupported := false, false
 	for _, check := range r.checks {
-		if check.read == "" || check.failure == nil {
+		if check.read == "" {
+			if check.failure == nil {
+				evaluated = true
+			}
+			if _, ok := check.failure.(*pgsid.Unsupported); ok {
+				unsupported = true
+			}
+			continue
+		}
+		if check.failure == nil {
 			continue
 		}
 		sql, ok := check.failure.(*pgsid.SQLError)
@@ -541,10 +558,20 @@ func (r CheckReading) Failure() error {
 			return errParameterUndecided
 		}
 		if failed == nil {
-			failed = sql
+			if check.readConstraint != "" {
+				failed = pgsid.NewCheckViolation(check.readOwner, check.readConstraint, sql.Message())
+			} else {
+				failed = sql
+			}
 		}
 	}
-	return failed
+	if failed != nil {
+		return failed
+	}
+	if !evaluated && unsupported {
+		return errParameterUndecided
+	}
+	return nil
 }
 func (r CheckReading) DomainFailure(domain string) error {
 	for _, check := range r.checks {
@@ -642,13 +669,14 @@ func NullCheckValue[T any]() CheckOptional[T] {
 }
 
 type CheckEvaluation struct {
-	owner, constraint string
-	value             pgsid.Null[bool]
-	failure           pgsid.CheckFailure
-	relation          string
-	named             bool
-	read              string
-	column            string
+	owner, constraint         string
+	value                     pgsid.Null[bool]
+	failure                   pgsid.CheckFailure
+	relation                  string
+	named                     bool
+	read                      string
+	readOwner, readConstraint string
+	column                    string
 }
 
 func (e CheckEvaluation) Owner() string {
