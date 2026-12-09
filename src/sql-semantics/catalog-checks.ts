@@ -36,8 +36,13 @@ import { alignStoredXmlConstants, restoreStoredXmlNames } from './xml-constant-s
 import { alignStoredArrayConstructors } from './array-constructor-sites.js'
 import { createEvaluatorEngine, type EvaluatorEngine } from '../query/constant-engine.js'
 import { computedResult, planBound } from '../query/expression-evaluation.js'
-import type { PlanningCatalog, PlanningError } from './expression-simplification.js'
-import { snapshotRoutineResolver } from './sql-function-bodies.js'
+import type {
+  PlanningCatalog,
+  PlanningError,
+  Simplification,
+  Simplified,
+} from './expression-simplification.js'
+import { executableByEveryone, snapshotRoutineResolver } from './sql-function-bodies.js'
 import { evaluatedExpression, type PlannedExpression } from '../query/planned-expression.js'
 import type { CheckExecutionContext } from '../codegen/shared/check-rust-evaluator.js'
 import { partitionRoute, type RouteNode } from './partition-routing.js'
@@ -226,6 +231,9 @@ type BoundPart = Pick<PlanningPart, 'computed' | 'expanded'> & {
 type BoundCheck = CatalogCheckPlan & {
   // What preparing the CHECK asks of the role that runs it.
   readonly execution?: CheckExecution
+  // Whether PostgreSQL caches the post-planning expression in relcache across SET ROLE
+  // (RelationBuildPartitionKey caches eval_const_expressions(partexprs)).
+  readonly relcachePlanned?: boolean
   readonly withFacts?: EvalBoolExpression
   // The columns the binding with parse facts reads, where it binds what the other does not.
   readonly withFactsInputs?: readonly string[]
@@ -250,6 +258,26 @@ export const planningFirst = (plan: CatalogCheckPlan): boolean =>
 
 // The error each plan whose planning fails raises.
 const planningErrors = new WeakMap<CatalogCheckPlan, PlanningError>()
+// The post-planning tree produced by simplifyExpression for each planned CHECK.
+const plannedSimplifications = new WeakMap<CatalogCheckPlan, Simplification>()
+
+function functionIdentityName(identity: string): string | null {
+  const match = /^function:(\["(?:\\.|[^"\\])*","(?:\\.|[^"\\])*"\])\(/u.exec(identity)
+  if (!match) return null
+  try {
+    const parsed = JSON.parse(match[1]!) as unknown
+    return Array.isArray(parsed) && typeof parsed[1] === 'string' ? parsed[1] : null
+  } catch {
+    return null
+  }
+}
+
+const callFunctionIdentity = (signature: string): string | null => {
+  const builtin = builtinCallable(signature)
+  if (builtin?.kind === 'operator') return builtin.implementation
+  if (builtin?.kind === 'function') return signature
+  return signature.startsWith('function:') ? signature : null
+}
 
 // The engines CHECK constants are computed with, one per declared context: what one learns of a
 // closed expression holds for every later one.
@@ -276,13 +304,25 @@ function executableBy(
 ): PlanningCatalog['executable'] {
   const requirements = checks.flatMap((check) => check.execution?.functions ?? [])
   return (identity, user) => {
+    const byIdentity = requirements.filter((item) => item.identity === identity)
+    const name =
+      functionIdentityName(identity) ??
+      functions.find((routine) => routine.identity === identity)?.name
+    const matched =
+      byIdentity.length > 0
+        ? byIdentity
+        : name === undefined
+          ? []
+          : requirements.filter((item) => item.identity === undefined && item.function === name)
+    if (matched.length === 0) {
+      const routine = functions.find((item) => item.identity === identity)
+      if (routine && !executableByEveryone(routine.acl)) return undefined
+      return true
+    }
     const runner = user ?? role
-    const name = functions.find((routine) => routine.identity === identity)?.name
-    if (runner === undefined || name === undefined) return undefined
-    const named = requirements.filter((item) => item.function === name)
-    if (named.length === 0) return undefined
-    if (named.every((item) => item.granted.includes(runner))) return true
-    if (named.every((item) => item.refused.includes(runner) && !item.databaseOwner)) return false
+    if (runner === undefined) return undefined
+    if (matched.every((item) => item.granted.includes(runner))) return true
+    if (matched.every((item) => item.refused.includes(runner) && !item.databaseOwner)) return false
     return undefined
   }
 }
@@ -443,6 +483,7 @@ function plannedChecks(
       : plan
   planning.forEach(({ index }, at) => {
     const plan = planned[at]!.planned
+    const simplification = planned[at]!.simplification
     const check = checks[index]!
     const resolved = check.expression.kind === 'uncertain'
     // What planning does not tell of a CHECK the binding leaves to the database, naming what
@@ -454,8 +495,10 @@ function plannedChecks(
       (check.expression.reason !== 'context' ||
         check.expression.requirement !== undefined ||
         check.expression.waits !== undefined)
-    )
+    ) {
+      if (simplification !== null) plannedSimplifications.set(result[index]!, simplification)
       return
+    }
     const expression = evaluatedExpression(plan, 'pg_catalog.bool', engine.requirement)
     result[index] = {
       ...result[index]!,
@@ -463,9 +506,17 @@ function plannedChecks(
       ...(resolved && check.withFactsInputs ? { inputs: check.withFactsInputs } : {}),
       ...(plan.kind === 'raises' ? { planning: 'fails' as const } : {}),
     }
+    if (simplification !== null) plannedSimplifications.set(result[index]!, simplification)
     if (plan.kind === 'raises') planningErrors.set(result[index]!, plan.error)
   })
-  return result.map((plan, index) => totally(checks[index]!, plan))
+  return result.map((plan, index) => {
+    const final = totally(checks[index]!, plan)
+    if (final !== plan) {
+      const simplification = plannedSimplifications.get(plan)
+      if (simplification) plannedSimplifications.set(final, simplification)
+    }
+    return final
+  })
 }
 
 // Whether the role that runs a CHECK's calls holds EXECUTE on each that PUBLIC may not execute:
@@ -510,14 +561,139 @@ const storedOrderUndecided = (plan: CatalogCheckPlan): CatalogCheckPlan => ({
 // The plans that fail on a privilege the role lacks, each with the plan that leaves it undecided.
 const deniedPlans = new WeakMap<CatalogCheckPlan, CatalogCheckPlan>()
 
+type ExecDecision = 'granted' | 'undecided' | { readonly denied: string }
+
+// Walks a planned Simplified tree in PostgreSQL's ExecInitExprRec order (each callable checked
+// via ExecInitFunc before its arguments) to decide EXECUTE privileges on calls remaining after
+// planning rewrites (e.g. inlined/un-inlined SQL functions, NOT->negator, constant folding).
+function plannedExecuteDecision(
+  tree: Simplified,
+  execution: CheckExecution,
+  role: string | undefined,
+): ExecDecision {
+  const checkIdentity = (identity: string | null): ExecDecision => {
+    if (identity === null) return 'undecided'
+    const callerReqs = execution.functions.filter((item) => item.runsAs === null)
+    const byIdentity = callerReqs.filter((item) => item.identity === identity)
+    const name = functionIdentityName(identity)
+    const matched =
+      byIdentity.length > 0
+        ? byIdentity
+        : name === null
+          ? []
+          : callerReqs.filter((item) => item.identity === undefined && item.function === name)
+    if (matched.length === 0) return 'granted'
+    if (role === undefined) return 'undecided'
+    if (matched.every((item) => item.granted.includes(role))) return 'granted'
+    if (matched.every((item) => item.refused.includes(role) && !item.databaseOwner))
+      return { denied: matched[0]!.function }
+    return 'undecided'
+  }
+  let sawKeptBody = false
+  const walkAll = (items: readonly (Simplified | null)[]): ExecDecision => {
+    for (const item of items) {
+      if (item === null) continue
+      const decision = walk(item)
+      if (decision !== 'granted') return decision
+    }
+    return 'granted'
+  }
+  const walk = (node: Simplified): ExecDecision => {
+    switch (node.kind) {
+      case 'constant':
+      case 'var':
+      case 'param':
+      case 'case-test':
+        return 'granted'
+      case 'call': {
+        if (node.nullOrKept) return 'undecided'
+        const self = checkIdentity(callFunctionIdentity(node.call.signature))
+        if (self !== 'granted') return self
+        const args = walkAll(node.operands)
+        if (args !== 'granted') return args
+        if (node.called !== undefined) sawKeptBody = true
+        return 'granted'
+      }
+      case 'distinct':
+      case 'nullif':
+      case 'scalar-array-op': {
+        const self = checkIdentity(callFunctionIdentity(node.comparison.signature))
+        if (self !== 'granted') return self
+        return walkAll(node.operands)
+      }
+      case 'relabel':
+      case 'coerce-io':
+      case 'convert-row':
+      case 'null-test':
+      case 'boolean-test':
+      case 'field':
+        return walk(node.operand)
+      case 'array-coerce': {
+        const operand = walk(node.operand)
+        return operand !== 'granted' ? operand : walk(node.element)
+      }
+      case 'bool':
+      case 'coalesce':
+      case 'minmax':
+      case 'array':
+      case 'row':
+      case 'xml':
+        return walkAll(node.operands)
+      case 'case': {
+        const arg = node.arg === null ? 'granted' : walk(node.arg)
+        if (arg !== 'granted') return arg
+        for (const branch of node.branches) {
+          const cond = walk(branch.condition)
+          if (cond !== 'granted') return cond
+          const res = walk(branch.result)
+          if (res !== 'granted') return res
+        }
+        return walk(node.otherwise)
+      }
+      case 'subscript': {
+        const operand = walk(node.operand)
+        if (operand !== 'granted') return operand
+        const upper = walkAll(node.upper)
+        return upper !== 'granted' ? upper : walkAll(node.lower)
+      }
+      case 'row-compare': {
+        const left = walkAll(node.left)
+        return left !== 'granted' ? left : walkAll(node.right)
+      }
+      case 'coerce-domain': {
+        const operand = walk(node.operand)
+        return operand !== 'granted' ? operand : 'undecided'
+      }
+      case 'sublink':
+      case 'unknown':
+        return 'undecided'
+    }
+  }
+  const decision = walk(tree)
+  if (decision !== 'granted') return decision
+  return sawKeptBody ? 'undecided' : 'granted'
+}
+
 // A CHECK as the privileges of its calls leave it: ExecInitFunc fails the first call the role may
 // not execute (aclcheck_error) once planning, which then computes nothing, is done.
 function privileged(
   execution: CheckExecution | undefined,
   plan: CatalogCheckPlan,
   role: string | undefined,
+  relcachePlanned = false,
 ): CatalogCheckPlan {
-  const decision = executeDecision(execution, role)
+  if (!execution || execution.functions.length === 0) return plan
+  const baseDecision = executeDecision(execution, role)
+  if (baseDecision === 'granted') return plan
+  // Planning runs before ExecInitExpr: a failure raised during planning (including 42501 on a
+  // constant-folded restricted call) already determines the CHECK's error.
+  if (plan.planning === 'fails') return plan
+  let decision: ExecDecision = baseDecision
+  if (!execution.ordered && !relcachePlanned) {
+    const simplification = plannedSimplifications.get(plan)
+    if (simplification?.outcome === 'simplified')
+      decision = plannedExecuteDecision(simplification.tree, execution, role)
+  }
   if (decision === 'granted') return plan
   if (decision === 'undecided') return privilegeUndecided(plan)
   const denied: CatalogCheckPlan = {
@@ -1632,6 +1808,9 @@ export function catalogCheckGroups(
             name: partition.name,
             expression: bound.expression,
             inputs: bound.inputs,
+            ...(level === partition && level.partitionKey?.execution
+              ? { execution: level.partitionKey.execution, relcachePlanned: true }
+              : {}),
             withFacts: withFacts.expression,
             withFactsInputs: withFacts.inputs,
             parsed: true,
@@ -1735,7 +1914,12 @@ export function catalogCheckGroups(
   }).forEach((plan, index) => plans.set(unplanned[index]!, plan))
   const planned = new Map(
     bound.map((plan) => {
-      const checked = privileged(plan.execution, plans.get(plan)!, executionContext.role)
+      const checked = privileged(
+        plan.execution,
+        plans.get(plan)!,
+        executionContext.role,
+        plan.relcachePlanned,
+      )
       const keptPass =
         plan.validated === true &&
         !planningFirst(checked) &&
@@ -1809,38 +1993,73 @@ export function catalogCheckGroups(
     ordered.set(group.checks, result)
     return result
   }
-  const plannedRoute = (route: CatalogRoute): CatalogRoute => {
+  const tableByKey = new Map<string, TableInfo>(
+    catalogTables.map((t) => [`${t.schema}.${t.name}`, t]),
+  )
+  const plannedRoute = (
+    route: CatalogRoute,
+    ancestors: ReadonlySet<string>,
+    targetIsPartitioned: boolean,
+  ): CatalogRoute => {
     if (route.kind === 'leaf')
       return {
         ...route,
         checks: { ...route.checks, checks: order({ kind: 'table', checks: route.checks.checks }) },
       }
     if (route.kind !== 'level') return route
+    const levelKey = `${route.relation.schema}.${route.relation.name}`
+    const isAncestor = ancestors.has(levelKey)
+    const levelTable = tableByKey.get(levelKey)
+    const keyGranted =
+      executeDecision(levelTable?.partitionKey?.execution, executionContext.role) === 'granted'
+    const boundGranted =
+      executeDecision(levelTable?.partitionKey?.boundExecution, executionContext.role) === 'granted'
+    const rawKeys = route.keys?.plan ? planned.get(route.keys.plan)! : null
+    const keysPlan =
+      rawKeys && isAncestor && !targetIsPartitioned && !keyGranted
+        ? privilegeUndecided(rawKeys)
+        : rawKeys
+    const blockAccepts =
+      (isAncestor && !boundGranted) ||
+      (!keyGranted && (isAncestor || keysPlan?.planning !== 'fails'))
     return {
       ...route,
       keys: route.keys && {
         partition: route.keys.partition,
-        plan: route.keys.plan && planned.get(route.keys.plan)!,
+        plan: keysPlan,
       },
-      partitions: route.partitions.map((partition) => ({
-        accepts: {
-          partition: partition.accepts.partition,
-          plan: partition.accepts.plan && planned.get(partition.accepts.plan)!,
-        },
-        route: plannedRoute(partition.route),
-      })),
-      otherwise: plannedRoute(route.otherwise),
+      partitions: route.partitions.map((partition) => {
+        const rawAccepts = partition.accepts.plan ? planned.get(partition.accepts.plan)! : null
+        return {
+          accepts: {
+            partition: partition.accepts.partition,
+            plan: rawAccepts && blockAccepts ? privilegeUndecided(rawAccepts) : rawAccepts,
+          },
+          route: plannedRoute(partition.route, ancestors, targetIsPartitioned),
+        }
+      }),
+      otherwise: plannedRoute(route.otherwise, ancestors, targetIsPartitioned),
       undecided: route.undecided && {
         ...route.undecided,
         checks: order({ kind: 'table', checks: route.undecided.checks }),
       },
     }
   }
-  return groups.map((group) => ({
-    ...group,
-    checks: order(group),
-    ...(group.routing ? { routing: plannedRoute(group.routing) } : {}),
-  }))
+  return groups.map((group) => {
+    if (!group.routing) return { ...group, checks: order(group) }
+    const target = tableByKey.get(`${group.source.schema}.${group.source.name}`)
+    const ancestors = new Set<string>()
+    for (let bound = target?.partitionBound; bound;) {
+      const parentKey = `${bound.parent.schema}.${bound.parent.name}`
+      ancestors.add(parentKey)
+      bound = tableByKey.get(parentKey)?.partitionBound
+    }
+    return {
+      ...group,
+      checks: order(group),
+      routing: plannedRoute(group.routing, ancestors, target?.relkind === 'p'),
+    }
+  })
 }
 
 // What a group runs beyond its own checks, each once in the order its route meets it: the

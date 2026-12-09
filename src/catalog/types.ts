@@ -191,6 +191,8 @@ export interface StoredArrayConstructorContext {
 export interface ExecuteRequirement {
   /** The function's name as the server's permission error prints it. */
   function: string
+  /** The function's catalog identity (`function:["schema","name"](args)`), matching FunctionInfo.identity. */
+  identity?: string
   granted: readonly string[]
   refused: readonly string[]
   databaseOwner: boolean
@@ -388,6 +390,16 @@ export interface PartitionKeyInfo {
    * outside the captured namespaces leaves routing to the database.
    */
   partitionCount: number
+  /**
+   * For expression partition keys that may call a function PUBLIC may not execute: what preparing
+   * `partexprs` (FormPartitionKeyDatum / ExecPartitionCheck) asks.
+   */
+  execution?: CheckExecution
+  /**
+   * For a partition's bound check (ExecPartitionCheck on a direct write to a child partition):
+   * any restricted comparison operator or `satisfies_hash_partition` it may call.
+   */
+  boundExecution?: CheckExecution
 }
 
 export interface TableInfo {

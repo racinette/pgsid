@@ -1,5 +1,5 @@
 import { readStoredRowFunctions } from './stored-row-functions.js'
-import { readCheckExecutions } from './check-execution.js'
+import { readCheckExecutions, readPartitionBoundExecutions } from './check-execution.js'
 import { readCheckPlanning } from './check-planning.js'
 import type { StoredRowExpressionInput } from './stored-row-expressions.js'
 import { tsqueryContainerTypes } from './tsquery-container-constants.js'
@@ -873,13 +873,28 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
   ].filter((source): source is string => !!source)
   const checkRows = constraintRows.filter((c) => c.contype === 'c'),
     domainCheckRows = domainRows.flatMap((d) => d.check_exprs ?? []),
+    partitionExprRows = [
+      ...new Map(
+        partitionKeyRows.filter((k) => k.expressions_tree !== null).map((k) => [k.oid, k] as const),
+      ).values(),
+    ],
     executions = await readCheckExecutions(pg, [
       ...checkRows.map((c) => ({ tree: c.coercion_tree, relation: c.conrelid })),
       ...domainCheckRows.map((c) => ({ tree: c.coercion_tree, relation: null })),
+      ...partitionExprRows.map((k) => ({ tree: k.expressions_tree, relation: k.oid })),
     ]),
     checkExecutions = new Map<object, ConstraintInfo['execution']>([
       ...checkRows.map((c, at) => [c, executions[at]] as const),
       ...domainCheckRows.map((c, at) => [c, executions[checkRows.length + at]] as const),
+    ]),
+    partitionKeyExecutions = new Map<number, PartitionKeyInfo['execution']>(
+      partitionExprRows.map((k, at) => [
+        k.oid,
+        executions[checkRows.length + domainCheckRows.length + at],
+      ]),
+    ),
+    partitionBoundExecutions = await readPartitionBoundExecutions(pg, [
+      ...new Set(partitionKeyRows.map((k) => k.oid)),
     ]),
     plannings = await readCheckPlanning(pg, [
       ...checkRows.map((c) => ({ tree: c.coercion_tree, relation: c.conrelid })),
@@ -1224,11 +1239,15 @@ async function readCatalog(pg: PGlite, utf8: boolean): Promise<CatalogSnapshot> 
   for (const k of partitionKeyRows) {
     const strategy = PART_STRATEGIES[k.strategy]
     if (!strategy) continue
+    const keyExecution = partitionKeyExecutions.get(k.oid)
+    const boundExecution = partitionBoundExecutions.get(k.oid)
     const key = partitionKeyByRel.get(k.oid) ?? {
       strategy,
       keys: [],
       expressions: k.expressions,
       partitionCount: childrenOf.get(k.oid)?.length ?? 0,
+      ...(keyExecution ? { execution: keyExecution } : {}),
+      ...(boundExecution ? { boundExecution } : {}),
     }
     // An expression key computes the next of the table's expression types.
     const expressionsBefore = key.keys.filter((item) => item.column === null).length
@@ -1746,6 +1765,7 @@ interface PartitionKeyRow {
   support_schema: string | null
   support_name: string | null
   expressions: string | null
+  expressions_tree: string | null
   expressions_select: string | null
 }
 
@@ -1764,6 +1784,7 @@ async function queryPartitionKeys(pg: PGlite): Promise<PartitionKeyRow[]> {
             cn.nspname AS collation_schema, co.collname AS collation_name,
             fn.nspname AS support_schema, f.proname AS support_name,
             pg_get_expr(pt.partexprs, pt.partrelid) AS expressions,
+            pt.partexprs::text AS expressions_tree,
             CASE WHEN pt.partexprs IS NOT NULL THEN
               format('SELECT %s FROM ONLY %I.%I',
                      pg_get_expr(pt.partexprs, pt.partrelid), n.nspname, c.relname)

@@ -1324,6 +1324,17 @@ function keptCall(outcome: CallOutcome, call: Simplified): Simplified {
 
 // The function a call executes: an operator's implementation, or the function itself, a builtin
 // or a routine of the catalog the facts hold.
+function functionIdentityName(identity: string): string | null {
+  const match = /^function:(\["(?:\\.|[^"\\])*","(?:\\.|[^"\\])*"\])\(/u.exec(identity)
+  if (!match) return null
+  try {
+    const parsed = JSON.parse(match[1]!) as unknown
+    return Array.isArray(parsed) && typeof parsed[1] === 'string' ? parsed[1] : null
+  } catch {
+    return null
+  }
+}
+
 function routineOf(signature: string, facts: SimplificationFacts): Routine | null {
   let identity = signature
   // A signature no builtin has is a routine of the catalog.
@@ -3499,6 +3510,7 @@ class Simplifier {
     origins: Origins,
   ): CallOutcome {
     const evaluated = this.evaluateFunction(
+      routine.identity,
       routine.metadata,
       operands,
       type,
@@ -3581,12 +3593,18 @@ class Simplifier {
     const user = this.runningUser(sql)
     const scope = this.bodyScope(settings)
     // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
-    if (!executableByEveryone(sql.acl) && this.facts.executable?.(identity, this.user) !== true)
-      return {
-        kind: 'undecided',
-        reason: 'execute-privilege',
-        detail: `whether the session may execute ${identity}`,
-      }
+    // Where the declared role is refused, keep the call in the planned tree so later planning
+    // (short-circuiting, failing arguments) finishes and ExecInitExpr catches the refusal.
+    if (!executableByEveryone(sql.acl)) {
+      const executable = this.facts.executable?.(identity, this.user)
+      if (executable === false) return { kind: 'kept' }
+      if (executable !== true)
+        return {
+          kind: 'undecided',
+          reason: 'execute-privilege',
+          detail: `whether the session may execute ${identity}`,
+        }
+    }
     if (metadata.args.length !== args.length)
       return refused(`a call of ${identity} with arguments its parameters do not match`)
     if (type === null)
@@ -4131,9 +4149,6 @@ class Simplifier {
       return { kind: 'replaced', node: this.pending(type, reason, origins, facts, call) }
     }
     const sql = metadata.sql
-    // ExecInitFunc checks the privilege to execute, which the current user's roles decide.
-    if (sql !== undefined && sql !== null && !executableByEveryone(sql.acl))
-      return notComputed('database')
     if (sql === undefined || sql === null || type === null) return notComputed('unsupported')
     // fmgr_security_definer runs the function under the settings its SET clauses give.
     const settings = routineSettings(sql.config)
@@ -4347,6 +4362,7 @@ class Simplifier {
   // A strict function with a NULL constant argument is never called, whatever its volatility and
   // its other arguments; otherwise only an immutable one over constants alone is executed.
   private evaluateFunction(
+    identity: string,
     metadata: RoutineFacts,
     operands: readonly Simplified[],
     type: string | null,
@@ -4371,8 +4387,24 @@ class Simplifier {
             : 'no'
     if (metadata.strict && nullArgument === 'maybe') {
       // Either branch gives a constant only when the call would otherwise be executed.
-      if (executes === 'yes')
+      if (executes === 'yes') {
+        const restricted =
+          this.facts.executable !== undefined
+            ? this.facts.executable(identity, this.user) !== true
+            : user !== undefined &&
+              metadata.sql !== undefined &&
+              metadata.sql !== null &&
+              !executableByEveryone(metadata.sql.acl)
+        if (restricted) {
+          const call = build(operands)
+          this.evaluations.push(
+            this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
+          )
+          this.reached = 'maybe'
+          return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
+        }
         return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
+      }
       // Over constants and calls that are each a NULL constant or kept, the call is a NULL
       // constant or kept: evaluating it reads only those, and a strict call over a NULL returns
       // NULL, so the two trees agree on every row and neither executes anything while planning.
@@ -4395,10 +4427,60 @@ class Simplifier {
         reason: 'undecided-child',
         detail: 'whether every argument is a constant',
       }
-    if (executes === 'yes' && user !== undefined)
-      return this.executeBody(user, metadata, operands, type, facts, build, origins)
-    if (executes === 'yes')
+    if (executes === 'yes') {
+      // evaluate_expr runs ExecInitExpr -> ExecInitFunc, which checks EXECUTE before running.
+      const executable = this.facts.executable?.(identity, this.user)
+      if (executable === false) {
+        const name = functionIdentityName(identity)
+        const call = build(operands)
+        if (name !== null) {
+          const error: PlanningError = {
+            code: '42501',
+            message: `permission denied for function ${name}`,
+          }
+          if (this.reached === 'certain') throw new PlanningFailed(error)
+          const failing: Simplified = {
+            kind: 'constant',
+            type,
+            value: {
+              kind: 'literal',
+              literal: { kind: 'parse-error', state: error.code, message: error.message },
+              isNull: null,
+            },
+            origins,
+            facts,
+          }
+          this.evaluations.push(this.reachedEvaluation(failing, { kind: 'raises', error }))
+          return {
+            kind: 'replaced',
+            node: this.pending(type, 'database', origins, facts, failing, this.throughFailures),
+          }
+        }
+        this.evaluations.push(
+          this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
+        )
+        this.reached = 'maybe'
+        return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
+      }
+      if (
+        executable === undefined &&
+        (this.facts.executable !== undefined ||
+          (user !== undefined &&
+            metadata.sql !== undefined &&
+            metadata.sql !== null &&
+            !executableByEveryone(metadata.sql.acl)))
+      ) {
+        const call = build(operands)
+        this.evaluations.push(
+          this.reachedEvaluation(call, { kind: 'not-computed', reason: 'database' }),
+        )
+        this.reached = 'maybe'
+        return { kind: 'replaced', node: this.pending(type, 'database', origins, facts, call) }
+      }
+      if (user !== undefined)
+        return this.executeBody(user, metadata, operands, type, facts, build, origins)
       return { kind: 'replaced', node: this.evaluate(build(operands), type, facts, origins) }
+    }
     return { kind: 'kept' }
   }
 
@@ -5742,7 +5824,9 @@ class Simplifier {
         const type = parameter === undefined ? null : catalogScalarType(parameter)
         return this.coercedOperand(operand, type)
       })
-    const outcome = this.evaluateFunction(metadata, args, node.type, facts, build, [node])
+    const outcome = this.evaluateFunction(signature, metadata, args, node.type, facts, build, [
+      node,
+    ])
     if (outcome.kind === 'undecided')
       return this.unknown(node.type, outcome.reason, outcome.detail, [node], outcome.named)
     return outcome.kind === 'replaced' ? outcome.node : keptCall(outcome, build(args))

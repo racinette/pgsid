@@ -1,4 +1,5 @@
 import type { PGlite } from '@electric-sql/pglite'
+import { catalogIdentifierSql } from '../postgres/catalog-identities.js'
 import { parseIfSql } from '../sql-parser.js'
 import { scalar, treeOrNull, type Tree, type Value } from './expression-tree.js'
 import type { CheckExecution, ExecuteRequirement } from './types.js'
@@ -84,13 +85,19 @@ export async function readCheckExecutions(
     (
       await pg.query<{
         oid: number
+        schema: string
         name: string
+        identity_args: string[] | null
         granted: string[]
         refused: string[]
         database_owner: boolean
         implicit: boolean
       }>(
-        `SELECT p.oid, p.proname::text AS name,
+        `SELECT p.oid, n.nspname::text AS schema, p.proname::text AS name,
+           (SELECT array_agg(${catalogIdentifierSql('itn.nspname')} || '.' || ${catalogIdentifierSql('it.typname')} ORDER BY u.ord)
+              FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, ord)
+              JOIN pg_catalog.pg_type it ON it.oid = u.t
+              JOIN pg_catalog.pg_namespace itn ON itn.oid = it.typnamespace) AS identity_args,
            ARRAY(SELECT r.rolname::text FROM pg_catalog.pg_roles r
                  WHERE pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1) AS granted,
            ARRAY(SELECT r.rolname::text FROM pg_catalog.pg_roles r
@@ -100,6 +107,7 @@ export async function readCheckExecutions(
                      UNION SELECT castfunc FROM pg_catalog.pg_cast
                      UNION SELECT amproc FROM pg_catalog.pg_amproc) AS implicit
          FROM pg_catalog.pg_proc p
+         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
          WHERE NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')`,
       )
     ).rows.map((row) => [row.oid, row] as const),
@@ -303,6 +311,7 @@ export async function readCheckExecutions(
     const row = restricted.get(id)!
     return {
       function: row.name,
+      identity: `function:${JSON.stringify([row.schema, row.name])}(${(row.identity_args ?? []).join(',')})`,
       granted: row.granted,
       refused: row.refused,
       databaseOwner: row.database_owner,
@@ -489,4 +498,76 @@ export async function readCheckExecutions(
     const functions = reached(root, check.relation)
     return functions.length ? { ordered: false, functions } : undefined
   })
+}
+
+// What ExecPartitionCheck asks for each partitioned table's bound operators when a row is written
+// directly to a child partition: for list and range, the comparison operators (=, <, >=) in each
+// partition key's operator family; for hash, pg_catalog.satisfies_hash_partition. Returns an empty
+// map when PUBLIC holds EXECUTE on every relevant function.
+export async function readPartitionBoundExecutions(
+  pg: PGlite,
+  relations: readonly number[],
+): Promise<Map<number, CheckExecution>> {
+  const result = new Map<number, CheckExecution>()
+  if (relations.length === 0) return result
+  const rows = (
+    await pg.query<{
+      relation: number
+      schema: string
+      name: string
+      identity_args: string[] | null
+      granted: string[]
+      refused: string[]
+      database_owner: boolean
+    }>(
+      `WITH bound_procs AS (
+         SELECT DISTINCT pt.partrelid AS relation, o.oprcode::oid AS proc_oid
+         FROM pg_catalog.pg_partitioned_table pt
+         CROSS JOIN LATERAL unnest(pt.partclass) AS opc(oid)
+         JOIN pg_catalog.pg_opclass oc ON oc.oid = opc.oid
+         JOIN pg_catalog.pg_amop amop
+           ON amop.amopfamily = oc.opcfamily
+          AND ((pt.partstrat = 'l' AND amop.amopstrategy = 3)
+            OR (pt.partstrat = 'r' AND amop.amopstrategy IN (1, 3, 4)))
+         JOIN pg_catalog.pg_operator o ON o.oid = amop.amopopr
+         WHERE pt.partrelid = ANY($1::oid[]) AND pt.partstrat IN ('l', 'r')
+         UNION
+         SELECT DISTINCT pt.partrelid AS relation, p.oid AS proc_oid
+         FROM pg_catalog.pg_partitioned_table pt
+         JOIN pg_catalog.pg_proc p ON p.proname = 'satisfies_hash_partition'
+         JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace AND pn.nspname = 'pg_catalog'
+         WHERE pt.partrelid = ANY($1::oid[]) AND pt.partstrat = 'h'
+       )
+       SELECT bp.relation::int8 AS relation, n.nspname::text AS schema, p.proname::text AS name,
+         (SELECT array_agg(${catalogIdentifierSql('itn.nspname')} || '.' || ${catalogIdentifierSql('it.typname')} ORDER BY u.ord)
+            FROM unnest(p.proargtypes) WITH ORDINALITY AS u(t, ord)
+            JOIN pg_catalog.pg_type it ON it.oid = u.t
+            JOIN pg_catalog.pg_namespace itn ON itn.oid = it.typnamespace) AS identity_args,
+         ARRAY(SELECT r.rolname::text FROM pg_catalog.pg_roles r
+               WHERE pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1) AS granted,
+         ARRAY(SELECT r.rolname::text FROM pg_catalog.pg_roles r
+               WHERE NOT pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1) AS refused,
+         pg_catalog.has_function_privilege('pg_database_owner', p.oid, 'EXECUTE') AS database_owner
+       FROM bound_procs bp
+       JOIN pg_catalog.pg_proc p ON p.oid = bp.proc_oid
+       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+       WHERE NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')
+       ORDER BY bp.relation, p.oid`,
+      [relations],
+    )
+  ).rows
+  for (const row of rows) {
+    const relation = Number(row.relation)
+    const entry = result.get(relation) ?? { ordered: false, functions: [] }
+    ;(entry.functions as ExecuteRequirement[]).push({
+      function: row.name,
+      identity: `function:${JSON.stringify([row.schema, row.name])}(${(row.identity_args ?? []).join(',')})`,
+      granted: row.granted,
+      refused: row.refused,
+      databaseOwner: row.database_owner,
+      runsAs: null,
+    })
+    result.set(relation, entry)
+  }
+  return result
 }
